@@ -17,6 +17,7 @@ export type StudyText =
   | { type: 'monologue'; lines: string[] };
 
 export interface PronunciationShadowWord {
+  deliveryDirection?: string;
   text: string;
   transcription: string;
   line: number;
@@ -38,6 +39,7 @@ export type PronunciationMode =
   | 'minimal_pair';
 
 export interface PronunciationCommonFields {
+  deliveryDirection?: string;
   target?: string;
   focus?: string;
   action?: string;
@@ -54,6 +56,7 @@ export interface PronunciationMinimalPairItem {
 }
 
 export interface PronunciationConnectedSpeechItem {
+  deliveryDirection?: string;
   careful: string;
   connected: string;
   line: number;
@@ -61,6 +64,7 @@ export interface PronunciationConnectedSpeechItem {
 }
 
 export interface PronunciationGenericDrillItem {
+  deliveryDirection?: string;
   text: string;
   transcription?: string;
   line: number;

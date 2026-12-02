@@ -66,6 +66,10 @@ describe('native React publication adapter', () => {
     input.metadata.icon = '🧭';
     input.input.studyText.deliveryDirection =
       'DELIVERY_DIRECTION_SENTINEL. Pause after each phrase.';
+    input.pronunciation.deliveryDirection =
+      'PRIMARY_DELIVERY_DIRECTION_SENTINEL. Stress the signpost.';
+    for (const word of input.pronunciation.words)
+      word.deliveryDirection = 'WORD_DELIVERY_DIRECTION_SENTINEL. Keep the stressed vowel clear.';
     const assignment = validateFreshAssignmentV1(input);
     const before = JSON.stringify(assignment);
     expect(ASSIGNMENT_HTML_RENDERER_VERSION).toBe(3);

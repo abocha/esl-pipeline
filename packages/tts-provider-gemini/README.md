@@ -58,13 +58,11 @@ Maya: Kore
 
 The adapter sends the authored transcript and uses its optional delivery direction as
 `speechMetadata.style`. One shared direction applies to the monologue or each dialogue turn.
-Synthesis still uses identity speech plans and local voice selection. Pronunciation requests use
-plain text and the selected voice.
+Synthesis uses identity speech plans and local voice selection.
 
-Pronunciation text and shadow sentences use the same plain single-speaker transport and explicit
-selected voice when routed to this adapter. The assignment pipeline sends the full pronunciation
-sentence to the study-text provider/model, while short item clips default to Google Chirp 3 HD.
-An explicit technical rerun can select Gemini for item clips too.
+Full pronunciation sentences and individual items use single-speaker requests. Each receives its
+own authored delivery direction in `speechMetadata.style`, separate from the spoken text and
+the learner-facing instructions. Historical clips without a direction use plain text and voice.
 Gemini is English-focused in this initial Pipeline integration; the adapter does not
 promise that a fixed prebuilt voice matches an authored regional-accent preference.
 

@@ -41,12 +41,14 @@ describe('ESL-32 fresh handout and derived text boundary', () => {
     a.pronunciation = {
       mode: 'rhythm_chunking',
       target: '`rhythm`',
+      deliveryDirection: ' Stress `First`. ',
       focus: 'Focus',
       action: 'Listen',
       deliverable: 'Practice',
       drills: [
         {
           text: '`First`, save it.',
+          deliveryDirection: 'Pause after `First`.',
           chunks: ['First,', '`save it`.'],
           stressedWords: ['`First`'],
           transcription: null,
@@ -61,7 +63,8 @@ describe('ESL-32 fresh handout and derived text boundary', () => {
     expect(assignmentPronunciation(a)).toMatchObject({
       target: 'rhythm',
       naturalSentence: 'First, save it.',
-      drills: [{ text: 'First, save it.' }],
+      deliveryDirection: 'Stress First.',
+      drills: [{ text: 'First, save it.', deliveryDirection: 'Pause after First.' }],
     });
     expect(serializeAssignmentV1(a)).toBe(before);
     expect(assignmentPlainText('`first\nsecond` `` ```code```')).toBe(

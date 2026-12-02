@@ -299,7 +299,7 @@ export async function processQueueJob(payload: QueueJobPayload): Promise<void> {
                   payload.rerun?.pronunciationMainVoiceAccent ?? running.voiceAccent ?? undefined,
                 pronunciationMainVoiceId: resolveInheritedVoiceIdForProviderChange({
                   explicitVoiceId: payload.rerun?.pronunciationMainVoiceId,
-                  explicitProvider: payload.rerun?.pronunciationMainTtsProvider,
+                  explicitProvider: payload.rerun?.pronunciationMainTtsProvider ?? 'gemini',
                   persistedProvider: persistedStudyTextProvider,
                   persistedVoiceId: running.voiceId,
                 }),
@@ -309,7 +309,7 @@ export async function processQueueJob(payload: QueueJobPayload): Promise<void> {
                   payload.rerun?.pronunciationChunkVoiceAccent ?? running.voiceAccent ?? undefined,
                 pronunciationChunkVoiceId: resolveInheritedVoiceIdForProviderChange({
                   explicitVoiceId: payload.rerun?.pronunciationChunkVoiceId,
-                  explicitProvider: payload.rerun?.pronunciationChunkTtsProvider,
+                  explicitProvider: payload.rerun?.pronunciationChunkTtsProvider ?? 'gemini',
                   persistedProvider: persistedStudyTextProvider,
                   persistedVoiceId: running.voiceId,
                 }),

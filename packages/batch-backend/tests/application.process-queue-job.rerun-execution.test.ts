@@ -325,7 +325,7 @@ describe('application/process-queue-job', () => {
       expect.objectContaining({
         jobId: 'job-1',
         regeneratePronunciationChunkAudio: true,
-        pronunciationMainVoiceId: 'voice_job_default',
+        pronunciationMainVoiceId: undefined,
         pronunciationMainVoiceAccent: 'british',
         pronunciationChunkVoiceId: 'voice_job_default',
         pronunciationChunkVoiceAccent: 'british',

@@ -324,6 +324,8 @@ behavior only, not backend persistence or live provider success.
   A desktop section rail keeps each part focused. Prompts, answers and explanations edit together
   on the page; source, speaker and metadata settings open on demand. Assignment teaching notes are separate from
   step-3 generation guidance and absent from Learner view, including hidden DOM.
+  Tutors can edit or clear delivery directions for the study passage and individual pronunciation
+  recordings. These directions are visible in the tutor editor and stay out of Learner view.
   The editor covers current grammar/mission/rationale shapes and all six pronunciation modes;
   it does not provide older-format forms, conversions, new speaker sets, new groups or mode pickers.
   It supports contextual drag/menu list operations, selection-based Highlight and session-local

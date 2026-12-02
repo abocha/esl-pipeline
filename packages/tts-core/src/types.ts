@@ -235,6 +235,7 @@ export type BuildPronunciationShadowSentenceInput = AssignmentExecutionInput & {
 
 export interface BuildPronunciationTextInput {
   text: string;
+  deliveryDirection?: string;
   voiceId: string;
   mdPath?: string;
   title?: string;

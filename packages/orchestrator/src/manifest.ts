@@ -29,6 +29,7 @@ export interface AudioArtifactManifest {
   tts?: {
     provider?: string;
     modelId?: string;
+    deliveryDirectionHash?: string;
     generatedCharacters?: number;
     cachedCharacters?: number;
     costPer1kCharsUsd?: number;

@@ -39,7 +39,7 @@ describe('runtime/pronunciation-audio', () => {
     vi.clearAllMocks();
   });
 
-  it('keeps pronunciation items on Chirp when the primary provider is Gemini', async () => {
+  it('uses Gemini Flash-Lite and the primary Gemini voice for both sides of a minimal pair', async () => {
     vi.mocked(resolveAssignmentPronunciation).mockReturnValue({
       mode: 'minimal_pair',
       pairs: [
@@ -69,13 +69,65 @@ describe('runtime/pronunciation-audio', () => {
     });
     expect(buildPronunciationTextMp3).toHaveBeenCalledTimes(2);
     for (const call of vi.mocked(buildPronunciationTextMp3).mock.calls) {
-      expect(call[0].voiceId).toBe('en-US-Chirp3-HD-Charon');
+      expect(call[0].voiceId).toBe('Kore');
       expect(call[1]).toMatchObject({
-        ttsProvider: 'google',
-        ttsModel: 'chirp3_hd',
+        ttsProvider: 'gemini',
+        ttsModel: 'gemini-3.8-flash-lite-tts',
       });
     }
-    expect(result?.itemClips?.map((clip) => clip.tts?.provider)).toEqual(['google', 'google']);
+    expect(result?.itemClips?.map((clip) => clip.tts?.provider)).toEqual(['gemini', 'gemini']);
+  });
+
+  it('regenerates only the clip whose delivery direction changed on rerun', async () => {
+    const left = {
+      text: 'ship',
+      transcription: '/ʃɪp/',
+      line: 1,
+      deliveryDirection: 'Use a short vowel.',
+    };
+    const right = {
+      text: 'sheep',
+      transcription: '/ʃiːp/',
+      line: 1,
+      deliveryDirection: 'Hold the long vowel.',
+    };
+    vi.mocked(resolveAssignmentPronunciation).mockReturnValue({
+      mode: 'minimal_pair',
+      pairs: [{ left, right, line: 1 }],
+      sectionStartLine: 1,
+      issues: [],
+    });
+    vi.mocked(buildPronunciationTextMp3).mockImplementation(async (input, options) => ({
+      path: '/tmp/item.mp3',
+      hash: input.text,
+      voiceId: input.voiceId,
+      provider: options.ttsProvider,
+      modelId: options.ttsModel,
+    }));
+    const options = {
+      assignment: assignmentFixture(),
+      mdPath: '/tmp/typed.json',
+      outPath: '/tmp',
+      chunkTtsProvider: 'gemini' as const,
+      chunkVoiceId: 'Kore',
+    };
+    const first = await synthesizePronunciationAudio(options);
+    expect(
+      vi.mocked(buildPronunciationTextMp3).mock.calls.map(([input]) => input.deliveryDirection),
+    ).toEqual([left.deliveryDirection, right.deliveryDirection]);
+    left.deliveryDirection = 'Keep the vowel short and relaxed.';
+    vi.mocked(buildPronunciationTextMp3).mockClear();
+    const second = await synthesizePronunciationAudio({ ...options, previousAudio: first });
+    expect(buildPronunciationTextMp3).toHaveBeenCalledTimes(1);
+    expect(buildPronunciationTextMp3).toHaveBeenCalledWith(
+      expect.objectContaining({ text: 'ship', deliveryDirection: left.deliveryDirection }),
+      expect.any(Object),
+    );
+    expect(second?.itemClips?.[0]?.tts?.deliveryDirectionHash).not.toEqual(
+      first?.itemClips?.[0]?.tts?.deliveryDirectionHash,
+    );
+    await synthesizePronunciationAudio({ ...options, previousAudio: second });
+    expect(buildPronunciationTextMp3).toHaveBeenCalledTimes(1);
   });
 
   it('propagates one request control to shadow primary and item synthesis', async () => {
@@ -315,7 +367,7 @@ describe('runtime/pronunciation-audio', () => {
     expect(vi.mocked(buildPronunciationTextMp3)).toHaveBeenCalledTimes(2);
   });
 
-  it('defaults pronunciation chunk clips to google provider synthesis', async () => {
+  it('honors explicit Google chunk provider and voice selections', async () => {
     vi.mocked(resolveAssignmentPronunciation).mockReturnValue({
       mode: 'minimal_pair',
       pairs: [
@@ -345,6 +397,7 @@ describe('runtime/pronunciation-audio', () => {
       title: 'Pronunciation',
       primaryTtsProvider: 'elevenlabs',
       primaryVoiceId: 'eleven-voice-1',
+      chunkTtsProvider: 'google',
       chunkVoiceId: 'en-US-Chirp3-HD-Achernar',
     });
 
@@ -366,10 +419,12 @@ describe('runtime/pronunciation-audio', () => {
   it('uses careful connected-speech text when the connected target is IPA-only', async () => {
     vi.mocked(resolveAssignmentPronunciation).mockReturnValue({
       mode: 'connected_speech',
+      deliveryDirection: 'Use a smooth, conversational pace.',
       naturalSentence: 'The device is as heavy as the old one.',
       lines: [
         {
           line: 1,
+          deliveryDirection: 'Link the words as heavy as.',
           careful: 'The device is as heavy as the old one.',
           connected: '/ðə dɪˈvaɪs ɪz æz ˈhɛvi æz ði əʊld wʌn/',
         },
@@ -406,6 +461,7 @@ describe('runtime/pronunciation-audio', () => {
       1,
       expect.objectContaining({
         text: 'The device is as heavy as the old one.',
+        deliveryDirection: 'Use a smooth, conversational pace.',
       }),
       expect.any(Object),
     );
@@ -413,6 +469,7 @@ describe('runtime/pronunciation-audio', () => {
       2,
       expect.objectContaining({
         text: 'The device is as heavy as the old one.',
+        deliveryDirection: 'Link the words as heavy as.',
       }),
       expect.any(Object),
     );
@@ -511,6 +568,7 @@ describe('runtime/pronunciation-audio', () => {
       regeneratePrimary: false,
       primaryTtsProvider: 'google',
       primaryVoiceId: 'voice-1',
+      chunkTtsProvider: 'google',
       chunkVoiceId: 'chunk-voice',
       previousAudio: {
         mode: 'connected_speech',
@@ -605,6 +663,7 @@ describe('runtime/pronunciation-audio', () => {
       outPath: '/tmp',
       title: 'Pronunciation',
       primaryTtsProvider: 'google',
+      chunkTtsProvider: 'google',
       primaryTtsModel: 'studio',
       primaryVoiceId: 'voice-primary',
     });

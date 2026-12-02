@@ -40,7 +40,7 @@ describe('AssignmentV1 generation policy boundary', () => {
 
   it('requires a language tag in the closed fresh provider metadata', () => {
     const metadata = (ASSIGNMENT_RESPONSE_SCHEMA.schema as any).properties.metadata;
-    expect(ASSIGNMENT_RESPONSE_SCHEMA.name).toBe('assignment_v1_generation_v9');
+    expect(ASSIGNMENT_RESPONSE_SCHEMA.name).toBe('assignment_v1_generation_v10');
     expect(metadata.required).toContain('instructionLanguage');
     expect(metadata.additionalProperties).toBe(false);
     for (const language of ['en', 'ru', 'pt-BR']) {
@@ -76,6 +76,20 @@ describe('AssignmentV1 generation policy boundary', () => {
       ASSIGNMENT_DELIVERY_DIRECTION_MAX_LENGTH + 1,
     );
     expect(() => validateFreshAssignmentV1(assignment)).toThrow('deliveryDirection');
+  });
+
+  it('requires individual pronunciation directions in fresh assignments and preserves old drafts', () => {
+    const assignment = freshAssignmentFixture();
+    const old = { ...assignment, pronunciation: grammarFixture.pronunciation };
+    expect(validateAssignmentV1(old)).toEqual(old);
+    expect(() => validateFreshAssignmentV1(old)).toThrow('deliveryDirection');
+    expect(
+      validateFreshAssignmentV1({ ...assignment, pronunciation: null }).pronunciation,
+    ).toBeNull();
+    const p = assignment.pronunciation;
+    if (p?.mode !== 'shadow_sentence') throw new Error('Expected shadow sentence fixture');
+    p.words[0]!.deliveryDirection = 'x'.repeat(ASSIGNMENT_DELIVERY_DIRECTION_MAX_LENGTH + 1);
+    expect(() => validateFreshAssignmentV1(assignment)).toThrow('words[0].deliveryDirection');
   });
 
   it('carries tutor guidance, durable profile preference and lesson evidence into the real package', async () => {
@@ -250,7 +264,7 @@ describe('AssignmentV1 generation policy boundary', () => {
     expect(JSON.stringify(prompt)).toBe(before);
   });
 
-  it.each(['v5', 'v6'])(
+  it.each(['v5', 'v6', 'v9'])(
     'rejects an old active %s template before storing a fresh package',
     async (version) => {
       const transcript = createTranscriptRecord();

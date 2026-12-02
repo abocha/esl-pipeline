@@ -27,7 +27,7 @@ function GeminiRerunControls() {
     ttsProviders: ['google', 'elevenlabs', 'gemini'],
     ttsModelOptionsByProvider: modelOptions,
     elevenlabsStandardModelOptions: ['eleven_flash_v2_5'],
-    defaultPronunciationChunkProvider: 'google',
+    defaultPronunciationChunkProvider: 'gemini',
     applyJobStatusTransition: vi.fn(),
     refreshResumeJobs: vi.fn(),
   });
@@ -63,15 +63,13 @@ describe('Gemini TTS operator selection', () => {
     expect(providers.map((select) => (select as HTMLSelectElement).value)).toEqual([
       'gemini',
       'gemini',
-      'google',
+      'gemini',
     ]);
     for (const select of providers) {
       expect(
         within(select).getByRole('option', { name: 'Gemini Cloud TTS' }).getAttribute('value'),
       ).toBe('gemini');
     }
-    // A deliberate chunk override remains available independently of its Chirp default.
-    fireEvent.change(providers[2]!, { target: { value: 'gemini' } });
     const modelSelectors = screen.getAllByRole('combobox', { name: 'Model' });
     expect(modelSelectors).toHaveLength(3);
     for (const select of modelSelectors) {

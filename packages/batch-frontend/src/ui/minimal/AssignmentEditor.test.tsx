@@ -87,6 +87,29 @@ describe('current AssignmentV1 workbook editor', () => {
     expect(() => validateFreshAssignmentV1(h.current(), context)).not.toThrow();
   });
 
+  it('edits each minimal-pair direction independently of the spoken words', () => {
+    const before = editorFixture();
+    before.pronunciation = pronunciationFixture('minimal_pair');
+    const h = setup(before);
+    click('Say it clearly');
+    edit('Pair 1 left delivery direction', 'Keep the vowel short and relaxed.');
+    edit('Pair 1 right delivery direction', 'Hold the vowel slightly longer.');
+    const current = h.current().pronunciation;
+    if (current?.mode !== 'minimal_pair' || before.pronunciation.mode !== 'minimal_pair')
+      throw new Error('Expected a minimal pair');
+    expect(current.pairs[0]).toEqual({
+      ...before.pronunciation.pairs[0],
+      left: {
+        ...before.pronunciation.pairs[0]!.left,
+        deliveryDirection: 'Keep the vowel short and relaxed.',
+      },
+      right: {
+        ...before.pronunciation.pairs[0]!.right,
+        deliveryDirection: 'Hold the vowel slightly longer.',
+      },
+    });
+  });
+
   it('starts on the first section and preserves explicit navigation across edits and Undo', () => {
     setup(editorFixture(), false, 'Your goal');
     const nav = screen.getByRole('navigation', { name: 'Assignment sections' });

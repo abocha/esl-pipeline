@@ -39,16 +39,11 @@ function createDefaultCustomRerunInput(
     rerunStudyTextDialogueLanguage: '',
     rerunStudyTextDialogueStability: '',
     rerunStudyTextDialogueSeed: '',
-    rerunPronunciationMainProvider: selectedTtsProvider,
-    rerunPronunciationMainModel:
-      selectedTtsProvider === 'google' ||
-      selectedTtsProvider === 'inworld' ||
-      selectedTtsProvider === 'gemini'
-        ? persistedStudyTextModel
-        : '',
+    rerunPronunciationMainProvider: 'gemini',
+    rerunPronunciationMainModel: '',
     rerunPronunciationMainVoiceId: '',
     rerunPronunciationMainVoiceAccent: '',
-    rerunPronunciationChunkProvider: 'google',
+    rerunPronunciationChunkProvider: 'gemini',
     rerunPronunciationChunkModel: '',
     rerunPronunciationChunkVoiceId: '',
     rerunPronunciationChunkVoiceAccent: '',

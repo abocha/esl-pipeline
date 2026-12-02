@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import type { PipelineLogger, PronunciationFocus } from '@esl-pipeline/contracts';
 import type { PronunciationAudioClip } from '@esl-pipeline/shared-infrastructure';
 import {
@@ -5,6 +7,7 @@ import {
   type BuildPronunciationTextOptions,
   buildPronunciationShadowSentenceMp3,
   buildPronunciationTextMp3,
+  GEMINI_TTS_DESCRIPTOR,
   type GoogleTtsModel,
   isTtsModelForProvider,
   normalizePlainSpeechText,
@@ -19,6 +22,7 @@ import {
 import type { AudioArtifactManifest, PronunciationAudioWarning } from '../manifest.js';
 import type { PronunciationAudioArtifact } from './audio-artifacts.js';
 
+type DirectedClip = PronunciationAudioClip & { deliveryDirection?: string };
 type PronunciationClipRecord = PronunciationAudioClip & AudioArtifactManifest;
 
 type PronunciationAudioSynthesisOptions = TtsRequestControl &
@@ -134,6 +138,15 @@ async function mapWithConcurrency<T, R>(
   return results;
 }
 
+function deliveryDirectionHash(
+  provider: TtsProviderId | undefined,
+  direction?: string,
+): string | undefined {
+  return provider === 'gemini' && direction
+    ? createHash('sha256').update(direction).digest('hex')
+    : undefined;
+}
+
 function toPrimaryClip(
   base: PronunciationAudioClip,
   artifact: AudioArtifactManifest,
@@ -185,6 +198,7 @@ function canReusePreviousClip(
   clip: PronunciationAudioClip,
   previous: PronunciationClipRecord | undefined,
   config: ProviderClipSynthesisConfig,
+  directionHash: string | undefined,
 ): previous is PronunciationClipRecord {
   return Boolean(
     previous &&
@@ -193,6 +207,7 @@ function canReusePreviousClip(
       previous.kind === clip.kind &&
       previous.itemIndex === clip.itemIndex &&
       previous.text === clip.text &&
+      previous.tts?.deliveryDirectionHash === directionHash &&
       ttsConfigMatchesPreviousClip(previous, config),
   );
 }
@@ -204,6 +219,9 @@ function buildReusedClip(
   const previousTts = previous.tts
     ? {
         ...(previous.tts.provider !== undefined ? { provider: previous.tts.provider } : {}),
+        ...(previous.tts.deliveryDirectionHash && {
+          deliveryDirectionHash: previous.tts.deliveryDirectionHash,
+        }),
         ...(previous.tts.modelId !== undefined ? { modelId: previous.tts.modelId } : {}),
         ...(previous.tts.costPer1kCharsUsd !== undefined
           ? { costPer1kCharsUsd: previous.tts.costPer1kCharsUsd }
@@ -229,13 +247,14 @@ function buildReusedClip(
 }
 
 async function synthesizeProviderClip(
-  clip: PronunciationAudioClip,
+  { deliveryDirection, ...clip }: DirectedClip,
   options: PronunciationAudioSynthesisOptions,
   config: ProviderClipSynthesisConfig,
 ): Promise<PronunciationClipRecord | null> {
   throwIfTtsCancelled(options);
   const previous = findPreviousClip(options.previousAudio, clip);
-  if (canReusePreviousClip(clip, previous, config)) {
+  const directionHash = deliveryDirectionHash(config.ttsProvider, deliveryDirection);
+  if (canReusePreviousClip(clip, previous, config, directionHash)) {
     return buildReusedClip(clip, previous);
   }
 
@@ -248,6 +267,7 @@ async function synthesizeProviderClip(
     result = await buildPronunciationTextMp3(
       {
         text: clip.text,
+        deliveryDirection,
         voiceId: config.voiceId.trim(),
         mdPath: options.mdPath,
         title: options.title ?? undefined,
@@ -279,6 +299,7 @@ async function synthesizeProviderClip(
     tts: {
       provider: result.provider,
       modelId: result.modelId,
+      ...(directionHash && { deliveryDirectionHash: directionHash }),
       generatedCharacters: result.generatedCharacters,
       cachedCharacters: result.cachedCharacters,
     },
@@ -304,7 +325,8 @@ async function synthesizeShadowPrimary(
     voiceId: options.primaryVoiceId,
   };
   const previous = findPreviousClip(options.previousAudio, baseClip);
-  if (canReusePreviousClip(baseClip, previous, primaryConfig)) {
+  const directionHash = deliveryDirectionHash(primaryConfig.ttsProvider, focus.deliveryDirection);
+  if (canReusePreviousClip(baseClip, previous, primaryConfig, directionHash)) {
     return buildReusedClip(baseClip, previous);
   }
 
@@ -345,6 +367,7 @@ async function synthesizeShadowPrimary(
     tts: {
       provider: result.provider,
       modelId: result.modelId,
+      ...(directionHash && { deliveryDirectionHash: directionHash }),
       generatedCharacters: result.generatedCharacters,
       cachedCharacters: result.cachedCharacters,
     },
@@ -369,23 +392,6 @@ function buildGenericPrimaryText(
     case 'rhythm_chunking':
     case 'sentence_stress': {
       return focus.naturalSentence ? normalize(focus.naturalSentence) : null;
-    }
-  }
-}
-
-function resolveChunkProvider(
-  focus: PronunciationFocus,
-  requested?: TtsProviderId,
-): TtsProviderId | null {
-  if (requested) return requested;
-  switch (focus.mode) {
-    case 'shadow_sentence':
-    case 'minimal_pair':
-    case 'connected_speech':
-    case 'intonation':
-    case 'rhythm_chunking':
-    case 'sentence_stress': {
-      return 'google';
     }
   }
 }
@@ -417,43 +423,33 @@ export async function synthesizePronunciationAudio(
     (options.primaryTtsProvider
       ? resolveDefaultPronunciationModel(options.primaryTtsProvider)
       : undefined);
-  const chunkProvider = resolveChunkProvider(focus, options.chunkTtsProvider);
-  const fallbackChunkProvider = chunkProvider ?? options.primaryTtsProvider;
+  const chunkProvider = options.chunkTtsProvider ?? 'gemini';
   const resolvedChunkModel =
     options.chunkTtsModel ??
-    (fallbackChunkProvider === 'google'
+    (chunkProvider === 'google'
       ? DEFAULT_GOOGLE_CHUNK_MODEL
-      : fallbackChunkProvider
-        ? resolveDefaultPronunciationModel(fallbackChunkProvider)
-        : resolvedPrimaryModel);
-  const googleChunkModel =
-    fallbackChunkProvider === 'google' &&
+      : resolveDefaultPronunciationModel(chunkProvider));
+  const googleChunkVoice =
+    chunkProvider === 'google' &&
     resolvedChunkModel &&
     isTtsModelForProvider('google', resolvedChunkModel)
-      ? (resolvedChunkModel as GoogleTtsModel)
-      : undefined;
-  const resolvedChunkGoogleVoice =
-    googleChunkModel !== undefined
-      ? DEFAULT_GOOGLE_CHUNK_VOICE_BY_MODEL[googleChunkModel]
+      ? DEFAULT_GOOGLE_CHUNK_VOICE_BY_MODEL[resolvedChunkModel as GoogleTtsModel]
       : undefined;
   const chunkProviderConfig: ProviderClipSynthesisConfig = {
-    ttsProvider: fallbackChunkProvider,
+    ttsProvider: chunkProvider,
     ttsModel: resolvedChunkModel,
     voiceId:
       options.chunkVoiceId ??
-      (chunkProvider === 'google' ? resolvedChunkGoogleVoice : undefined) ??
-      (chunkProvider === null || chunkProvider === options.primaryTtsProvider
-        ? options.primaryVoiceId
-        : undefined),
+      googleChunkVoice ??
+      (chunkProvider === options.primaryTtsProvider ? options.primaryVoiceId : undefined) ??
+      (chunkProvider === 'gemini' ? GEMINI_TTS_DESCRIPTOR.defaultVoiceId : undefined),
   };
   const primaryProviderConfig: ProviderClipSynthesisConfig = {
     ttsProvider: options.primaryTtsProvider,
     ttsModel: resolvedPrimaryModel,
     voiceId: options.primaryVoiceId,
   };
-  const synthesizeItemClip = async (
-    clip: PronunciationAudioClip,
-  ): Promise<PronunciationClipRecord | null> =>
+  const synthesizeItemClip = async (clip: DirectedClip): Promise<PronunciationClipRecord | null> =>
     synthesizeProviderClip(clip, options, chunkProviderConfig);
 
   switch (focus.mode) {
@@ -466,7 +462,7 @@ export async function synthesizePronunciationAudio(
       }
 
       if (!shouldGenerateItems) break;
-      const tasks: PronunciationAudioClip[] = [];
+      const tasks: DirectedClip[] = [];
       for (const [index, word] of focus.words.entries()) {
         const normalizedWord = normalize(word.text);
         if (!normalizedWord) continue;
@@ -476,6 +472,7 @@ export async function synthesizePronunciationAudio(
           kind: 'word_item',
           engine: 'provider',
           text: normalizedWord,
+          deliveryDirection: word.deliveryDirection,
           label: 'Word',
           note: word.note,
         });
@@ -498,6 +495,7 @@ export async function synthesizePronunciationAudio(
             kind: 'pair_left' as const,
             engine: 'provider' as const,
             text: normalize(pair.left.text),
+            deliveryDirection: pair.left.deliveryDirection,
             label: 'Left',
             note: pair.note,
           },
@@ -509,6 +507,7 @@ export async function synthesizePronunciationAudio(
             kind: 'pair_right' as const,
             engine: 'provider' as const,
             text: normalize(pair.right.text),
+            deliveryDirection: pair.right.deliveryDirection,
             label: 'Right',
             note: pair.note,
           },
@@ -531,6 +530,7 @@ export async function synthesizePronunciationAudio(
             kind: 'primary',
             engine: 'provider',
             text: primaryText,
+            deliveryDirection: focus.deliveryDirection,
             label: 'Sentence',
           },
           options,
@@ -549,6 +549,7 @@ export async function synthesizePronunciationAudio(
               kind: 'connected_target' as const,
               engine: 'provider' as const,
               text: spokenText,
+              deliveryDirection: line.deliveryDirection,
               label: 'Play',
               note: line.note,
             },
@@ -574,6 +575,7 @@ export async function synthesizePronunciationAudio(
             kind: 'primary',
             engine: 'provider',
             text: primaryText,
+            deliveryDirection: focus.deliveryDirection,
             label: 'Sentence',
           },
           options,
@@ -590,6 +592,7 @@ export async function synthesizePronunciationAudio(
             kind: 'sentence_item' as const,
             engine: 'provider' as const,
             text: normalizedDrill,
+            deliveryDirection: drill.deliveryDirection,
             label: 'Play',
             note: drill.note,
           },

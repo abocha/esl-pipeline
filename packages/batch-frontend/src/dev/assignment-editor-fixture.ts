@@ -1,4 +1,4 @@
-import type { AssignmentPronunciation, FreshAssignmentV1 } from '@esl-pipeline/contracts';
+import type { FreshAssignmentV1 } from '@esl-pipeline/contracts';
 
 /** Fictional current-format material for focused editor/browser acceptance; no learner records. */
 export function editorFixture(): FreshAssignmentV1 {
@@ -149,9 +149,8 @@ export function editorFixture(): FreshAssignmentV1 {
   };
 }
 
-export function pronunciationFixture(
-  mode: AssignmentPronunciation['mode'],
-): AssignmentPronunciation {
+type FreshPronunciation = NonNullable<FreshAssignmentV1['pronunciation']>;
+export function pronunciationFixture(mode: FreshPronunciation['mode']): FreshPronunciation {
   const common = {
     target: 'going to',
     focus: 'Link the words naturally.',
@@ -162,7 +161,14 @@ export function pronunciationFixture(
     return {
       ...common,
       mode,
-      words: [{ text: 'going', transcription: '/ˈɡəʊɪŋ/' }],
+      deliveryDirection: 'Link going to smoothly.',
+      words: [
+        {
+          text: 'going',
+          transcription: '/ˈɡəʊɪŋ/',
+          deliveryDirection: 'Stress the first syllable.',
+        },
+      ],
       shadowSentence: 'I am going to visit the park.',
     };
   if (mode === 'minimal_pair')
@@ -171,8 +177,16 @@ export function pronunciationFixture(
       mode,
       pairs: [
         {
-          left: { text: 'ship', transcription: '/ʃɪp/' },
-          right: { text: 'sheep', transcription: '/ʃiːp/' },
+          left: {
+            text: 'ship',
+            transcription: '/ʃɪp/',
+            deliveryDirection: 'Use a short relaxed vowel.',
+          },
+          right: {
+            text: 'sheep',
+            transcription: '/ʃiːp/',
+            deliveryDirection: 'Sustain the high front vowel.',
+          },
         },
       ],
     };
@@ -180,18 +194,27 @@ export function pronunciationFixture(
     return {
       ...common,
       mode,
-      lines: [{ careful: 'going to', spoken: 'gonna' }],
+      deliveryDirection: 'Use connected conversational rhythm.',
+      lines: [
+        {
+          careful: 'going to',
+          spoken: 'gonna',
+          deliveryDirection: 'Reduce the phrase to two syllables.',
+        },
+      ],
       naturalSentence: 'I am going to visit the park.',
     };
   return {
     ...common,
     mode,
     naturalSentence: 'I am going to visit the park.',
+    deliveryDirection: 'Keep one smooth phrase with the strongest stress on park.',
     contourCue: null,
     drills: [
       {
         text: 'I am going to visit the park.',
         transcription: null,
+        deliveryDirection: 'Emphasize park and then let the pitch fall.',
         chunks: ['I am going to', 'visit the park.'],
         stressedWords: ['park'],
       },

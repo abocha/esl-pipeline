@@ -18,14 +18,15 @@ import {
 import { deriveS3UploadAddress, uploadFile } from '@esl-pipeline/storage-uploader';
 import {
   buildStudyTextMp3,
-  getTtsProviderDescriptor,
+  GEMINI_TTS_DESCRIPTOR,
+  getTtsProviderDescriptors,
   hashStudyText,
-  isTtsModelForProvider,
   parseTtsModelId,
   parseTtsProviderId,
   prepareStudyTextSynthesis,
   type SpeechPerformancePlan,
   type TtsModelId,
+  type TtsProviderId,
   type VoicePlan,
 } from '@esl-pipeline/tts-core';
 
@@ -175,14 +176,12 @@ function normalizePrimaryPronunciationProviderFromManifest(
   return undefined;
 }
 
-function resolvePronunciationTtsModelFromManifest(args: {
-  provider?: 'elevenlabs' | 'google' | 'inworld' | 'gemini';
-  modelId?: string | null;
-}): TtsModelId | undefined {
-  if (!args.provider || !args.modelId || !isTtsModelForProvider(args.provider, args.modelId)) {
-    return undefined;
-  }
-  return parseTtsModelId(args.modelId) ?? undefined;
+function pronunciationRerunProvider(provider?: TtsProviderId, model?: TtsModelId): TtsProviderId {
+  return (
+    provider ??
+    (model && getTtsProviderDescriptors().find((entry) => entry.models.includes(model))?.id) ??
+    'gemini'
+  );
 }
 
 function resolveProviderCompatibleVoiceId(args: {
@@ -215,9 +214,7 @@ function resolveProviderCompatibleVoiceId(args: {
     args.fallbackCandidates?.find(
       (candidate) => candidate.voiceId && candidate.provider === args.effectiveProvider,
     )?.voiceId ??
-    (args.effectiveProvider === 'gemini'
-      ? getTtsProviderDescriptor('gemini')?.defaultVoiceId
-      : undefined)
+    (args.effectiveProvider === 'gemini' ? GEMINI_TTS_DESCRIPTOR.defaultVoiceId : undefined)
   );
 }
 
@@ -348,6 +345,7 @@ function pronunciationClipAudioIdentityMatches(
       current.voiceId === previous.voiceId &&
       current.tts?.provider === previous.tts?.provider &&
       current.tts?.modelId === previous.tts?.modelId &&
+      current.tts?.deliveryDirectionHash === previous.tts?.deliveryDirectionHash &&
       (previous.url === undefined || current.url === previous.url),
   );
 }
@@ -373,6 +371,14 @@ async function applyRerunVoicePreferences(flags: RerunFlags): Promise<void> {
   flags.studyTextVoiceId = studyTextPreferences.voiceId;
   flags.studyTextVoiceAccent = studyTextPreferences.accentPreference;
 
+  flags.pronunciationMainTtsProvider = pronunciationRerunProvider(
+    flags.pronunciationMainTtsProvider,
+    flags.pronunciationMainTtsModel,
+  );
+  flags.pronunciationChunkTtsProvider = pronunciationRerunProvider(
+    flags.pronunciationChunkTtsProvider,
+    flags.pronunciationChunkTtsModel,
+  );
   const pronunciationMainPreferences = {
     voiceId: flags.pronunciationMainVoiceId,
     accentPreference: flags.pronunciationMainVoiceAccent,
@@ -385,13 +391,7 @@ async function applyRerunVoicePreferences(flags: RerunFlags): Promise<void> {
   const pronunciationChunkPreferences = {
     voiceId: flags.pronunciationChunkVoiceId,
     accentPreference: flags.pronunciationChunkVoiceAccent,
-    provider:
-      flags.pronunciationChunkTtsProvider === 'elevenlabs' ||
-      flags.pronunciationChunkTtsProvider === 'google' ||
-      flags.pronunciationChunkTtsProvider === 'inworld' ||
-      flags.pronunciationChunkTtsProvider === 'gemini'
-        ? flags.pronunciationChunkTtsProvider
-        : undefined,
+    provider: flags.pronunciationChunkTtsProvider,
   };
   await applyVoicePreferences(pronunciationChunkPreferences);
   flags.pronunciationChunkVoiceId = pronunciationChunkPreferences.voiceId;
@@ -787,7 +787,6 @@ export async function newAssignment(
         const synthesizedProvider =
           parseTtsProviderId(ttsResult.provider) ?? prepared.selection.provider;
         const synthesizedModel = parseTtsModelId(ttsResult.modelId) ?? prepared.selection.model;
-        const defaultChunkProvider = 'google';
         audioArtifacts.pronunciation = await synthesizePronunciationAudio({
           ...executionInput,
           mdPath: flags.md,
@@ -795,12 +794,14 @@ export async function newAssignment(
           title: assignment.metadata.title,
           preview: flags.dryRun,
           force: flags.force || flags.redoTts,
-          primaryTtsProvider: synthesizedProvider,
-          primaryTtsModel: synthesizedProvider === 'gemini' ? synthesizedModel : flags.ttsModel,
+          primaryTtsProvider: 'gemini',
+          primaryTtsModel: synthesizedProvider === 'gemini' ? synthesizedModel : undefined,
+          chunkTtsModel: synthesizedProvider === 'gemini' ? synthesizedModel : undefined,
           logger,
-          primaryVoiceId: fallbackVoiceId,
-          chunkTtsProvider: defaultChunkProvider,
-          chunkTtsModel: defaultChunkProvider === flags.ttsProvider ? flags.ttsModel : undefined,
+          primaryVoiceId:
+            synthesizedProvider === 'gemini'
+              ? (fallbackVoiceId ?? GEMINI_TTS_DESCRIPTOR.defaultVoiceId)
+              : GEMINI_TTS_DESCRIPTOR.defaultVoiceId,
           signal,
           deadlineAtMs: dependencies.deadlineAtMs,
         });
@@ -1205,8 +1206,6 @@ export async function rerunAssignment(
     const previousChunkProvider = normalizePronunciationProviderFromManifest(
       previousChunkClip?.tts?.provider,
     );
-    const previousPrimaryModelId = previousPrimaryClip?.tts?.modelId;
-    const previousChunkModelId = previousChunkClip?.tts?.modelId;
     let audioPath = audioArtifacts.studyText?.path;
     let audioUrl = audioArtifacts.studyText?.url;
     let audioHash = audioArtifacts.studyText?.hash;
@@ -1411,10 +1410,8 @@ export async function rerunAssignment(
           },
         ];
         const pronunciationTitle = assignment.metadata.title;
-        const effectivePrimaryProvider =
-          flags.pronunciationMainTtsProvider ?? previousPrimaryProvider;
-        const effectiveChunkProvider =
-          flags.pronunciationChunkTtsProvider ?? previousChunkProvider ?? 'google';
+        const effectivePrimaryProvider = flags.pronunciationMainTtsProvider;
+        const effectiveChunkProvider = flags.pronunciationChunkTtsProvider;
         const rerunTtsWarnings: RerunTtsWarning[] = [];
         const resolvedPrimaryVoiceId = resolveProviderCompatibleVoiceId({
           explicitVoiceId: flags.pronunciationMainVoiceId,
@@ -1500,23 +1497,13 @@ export async function rerunAssignment(
           title: pronunciationTitle,
           preview: flags.dryRun,
           force: true,
-          regeneratePrimary: flags.regeneratePronunciationMainAudio,
-          regenerateItems: flags.regeneratePronunciationChunkAudio,
+          regeneratePrimary: flags.regeneratePronunciationMainAudio === true,
+          regenerateItems: flags.regeneratePronunciationChunkAudio === true,
           primaryTtsProvider: effectivePrimaryProvider,
-          primaryTtsModel:
-            flags.pronunciationMainTtsModel ??
-            resolvePronunciationTtsModelFromManifest({
-              provider: effectivePrimaryProvider,
-              modelId: previousPrimaryModelId,
-            }),
+          primaryTtsModel: flags.pronunciationMainTtsModel,
           primaryVoiceId: resolvedPrimaryVoiceId,
           chunkTtsProvider: effectiveChunkProvider,
-          chunkTtsModel:
-            flags.pronunciationChunkTtsModel ??
-            resolvePronunciationTtsModelFromManifest({
-              provider: effectiveChunkProvider,
-              modelId: previousChunkModelId,
-            }),
+          chunkTtsModel: flags.pronunciationChunkTtsModel,
           chunkVoiceId: resolvedChunkVoiceId,
           previousAudio: previousPronunciationAudio,
           logger,

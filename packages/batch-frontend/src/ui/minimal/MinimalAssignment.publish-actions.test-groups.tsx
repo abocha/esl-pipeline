@@ -284,8 +284,8 @@ export function registerJobActionTests() {
               regeneratePronunciationMainAudio: true,
               pronunciationMainTtsProvider: 'elevenlabs',
               regeneratePronunciationChunkAudio: true,
-              pronunciationChunkTtsProvider: 'google',
-              pronunciationChunkTtsModel: 'chirp3_hd',
+              pronunciationChunkTtsProvider: 'gemini',
+              pronunciationChunkTtsModel: 'gemini-3.8-flash-lite-tts',
             }),
           );
         });
@@ -312,8 +312,8 @@ export function registerJobActionTests() {
           regeneratePronunciationMainAudio: true,
           pronunciationMainTtsProvider: 'elevenlabs',
           regeneratePronunciationChunkAudio: true,
-          pronunciationChunkTtsProvider: 'google',
-          pronunciationChunkTtsModel: 'chirp3_hd',
+          pronunciationChunkTtsProvider: 'gemini',
+          pronunciationChunkTtsModel: 'gemini-3.8-flash-lite-tts',
         },
       },
       {
@@ -325,8 +325,8 @@ export function registerJobActionTests() {
           regeneratePronunciationMainAudio: true,
           pronunciationMainTtsProvider: 'elevenlabs',
           regeneratePronunciationChunkAudio: true,
-          pronunciationChunkTtsProvider: 'google',
-          pronunciationChunkTtsModel: 'chirp3_hd',
+          pronunciationChunkTtsProvider: 'gemini',
+          pronunciationChunkTtsModel: 'gemini-3.8-flash-lite-tts',
         },
       },
     ])('queues the $label quick rerun payload', async ({ label, payload }) => {
