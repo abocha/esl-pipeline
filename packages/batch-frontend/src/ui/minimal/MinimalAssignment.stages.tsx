@@ -110,7 +110,7 @@ interface SourceStageSectionProps {
   selectedStudentId: string;
   onSelectedStudentIdChange: (value: string) => void;
   linkedLessonId?: string | null;
-  lessonSuggestions: { id: string; label: string; detail: string }[];
+  lessonSuggestions: { id: string; label: string }[];
   lessonSuggestionsError: string | null;
   onSelectLessonSuggestion: (lessonId: string) => void;
   selectedSttProvider: SttProvider;
@@ -773,7 +773,6 @@ export function SourceStageSection({
                   disabled={readOnly}
                 >
                   {lesson.label}
-                  <span className="minimal-muted"> {lesson.detail}</span>
                 </button>
               ))}
             </div>

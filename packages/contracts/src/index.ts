@@ -920,6 +920,8 @@ export interface StudentScheduleBillingSurfaceResponse {
   payments: StudentPaymentRecordDto[];
   reminders: StudentReminderRecommendationDto[];
   latestHiddenReminder: StudentLatestHiddenReminderDto | null;
+  /** IDs in the initial Today and Recent windows with a hidden lesson follow-up. */
+  hiddenLessonFollowupIds?: string[];
 }
 
 export interface BusinessSettingsDto {

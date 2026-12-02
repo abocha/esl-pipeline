@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
+import { S3Client } from '@aws-sdk/client-s3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { StorageConfigurationService } from '@esl-pipeline/shared-infrastructure';
@@ -378,6 +379,29 @@ describe('infrastructure/transcription-storage', () => {
     });
 
     expect(storage).toBeInstanceOf(S3TranscriptionStorage);
+  });
+
+  it('passes a text read signal to S3 and cancels a stalled response body', async ({
+    onTestFinished,
+  }) => {
+    const body = new Readable({ read() {} });
+    const send = vi
+      .spyOn(S3Client.prototype, 'send')
+      .mockImplementation(async () => ({ Body: body }));
+    onTestFinished(() => {
+      send.mockRestore();
+    });
+    const controller = new AbortController();
+    const pending = createS3Storage().getText(
+      's3://bucket/drafts/assignment.json',
+      controller.signal,
+    );
+    const rejected = expect(pending).rejects.toMatchObject({ code: 'ABORT_ERR' });
+    await expect.poll(() => send.mock.lastCall?.[1]).toEqual({ abortSignal: controller.signal });
+
+    controller.abort();
+    await rejected;
+    expect(body.destroyed).toBe(true);
   });
 
   it('creates a fresh short-lived S3 provider URL for each source request', async () => {

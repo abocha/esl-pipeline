@@ -1286,7 +1286,7 @@ describe('StudentScheduleBillingPage', () => {
     renderPage();
 
     expect(await screen.findByText(/Present perfect review/)).toBeTruthy();
-    expect(screen.getByText(/Lesson lesson-1/)).toBeTruthy();
+    expect(screen.queryByText(/Lesson lesson-1/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Hide' }));
 
     await waitFor(() => {

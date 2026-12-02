@@ -24,6 +24,7 @@ import {
   postgresWorkspaceTimezone,
 } from '../domain/workspace-timezone.js';
 import { withPgClient } from '../infrastructure/db.js';
+import { applyPublishedLessonTitles } from './published-lesson-titles.js';
 
 const DEFAULT_WORKSPACE_ID = '00000000-0000-4000-8000-000000000001';
 const DEFAULT_CURRENCY = 'USD';
@@ -284,7 +285,7 @@ export async function getBusinessScheduleSurface(
   workspaceId: string,
   params: { from?: string; to?: string } = {},
 ): Promise<BusinessScheduleSurfaceResponse> {
-  return withPgClient(async (client) => {
+  const surface = await withPgClient(async (client) => {
     const settings = await getBusinessSettingsForWorkspace(client, workspaceId);
     const from = params.from ?? toDateInputInTimeZone(new Date(), settings.timezone);
     const to = params.to ?? addDaysToDateInput(from, 7);
@@ -332,6 +333,8 @@ export async function getBusinessScheduleSurface(
       recentPayments,
     };
   });
+  await applyPublishedLessonTitles(workspaceId, surface.lessons);
+  return surface;
 }
 
 export async function getBusinessStatsSurface(

@@ -46,6 +46,10 @@ import {
   subscribeToJobEvents,
   updateAssignmentSessionRecovery,
 } from '../../utils/api';
+import {
+  isLegacyScheduledLesson,
+  readHiddenLegacyLessonIds,
+} from '../../utils/hidden-legacy-lessons';
 import { formatTutorTime } from '../../utils/tutor-time';
 import { AssignmentSupport } from '../assignments/AssignmentSupport';
 import { AssignmentWorkflow } from '../assignments/AssignmentWorkflow';
@@ -291,7 +295,6 @@ type ScheduleLesson = StudentScheduleBillingSurface['lessons'][number];
 interface AssignmentLessonSuggestion {
   id: string;
   label: string;
-  detail: string;
 }
 
 function buildSelectablePresetOptions(
@@ -3091,9 +3094,13 @@ export const MinimalAssignment: React.FC = () => {
     : source.selectedStudent?.name;
   const lessonSuggestions = useMemo<AssignmentLessonSuggestion[]>(() => {
     if (!scheduleSurface || scheduleSurface.studentId !== source.selectedStudentId) return [];
+    const hiddenLegacyLessonIds = new Set(readHiddenLegacyLessonIds(scheduleSurface.studentId));
+    const hiddenFollowupIds = new Set(scheduleSurface.hiddenLessonFollowupIds);
     const nowMs = Date.now();
     return [...scheduleSurface.lessonWindows.today, ...scheduleSurface.lessonWindows.recent.items]
       .filter((lesson) => lesson.id !== linkedLessonId)
+      .filter((lesson) => !hiddenFollowupIds.has(lesson.id))
+      .filter((lesson) => !isLegacyScheduledLesson(lesson) || !hiddenLegacyLessonIds.has(lesson.id))
       .filter((lesson) => isRecentPassedNoHomeworkLesson(lesson, nowMs))
       .sort((left, right) => new Date(right.startsAt).getTime() - new Date(left.startsAt).getTime())
       .slice(0, 3)
@@ -3102,7 +3109,6 @@ export const MinimalAssignment: React.FC = () => {
         return {
           id: lesson.id,
           label: `${formatTutorTime(lesson.startsAt, timezone)} - ${topic}`,
-          detail: `Lesson ${lesson.id}`,
         };
       });
   }, [linkedLessonId, scheduleSurface, source.selectedStudentId, timezone]);

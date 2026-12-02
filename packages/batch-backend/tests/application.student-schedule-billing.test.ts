@@ -2297,6 +2297,7 @@ describeIfPg('application/student-schedule-billing', () => {
         (reminder) => reminder.type === 'lesson_followup' && reminder.lessonId === firstLessonId,
       ),
     ).toBe(false);
+    expect(hiddenOnce.hiddenLessonFollowupIds).toEqual([firstLessonId]);
     expect(hiddenOnce.latestHiddenReminder).toMatchObject({
       type: 'lesson_followup',
       lessonId: firstLessonId,
@@ -2325,10 +2326,16 @@ describeIfPg('application/student-schedule-billing', () => {
           (reminder.lessonId === firstLessonId || reminder.lessonId === secondLessonId),
       ),
     ).toBe(false);
+    expect(reloaded?.hiddenLessonFollowupIds).toEqual([secondLessonId, firstLessonId]);
+    expect(reloaded?.lessonWindows.recent.items.map((lesson) => lesson.id)).toEqual([
+      secondLessonId,
+      firstLessonId,
+    ]);
     expect(reloaded?.latestHiddenReminder?.lessonId).toBe(secondLessonId);
 
     const undone = await undoLatestHiddenStudentReminder(DEFAULT_WORKSPACE_ID, studentId, userId);
     expect(undone.latestHiddenReminder).toBeNull();
+    expect(undone.hiddenLessonFollowupIds).toEqual([firstLessonId]);
     expect(
       undone.reminders.some(
         (reminder) => reminder.type === 'lesson_followup' && reminder.lessonId === secondLessonId,

@@ -146,14 +146,14 @@ export class S3StorageAdapter {
   /**
    * Fetch an object as a readable stream.
    */
-  async getObjectStream(key: string): Promise<Readable> {
+  async getObjectStream(key: string, signal?: AbortSignal): Promise<Readable> {
     try {
       const fullKey = this.getFullKey(key);
       const command = new GetObjectCommand({
         Bucket: this.config.bucket,
         Key: fullKey,
       });
-      const response = await this.s3Client.send(command);
+      const response = await this.s3Client.send(command, { abortSignal: signal });
       const body = response.Body;
 
       if (!body) {
@@ -170,6 +170,7 @@ export class S3StorageAdapter {
 
       return Readable.from(body as unknown as Uint8Array | string);
     } catch (error) {
+      if (signal?.aborted) throw signal.reason;
       logger.error('Failed to fetch object stream from S3', {
         bucket: this.config.bucket,
         key: this.getFullKey(key),

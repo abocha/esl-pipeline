@@ -1078,10 +1078,16 @@ export function registerPromptStudentSelectionTests() {
       });
     });
 
-    it('suggests recent passed lessons without homework and links the selected lesson', async () => {
+    it('suggests visible recent passed lessons without homework and links the selected lesson', async ({
+      onTestFinished,
+    }) => {
+      const hiddenLessonsKey = 'student-schedule:hidden-legacy-lessons:student-alex';
+      localStorage.setItem(hiddenLessonsKey, JSON.stringify(['lesson-hidden-from-schedule']));
+      onTestFinished(() => localStorage.removeItem(hiddenLessonsKey));
       const recentStart = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString();
       vi.mocked(api.getStudentScheduleBillingSurface).mockResolvedValueOnce(
         makeScheduleBillingSurface({
+          hiddenLessonFollowupIds: ['lesson-hidden-followup'],
           lessonWindows: {
             timezone: 'UTC',
             date: '2026-02-05',
@@ -1094,6 +1100,18 @@ export function registerPromptStudentSelectionTests() {
                   id: 'lesson-recent-no-homework',
                   startsAt: recentStart,
                   title: 'Client update practice',
+                }),
+                makeStudentLesson({
+                  id: 'lesson-hidden-from-schedule',
+                  startsAt: recentStart,
+                  title: 'Hidden scheduled lesson',
+                  schedulingSource: 'unmanaged',
+                  status: 'scheduled',
+                }),
+                makeStudentLesson({
+                  id: 'lesson-hidden-followup',
+                  startsAt: recentStart,
+                  title: 'Hidden lesson follow-up',
                 }),
                 makeStudentLesson({
                   id: 'lesson-has-homework',
@@ -1119,7 +1137,12 @@ export function registerPromptStudentSelectionTests() {
       await startNewAssignmentForLearner(user);
 
       await screen.findByText(/Recent lessons without homework/i);
-      await user.click(screen.getByRole('button', { name: /Client update practice/i }));
+      expect(screen.queryByRole('button', { name: /Hidden scheduled lesson/i })).toBeNull();
+      expect(screen.queryByRole('button', { name: /Hidden lesson follow-up/i })).toBeNull();
+      expect(screen.queryByRole('button', { name: /Already assigned/i })).toBeNull();
+      const suggestion = screen.getByRole('button', { name: /Client update practice$/i });
+      expect(suggestion.textContent).not.toContain('lesson-recent-no-homework');
+      await user.click(suggestion);
       await screen.findByText(/^Client update practice ·/i);
 
       await user.click(screen.getByRole('button', { name: /Drop audio file/i }));
@@ -1142,7 +1165,6 @@ export function registerPromptStudentSelectionTests() {
           }),
         );
       });
-      expect(screen.queryByText(/Already assigned/i)).toBeNull();
     });
   });
 }
