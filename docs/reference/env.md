@@ -74,8 +74,7 @@ Primary groups:
     configuration mounted read-only under `/app/secrets`.
     `ESL_TTS_PROVIDER_GEMINI_TIMEOUT_MS` defaults to 180000 (1000–300000). This lane uses the
     fixed global Cloud endpoint, deterministic prebuilt voices and identity speech planning, with
-    no external planner/ranker calls or AI Studio key. The full pronunciation sentence follows the
-    study-text provider/model; short pronunciation item clips default to Google `chirp3_hd`.
+    no external planner/ranker calls or AI Studio key. Pronunciation sentences and short clips default to Gemini Flash-Lite and share the selected model and voice of fresh Gemini study-text audio.
     Technical reruns can override each family independently.
     Configure ADC for the selected Cloud project before selecting it; `gcloud auth login` alone
     is separate from Application Default Credentials. See the

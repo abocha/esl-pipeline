@@ -92,6 +92,7 @@ export {
   parseTtsProviderId,
   resolveDefaultTtsModel,
   resolveDefaultTtsProvider,
+  resolvePronunciationTtsProvider,
   resolveTtsProviderOrder,
   resolveTtsSelection,
   TTS_PROVIDER_DESCRIPTORS,

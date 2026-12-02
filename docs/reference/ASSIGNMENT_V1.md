@@ -14,7 +14,7 @@
 [ESL-4](https://linear.app/abocha/issue/ESL-4) /
 [GitHub #308](https://github.com/abocha/esl-pipeline/issues/308) implements Slice 1.
 `packages/contracts/src/assignment-v1.ts` owns the Zod schema, inferred TypeScript domain and
-provider JSON Schema. Schema version is `1`, Responses schema name is `assignment_v1_generation_v9`, and the
+provider JSON Schema. Schema version is `1`, Responses schema name is `assignment_v1_generation_v10`, and the
 repository prompt compatibility version is `3.0.0` because old generation packages must be recreated.
 
 The object contains metadata, mission, one input source, declared speakers and turns,
@@ -25,7 +25,7 @@ six existing modes. Gender is male/female/neutral; child is represented by age, 
 
 The backend preserves source ownership checks before generation. Fresh packages must select the
 active `hw_prompt_assignment_v1.md` revision with the exact first-line declaration
-`Assignment output contract: assignment_v1_generation_v9`. The envelope retains the read-format
+`Assignment output contract: assignment_v1_generation_v10`. The envelope retains the read-format
 discriminator `promptVersion: assignment_v1` and pins
 the full strict schema and trusted validation context (canonical student display text, known input
 kind and exact URLs supplied in notes/transcript). Revision ID/hash and existing profile, memory,
@@ -38,7 +38,7 @@ root `rationale` and forbids both new fields; new requires `learnerRationale` an
 `teacherRationale`, forbidding root `rationale`. Mixed, absent and partial forms are rejected.
 `validateAssignmentV1` accepts either complete shape without defaults or normalization.
 `validateFreshAssignmentV1` admits only explicit instruction-language metadata, new rationale,
-structured mission and grammar, and the nullable study-text delivery direction after provider
+structured mission and grammar, the nullable study-text delivery direction, and pronunciation directions after provider
 receipt (also in generation evaluation). Requesting a strict provider schema alone is
 insufficient. Learner rationale speaks
 directly to the learner about practical benefit; lesson evidence, diagnosis and teacher selection
@@ -65,9 +65,17 @@ up to 400 characters about how to read the study text. The assignment writer use
 goal and scene to choose pace, phrasing and tone. The tutor can edit or clear the direction in
 the assignment editor. In Gemini study-text synthesis it becomes `speechMetadata.style`, shared
 across dialogue turns. It stays out of the transcript and learner HTML. Earlier assignments
-can be read and edited without adding the field. To enable v9 drafting after deployment,
-activate the shipped v9 template and recreate any pending v8 prompt packages that still need
-generation.
+can be read and edited without adding the field.
+
+### Pronunciation audio delivery
+
+Fresh v10 assignments with a pronunciation section require a provider-neutral `deliveryDirection`
+of up to 400 characters for each recording. The section directs the shadow or natural sentence.
+Each shadow word, each side of a minimal pair, each connected-speech line and each drill directs
+its own clip. Minimal pairs have no primary sentence. Older assignments retain their exact
+stored shape and can synthesize clips without directions. Directions stay out of learner HTML.
+After deployment, activate the shipped v10 template and recreate pending older prompt packages
+that still need generation.
 
 ### Learner handout convention and authored emoji (ESL-32)
 

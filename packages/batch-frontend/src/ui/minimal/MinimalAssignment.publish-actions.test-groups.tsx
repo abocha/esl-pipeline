@@ -284,8 +284,8 @@ export function registerJobActionTests() {
               regeneratePronunciationMainAudio: true,
               pronunciationMainTtsProvider: 'elevenlabs',
               regeneratePronunciationChunkAudio: true,
-              pronunciationChunkTtsProvider: 'google',
-              pronunciationChunkTtsModel: 'chirp3_hd',
+              pronunciationChunkTtsProvider: 'gemini',
+              pronunciationChunkTtsModel: 'gemini-3.8-flash-lite-tts',
             }),
           );
         });
@@ -312,8 +312,8 @@ export function registerJobActionTests() {
           regeneratePronunciationMainAudio: true,
           pronunciationMainTtsProvider: 'elevenlabs',
           regeneratePronunciationChunkAudio: true,
-          pronunciationChunkTtsProvider: 'google',
-          pronunciationChunkTtsModel: 'chirp3_hd',
+          pronunciationChunkTtsProvider: 'gemini',
+          pronunciationChunkTtsModel: 'gemini-3.8-flash-lite-tts',
         },
       },
       {
@@ -325,8 +325,8 @@ export function registerJobActionTests() {
           regeneratePronunciationMainAudio: true,
           pronunciationMainTtsProvider: 'elevenlabs',
           regeneratePronunciationChunkAudio: true,
-          pronunciationChunkTtsProvider: 'google',
-          pronunciationChunkTtsModel: 'chirp3_hd',
+          pronunciationChunkTtsProvider: 'gemini',
+          pronunciationChunkTtsModel: 'gemini-3.8-flash-lite-tts',
         },
       },
     ])('queues the $label quick rerun payload', async ({ label, payload }) => {
@@ -397,7 +397,7 @@ export function registerJobActionTests() {
     );
 
     it(
-      'defaults pronunciation chunk provider from the persisted job pronunciation mode when no draft is linked',
+      'defaults pronunciation chunks to Gemini when no draft is linked',
       async () => {
         const user = createMinimalUser();
         const _rendered = await renderPublishedAssignment({
@@ -418,7 +418,7 @@ export function registerJobActionTests() {
               name: /^Provider$/i,
             }) as HTMLSelectElement
           ).value,
-        ).toBe('google');
+        ).toBe('gemini');
       },
       INTEGRATION_TEST_TIMEOUT_MS,
     );

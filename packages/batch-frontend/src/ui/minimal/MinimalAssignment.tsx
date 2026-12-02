@@ -277,7 +277,7 @@ function formatShortJobId(jobId: string | null | undefined): string {
 function getDefaultPronunciationChunkProviderForMode(
   _mode: PronunciationMode | null,
 ): UiPronunciationChunkTtsProvider {
-  return 'google';
+  return 'gemini';
 }
 
 interface SelectablePresetOption {

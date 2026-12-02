@@ -56,7 +56,12 @@ export function assignmentStudyText(a: AssignmentV1): StudyText {
 export function assignmentPronunciation(a: AssignmentV1): PronunciationFocus | null {
   const p = a.pronunciation;
   if (!p) return null;
+  const direction = (item: { deliveryDirection?: string | null }) =>
+    item.deliveryDirection
+      ? { deliveryDirection: assignmentPlainText(item.deliveryDirection).trim() }
+      : {};
   const common = {
+    ...('deliveryDirection' in p ? direction(p) : {}),
     target: assignmentPlainText(p.target),
     focus: assignmentPlainText(p.focus),
     action: assignmentPlainText(p.action),
@@ -64,7 +69,11 @@ export function assignmentPronunciation(a: AssignmentV1): PronunciationFocus | n
     sectionStartLine: 0,
     issues: [],
   };
-  const word = (w: { text: string; transcription: string | null }, i: number) => ({
+  const word = (
+    w: { text: string; transcription: string | null; deliveryDirection?: string | null },
+    i: number,
+  ) => ({
+    ...direction(w),
     text: assignmentPlainText(w.text),
     transcription: w.transcription === null ? '' : assignmentPlainText(w.transcription),
     line: i + 1,
@@ -92,6 +101,7 @@ export function assignmentPronunciation(a: AssignmentV1): PronunciationFocus | n
       mode: p.mode,
       naturalSentence: assignmentPlainText(p.naturalSentence),
       lines: p.lines.map((line, i) => ({
+        ...direction(line),
         careful: assignmentPlainText(line.careful),
         connected: assignmentPlainText(line.spoken),
         line: i + 1,
@@ -103,6 +113,7 @@ export function assignmentPronunciation(a: AssignmentV1): PronunciationFocus | n
     naturalSentence: assignmentPlainText(p.naturalSentence),
     ...(p.contourCue === null ? {} : { contourCue: assignmentPlainText(p.contourCue) }),
     drills: p.drills.map((drill, i) => ({
+      ...direction(drill),
       text: assignmentPlainText(drill.text),
       ...(drill.transcription === null
         ? {}

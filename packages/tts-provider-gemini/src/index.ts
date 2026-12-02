@@ -367,8 +367,9 @@ export function createGeminiTtsProvider(
     const text = normalizePlainSpeechText(input.text);
     if (!text) throw new ValidationError('Gemini pronunciation text is empty.');
     const voice = voiceId(input.voiceId);
+    const style = input.deliveryDirection?.trim();
     const request: GeminiRequest = {
-      contents: [{ role: 'user', parts: [{ text }] }],
+      contents: [{ role: 'user', parts: [{ text, ...(style && { speechMetadata: { style } }) }] }],
       generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { voice } } },
     };
     return {
@@ -476,7 +477,14 @@ export function createGeminiTtsProvider(
       const focus = resolveAssignmentShadowFocus(input);
       if (!focus?.shadowSentence)
         throw new ValidationError('AssignmentV1 pronunciation shadow sentence mode is required.');
-      return pronunciation({ text: focus.shadowSentence, voiceId: input.voiceId }, options);
+      return pronunciation(
+        {
+          text: focus.shadowSentence,
+          voiceId: input.voiceId,
+          deliveryDirection: focus.deliveryDirection,
+        },
+        options,
+      );
     },
   };
 }

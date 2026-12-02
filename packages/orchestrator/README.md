@@ -62,10 +62,7 @@ operator intentionally changes it.
 The default `gemini` provider uses Google Cloud Gemini TTS, separately from the existing `google`
 Chirp provider. Its lane defaults to Flash-Lite with Flash selectable. Deterministic prebuilt voice
 assignment and identity speech plans retain the canonical stages without external ranker/planner
-calls. `ESL_TTS_DEFAULT_PROVIDER` can override the default provider. Full pronunciation sentences
-follow the study-text provider/model; short pronunciation item clips default to Google `chirp3_hd`.
-Saved rerun family selections
-remain authoritative. No global default or historical job is retargeted. See the
+calls. `ESL_TTS_DEFAULT_PROVIDER` can override the default provider. Pronunciation sentences and short clips default to Gemini Flash-Lite. Fresh Gemini study audio shares its selected model and voice with both. Selected rerun families default to Gemini and accept independent provider, model and voice overrides. See the
 [adapter README](../tts-provider-gemini/README.md) for ADC, project, limits and cache behavior.
 
 The orchestrator persists schema-v1 and schema-v2 speech plans without inventing provenance for

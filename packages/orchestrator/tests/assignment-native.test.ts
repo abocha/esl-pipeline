@@ -434,7 +434,7 @@ describe('native typed execution', () => {
     expect(persisted?.ttsStrategy).toBeUndefined();
   });
 
-  it('uses resolved Gemini defaults for the full sentence while keeping fresh chunks on Chirp', async () => {
+  it('shares the selected Gemini study-text model and voice across all fresh pronunciation audio', async () => {
     vi.stubEnv('ESL_TTS_DEFAULT_PROVIDER', 'gemini');
     vi.stubEnv('ESL_TTS_PROVIDER_GEMINI_MODEL', 'gemini-3.8-flash-tts');
     const assignment = assignmentFixture();
@@ -458,8 +458,8 @@ describe('native typed execution', () => {
       expect.objectContaining({ ttsProvider: 'gemini', ttsModel: 'gemini-3.8-flash-tts' }),
     );
     for (const call of vi.mocked(core.buildPronunciationTextMp3).mock.calls) {
-      expect(call[1]).toMatchObject({ ttsProvider: 'google', ttsModel: 'chirp3_hd' });
-      expect(call[0].voiceId).toBe('en-US-Chirp3-HD-Charon');
+      expect(call[1]).toMatchObject({ ttsProvider: 'gemini', ttsModel: 'gemini-3.8-flash-tts' });
+      expect(call[0].voiceId).toBe('Kore');
     }
     expect(core.buildPronunciationTextMp3).toHaveBeenCalledTimes(2);
   });
@@ -481,9 +481,24 @@ describe('native typed execution', () => {
         {},
         { manifestStore: store },
       );
-      const study = structuredClone(persisted!.audioArtifacts!.studyText);
-      const previous = structuredClone(persisted!.audioArtifacts!.pronunciation);
       const core = await import('@esl-pipeline/tts-core');
+      expect(core.buildPronunciationShadowSentenceMp3).toHaveBeenCalledWith(
+        expect.objectContaining({ voiceId: 'Kore' }),
+        expect.objectContaining({ ttsProvider: 'gemini', ttsModel: 'gemini-3.8-flash-lite-tts' }),
+      );
+      expect(core.buildPronunciationTextMp3).toHaveBeenCalledWith(
+        expect.objectContaining({ voiceId: 'Kore' }),
+        expect.objectContaining({ ttsProvider: 'gemini', ttsModel: 'gemini-3.8-flash-lite-tts' }),
+      );
+      const study = structuredClone(persisted!.audioArtifacts!.studyText);
+      const legacy = persisted!.audioArtifacts!.pronunciation!;
+      for (const clip of [legacy.primaryClip, ...(legacy.itemClips ?? [])]) {
+        if (clip) {
+          clip.tts = { provider: 'google', modelId: 'chirp3_hd' };
+          clip.voiceId = 'en-US-Chirp3-HD-Charon';
+        }
+      }
+      const previous = structuredClone(legacy);
       const actual = await vi.importActual<typeof core>('@esl-pipeline/tts-core');
       vi.mocked(core.buildStudyTextMp3).mockClear();
       vi.mocked(core.buildPronunciationShadowSentenceMp3).mockImplementation(
@@ -520,9 +535,6 @@ describe('native typed execution', () => {
           assignment,
           regeneratePronunciationMainAudio: family === 'main',
           regeneratePronunciationChunkAudio: family === 'items',
-          ...(family === 'main'
-            ? { pronunciationMainTtsProvider: 'gemini' as const }
-            : { pronunciationChunkTtsProvider: 'gemini' as const }),
           upload: 's3',
         },
         { manifestStore: store },

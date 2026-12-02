@@ -16,6 +16,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { manifestPathFor } from '@esl-pipeline/orchestrator';
+import { resolvePronunciationTtsProvider } from '@esl-pipeline/tts-core';
 
 import { type BatchBackendConfig, loadConfig } from '../config/env.js';
 import { publishJobEvent } from '../domain/job-events.js';
@@ -299,7 +300,10 @@ export async function processQueueJob(payload: QueueJobPayload): Promise<void> {
                   payload.rerun?.pronunciationMainVoiceAccent ?? running.voiceAccent ?? undefined,
                 pronunciationMainVoiceId: resolveInheritedVoiceIdForProviderChange({
                   explicitVoiceId: payload.rerun?.pronunciationMainVoiceId,
-                  explicitProvider: payload.rerun?.pronunciationMainTtsProvider,
+                  explicitProvider: resolvePronunciationTtsProvider(
+                    payload.rerun?.pronunciationMainTtsProvider,
+                    payload.rerun?.pronunciationMainTtsModel,
+                  ),
                   persistedProvider: persistedStudyTextProvider,
                   persistedVoiceId: running.voiceId,
                 }),
@@ -309,7 +313,10 @@ export async function processQueueJob(payload: QueueJobPayload): Promise<void> {
                   payload.rerun?.pronunciationChunkVoiceAccent ?? running.voiceAccent ?? undefined,
                 pronunciationChunkVoiceId: resolveInheritedVoiceIdForProviderChange({
                   explicitVoiceId: payload.rerun?.pronunciationChunkVoiceId,
-                  explicitProvider: payload.rerun?.pronunciationChunkTtsProvider,
+                  explicitProvider: resolvePronunciationTtsProvider(
+                    payload.rerun?.pronunciationChunkTtsProvider,
+                    payload.rerun?.pronunciationChunkTtsModel,
+                  ),
                   persistedProvider: persistedStudyTextProvider,
                   persistedVoiceId: running.voiceId,
                 }),

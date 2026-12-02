@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 import { assignmentPlainText } from './assignment-inline.js';
 
-export const ASSIGNMENT_RESPONSE_SCHEMA_NAME = 'assignment_v1_generation_v9';
+export const ASSIGNMENT_RESPONSE_SCHEMA_NAME = 'assignment_v1_generation_v10';
 export const ASSIGNMENT_TEMPLATE_ID = 'hw_prompt_assignment_v1.md';
 export const ASSIGNMENT_TEMPLATE_CONTRACT = `Assignment output contract: ${ASSIGNMENT_RESPONSE_SCHEMA_NAME}`;
 export const ASSIGNMENT_DELIVERY_DIRECTION_MAX_LENGTH = 400;
@@ -10,43 +10,52 @@ export const ASSIGNMENT_DELIVERY_DIRECTION_MAX_LENGTH = 400;
 const text = z.string();
 const optionalText = text.nullable();
 const texts = z.array(text);
-const word = z.strictObject({ text, transcription: optionalText });
 const questionAnswer = z.strictObject({ prompt: text, answer: text, explanation: optionalText });
-const pronunciationCommon = { target: text, focus: text, action: text, deliverable: text };
-const drill = z.strictObject({
-  text,
-  transcription: optionalText,
-  chunks: texts,
-  stressedWords: texts,
-});
-const pronunciation = z.union([
-  z.strictObject({
-    ...pronunciationCommon,
-    mode: z.literal('shadow_sentence'),
-    words: z.array(word),
-    shadowSentence: text,
-  }),
-  z.strictObject({
-    ...pronunciationCommon,
-    mode: z.literal('minimal_pair'),
-    pairs: z.array(z.strictObject({ left: word, right: word })),
-  }),
-  z.strictObject({
-    ...pronunciationCommon,
-    mode: z.literal('connected_speech'),
-    lines: z.array(z.strictObject({ careful: text, spoken: text })),
-    naturalSentence: text,
-  }),
-  ...(['intonation', 'rhythm_chunking', 'sentence_stress'] as const).map((mode) =>
+
+function pronunciationSchema<D extends z.ZodString | z.ZodOptional<z.ZodNullable<z.ZodString>>>(
+  deliveryDirection: D,
+) {
+  const word = z.strictObject({ text, transcription: optionalText, deliveryDirection });
+  const pronunciationCommon = { target: text, focus: text, action: text, deliverable: text };
+  const drill = z.strictObject({
+    text,
+    transcription: optionalText,
+    deliveryDirection,
+    chunks: texts,
+    stressedWords: texts,
+  });
+  return z.union([
     z.strictObject({
       ...pronunciationCommon,
-      mode: z.literal(mode),
-      drills: z.array(drill),
-      naturalSentence: text,
-      contourCue: optionalText,
+      mode: z.literal('shadow_sentence'),
+      deliveryDirection,
+      words: z.array(word),
+      shadowSentence: text,
     }),
-  ),
-]);
+    z.strictObject({
+      ...pronunciationCommon,
+      mode: z.literal('minimal_pair'),
+      pairs: z.array(z.strictObject({ left: word, right: word })),
+    }),
+    z.strictObject({
+      ...pronunciationCommon,
+      mode: z.literal('connected_speech'),
+      deliveryDirection,
+      lines: z.array(z.strictObject({ careful: text, spoken: text, deliveryDirection })),
+      naturalSentence: text,
+    }),
+    ...(['intonation', 'rhythm_chunking', 'sentence_stress'] as const).map((mode) =>
+      z.strictObject({
+        ...pronunciationCommon,
+        mode: z.literal(mode),
+        deliveryDirection,
+        drills: z.array(drill),
+        naturalSentence: text,
+        contourCue: optionalText,
+      }),
+    ),
+  ]);
+}
 
 const legacyOutputTask = z.strictObject({
   task: text,
@@ -138,7 +147,7 @@ const assignmentFields = {
       items: z.array(questionAnswer),
     }),
   ),
-  pronunciation: pronunciation.nullable(),
+  pronunciation: pronunciationSchema(optionalText.optional()).nullable(),
   outputTask: z.union([legacyOutputTask, structuredOutputTask]),
   teacherFollowUp: z.strictObject({ warmUp: text, correctionFocus: text }),
 };
@@ -155,6 +164,7 @@ export const EditableAssignmentV1Schema = learnerRationaleAssignment.extend({
   toolkit: assignmentFields.toolkit.extend({ grammar: z.array(structuredGrammar) }),
 });
 export const FreshAssignmentV1Schema = EditableAssignmentV1Schema.extend({
+  pronunciation: pronunciationSchema(text).nullable(),
   input: assignmentFields.input.extend({
     studyText: assignmentFields.input.shape.studyText.extend({ deliveryDirection: optionalText }),
   }),
@@ -237,6 +247,14 @@ function validateAssignmentDomain<T extends AssignmentV1>(
 ): T {
   const errors: string[] = [];
   function meaningful(value: unknown, path: string): void {
+    if (
+      path.endsWith('.deliveryDirection') &&
+      typeof value === 'string' &&
+      value.length > ASSIGNMENT_DELIVERY_DIRECTION_MAX_LENGTH
+    )
+      errors.push(
+        `${path} must be ${ASSIGNMENT_DELIVERY_DIRECTION_MAX_LENGTH} characters or fewer`,
+      );
     if (typeof value === 'string' && !value.trim())
       errors.push(`${path} must contain meaningful text`);
     else if (Array.isArray(value))
@@ -263,11 +281,7 @@ function validateAssignmentDomain<T extends AssignmentV1>(
     errors.push('metadata.student must match the canonical student display name');
   if (context.inputKind && assignment.input.kind !== context.inputKind)
     errors.push('input.kind does not match the supplied source type');
-  const { speakers, turns, type, deliveryDirection } = assignment.input.studyText;
-  if (deliveryDirection && deliveryDirection.length > ASSIGNMENT_DELIVERY_DIRECTION_MAX_LENGTH)
-    errors.push(
-      `studyText.deliveryDirection must be ${ASSIGNMENT_DELIVERY_DIRECTION_MAX_LENGTH} characters or fewer`,
-    );
+  const { speakers, turns, type } = assignment.input.studyText;
   const ids = new Set(speakers.map((speaker) => speaker.id));
   if (ids.size !== speakers.length) errors.push('studyText speaker IDs must be unique');
   if (type === 'monologue' ? speakers.length !== 1 : speakers.length < 2 || speakers.length > 4)

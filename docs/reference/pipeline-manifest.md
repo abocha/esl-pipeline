@@ -187,6 +187,8 @@ This document captures the canonical schema so remote stores and services can va
 - `audioArtifacts` stores per-target audio artifacts:
   - `audioArtifacts.studyText` for primary study-text audio.
   - `audioArtifacts.pronunciation` for canonical pronunciation audio, including the primary section clip and optional item clips.
+- A directed Gemini pronunciation clip stores the SHA-256 digest of its delivery direction in
+  `tts.deliveryDirectionHash`. Changing or clearing that direction invalidates clip reuse.
 - `audioArtifacts.pronunciationShadowSentence` remains readable as the legacy shadow-sentence field;
   new writes use the canonical `audioArtifacts.pronunciation` shape.
 - `publishTarget` is now html-only and retained for explicit manifest provenance.

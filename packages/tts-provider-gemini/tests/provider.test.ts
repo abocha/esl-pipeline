@@ -230,6 +230,33 @@ describe('Gemini provider boundary', () => {
     expect(mocks.fetch).toHaveBeenCalledTimes(2);
   });
 
+  it('sends distinct shadow and item directions as style metadata and keys pronunciation audio by style', async () => {
+    const focus = assignment.pronunciation;
+    if (focus?.mode !== 'shadow_sentence') throw new Error('Expected shadow sentence fixture');
+    focus.deliveryDirection = 'Model the sentence with a short pause after First.';
+    const adapter = provider();
+    const shadow = await adapter.synthesizeShadowSentence(
+      { assignment, voiceId: 'Kore' },
+      options(),
+    );
+    const input = {
+      text: focus.shadowSentence,
+      voiceId: 'Kore',
+      deliveryDirection: 'Emphasize the vowel.',
+    };
+    const item = await adapter.synthesizePronunciationText(input, options());
+    const repeat = await adapter.synthesizePronunciationText(input, options());
+    expect(
+      mocks.fetch.mock.calls.map(([, request]) => JSON.parse(request.body).contents[0].parts),
+    ).toEqual([
+      [{ text: focus.shadowSentence, speechMetadata: { style: focus.deliveryDirection } }],
+      [{ text: focus.shadowSentence, speechMetadata: { style: input.deliveryDirection } }],
+    ]);
+    expect(item.hash).not.toBe(shadow.hash);
+    expect(repeat.hash).toBe(item.hash);
+    expect(repeat.cachedCharacters).toBe(input.text.length);
+  });
+
   it('keeps speaker routing when applying a shared direction to dialogue', async () => {
     const style = 'Speak at an unhurried pace and leave a beat between speakers.';
     assignment.input.studyText.deliveryDirection = style;

@@ -168,6 +168,17 @@ export function isTtsModelForProvider(provider: TtsProviderId, model: string): b
   return Boolean(descriptor && (descriptor.models as readonly string[]).includes(model));
 }
 
+export function resolvePronunciationTtsProvider(
+  provider?: TtsProviderId,
+  model?: TtsModelId,
+): TtsProviderId {
+  return (
+    provider ??
+    (model && getTtsProviderDescriptors().find((entry) => entry.models.includes(model))?.id) ??
+    'gemini'
+  );
+}
+
 export function resolveDefaultTtsModel(provider: TtsProviderId): TtsModelId {
   const descriptor = getRequiredTtsProviderDescriptor(provider);
   const envValue = descriptor.envModelKey ? process.env[descriptor.envModelKey]?.trim() : undefined;

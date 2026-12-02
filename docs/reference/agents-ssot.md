@@ -73,7 +73,9 @@ For deep system maps, prefer the linked docs rather than growing this file again
   - unchecked study-text / pronunciation families must preserve prior published artifacts and persisted family defaults
   - checked families must replace the published artifact for that family even when deterministic upload keys or hashes are unchanged
   - pronunciation-family reruns may reuse individual prior clips only when the previous manifest
-    proves the clip-level audio identity is unchanged; changed clips in a selected family still
+    proves the clip-level audio identity is unchanged, including the authored delivery direction
+    for Gemini. A directed clip records its SHA-256 digest in `tts.deliveryDirectionHash`.
+    Legacy clips with no digest can match undirected synthesis. Changed clips in a selected family still
     require replacement upload semantics
 - `batch-backend` may orchestrate and persist work, but it must not invent alternate pipeline semantics.
   Its worker entry maps new-assignment and rerun payloads into orchestrator v2 flags, forwarding
@@ -332,7 +334,7 @@ checks from the [docs-only recipe](TESTING_GUIDELINES.md#docs-only-changes).
 AssignmentV1 runtime/read admission accepts exactly the closed legacy root `rationale` shape or
 the new required `learnerRationale` plus required nullable `teacherRationale` shape. Mixed, missing
 and partial shapes fail. Fresh generation admits only the new shape after provider receipt; the
-provider schema and template marker identify `assignment_v1_generation_v9`. Stored prompt pins and
+provider schema and template marker identify `assignment_v1_generation_v10`. Stored prompt pins and
 old active template markers fail the existing unsupported-contract path before dispatch. Reads
 never normalize old assignments or add fields; canonical serialization 1 and frozen hashes remain
 unchanged. Native learner HTML renders only learner rationale; ambiguous legacy rationale omits
@@ -363,7 +365,8 @@ introduced. See [AssignmentV1 policy](ASSIGNMENT_V1.md#fresh-teaching-policy-and
 
 Fresh study text requires a nullable `deliveryDirection`. Runtime reads and the editor admit
 earlier objects without it. It is provider-neutral tutor-editable guidance for audio delivery.
-Gemini study-text synthesis passes it as style metadata and preserves the transcript. Learner
+Fresh pronunciation sections require a bounded `deliveryDirection` for each primary and item
+recording. Older assignments can omit these directions. Gemini study-text synthesis passes its direction as style metadata and preserves the transcript. Learner
 HTML excludes it. See [the delivery-direction contract](ASSIGNMENT_V1.md#study-text-audio-delivery-esl-105).
 
 Structured jobs execute frozen, validated AssignmentV1 directly through orchestrator, TTS and native

@@ -27,7 +27,9 @@ validate -> import -> colorize -> voice-plan -> speech-plan -> tts -> upload -> 
 `voice-plan` resolves study-text speaker assignments before expressive planning. `speech-plan`
 consumes those resolved assignments and emits a durable provider-neutral performance plan.
 Pronunciation primary and item synthesis never constructs or receives a speech planner, speech
-plan, or performance source context.
+plan, or performance source context. The main assignment model writes a delivery direction for
+each pronunciation recording. Gemini receives the corresponding direction as style metadata
+alongside the spoken text.
 
 The stage is skipped when study-text TTS is disabled, when a rerun is republish-only, or when a
 rerun regenerates pronunciation audio without regenerating study-text audio.

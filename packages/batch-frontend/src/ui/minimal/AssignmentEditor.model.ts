@@ -57,7 +57,7 @@ export function editAssignment(
 export function textProblem(value: string, path: EditorPath, optional: boolean): string | null {
   if (!value.trim()) return optional ? null : 'Enter text. This change has not saved.';
   if (
-    fieldKey(path) === 'input.studyText.deliveryDirection' &&
+    path.at(-1) === 'deliveryDirection' &&
     value.length > ASSIGNMENT_DELIVERY_DIRECTION_MAX_LENGTH
   )
     return `Use ${ASSIGNMENT_DELIVERY_DIRECTION_MAX_LENGTH} characters or fewer.`;

@@ -64,6 +64,12 @@ export function freshAssignmentFixture(): FreshAssignmentV1 {
   assignment.metadata.instructionLanguage = 'en';
   assignment.metadata.icon = '🧭';
   assignment.input.studyText.deliveryDirection = null;
+  const pronunciation = assignment.pronunciation;
+  if (pronunciation?.mode === 'shadow_sentence') {
+    pronunciation.deliveryDirection = 'Stress the opening signpost and briefly pause after it.';
+    for (const word of pronunciation.words)
+      word.deliveryDirection = 'Keep the stressed vowel clear.';
+  }
   return assignment;
 }
 

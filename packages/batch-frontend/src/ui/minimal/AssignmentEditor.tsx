@@ -1473,10 +1473,19 @@ function PronunciationEditor() {
           : 'drills';
   const path = ['pronunciation', payload];
   const items = editorValue(e.assignment, path) as unknown[];
+  const direction = (prefix: EditorPath, label: string) => {
+    const field = [...prefix, 'deliveryDirection'];
+    return !e.readOnly || editorValue(e.assignment, field) ? (
+      <TextField path={field} label={label} optional />
+    ) : null;
+  };
   const word = (prefix: EditorPath, label: string, domainProblem?: string) => (
-    <div className="assignment-editor-pronunciation-word">
-      <TextField path={[...prefix, 'text']} label={label} domainProblem={domainProblem} />
-      <TextField path={[...prefix, 'transcription']} label={`${label} transcription`} optional />
+    <div>
+      <div className="assignment-editor-pronunciation-word">
+        <TextField path={[...prefix, 'text']} label={label} domainProblem={domainProblem} />
+        <TextField path={[...prefix, 'transcription']} label={`${label} transcription`} optional />
+      </div>
+      {direction(prefix, `${label} delivery direction`)}
     </div>
   );
   const newItem =
@@ -1548,6 +1557,7 @@ function PronunciationEditor() {
                     <TextField path={[...path, i, 'careful']} label={`Line ${i + 1} careful`} />
                     <span aria-hidden="true">→</span>
                     <TextField path={[...path, i, 'spoken']} label={`Line ${i + 1} spoken`} />
+                    {direction([...path, i], `Line ${i + 1} delivery direction`)}
                   </div>
                 ) : (
                   <>
@@ -1589,6 +1599,7 @@ function PronunciationEditor() {
           {'naturalSentence' in p && (
             <TextField path={['pronunciation', 'naturalSentence']} label="Natural sentence" />
           )}
+          {direction(['pronunciation'], 'Sentence delivery direction')}
         </div>
       )}
       {'contourCue' in p && (
