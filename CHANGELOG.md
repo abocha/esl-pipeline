@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.1.0] - 2026-12-02
+
+### Changed
+
+- Automated release from PR #499: Sync upcoming lesson cancellations and clarify Calendar issues (https://github.com/abocha/esl-pipeline/pull/499)
+
 ## [25.0.0] - 2026-12-02
 
 ### Changed
