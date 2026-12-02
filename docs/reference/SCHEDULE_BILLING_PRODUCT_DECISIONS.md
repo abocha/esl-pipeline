@@ -63,7 +63,10 @@ smuggled into the pedagogical learner profile.
 15. ESL owns lesson identity, completion/no-show, charge decisions, credits and lineage. Unused future
     projections may be recreated when Google changes identities, provided visible lessons do not
     disappear or duplicate; protected teaching and billing history keeps its identity and links.
-    Provider changes never erase those facts. Later timing edits happen in Google.
+    Provider changes never erase those facts. Later timing edits happen in Google. An upcoming
+    linked lesson can be canceled from either app. An ESL request affects one Google occurrence,
+    and its uncharged canceled record remains in ESL. Past-only discrepancies can be reviewed
+    separately from current schedule health.
 16. Retired local rules/slots remain nonexecuting historical evidence. Reviewed cleanup hides unused
     placeholders; protected lesson rows and immutable activity remain attached. Schedule reads do
     not generate lessons.

@@ -48,8 +48,10 @@ Canonical behavior and current status live in:
   routes, including independent lesson cursors, form drafts, operation recovery and mutation
   guards. Google remains authoritative for timing and recurrence. The v2 Calendar disclosure
   keeps connection consent and provider actions available without crowding the agenda. Calendar
-  warnings leave the drawer closed. **Review calendar issues** opens Calendar settings with the
-  affected lessons or events for the workspace and links to Google when available.
+  warnings leave the drawer closed. Upcoming linked lessons offer **Reschedule in Google** and
+  **Cancel lesson**. A cancellation is pending until Calendar confirms it. **Review calendar issues**
+  opens current exceptions in Calendar settings. **Past issues** shows historical differences and
+  lets the tutor open the lesson or keep its existing ESL record.
 - Scheduled legacy lessons can be hidden from the student’s Schedule list in the current browser.
   **Show hidden legacy lessons** lets the tutor review and restore them.
 - The v2 assignment list loads active work, completed history and jobs in pages. Filters and

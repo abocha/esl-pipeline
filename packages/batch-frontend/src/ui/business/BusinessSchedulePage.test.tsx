@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useEffect } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -12,6 +13,7 @@ const apiMocks = vi.hoisted(() => ({
   getBusinessSettings: vi.fn(),
   getBusinessScheduleSurface: vi.fn(),
   getStudentLesson: vi.fn(),
+  cancelCalendarLesson: vi.fn(),
   hideStudentLessonFollowupReminder: vi.fn(),
   undoLatestHiddenStudentReminder: vi.fn(),
   updateStudentLesson: vi.fn(),
@@ -19,7 +21,27 @@ const apiMocks = vi.hoisted(() => ({
 const navigateMock = vi.hoisted(() => vi.fn());
 vi.mock('../../utils/api', () => apiMocks);
 vi.mock('../calendar/CalendarSchedulingPanel', () => ({
-  CalendarSchedulingPanel: () => <div>Calendar scheduling</div>,
+  CalendarSchedulingPanel: ({
+    onCalendarStatus,
+  }: React.ComponentProps<
+    typeof import('../calendar/CalendarSchedulingPanel').CalendarSchedulingPanel
+  >) => {
+    useEffect(() => {
+      onCalendarStatus?.(
+        {
+          state: 'synced',
+          connectionId: 'connection-1',
+          calendarName: 'Lessons',
+          googleEmail: null,
+          errorCode: null,
+          lastSyncedAt: null,
+          operations: [],
+        },
+        true,
+      );
+    }, [onCalendarStatus]);
+    return <div>Calendar scheduling</div>;
+  },
 }));
 vi.mock('react-router-dom', async (importOriginal) => {
   const actual = await importOriginal<typeof import('react-router-dom')>();
@@ -133,6 +155,46 @@ describe('BusinessSchedulePage', () => {
     vi.resetAllMocks();
     apiMocks.getBusinessScheduleSurface.mockResolvedValue(makeSurface());
     apiMocks.updateStudentLesson.mockResolvedValue({});
+  });
+  it('opens the Google occurrence for a move and shows pending after ESL accepts cancellation', async () => {
+    const surface = makeSurface();
+    const startsAt = new Date(Date.now() + 172_800_000).toISOString();
+    const eventUrl = 'https://calendar.google.com/calendar/event?eid=occurrence';
+    const lesson = {
+      ...surface.lessons[0],
+      startsAt,
+      status: 'scheduled',
+      schedulingSource: 'calendar',
+      calendarEventUrl: eventUrl,
+    };
+    apiMocks.getBusinessScheduleSurface.mockResolvedValue({ ...surface, lessons: [lesson] });
+    apiMocks.cancelCalendarLesson.mockResolvedValue({
+      id: 'cancel-op',
+      kind: 'cancel_lesson',
+      lessonId: lesson.id,
+      state: 'pending',
+    });
+    render(
+      <MemoryRouter>
+        <BusinessSchedulePage />
+      </MemoryRouter>,
+    );
+    const menu = await screen.findByRole('button', { name: 'Lesson actions for Alex' });
+    fireEvent.click(menu);
+    expect(screen.getByRole('link', { name: 'Reschedule in Google' }).getAttribute('href')).toBe(
+      eventUrl,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel lesson' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Cancel this lesson?' }));
+    expect(dialog.getByText(/Google will notify any guests/)).toBeTruthy();
+    fireEvent.click(dialog.getByRole('button', { name: 'Cancel lesson' }));
+    expect(await screen.findByText('Updating Google Calendar…')).toBeTruthy();
+    expect(apiMocks.cancelCalendarLesson).toHaveBeenCalledWith(
+      'workspace-1',
+      lesson.studentId,
+      lesson.id,
+      startsAt,
+    );
   });
   it('refreshes a mismatched workspace clock and leaves a failed refresh recoverable', async () => {
     const surface = makeSurface();

@@ -1268,7 +1268,9 @@ CREATE TABLE public.calendar_lesson_bindings (
     provider_status text NOT NULL,
     canceled_by_calendar boolean DEFAULT false NOT NULL,
     event_url text,
-    attention_code text
+    attention_code text,
+    attention_details jsonb,
+    reviewed_attention text
 );
 
 CREATE TABLE public.calendar_operations (
@@ -1299,7 +1301,7 @@ CREATE TABLE public.calendar_operations (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT calendar_operations_authority_policy_check CHECK ((authority_policy = ANY (ARRAY['initiator'::text, 'workspace_service'::text]))),
-    CONSTRAINT calendar_operations_kind_check CHECK ((kind = ANY (ARRAY['setup'::text, 'create'::text, 'bind'::text, 'sync'::text, 'refresh'::text]))),
+    CONSTRAINT calendar_operations_kind_check CHECK ((kind = ANY (ARRAY['setup'::text, 'create'::text, 'bind'::text, 'sync'::text, 'refresh'::text, 'cancel_lesson'::text]))),
     CONSTRAINT calendar_operations_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'running'::text, 'retry_wait'::text, 'succeeded'::text, 'needs_review'::text, 'superseded'::text])))
 );
 
@@ -3642,5 +3644,6 @@ VALUES
   ('0073_gemini_tts_provider', 'cdaee92f0b9f19241844d93ed34db298c4cf0f6d852de4c21bca555dcd33a169', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0074_assignment_material', '355e87270ed685ba9cdf82ef8e0a192dc47724fcf8bbe71c4c49de830c7d104c', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0075_lesson_planned_charge', '0402bbb9e1f7d3f6cc009177d69bd0b3241ab827f834bec2ef7f1a79a2bdf545', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
-  ('0076_student_profile_maintenance', '243745b0629ba63f128e732fcc6bb4a5eefb657791a4f7d55658ca437d698c25', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
+  ('0076_student_profile_maintenance', '243745b0629ba63f128e732fcc6bb4a5eefb657791a4f7d55658ca437d698c25', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
+  ('0077_calendar_lesson_review', '44a15f733bb92634794ff98c2f1a2478ea8de1701d7cc6b864878cf9550d69a7', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
 ON CONFLICT (id) DO NOTHING;

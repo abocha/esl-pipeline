@@ -111,6 +111,9 @@ export const calendarOperationDto = (op: CalendarOperation): CalendarOperationDt
   errorCode: op.error_code,
   slotIndex: op.slot_index,
   eventUrl: op.event_url,
+  ...(op.kind === 'cancel_lesson'
+    ? { lessonId: op.request_payload.lessonId as string, studentId: op.student_id! }
+    : {}),
 });
 export async function assertCalendarStudent(
   client: PoolClient,
@@ -362,6 +365,42 @@ export async function adoptCalendarOperation(
     );
   });
 }
+const issueVersion = (code: string, details: CalendarIssueDto['details'] | null) =>
+  hashCalendarRequest({ code, details });
+
+export async function keepCalendarLessonRecord(
+  workspaceId: string,
+  userId: string,
+  lessonId: string,
+  reviewVersion: string,
+): Promise<void> {
+  await calendarTransaction(async (client) => {
+    await assertWorkspaceCalendarRole(client, workspaceId, userId);
+    const { rows } = await client.query<{
+      attention_code: string;
+      attention_details: CalendarIssueDto['details'] | null;
+    }>(
+      `SELECT lb.attention_code,lb.attention_details
+       FROM calendar_lesson_bindings lb
+       JOIN student_lessons l ON l.id=lb.lesson_id
+       JOIN workspace_calendar_connections c ON c.id=lb.connection_id
+       JOIN calendar_schedule_bindings b ON b.id=lb.schedule_binding_id
+       WHERE lb.lesson_id=$1 AND l.workspace_id=$2 AND c.workspace_id=$2
+         AND c.status<>'disconnected' AND l.starts_at<now()
+         AND (lb.attention_code<>'protected_series_changed' OR b.attention_code IS DISTINCT FROM lb.attention_code)
+       FOR UPDATE OF lb`,
+      [lessonId, workspaceId],
+    );
+    const issue = rows[0];
+    if (!issue || issueVersion(issue.attention_code, issue.attention_details) !== reviewVersion)
+      throw new CalendarError('calendar_issue_changed');
+    await client.query(
+      'UPDATE calendar_lesson_bindings SET reviewed_attention=$2 WHERE lesson_id=$1',
+      [lessonId, reviewVersion],
+    );
+  });
+}
+
 export async function getCalendarSchedulingStatus(
   workspaceId: string,
   userId: string,
@@ -379,15 +418,34 @@ export async function getCalendarSchedulingStatus(
     );
     const c = rows[0];
     const ops = await client.query<CalendarOperation>(
-      `SELECT * FROM calendar_operations WHERE workspace_id=$1 AND kind<>'setup' AND (state<>'succeeded' OR created_at>now()-interval '1 day') ORDER BY created_at DESC LIMIT 100`,
-      [workspaceId],
+      `SELECT o.* FROM calendar_operations o
+       WHERE workspace_id=$1 AND kind<>'setup'
+         AND (kind<>'cancel_lesson' OR (connection_id=$2 AND connection_generation=$3 AND state<>'superseded'))
+         AND (kind<>'cancel_lesson' OR state<>'needs_review' OR EXISTS (
+           SELECT 1 FROM student_lessons l
+           WHERE l.id::text=o.request_payload->>'lessonId' AND l.status='scheduled' AND l.starts_at>now()
+         ))
+         AND (state<>'succeeded' OR updated_at>now()-interval '1 day')
+       ORDER BY (kind='cancel_lesson' AND state<>'succeeded') DESC, created_at DESC LIMIT 100`,
+      [workspaceId, c?.id ?? null, c?.generation ?? null],
     );
     const flags = c
       ? (
-          await client.query<{ pending: boolean; needs_review: boolean }>(
+          await client.query<{
+            pending: boolean;
+            needs_review: boolean;
+            last_applied_at: Date | null;
+          }>(
             `SELECT
     EXISTS(SELECT 1 FROM calendar_operations WHERE connection_id=$1 AND connection_generation=$2 AND state IN ('pending','running','retry_wait')) AS pending,
-    EXISTS(SELECT 1 FROM calendar_operations WHERE connection_id=$1 AND connection_generation=$2 AND state='needs_review') AS needs_review`,
+    EXISTS(SELECT 1 FROM calendar_operations o
+      WHERE connection_id=$1 AND connection_generation=$2 AND state='needs_review'
+        AND (kind<>'cancel_lesson' OR EXISTS (
+          SELECT 1 FROM student_lessons l
+          WHERE l.id::text=o.request_payload->>'lessonId' AND l.status='scheduled' AND l.starts_at>now()
+        ))) AS needs_review,
+    (SELECT max(updated_at) FROM calendar_operations WHERE connection_id=$1 AND connection_generation=$2
+      AND kind IN ('refresh','cancel_lesson') AND state='succeeded') AS last_applied_at`,
             [c.id, c.generation],
           )
         ).rows[0]
@@ -399,19 +457,29 @@ export async function getCalendarSchedulingStatus(
             await client.query<{
               id: string;
               student: string;
+              student_id: string;
               kind: CalendarIssueDto['kind'];
               starts_at: Date | null;
               attention_code: string;
               event_url: string | null;
+              historical: boolean;
+              details: CalendarIssueDto['details'] | null;
+              lesson: CalendarIssueDto['lesson'] | null;
             }>(
               `WITH issues AS (
              SELECT lb.lesson_id AS id, l.student_id, 'lesson' AS kind, l.starts_at,
-                    lb.attention_code, lb.event_url
+                    lb.attention_code, lb.event_url,
+                    l.starts_at<now() AND
+                      (lb.attention_code<>'protected_series_changed' OR b.attention_code IS DISTINCT FROM lb.attention_code) AS historical,
+                    lb.attention_details AS details,
+                    jsonb_build_object('status',l.status,'consumesCredit',l.consumes_credit,
+                      'durationMinutes',l.duration_minutes,'timezone',l.timezone,'title',l.title) AS lesson
              FROM calendar_lesson_bindings lb
              JOIN student_lessons l ON l.id=lb.lesson_id AND l.workspace_id=$2
-             WHERE lb.connection_id=$1 AND lb.attention_code IS NOT NULL
+             JOIN calendar_schedule_bindings b ON b.id=lb.schedule_binding_id
+             WHERE lb.connection_id=$1 AND lb.attention_code IS NOT NULL AND lb.reviewed_attention IS NULL
              UNION ALL
-             SELECT b.id, b.student_id, b.kind, NULL, b.attention_code, NULL
+             SELECT b.id, b.student_id, b.kind, NULL, b.attention_code, NULL, false, NULL, NULL
              FROM calendar_schedule_bindings b
              WHERE b.connection_id=$1 AND b.workspace_id=$2 AND b.attention_code IS NOT NULL
                AND NOT EXISTS (
@@ -422,13 +490,13 @@ export async function getCalendarSchedulingStatus(
            )
            SELECT i.*, s.student FROM issues i
            JOIN students s ON s.id=i.student_id AND s.workspace_id=$2
-           ORDER BY i.starts_at DESC NULLS FIRST, i.id
+           ORDER BY i.historical, i.starts_at DESC NULLS FIRST, i.id
            LIMIT $3`,
               [c.id, workspaceId, issueLimit + 1],
             )
           ).rows
         : [];
-    const attention = issueRows.length > 0;
+    const attention = issueRows.some((issue) => !issue.historical);
     const stale = Boolean(c?.last_synced_at && Date.now() - c.last_synced_at.getTime() > 180_000);
     return {
       state:
@@ -449,6 +517,7 @@ export async function getCalendarSchedulingStatus(
       calendarName: c?.calendar_name ?? null,
       googleEmail: c?.google_email ?? null,
       lastSyncedAt: c?.last_synced_at?.toISOString() ?? null,
+      lastAppliedAt: flags?.last_applied_at?.toISOString() ?? null,
       errorCode:
         c?.error_code ?? (stale ? 'sync_stale' : attention ? 'lesson_attention_required' : null),
       operations: ops.rows.map(calendarOperationDto),
@@ -460,6 +529,13 @@ export async function getCalendarSchedulingStatus(
           startsAt: issue.starts_at?.toISOString() ?? null,
           errorCode: issue.attention_code,
           eventUrl: safeCalendarEventUrl(issue.event_url ?? undefined),
+          studentId: issue.student_id,
+          historical: issue.historical,
+          ...(issue.details ? { details: issue.details } : {}),
+          ...(issue.lesson ? { lesson: issue.lesson } : {}),
+          ...(issue.historical
+            ? { reviewVersion: issueVersion(issue.attention_code, issue.details) }
+            : {}),
         })),
         hasMore: issueRows.length > issueLimit,
       },

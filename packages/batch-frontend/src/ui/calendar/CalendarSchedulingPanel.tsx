@@ -1,9 +1,11 @@
 import { isAxiosError } from 'axios';
 import { CalendarDays, Check, Link2, RefreshCw, Settings2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 
 import type {
   CalendarConnectionStatusDto,
+  CalendarIssueDto,
   CalendarOperationReviewDto,
   CalendarSchedulingStatusDto,
   CalendarSelectionDto,
@@ -26,6 +28,7 @@ import {
   getCalendarSetup,
   getCalendarUnlinkedEvents,
   getLessonCalendars,
+  keepCalendarLessonRecord,
   requestCalendarSync,
   retryCalendarOperation,
   reviewCalendarOperation,
@@ -55,6 +58,7 @@ interface Props {
   onLedgerRefresh: () => Promise<void>;
   presentationActive?: boolean;
   routeHash?: string;
+  onCalendarStatus?: (status: CalendarSchedulingStatusDto, canSchedule: boolean) => void;
 }
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const message = (error: unknown) =>
@@ -81,6 +85,13 @@ const attentionCopy = (code: string) => {
       return 'Google Calendar changed the series. Sync kept lessons with protected records.';
     case 'invitation_declined':
       return 'The lesson invitation was declined in Google Calendar.';
+    case 'lesson_cancellation_changed':
+    case 'stale_version':
+      return 'The Google event changed before it could be canceled. Check the latest lesson time and try again.';
+    case 'lesson_cancellation_review':
+      return 'Google canceled the event. Review the ESL lesson record.';
+    case 'event_write_forbidden':
+      return 'Google did not allow ESL to cancel this event. Check the event in Google Calendar.';
     case 'sync_stale':
       return 'Calendar sync is behind. Use Sync now to request an update.';
   }
@@ -115,6 +126,7 @@ export function CalendarSchedulingPanel({
   onLedgerRefresh,
   presentationActive = true,
   routeHash,
+  onCalendarStatus,
 }: Props) {
   const workspace = useWorkspaceSettings();
   const storageKey = `calendar-setup:${workspaceId}:${studentId ?? 'workspace'}`;
@@ -156,7 +168,7 @@ export function CalendarSchedulingPanel({
   const ledgerRefresh = useRef(onLedgerRefresh);
   ledgerRefresh.current = onLedgerRefresh;
   const succeeded = useRef('');
-  const lastSyncedAt = useRef<string | null | undefined>(undefined);
+  const ledgerVersion = useRef<string | undefined>(undefined);
   useEffect(() => {
     setRecipient(email ?? '');
     setSavedRecipient(email ?? '');
@@ -165,7 +177,7 @@ export function CalendarSchedulingPanel({
   useEffect(() => {
     setSetup(null);
     succeeded.current = '';
-    lastSyncedAt.current = undefined;
+    ledgerVersion.current = undefined;
     try {
       const value = localStorage.getItem(storageKey);
       const parsed: SavedSetup | null = value ? JSON.parse(value) : null;
@@ -187,14 +199,16 @@ export function CalendarSchedulingPanel({
     ]);
     setConnection(nextConnection);
     setStatus(nextStatus);
-    if (
-      lastSyncedAt.current !== undefined &&
-      nextStatus.lastSyncedAt &&
-      lastSyncedAt.current !== nextStatus.lastSyncedAt
-    ) {
+    onCalendarStatus?.(
+      nextStatus,
+      Boolean(nextConnection.canSchedule && nextConnection.connection?.status === 'connected'),
+    );
+    const nextVersion = `${nextStatus.lastSyncedAt ?? ''}/${nextStatus.lastAppliedAt ?? ''}`;
+    const changed = ledgerVersion.current !== undefined && ledgerVersion.current !== nextVersion;
+    ledgerVersion.current = nextVersion;
+    if (changed) {
       await ledgerRefresh.current();
     }
-    lastSyncedAt.current = nextStatus.lastSyncedAt;
     if (saved?.setupId) {
       const next = await getCalendarSetup(workspaceId, saved.setupId);
       setSetup(next);
@@ -208,7 +222,7 @@ export function CalendarSchedulingPanel({
         await ledgerRefresh.current();
       }
     }
-  }, [workspaceId, saved?.setupId]);
+  }, [workspaceId, saved?.setupId, onCalendarStatus]);
   useEffect(() => {
     let active = true;
     const poll = async () => {
@@ -392,7 +406,7 @@ export function CalendarSchedulingPanel({
           disconnected: 'Disconnected',
           reconnect_required: 'Reconnect required',
           syncing: 'Syncing',
-          synced: syncAge ? `Synced ${syncAge}` : 'Synced',
+          synced: syncAge ? `Up to date · ${syncAge}` : 'Up to date',
           needs_attention: 'Needs attention',
         }[status.state]
       : error
@@ -402,10 +416,103 @@ export function CalendarSchedulingPanel({
   const CalendarAssociation = studioV2 ? 'section' : 'details';
   const calendarName = connection?.connection?.calendarName;
   const issues = status?.issues;
+  const openIssues = issues?.items.filter((issue) => !issue.historical) ?? [];
+  const pastIssues = issues?.items.filter((issue) => issue.historical) ?? [];
+  const cancellationIssues =
+    status?.operations.filter((op) => op.kind === 'cancel_lesson' && op.state === 'needs_review') ??
+    [];
+  const lessonUrl = (id: string, learnerId: string) =>
+    `/students/${encodeURIComponent(learnerId)}/${studioV2 ? 'schedule' : 'schedule-billing'}#lesson-${encodeURIComponent(id)}`;
+  const renderIssues = (items: CalendarIssueDto[]) => (
+    <ul className="calendar-issue-list">
+      {items.map((issue) => (
+        <li key={`${issue.kind}:${issue.id}`}>
+          <strong>{issue.studentName}</strong>
+          {' · '}
+          {issue.startsAt
+            ? formatTutorTime(issue.startsAt, timezone)
+            : issue.kind === 'series'
+              ? 'Recurring series'
+              : 'Linked event'}
+          <p>{attentionCopy(issue.errorCode)}</p>
+          {issue.lesson && (
+            <p>
+              ESL lesson is {issue.lesson.status.replaceAll('_', ' ')} ·{' '}
+              {issue.lesson.consumesCredit ? 'Credit used' : 'No credit used'}
+            </p>
+          )}
+          {issue.details && issue.lesson && (
+            <dl className="calendar-issue-differences">
+              {issue.details.startsAt && issue.startsAt && (
+                <>
+                  <dt>Time</dt>
+                  <dd>
+                    ESL {formatTutorTime(issue.startsAt, timezone)} · Google{' '}
+                    {formatTutorTime(issue.details.startsAt, timezone)}
+                  </dd>
+                </>
+              )}
+              {issue.details.durationMinutes !== undefined && (
+                <>
+                  <dt>Duration</dt>
+                  <dd>
+                    ESL {issue.lesson.durationMinutes} min · Google {issue.details.durationMinutes}{' '}
+                    min
+                  </dd>
+                </>
+              )}
+              {issue.details.timezone && (
+                <>
+                  <dt>Time zone</dt>
+                  <dd>
+                    ESL {issue.lesson.timezone} · Google {issue.details.timezone}
+                  </dd>
+                </>
+              )}
+              {issue.details.title !== undefined && (
+                <>
+                  <dt>Title</dt>
+                  <dd>
+                    ESL {issue.lesson.title ?? 'Untitled'} · Google{' '}
+                    {issue.details.title ?? 'Untitled'}
+                  </dd>
+                </>
+              )}
+            </dl>
+          )}
+          <div className="calendar-actions">
+            {issue.kind === 'lesson' && issue.studentId && (
+              <Link to={lessonUrl(issue.id, issue.studentId)} onClick={() => setExpanded(false)}>
+                Open lesson
+              </Link>
+            )}
+            {issue.eventUrl && (
+              <a href={issue.eventUrl} target="_blank" rel="noreferrer">
+                Open in Google
+              </a>
+            )}
+            {issue.reviewVersion && connection?.canSchedule && (
+              <button
+                className="calendar-button"
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  const version = issue.reviewVersion!;
+                  void run(() => keepCalendarLessonRecord(workspaceId, issue.id, version));
+                }}
+              >
+                Keep ESL record
+              </button>
+            )}
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
   const statusNotice =
-    status?.errorCode && (status.errorCode !== 'lesson_attention_required' || !issues?.items.length)
+    status?.errorCode && (status.errorCode !== 'lesson_attention_required' || !openIssues.length)
       ? attentionCopy(status.errorCode)
-      : status?.state === 'needs_attention' && !issues?.items.length
+      : status?.state === 'needs_attention' && !openIssues.length && !cancellationIssues.length
         ? 'A calendar operation needs review. Check the submitted setup for recovery options.'
         : null;
   const privacyNotice = (
@@ -468,21 +575,7 @@ export function CalendarSchedulingPanel({
           </div>
         </div>
         <div className="calendar-header-actions">
-          {connected && showSettings ? (
-            <button
-              className="calendar-button calendar-sync-button"
-              type="button"
-              disabled={busy || syncInProgress}
-              onClick={() => void syncNow()}
-            >
-              <RefreshCw
-                size={15}
-                className={syncInProgress ? 'calendar-sync-spinner' : undefined}
-                aria-hidden="true"
-              />
-              {syncInProgress ? 'Syncing…' : 'Sync now'}
-            </button>
-          ) : connected ? null : choosingCalendar ? (
+          {connected ? null : choosingCalendar ? (
             calendars.length === 0 ? (
               <button
                 className="calendar-button calendar-button-primary"
@@ -562,31 +655,37 @@ export function CalendarSchedulingPanel({
       {(!studioV2 || activeView === 'settings') && (
         <>
           {statusNotice && <p className="calendar-notice">{statusNotice}</p>}
-          {issues && issues.items.length > 0 && (
+          {(openIssues.length > 0 || cancellationIssues.length > 0) && (
             <section className="calendar-notice" aria-label="Teaching calendar issues">
               <strong>Teaching calendar issues</strong>
-              <ul className="calendar-issue-list">
-                {issues.items.map((issue) => (
-                  <li key={`${issue.kind}:${issue.id}`}>
-                    <strong>{issue.studentName}</strong>
-                    {' · '}
-                    {issue.startsAt
-                      ? formatTutorTime(issue.startsAt, timezone)
-                      : issue.kind === 'series'
-                        ? 'Recurring series'
-                        : 'Linked event'}
-                    <p>{attentionCopy(issue.errorCode)}</p>
-                    {issue.eventUrl && (
-                      <a href={issue.eventUrl} target="_blank" rel="noreferrer">
-                        Open in Google
-                      </a>
-                    )}
-                  </li>
-                ))}
-              </ul>
-              {issues.hasMore && <p>Showing the first {issues.items.length} issues.</p>}
+              {openIssues.length > 0 && renderIssues(openIssues)}
+              {cancellationIssues.length > 0 && (
+                <ul className="calendar-issue-list">
+                  {cancellationIssues.map((op) => (
+                    <li key={op.id}>
+                      <strong>Cancellation needs review</strong>
+                      <p>{attentionCopy(op.errorCode ?? '')}</p>
+                      {op.lessonId && op.studentId && (
+                        <Link
+                          to={lessonUrl(op.lessonId, op.studentId)}
+                          onClick={() => setExpanded(false)}
+                        >
+                          Open lesson
+                        </Link>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
             </section>
           )}
+          {pastIssues.length > 0 && (
+            <details className="calendar-v2-disclosure">
+              <summary>Past issues</summary>
+              {renderIssues(pastIssues)}
+            </details>
+          )}
+          {issues?.hasMore && <p>Showing the first {issues.items.length} issues.</p>}
         </>
       )}
       {studioV2 && !connected && connection?.enabled && !canConnect ? (
@@ -629,6 +728,21 @@ export function CalendarSchedulingPanel({
         >
           {!studioV2 && <summary>Connection settings</summary>}
           <div className="calendar-connection-body">
+            {connected && connection?.canSchedule && (
+              <button
+                className="calendar-button calendar-sync-button"
+                type="button"
+                disabled={busy || syncInProgress}
+                onClick={() => void syncNow()}
+              >
+                <RefreshCw
+                  size={15}
+                  className={syncInProgress ? 'calendar-sync-spinner' : undefined}
+                  aria-hidden="true"
+                />
+                {syncInProgress ? 'Syncing…' : 'Sync now'}
+              </button>
+            )}
             {connection?.connection && !choosingCalendar ? (
               <dl className="calendar-connection-facts">
                 <div>
@@ -1314,11 +1428,16 @@ export function CalendarSchedulingPanel({
           className="product-button product-button--quiet"
           onClick={(event) => {
             drawerTrigger.current = event.currentTarget;
-            setDrawerView(needsAttention ? 'settings' : 'schedule');
+            setDrawerView(needsAttention || pastIssues.length ? 'settings' : 'schedule');
             setExpanded(true);
           }}
         >
-          {needsAttention ? 'Review calendar issues' : 'Manage'} <span aria-hidden="true">→</span>
+          {needsAttention
+            ? 'Review calendar issues'
+            : pastIssues.length
+              ? 'Review past issues'
+              : 'Manage'}{' '}
+          <span aria-hidden="true">→</span>
         </button>
         {studentId && canSchedule && (
           <button

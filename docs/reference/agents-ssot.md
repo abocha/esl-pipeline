@@ -110,7 +110,11 @@ For deep system maps, prefer the linked docs rather than growing this file again
   recovery cannot resend invitations. Exact provider identities retain lesson IDs. Unused future
   projections may be replaced atomically when Google replaces identities, preserving the visible
   schedule without duplicate/canceled replacement noise; completed, charged, elapsed and linked
-  history stays protected. Registered association plus durable create-request provenance establishes
+  history stays protected from identity replacement and retroactive schedule changes. On an exact
+  upcoming uncompleted occurrence, Google can move or cancel the lesson while retaining existing
+  preparation links on its lesson ID. ESL can request cancellation of that exact occurrence through
+  Google. Verified cancellation keeps the uncharged ESL record in history. Acknowledged past-only
+  disparities do not affect schedule health. Registered association plus durable create-request provenance establishes
   student ownership, never an inferred old-to-new occurrence mapping. New references cannot attach
   to hidden superseded projections. Sync and completion use the same lesson locks. Retire local
   recurrence generation and materializing reads, preserve historical snapshots and use reviewed

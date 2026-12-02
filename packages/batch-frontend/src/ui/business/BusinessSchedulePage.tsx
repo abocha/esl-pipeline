@@ -14,6 +14,10 @@ import {
 import { normalizeTimezone, timezoneName } from '../../utils/timezones';
 import { CalendarSchedulingPanel } from '../calendar/CalendarSchedulingPanel';
 import {
+  isUpcomingScheduledLesson,
+  useCalendarLessonCancellation,
+} from '../calendar/useCalendarLessonCancellation';
+import {
   lessonChargeLabel,
   lessonHasEnded,
   useLessonChargeReview,
@@ -32,6 +36,7 @@ function formatReminderLessonDetail(
   return topic ? `${date} · ${topic}` : date;
 }
 export const BusinessSchedulePage: React.FC = () => {
+  const calendarCancellation = useCalendarLessonCancellation();
   const { requestChargeReview, chargeReview } = useLessonChargeReview();
   const navigate = useNavigate();
   const tutorTimezone = useWorkspaceTimezone();
@@ -241,6 +246,7 @@ export const BusinessSchedulePage: React.FC = () => {
   const todayKey = dayKey(surface.generatedAt);
   const days = new Map<string, BusinessScheduleSurface['lessons']>();
   for (const lesson of surface.lessons) {
+    if (lesson.status === 'canceled' && lesson.schedulingSource === 'calendar') continue;
     const key = dayKey(lesson.startsAt);
     const items = days.get(key) ?? [];
     items.push(lesson);
@@ -253,10 +259,12 @@ export const BusinessSchedulePage: React.FC = () => {
   return (
     <section ref={surfaceRef} className="business-dashboard-surface" aria-busy={loading}>
       {chargeReview}
+      {calendarCancellation.dialog}
       <CalendarSchedulingPanel
         workspaceId={surface.workspaceId}
         timezone={timezone}
         onLedgerRefresh={load}
+        onCalendarStatus={calendarCancellation.onCalendarStatus}
       />
       <div className="business-agenda-heading">
         <div className="business-schedule-title">
@@ -375,6 +383,7 @@ export const BusinessSchedulePage: React.FC = () => {
                       {lesson.durationMinutes} min · {lesson.status.replaceAll('_', ' ')}
                       {lesson.homework.status === 'not_planned' ? ' · No homework planned' : ''}
                     </span>
+                    {calendarCancellation.statusIndicator(lesson.id)}
                   </div>
                   <div className="business-lesson-actions">
                     {lesson.homework.transcriptResultSessionId ? (
@@ -488,11 +497,42 @@ export const BusinessSchedulePage: React.FC = () => {
                           ) : null}
                           {lesson.calendarEventUrl ? (
                             <a href={lesson.calendarEventUrl} target="_blank" rel="noreferrer">
-                              Open in Google
+                              {isUpcomingScheduledLesson(lesson)
+                                ? 'Reschedule in Google'
+                                : 'Open in Google'}
                             </a>
                           ) : (
-                            <small>Historical / unmanaged</small>
+                            lesson.schedulingSource !== 'calendar' && (
+                              <small>Historical / unmanaged</small>
+                            )
                           )}
+                          {isUpcomingScheduledLesson(lesson) &&
+                            lesson.schedulingSource === 'calendar' &&
+                            calendarCancellation.canCancel && (
+                              <button
+                                type="button"
+                                disabled={
+                                  calendarCancellation.operationState(lesson.id) === 'pending'
+                                }
+                                onClick={() => {
+                                  surfaceRef.current
+                                    ?.querySelector<HTMLElement>(
+                                      '.business-status-actions > button[aria-expanded="true"]',
+                                    )
+                                    ?.focus();
+                                  setOpenLessonActionsId(null);
+                                  calendarCancellation.open({
+                                    workspaceId: surface.workspaceId,
+                                    studentId: lesson.studentId,
+                                    id: lesson.id,
+                                    startsAt: lesson.startsAt,
+                                    displayTime: formatDateTime(lesson.startsAt, timezone),
+                                  });
+                                }}
+                              >
+                                Cancel lesson
+                              </button>
+                            )}
                         </div>
                       ) : null}
                     </div>
@@ -502,9 +542,7 @@ export const BusinessSchedulePage: React.FC = () => {
             </div>
           </section>
         ))}
-        {!surface.lessons.length ? (
-          <p className="business-muted">No lessons in this range.</p>
-        ) : null}
+        {!days.size ? <p className="business-muted">No lessons in this range.</p> : null}
       </section>
       <section className="business-followups" aria-labelledby="business-followups-title">
         <header className="business-section-heading">

@@ -36,6 +36,9 @@ export class GoogleCalendarError extends Error {
     public code:
       | 'not_found'
       | 'conflict'
+      | 'stale_version'
+      | 'event_deleted'
+      | 'event_write_forbidden'
       | 'cursor_expired'
       | 'permission_denied'
       | 'unauthorized'
@@ -60,6 +63,7 @@ export interface CalendarProvider {
     event: Record<string, unknown>,
     invite: boolean,
   ): Promise<GoogleCalendarEvent>;
+  cancel(connectionId: string, generation: string, eventId: string, version: string): Promise<void>;
   changes(
     connectionId: string,
     generation: string,
@@ -112,6 +116,7 @@ export class GoogleCalendarClient implements CalendarProvider {
     path: string,
     query: Record<string, string>,
     body?: Record<string, unknown>,
+    deleteVersion?: string,
   ): Promise<unknown> {
     const access = await getCalendarAccess(connectionId, Number(generation));
     const url = new URL(
@@ -121,10 +126,11 @@ export class GoogleCalendarClient implements CalendarProvider {
     let response: Response;
     try {
       response = await this.fetcher(url, {
-        method: body ? 'POST' : 'GET',
+        method: deleteVersion ? 'DELETE' : body ? 'POST' : 'GET',
         headers: {
           Authorization: `Bearer ${access.accessToken}`,
           ...(body ? { 'Content-Type': 'application/json' } : {}),
+          ...(deleteVersion ? { 'If-Match': deleteVersion } : {}),
         },
         body: body ? JSON.stringify(body) : undefined,
         signal: AbortSignal.timeout(20000),
@@ -140,21 +146,28 @@ export class GoogleCalendarClient implements CalendarProvider {
           ? 'not_found'
           : response.status === 409
             ? 'conflict'
-            : response.status === 410
-              ? 'cursor_expired'
-              : response.status === 401
-                ? 'unauthorized'
-                : quotaLimited
-                  ? 'rate_limited'
-                  : response.status === 403
-                    ? 'permission_denied'
-                    : response.status === 429
-                      ? 'rate_limited'
-                      : response.status >= 500
-                        ? 'provider_unavailable'
-                        : 'invalid_request';
+            : response.status === 412
+              ? 'stale_version'
+              : response.status === 410
+                ? /^events\/[^/]+$/.test(path)
+                  ? 'event_deleted'
+                  : 'cursor_expired'
+                : response.status === 401
+                  ? 'unauthorized'
+                  : quotaLimited
+                    ? 'rate_limited'
+                    : response.status === 403
+                      ? deleteVersion
+                        ? 'event_write_forbidden'
+                        : 'permission_denied'
+                      : response.status === 429
+                        ? 'rate_limited'
+                        : response.status >= 500
+                          ? 'provider_unavailable'
+                          : 'invalid_request';
       throw new GoogleCalendarError(code, quotaLimited || response.status >= 500);
     }
+    if (deleteVersion) return;
     try {
       return await response.json();
     } catch {
@@ -168,8 +181,24 @@ export class GoogleCalendarClient implements CalendarProvider {
       );
     } catch (error) {
       if (error instanceof GoogleCalendarError && error.code === 'not_found') return null;
+      if (error instanceof GoogleCalendarError && error.code === 'event_deleted')
+        return { id, status: 'cancelled' };
       if (error instanceof z.ZodError) throw new GoogleCalendarError('invalid_provider_response');
       throw error;
+    }
+  }
+  async cancel(c: string, g: string, id: string, version: string) {
+    try {
+      await this.request(
+        c,
+        g,
+        `events/${encodeURIComponent(id)}`,
+        { sendUpdates: 'all' },
+        undefined,
+        version,
+      );
+    } catch (error) {
+      if (!(error instanceof GoogleCalendarError) || error.code !== 'event_deleted') throw error;
     }
   }
   async insert(c: string, g: string, event: Record<string, unknown>, invite: boolean) {

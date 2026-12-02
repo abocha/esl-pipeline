@@ -866,6 +866,36 @@ describe('StudentScheduleBillingPage', () => {
     await screen.findByText('No upcoming occurrences.');
     expect(screen.getByText('Not scheduled')).toBeTruthy();
   });
+  it('opens and refreshes the exact linked lesson outside the loaded schedule pages', async () => {
+    const lessonId = 'a0b1c2d3-aaaa-4bbb-8ccc-0123456789ab';
+    const linked = {
+      ...makeSurface().lessons[0],
+      id: lessonId,
+      title: 'Older linked lesson',
+      startsAt: '2020-01-07T04:00:00Z',
+      notes: null,
+    };
+    apiMocks.getStudentLesson
+      .mockResolvedValueOnce(linked)
+      .mockResolvedValue({ ...linked, notes: 'Updated linked lesson notes' });
+    apiMocks.updateStudentLesson.mockResolvedValue(makeSurface());
+    renderSplitPage(`schedule#lesson-${lessonId}`);
+    const lesson = await screen.findByText('Older linked lesson');
+    const row = lesson.closest('article')!;
+    expect(row.id).toBe(`lesson-${lessonId}`);
+    expect(apiMocks.getStudentLesson).toHaveBeenCalledWith('student-alex', lessonId);
+    fireEvent.click(within(row).getByText('Details'));
+    fireEvent.click(within(row).getByRole('button', { name: 'Edit' }));
+    fireEvent.change(within(row).getByLabelText('Notes'), {
+      target: { value: 'Updated linked lesson notes' },
+    });
+    fireEvent.click(within(row).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(apiMocks.getStudentLesson).toHaveBeenCalledTimes(2));
+    fireEvent.click(await within(row).findByRole('button', { name: 'Edit' }));
+    expect((within(row).getByLabelText('Notes') as HTMLTextAreaElement).value).toBe(
+      'Updated linked lesson notes',
+    );
+  });
 
   it('marks scheduled lessons complete and chargeable', async () => {
     renderPage();

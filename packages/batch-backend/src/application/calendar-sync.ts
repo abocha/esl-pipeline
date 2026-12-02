@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 
+import type { CalendarIssueDto } from '@esl-pipeline/contracts';
+
 import {
   type CalendarConnection,
   CalendarError,
@@ -26,9 +28,10 @@ interface ScheduleBinding {
   source_version: string | null;
   setup_operation_id: string | null;
   attention_code: string | null;
+  projected_until?: Date | null;
   provider_deleted?: boolean;
 }
-interface LessonBinding {
+export interface LessonBinding {
   lesson_id: string;
   provider_event_id: string;
   original_start_time: string | null;
@@ -36,6 +39,7 @@ interface LessonBinding {
   canceled_by_calendar: boolean;
   provider_status: string;
   source_version: string | null;
+  attention_code: string | null;
 }
 export function calendarEventTiming(
   event: GoogleCalendarEvent,
@@ -99,16 +103,22 @@ async function attention(
   bindingId: string,
   lessonId: string | null,
   code: string,
+  details?: CalendarIssueDto['details'],
 ): Promise<void> {
-  await client.query('UPDATE calendar_schedule_bindings SET attention_code=$2 WHERE id=$1', [
-    bindingId,
-    code,
-  ]);
-  if (lessonId)
-    await client.query('UPDATE calendar_lesson_bindings SET attention_code=$2 WHERE lesson_id=$1', [
-      lessonId,
+  if (lessonId) {
+    await client.query(
+      `UPDATE calendar_lesson_bindings SET
+         reviewed_attention=CASE WHEN attention_code=$2 AND attention_details IS NOT DISTINCT FROM $3::jsonb
+           THEN reviewed_attention ELSE NULL END,
+         attention_code=$2,attention_details=$3 WHERE lesson_id=$1`,
+      [lessonId, code, details ? JSON.stringify(details) : null],
+    );
+  } else {
+    await client.query('UPDATE calendar_schedule_bindings SET attention_code=$2 WHERE id=$1', [
+      bindingId,
       code,
     ]);
+  }
 }
 /** Caller holds operation/connection fence; same row lock as completion/session linking. */
 export async function projectCalendarObservation(
@@ -150,7 +160,13 @@ export async function projectCalendarObservation(
     new Date(event.updated) < link.provider_updated_at
   )
     return;
-  if (link && event.etag && link.source_version === event.etag) return;
+  if (
+    link &&
+    event.etag &&
+    link.source_version === event.etag &&
+    link.attention_code !== 'provider_event_missing'
+  )
+    return;
   if (event.status === 'cancelled') {
     if (link) await cancelCalendarLesson(client, binding, link, event, now);
     return;
@@ -236,13 +252,7 @@ export async function projectCalendarObservation(
   const lesson = (
     await client.query(
       `SELECT l.*,
-    EXISTS(SELECT 1 FROM student_credit_events c WHERE c.source_lesson_id=l.id OR c.id=l.credit_event_id) AS has_credit,
-    EXISTS(SELECT 1 FROM assignment_sessions s WHERE s.lesson_id=l.id) AS has_session,
-    EXISTS(SELECT 1 FROM prompt_packages p WHERE p.lesson_id=l.id) AS has_prompt,
-    EXISTS(SELECT 1 FROM drafts d WHERE d.lesson_id=l.id) AS has_draft,
-    EXISTS(SELECT 1 FROM jobs j WHERE j.lesson_id=l.id) AS has_job,
-    EXISTS(SELECT 1 FROM homework_memory_entries h WHERE h.lesson_id=l.id) AS has_homework,
-    EXISTS(SELECT 1 FROM student_profile_candidates p WHERE p.source_lesson_id=l.id) AS has_candidate
+    EXISTS(SELECT 1 FROM student_credit_events c WHERE c.source_lesson_id=l.id OR c.id=l.credit_event_id) AS has_credit
     FROM student_lessons l WHERE l.id=$1`,
       [link.lesson_id],
     )
@@ -259,7 +269,7 @@ export async function projectCalendarObservation(
     lesson.timezone !== timing.timezone ||
     lesson.title !== (event.summary ?? null) ||
     Boolean(lesson.schedule_hidden_at) ||
-    lesson.status !== 'scheduled';
+    lesson.status === 'canceled';
   const protectedLesson =
     lesson.status === 'completed' ||
     lesson.status === 'no_show' ||
@@ -267,19 +277,20 @@ export async function projectCalendarObservation(
     lesson.credit_event_id ||
     lesson.completed_by ||
     lesson.has_credit ||
-    lesson.has_session ||
-    lesson.has_prompt ||
-    lesson.has_draft ||
-    lesson.has_job ||
-    lesson.has_homework ||
-    lesson.has_candidate ||
     new Date(lesson.starts_at) < now ||
     (lesson.schedule_hidden_at && lesson.schedule_hidden_reason !== 'calendar_projection_replaced');
   if (
     changed &&
     (protectedLesson || (lesson.status === 'canceled' && !link.canceled_by_calendar))
   ) {
-    await attention(client, binding.id, link.lesson_id, 'protected_lesson_changed');
+    await attention(client, binding.id, link.lesson_id, 'protected_lesson_changed', {
+      ...(new Date(lesson.starts_at).getTime() !== timing.startsAt.getTime()
+        ? { startsAt: timing.startsAt.toISOString() }
+        : {}),
+      ...(lesson.duration_minutes !== timing.duration ? { durationMinutes: timing.duration } : {}),
+      ...(lesson.timezone !== timing.timezone ? { timezone: timing.timezone } : {}),
+      ...(lesson.title !== (event.summary ?? null) ? { title: event.summary ?? null } : {}),
+    });
     return;
   }
   if (changed)
@@ -288,7 +299,10 @@ export async function projectCalendarObservation(
       [link.lesson_id, timing.startsAt, timing.timezone, timing.duration, event.summary ?? null],
     );
   await client.query(
-    `UPDATE calendar_lesson_bindings SET provider_event_id=$2,source_version=$3,provider_updated_at=$4,provider_status=$5,canceled_by_calendar=false,event_url=$6,attention_code=$7 WHERE lesson_id=$1`,
+    `UPDATE calendar_lesson_bindings SET provider_event_id=$2,source_version=$3,provider_updated_at=$4,
+       provider_status=$5,canceled_by_calendar=false,event_url=$6,
+       reviewed_attention=CASE WHEN attention_code=$7 AND attention_details IS NULL THEN reviewed_attention ELSE NULL END,
+       attention_code=$7,attention_details=NULL WHERE lesson_id=$1`,
     [
       link.lesson_id,
       event.id,
@@ -300,9 +314,9 @@ export async function projectCalendarObservation(
     ],
   );
 }
-async function cancelCalendarLesson(
+export async function cancelCalendarLesson(
   client: PoolClient,
-  binding: ScheduleBinding,
+  binding: Pick<ScheduleBinding, 'id'>,
   link: LessonBinding,
   event: GoogleCalendarEvent,
   now: Date,
@@ -321,13 +335,7 @@ async function cancelCalendarLesson(
   const refs = (
     await client.query(
       `SELECT
-    EXISTS(SELECT 1 FROM student_credit_events WHERE source_lesson_id=$1 OR id=$2) OR
-    EXISTS(SELECT 1 FROM assignment_sessions WHERE lesson_id=$1) OR
-    EXISTS(SELECT 1 FROM prompt_packages WHERE lesson_id=$1) OR
-    EXISTS(SELECT 1 FROM drafts WHERE lesson_id=$1) OR
-    EXISTS(SELECT 1 FROM jobs WHERE lesson_id=$1) OR
-    EXISTS(SELECT 1 FROM homework_memory_entries WHERE lesson_id=$1) OR
-    EXISTS(SELECT 1 FROM student_profile_candidates WHERE source_lesson_id=$1) AS protected`,
+    EXISTS(SELECT 1 FROM student_credit_events WHERE source_lesson_id=$1 OR id=$2) AS protected`,
       [link.lesson_id, lesson.credit_event_id],
     )
   ).rows[0];
@@ -349,7 +357,9 @@ async function cancelCalendarLesson(
     [link.lesson_id],
   );
   await client.query(
-    `UPDATE calendar_lesson_bindings SET source_version=$2,provider_updated_at=$3,provider_status='cancelled',canceled_by_calendar=true,attention_code=NULL WHERE lesson_id=$1`,
+    `UPDATE calendar_lesson_bindings SET source_version=COALESCE($2,source_version),
+       provider_updated_at=COALESCE($3,provider_updated_at),provider_status='cancelled',
+       canceled_by_calendar=true,attention_code=NULL,attention_details=NULL,reviewed_attention=NULL WHERE lesson_id=$1`,
     [link.lesson_id, event.etag ?? null, event.updated ?? null],
   );
 }
@@ -558,9 +568,20 @@ export async function processCalendarRefresh(
     binding.provider_event_id,
   );
   if (!master) {
-    await fencedProjection(op, async (client) =>
-      attention(client, binding.id, null, 'provider_event_missing'),
-    );
+    await fencedProjection(op, async (client) => {
+      const linked = (
+        await client.query<LessonBinding>(
+          'SELECT * FROM calendar_lesson_bindings WHERE schedule_binding_id=$1',
+          [binding.id],
+        )
+      ).rows[0];
+      if (
+        linked?.provider_status === 'cancelled' ||
+        linked?.attention_code === 'protected_lesson_deleted'
+      )
+        return;
+      await attention(client, binding.id, linked?.lesson_id ?? null, 'provider_event_missing');
+    });
     return;
   }
   if (master.id !== binding.provider_event_id)
@@ -579,7 +600,13 @@ export async function processCalendarRefresh(
     return;
   }
   if (binding.kind === 'one_off') {
-    await fencedProjection(op, (client) => projectCalendarObservation(client, binding, master));
+    await fencedProjection(op, async (client) => {
+      await projectCalendarObservation(client, binding, master);
+      await client.query(
+        "UPDATE calendar_schedule_bindings SET attention_code=NULL WHERE id=$1 AND attention_code='provider_event_missing'",
+        [binding.id],
+      );
+    });
     return;
   }
 }
@@ -604,8 +631,15 @@ async function projectCalendarSeriesFamily(
     if (family.length > 32) throw new CalendarError('provider_projection_limit');
     const ids = family.map((item) => item.id);
     const known = (
-      await client.query<LessonBinding & { schedule_binding_id: string }>(
-        `SELECT b.* FROM calendar_lesson_bindings b JOIN student_lessons l ON l.id=b.lesson_id
+      await client.query<
+        LessonBinding & {
+          schedule_binding_id: string;
+          lesson_status: string;
+          schedule_hidden_at: Date | null;
+        }
+      >(
+        `SELECT b.*,l.status AS lesson_status,l.schedule_hidden_at
+       FROM calendar_lesson_bindings b JOIN student_lessons l ON l.id=b.lesson_id
        WHERE b.schedule_binding_id=ANY($1::uuid[]) AND l.starts_at>=now() ORDER BY b.lesson_id LIMIT 1001`,
         [ids],
       )
@@ -735,30 +769,38 @@ async function projectCalendarSeriesFamily(
           [collection.binding.id, collection.master.etag ?? null],
         );
     const lost = snapshot.known.filter((link) => {
+      // An earlier exact cancellation is part of lesson history, even when a sibling or
+      // a new series occurrence is visible. Hidden replacement rows remain eligible to restore.
+      if (
+        link.lesson_status === 'canceled' &&
+        link.canceled_by_calendar &&
+        !link.schedule_hidden_at
+      )
+        return false;
       const collection = collections.find((item) => item.binding.id === link.schedule_binding_id)!;
       const event = collection.events.get(link.provider_event_id);
       return collection.missing.has(link.lesson_id) || event?.status === 'cancelled';
     });
-    const added = collections.some((collection) =>
-      [...collection.events.values()].some(
-        (event) =>
-          event.status !== 'cancelled' &&
-          !snapshot.known.some(
-            (link) =>
-              link.provider_event_id === event.id ||
-              (link.schedule_binding_id === collection.binding.id &&
-                link.original_start_time === occurrenceIdentity(event)),
-          ),
-      ),
+    // A new identity in the previously projected range (or on an unprojected successor)
+    // is replacement evidence. Live siblings and expansion beyond the range are routine.
+    const replacing = collections.some((collection) =>
+      [...collection.events.values()].some((event) => {
+        if (event.status === 'cancelled') return false;
+        const original = occurrenceIdentity(event);
+        if (
+          collection.binding.projected_until &&
+          original &&
+          Date.parse(original) >= collection.binding.projected_until.getTime()
+        )
+          return false;
+        return !snapshot.known.some(
+          (link) =>
+            link.provider_event_id === event.id ||
+            (link.schedule_binding_id === collection.binding.id &&
+              link.original_start_time === original),
+        );
+      }),
     );
-    // A successor can appear before/after the old master's feed item. Its exact creation
-    // family is sufficient to replace unused projections, not to remap protected history.
-    const replacing =
-      added ||
-      snapshot.family.length > 1 ||
-      collections.some((collection) =>
-        [...collection.events.values()].some((event) => event.status !== 'cancelled'),
-      );
     if (replacing && lost.length) {
       const eligible = [];
       for (const link of lost) {
@@ -781,7 +823,7 @@ async function projectCalendarSeriesFamily(
           [link.lesson_id],
         );
         await client.query(
-          "UPDATE calendar_lesson_bindings SET provider_status='cancelled',canceled_by_calendar=true,source_version=NULL,attention_code=NULL WHERE lesson_id=$1",
+          "UPDATE calendar_lesson_bindings SET provider_status='cancelled',canceled_by_calendar=true,source_version=NULL,attention_code=NULL,attention_details=NULL,reviewed_attention=NULL WHERE lesson_id=$1",
           [link.lesson_id],
         );
       }

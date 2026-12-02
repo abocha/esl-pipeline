@@ -140,6 +140,9 @@ Core surfaces:
 - ESL-62 replaces local lesson creation/time editing with the selected Google Calendar workflow.
   Google owns recurrence and later timing edits; the backend retains lesson identity, completion,
   credits and source links. Optional student email is operational contact, never an identity key.
+  An ESL cancellation checks the exact linked upcoming occurrence and submits a version-conditional
+  Google cancellation through the durable Calendar dispatcher. Historical discrepancies can be
+  acknowledged without changing the lesson or the Google event.
   Several weekly slots create independent series with separate durable recovery outcomes. See the
   [Calendar runbook](../../docs/operations/google-calendar-cutover.md) for configuration, retirement,
   callback security and provider/production acceptance gates.
