@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.0.0] - 2026-12-02
+
+### Changed
+
+- Automated release from PR #497: feat(tts): author Gemini Flash-Lite pronunciation directions (ESL-106) (https://github.com/abocha/esl-pipeline/pull/497)
+
 ## [24.0.1] - 2026-11-27
 
 ### Changed
