@@ -7,12 +7,14 @@ import {
   bindCalendarEvent,
   listUnlinkedCalendarEvents,
 } from '../../application/calendar-association.js';
+import { requestCalendarLessonCancellation } from '../../application/calendar-cancellation.js';
 import { requestCalendarSync } from '../../application/calendar-dispatcher.js';
 import {
   adoptCalendarOperation,
   createCalendarSetup,
   getCalendarSchedulingStatus,
   getCalendarSetup,
+  keepCalendarLessonRecord,
   retryCalendarOperation,
   reviewCalendarOperation,
 } from '../../application/calendar-scheduling.js';
@@ -119,6 +121,33 @@ export function registerCalendarSchedulingRoutes(
     202,
   );
   route('POST', `${base}/sync`, (workspace, user) => requestCalendarSync(workspace, user), 202);
+  route(
+    'POST',
+    '/workspaces/:workspaceId/students/:studentId/calendar/lessons/:lessonId/cancel',
+    (workspace, user, req) => {
+      const params = z.object({ studentId: z.uuid(), lessonId: z.uuid() }).parse(req.params);
+      const body = z
+        .object({ startsAt: z.iso.datetime({ offset: true }) })
+        .strict()
+        .parse(req.body);
+      return requestCalendarLessonCancellation(
+        workspace,
+        params.studentId,
+        params.lessonId,
+        user,
+        new Date(body.startsAt).toISOString(),
+      );
+    },
+    202,
+  );
+  route('POST', `${base}/lesson-issues/:lessonId/keep-record`, (workspace, user, req) => {
+    const lessonId = z.uuid().parse((req.params as { lessonId: string }).lessonId);
+    const body = z
+      .object({ reviewVersion: z.string().regex(/^[a-f0-9]{64}$/) })
+      .strict()
+      .parse(req.body);
+    return keepCalendarLessonRecord(workspace, user, lessonId, body.reviewVersion);
+  });
   route('GET', `${base}/unlinked-events`, async (workspace, user, req) => {
     const query = z
       .object({ pageToken: z.string().min(1).max(8192).optional() })

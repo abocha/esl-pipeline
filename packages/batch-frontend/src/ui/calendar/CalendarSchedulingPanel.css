@@ -204,6 +204,22 @@
   padding-left: 1.25rem;
 }
 
+.calendar-issue-differences {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.25rem 0.65rem;
+  margin: 0.5rem 0;
+}
+
+.calendar-issue-differences dt {
+  font-weight: 600;
+}
+
+.calendar-issue-differences dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 .calendar-scheduling-panel .calendar-intro,
 .calendar-scheduling-panel .calendar-connection-body,
 .calendar-scheduling-panel .calendar-creation,

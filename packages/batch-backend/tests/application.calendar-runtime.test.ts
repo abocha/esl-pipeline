@@ -8,6 +8,7 @@ import {
   bindCalendarEvent,
   listUnlinkedCalendarEvents,
 } from '../src/application/calendar-association.js';
+import { requestCalendarLessonCancellation } from '../src/application/calendar-cancellation.js';
 import {
   dispatchCalendarWork,
   processCalendarCreate,
@@ -17,6 +18,7 @@ import {
   createCalendarSetup,
   getCalendarSchedulingStatus,
   getCalendarSetup,
+  keepCalendarLessonRecord,
   retryCalendarOperation,
   reviewCalendarOperation,
 } from '../src/application/calendar-scheduling.js';
@@ -101,13 +103,17 @@ function providerFixture() {
     },
   );
   const get = vi.fn(async (_c: string, _g: string, id: string) => events.get(id) ?? null);
+  const cancel = vi.fn(async (_c: string, _g: string, id: string, _version: string) => {
+    events.set(id, { id, status: 'cancelled' });
+  });
   const changes = vi.fn(async () => ({ items: [], nextSyncToken: 'sync-1' }) as GoogleCalendarPage);
   const instances = vi.fn(async () => ({ items: [] }) as GoogleCalendarPage);
   return {
-    provider: { get, insert, changes, instances } satisfies CalendarProvider,
+    provider: { get, insert, cancel, changes, instances } satisfies CalendarProvider,
     events,
     insert,
     get,
+    cancel,
     changes,
     instances,
   };
@@ -707,7 +713,7 @@ describePg('Calendar durable runtime with PostgreSQL and a controlled provider',
       ).rows[0].attention_code,
     ).toBe('protected_lesson_deleted');
     const status = await getCalendarSchedulingStatus(workspace, member);
-    expect(status.issues).toEqual({
+    expect(status.issues).toMatchObject({
       items: [
         {
           id: original.id,
@@ -721,7 +727,7 @@ describePg('Calendar durable runtime with PostgreSQL and a controlled provider',
       hasMore: false,
     });
   });
-  it('rechecks committed source lineage after waiting for a concurrent FK insertion on the lesson', async () => {
+  it('moves an exact future occurrence and keeps a concurrently attached preparation', async () => {
     const binding = await bindingFixture();
     await project(binding, occurrence());
     const lessonId = (await q('SELECT id FROM student_lessons WHERE student_id=$1', [student]))
@@ -791,8 +797,214 @@ describePg('Calendar durable runtime with PostgreSQL and a controlled provider',
         [lessonId],
       )
     ).rows[0];
-    expect(retained.starts_at.toISOString()).toBe('2030-01-07T04:00:00.000Z');
-    expect(retained.attention_code).toBe('protected_lesson_changed');
+    expect(retained.starts_at.toISOString()).toBe('2030-01-08T06:00:00.000Z');
+    expect(retained.attention_code).toBeNull();
+    expect(
+      (await q('SELECT lesson_id FROM assignment_sessions WHERE lesson_id=$1', [lessonId])).rows,
+    ).toEqual([{ lesson_id: lessonId }]);
+  });
+  it('cancels only the queued recurring occurrence and recovers a lost response without repeating the write', async () => {
+    const f = providerFixture();
+    const binding = await bindingFixture();
+    const target = occurrence();
+    const sibling = occurrence('sibling', {
+      originalStartTime: { dateTime: '2030-01-14T04:00:00Z' },
+      start: { dateTime: '2030-01-14T04:00:00Z' },
+      end: { dateTime: '2030-01-14T05:00:00Z' },
+    });
+    for (const event of [target, sibling]) {
+      await project(binding, event);
+      f.events.set(event.id, event);
+    }
+    const lessonId = (
+      await q(
+        "SELECT lesson_id FROM calendar_lesson_bindings WHERE provider_event_id='instance' AND connection_id=$1",
+        [connection],
+      )
+    ).rows[0].lesson_id;
+    const preparationId = randomUUID();
+    await q(
+      "INSERT INTO assignment_sessions(id,user_id,student_id,lesson_id,confirmed_step,confirmed_snapshot) VALUES($1,$2,$3,$4,'student',$5)",
+      [
+        preparationId,
+        member,
+        student,
+        lessonId,
+        JSON.stringify({
+          student: { studentId: student },
+          source: null,
+          context: null,
+          create: null,
+        }),
+      ],
+    );
+    const startsAt = '2030-01-07T04:00:00.000Z';
+    const [first, duplicate] = await Promise.all([
+      requestCalendarLessonCancellation(workspace, student, lessonId, member, startsAt),
+      requestCalendarLessonCancellation(workspace, student, lessonId, member, startsAt),
+    ]);
+    expect(first).toMatchObject({ kind: 'cancel_lesson', state: 'pending', lessonId });
+    expect(duplicate.id).toBe(first.id);
+    f.cancel.mockImplementationOnce(async (_c, _g, id) => {
+      f.events.delete(id);
+      throw new GoogleCalendarError('provider_unavailable', true);
+    });
+    await dispatchCalendarWork(f.provider);
+    expect((await opFor(first.id)).state).toBe('retry_wait');
+    expect(
+      (await q('SELECT status FROM student_lessons WHERE id=$1', [lessonId])).rows[0].status,
+    ).toBe('scheduled');
+    await q('UPDATE calendar_operations SET due_at=now() WHERE id=$1', [first.id]);
+    await dispatchCalendarWork(f.provider);
+    expect(f.cancel.mock.calls).toEqual([[connection, '1', 'instance', 'v1']]);
+    expect(f.events.get('sibling')).toEqual(sibling);
+    expect((await opFor(first.id)).state).toBe('succeeded');
+    expect(
+      (
+        await q('SELECT status,consumes_credit,credit_event_id FROM student_lessons WHERE id=$1', [
+          lessonId,
+        ])
+      ).rows[0],
+    ).toEqual({ status: 'canceled', consumes_credit: false, credit_event_id: null });
+    expect((await getCalendarSchedulingStatus(workspace, owner)).lastAppliedAt).toBeTruthy();
+    const tombstone = { ...target, status: 'cancelled', etag: 'v2' };
+    f.events.set('master', confirmed({ id: 'master', recurrence: ['RRULE:FREQ=WEEKLY'] }));
+    f.instances.mockResolvedValue({ items: [tombstone, sibling] });
+    await processCalendarRefresh(
+      await operationFixture('refresh', { bindingId: binding.id }),
+      f.provider,
+    );
+    expect(
+      (await q('SELECT status,schedule_hidden_at FROM student_lessons WHERE id=$1', [lessonId]))
+        .rows,
+    ).toEqual([{ status: 'canceled', schedule_hidden_at: null }]);
+    expect(
+      (await q('SELECT lesson_id FROM assignment_sessions WHERE id=$1', [preparationId])).rows,
+    ).toEqual([{ lesson_id: lessonId }]);
+    expect((await getCalendarSchedulingStatus(workspace, owner)).issues?.items).toEqual([]);
+  });
+
+  it('retains a Google cancellation when the next refresh extends the series horizon', async () => {
+    const f = providerFixture();
+    const binding = await bindingFixture();
+    await q(
+      "UPDATE calendar_schedule_bindings SET projected_until='2030-01-15T00:00:00Z' WHERE id=$1",
+      [binding.id],
+    );
+    const canceled = occurrence();
+    const sibling = occurrence('sibling', {
+      originalStartTime: { dateTime: '2030-01-14T04:00:00Z' },
+      start: { dateTime: '2030-01-14T04:00:00Z' },
+      end: { dateTime: '2030-01-14T05:00:00Z' },
+    });
+    const extra = occurrence('horizon-extension', {
+      originalStartTime: { dateTime: '2030-01-21T04:00:00Z' },
+      start: { dateTime: '2030-01-21T04:00:00Z' },
+      end: { dateTime: '2030-01-21T05:00:00Z' },
+    });
+    await project(binding, canceled);
+    await project(binding, sibling);
+    f.events.set('master', confirmed({ id: 'master', recurrence: ['RRULE:FREQ=WEEKLY'] }));
+    f.instances.mockResolvedValue({
+      items: [{ ...canceled, status: 'cancelled', etag: 'v2' }, sibling, extra],
+    });
+    await processCalendarRefresh(
+      await operationFixture('refresh', { bindingId: binding.id }),
+      f.provider,
+    );
+    const { rows } = await q(
+      `SELECT b.provider_event_id,l.status,l.schedule_hidden_at FROM student_lessons l
+       JOIN calendar_lesson_bindings b ON b.lesson_id=l.id WHERE l.student_id=$1 ORDER BY l.starts_at`,
+      [student],
+    );
+    expect(rows).toEqual([
+      { provider_event_id: 'instance', status: 'canceled', schedule_hidden_at: null },
+      { provider_event_id: 'sibling', status: 'scheduled', schedule_hidden_at: null },
+      { provider_event_id: 'horizon-extension', status: 'scheduled', schedule_hidden_at: null },
+    ]);
+  });
+
+  it('leaves a concurrent Google move intact and exposes a cancellation review', async () => {
+    const f = providerFixture();
+    const binding = await bindingFixture();
+    await project(binding, occurrence());
+    f.events.set(
+      'instance',
+      occurrence('instance', {
+        etag: 'new-version',
+        start: { dateTime: '2030-01-07T06:00:00Z' },
+        end: { dateTime: '2030-01-07T07:00:00Z' },
+      }),
+    );
+    const lessonId = (await q('SELECT id FROM student_lessons WHERE student_id=$1', [student]))
+      .rows[0].id;
+    const op = await requestCalendarLessonCancellation(
+      workspace,
+      student,
+      lessonId,
+      member,
+      '2030-01-07T04:00:00.000Z',
+    );
+    await dispatchCalendarWork(f.provider);
+    expect(f.cancel).not.toHaveBeenCalled();
+    expect(await opFor(op.id)).toMatchObject({
+      state: 'needs_review',
+      error_code: 'lesson_cancellation_changed',
+    });
+    expect(
+      (await q('SELECT status FROM student_lessons WHERE id=$1', [lessonId])).rows[0].status,
+    ).toBe('scheduled');
+    expect((await getCalendarSchedulingStatus(workspace, owner)).state).toBe('needs_attention');
+  });
+
+  it('keeps a past discrepancy out of schedule health and reopens it only when the difference changes', async () => {
+    const binding = await bindingFixture();
+    await project(binding, occurrence());
+    const lessonId = (await q('SELECT id FROM student_lessons WHERE student_id=$1', [student]))
+      .rows[0].id;
+    await q("UPDATE student_lessons SET starts_at='2020-01-07T04:00:00Z' WHERE id=$1", [lessonId]);
+    await q('UPDATE workspace_calendar_connections SET last_synced_at=now() WHERE id=$1', [
+      connection,
+    ]);
+    const changed = occurrence('instance', { etag: 'v2', summary: 'Moved in Google' });
+    await project(binding, changed);
+    const status = await getCalendarSchedulingStatus(workspace, member);
+    expect(status.state).toBe('synced');
+    const review = status.issues?.items[0];
+    expect(review).toMatchObject({
+      id: lessonId,
+      historical: true,
+      details: { title: 'Moved in Google' },
+    });
+    await keepCalendarLessonRecord(workspace, member, lessonId, review!.reviewVersion!);
+    await project(binding, { ...changed, etag: 'v3' });
+    expect((await getCalendarSchedulingStatus(workspace, member)).issues?.items).toEqual([]);
+    await project(binding, { ...changed, etag: 'v4', summary: 'Moved again' });
+    await expect(
+      keepCalendarLessonRecord(workspace, member, lessonId, review!.reviewVersion!),
+    ).rejects.toMatchObject({ code: 'calendar_issue_changed' });
+    expect((await getCalendarSchedulingStatus(workspace, member)).issues?.items[0]).toMatchObject({
+      id: lessonId,
+      details: { title: 'Moved again' },
+    });
+  });
+  it('keeps an acknowledged past decline closed when only the Google event version changes', async () => {
+    const binding = await bindingFixture();
+    const instance = occurrence('instance', { attendees: [{ responseStatus: 'declined' }] });
+    await project(binding, instance);
+    const lessonId = (await q('SELECT id FROM student_lessons WHERE student_id=$1', [student]))
+      .rows[0].id;
+    const past = '2020-01-07T04:00:00Z';
+    await q('UPDATE student_lessons SET starts_at=$2 WHERE id=$1', [lessonId, past]);
+    const issue = (await getCalendarSchedulingStatus(workspace, owner)).issues?.items[0];
+    await keepCalendarLessonRecord(workspace, owner, lessonId, issue!.reviewVersion!);
+    await project(binding, {
+      ...instance,
+      etag: 'v2',
+      start: { dateTime: past, timeZone: 'Asia/Bangkok' },
+      end: { dateTime: '2020-01-07T05:00:00Z' },
+    });
+    expect((await getCalendarSchedulingStatus(workspace, owner)).issues?.items).toEqual([]);
   });
   it('does not cancel absent occurrences on incomplete instance pagination or lost access', async () => {
     const f = providerFixture();

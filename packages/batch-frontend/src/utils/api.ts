@@ -31,6 +31,7 @@ import type {
   BusinessSettingsDto,
   BusinessStatsSurfaceResponse,
   CalendarConnectionStatusDto,
+  CalendarOperationDto,
   CalendarOperationReviewDto,
   CalendarSchedulingStatusDto,
   CalendarSelectionDto,
@@ -3954,6 +3955,31 @@ export async function retryCalendarOperation(
 }
 export async function requestCalendarSync(workspaceId: string): Promise<void> {
   await apiClient.post(calendarPath(workspaceId, 'sync'));
+}
+export async function cancelCalendarLesson(
+  workspaceId: string,
+  studentId: string,
+  lessonId: string,
+  startsAt: string,
+): Promise<CalendarOperationDto> {
+  return (
+    await apiClient.post(
+      buildApiProxyPath(
+        `/workspaces/${encodeURIComponent(workspaceId)}/students/${encodeURIComponent(studentId)}/calendar/lessons/${encodeURIComponent(lessonId)}/cancel`,
+      ),
+      { startsAt },
+    )
+  ).data;
+}
+export async function keepCalendarLessonRecord(
+  workspaceId: string,
+  lessonId: string,
+  reviewVersion: string,
+): Promise<void> {
+  await apiClient.post(
+    calendarPath(workspaceId, `lesson-issues/${encodeURIComponent(lessonId)}/keep-record`),
+    { reviewVersion },
+  );
 }
 export async function getCalendarUnlinkedEvents(
   workspaceId: string,

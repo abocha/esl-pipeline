@@ -40,11 +40,13 @@ export type CalendarOperationState =
 export interface CalendarOperationDto {
   id: string;
   parentId: string | null;
-  kind: 'setup' | 'create' | 'bind' | 'sync' | 'refresh';
+  kind: 'setup' | 'create' | 'bind' | 'sync' | 'refresh' | 'cancel_lesson';
   state: CalendarOperationState;
   errorCode: string | null;
   slotIndex: number | null;
   eventUrl: string | null;
+  lessonId?: string;
+  studentId?: string;
 }
 export interface CalendarSetupDto {
   id: string;
@@ -57,6 +59,22 @@ export interface CalendarIssueDto {
   startsAt: string | null;
   errorCode: string;
   eventUrl: string | null;
+  studentId?: string;
+  historical?: boolean;
+  reviewVersion?: string;
+  details?: {
+    startsAt?: string;
+    durationMinutes?: number;
+    timezone?: string;
+    title?: string | null;
+  };
+  lesson?: {
+    status: string;
+    consumesCredit: boolean;
+    durationMinutes: number;
+    timezone: string;
+    title: string | null;
+  };
 }
 export interface CalendarSchedulingStatusDto {
   state: 'disconnected' | 'reconnect_required' | 'syncing' | 'synced' | 'needs_attention';
@@ -64,6 +82,7 @@ export interface CalendarSchedulingStatusDto {
   calendarName: string | null;
   googleEmail: string | null;
   lastSyncedAt: string | null;
+  lastAppliedAt?: string | null;
   errorCode: string | null;
   operations: CalendarOperationDto[];
   issues?: { items: CalendarIssueDto[]; hasMore: boolean };

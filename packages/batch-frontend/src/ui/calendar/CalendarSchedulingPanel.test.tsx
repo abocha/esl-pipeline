@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -21,6 +22,7 @@ const api = vi.hoisted(() => ({
   selectLessonCalendar: vi.fn(),
   disconnectLessonCalendar: vi.fn(),
   requestCalendarSync: vi.fn(),
+  keepCalendarLessonRecord: vi.fn(),
   getCalendarUnlinkedEvents: vi.fn(),
   bindCalendarEvent: vi.fn(),
   updateStudentProfile: vi.fn(),
@@ -108,7 +110,7 @@ describe('Google Calendar scheduling panel', () => {
 
       fireEvent.click(screen.getByRole('button', { name: 'Sync now' }));
       expect(screen.getByRole('button', { name: 'Syncing…' })).toHaveProperty('disabled', true);
-      expect(screen.getByRole('status').textContent).toBe('Synced 10m ago');
+      expect(screen.getByRole('status').textContent).toBe('Up to date · 10m ago');
 
       api.getCalendarSchedulingStatus.mockResolvedValue({
         ...calendarStatus,
@@ -129,9 +131,9 @@ describe('Google Calendar scheduling panel', () => {
       }));
       await act(async () => vi.advanceTimersByTimeAsync(5000));
       expect(screen.getByRole('button', { name: 'Sync now' })).toHaveProperty('disabled', false);
-      expect(screen.getByRole('status').textContent).toBe('Synced just now');
+      expect(screen.getByRole('status').textContent).toBe('Up to date · just now');
       await act(async () => vi.advanceTimersByTimeAsync(115_000));
-      expect(screen.getByRole('status').textContent).toBe('Synced 2m ago');
+      expect(screen.getByRole('status').textContent).toBe('Up to date · 2m ago');
 
       api.getCalendarSchedulingStatus.mockResolvedValue({
         ...calendarStatus,
@@ -140,7 +142,7 @@ describe('Google Calendar scheduling panel', () => {
         operations: [],
       });
       await act(async () => vi.advanceTimersByTimeAsync(5000));
-      expect(screen.getByRole('status').textContent).toBe('Synced');
+      expect(screen.getByRole('status').textContent).toBe('Up to date');
       expect(api.requestCalendarSync).toHaveBeenCalledOnce();
       page.unmount();
     } finally {
@@ -153,7 +155,7 @@ describe('Google Calendar scheduling panel', () => {
         <CalendarSchedulingPanel {...props} />
       </StudioV2Provider>,
     );
-    await screen.findByText('Synced');
+    await screen.findByText('Up to date');
     fireEvent.click(screen.getByRole('button', { name: 'Schedule lesson for Alex' }));
     fireEvent.change(screen.getByLabelText('Invitation title'), {
       target: { value: 'Friday practice' },
@@ -188,7 +190,7 @@ describe('Google Calendar scheduling panel', () => {
         <CalendarSchedulingPanel {...props} />
       </StudioV2Provider>,
     );
-    await screen.findByText('Synced');
+    await screen.findByText('Up to date');
     fireEvent.click(screen.getByRole('button', { name: /Manage/ }));
     expect(api.getCalendarUnlinkedEvents).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Link existing event' }));
@@ -332,7 +334,7 @@ describe('Google Calendar scheduling panel', () => {
         />
       </StudioV2Provider>,
     );
-    await screen.findByText('Synced');
+    await screen.findByText('Up to date');
     view.rerender(
       <StudioV2Provider enabled>
         <CalendarSchedulingPanel {...props} presentationActive routeHash="" />
@@ -342,7 +344,7 @@ describe('Google Calendar scheduling panel', () => {
   });
   it('creates Monday and Friday independently with email invitations on by default and opt-out available', async () => {
     render(<CalendarSchedulingPanel {...props} email="student@example.test" />);
-    await screen.findByText('Synced');
+    await screen.findByText('Up to date');
     expect(
       (screen.getByRole('checkbox', { name: /Send invitation/ }) as HTMLInputElement).checked,
     ).toBe(true);
@@ -392,7 +394,7 @@ describe('Google Calendar scheduling panel', () => {
   it('preserves the immutable request and idempotency key across an uncertain response and reload', async () => {
     api.createCalendarSetup.mockRejectedValueOnce(new Error('Response lost'));
     const first = render(<CalendarSchedulingPanel {...props} />);
-    await screen.findByText('Synced');
+    await screen.findByText('Up to date');
     const invitation = screen.getByRole('checkbox', {
       name: /Send invitation/,
     }) as HTMLInputElement;
@@ -415,7 +417,7 @@ describe('Google Calendar scheduling panel', () => {
         email="later@example.test"
       />,
     );
-    await screen.findByText('Synced');
+    await screen.findByText('Up to date');
     expect(screen.getByText('Captured Tuesday lesson')).toBeTruthy();
     expect(screen.getByText('Tuesday · 14:30')).toBeTruthy();
     expect(screen.getByText(/50 min · From/)).toBeTruthy();
@@ -429,7 +431,7 @@ describe('Google Calendar scheduling panel', () => {
   it('requires review of a changed draft clock without changing fields or frozen retry payloads', async () => {
     api.createCalendarSetup.mockRejectedValueOnce(new Error('Response lost'));
     const view = render(<CalendarSchedulingPanel {...props} />);
-    await screen.findByText('Synced');
+    await screen.findByText('Up to date');
     fireEvent.change(screen.getByLabelText('Invitation title'), {
       target: { value: 'Review draft wall times' },
     });
@@ -462,7 +464,7 @@ describe('Google Calendar scheduling panel', () => {
   });
   it('does not require draft review for an equivalent timezone alias', async () => {
     const view = render(<CalendarSchedulingPanel {...props} timezone="Asia/Saigon" />);
-    await screen.findByText('Synced');
+    await screen.findByText('Up to date');
     view.rerender(<CalendarSchedulingPanel {...props} timezone="Asia/Ho_Chi_Minh" />);
     fireEvent.click(screen.getByRole('button', { name: 'Create in Google' }));
     await waitFor(() => expect(api.createCalendarSetup).toHaveBeenCalledOnce());
@@ -489,7 +491,7 @@ describe('Google Calendar scheduling panel', () => {
         <Panel />
       </WorkspaceTimezoneProvider>,
     );
-    await screen.findByText('Synced');
+    await screen.findByText('Up to date');
     fireEvent.change(screen.getByLabelText('Invitation title'), {
       target: { value: 'Review these local times' },
     });
@@ -574,6 +576,58 @@ describe('Google Calendar scheduling panel', () => {
       eventUrl,
     );
   });
+  it('keeps historical differences out of schedule health and acknowledges the reviewed version', async () => {
+    const healthy = {
+      state: 'synced',
+      operations: [],
+      lastSyncedAt: null,
+      errorCode: null,
+    };
+    api.getCalendarSchedulingStatus.mockResolvedValue({
+      ...healthy,
+      issues: {
+        items: [
+          {
+            id: 'lesson-2',
+            studentId: 'student-2',
+            studentName: 'Jordan',
+            kind: 'lesson',
+            startsAt: '2026-11-02T08:00:00Z',
+            errorCode: 'protected_lesson_changed',
+            historical: true,
+            reviewVersion: 'reviewed-version',
+            details: { durationMinutes: 45 },
+            lesson: { durationMinutes: 60, status: 'completed', consumesCredit: true },
+          },
+        ],
+        hasMore: false,
+      },
+    });
+    api.keepCalendarLessonRecord.mockImplementation(async () => {
+      api.getCalendarSchedulingStatus.mockResolvedValue(healthy);
+    });
+    render(
+      <MemoryRouter>
+        <StudioV2Provider enabled>
+          <CalendarSchedulingPanel {...props} />
+        </StudioV2Provider>
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Review past issues' }));
+    fireEvent.click(screen.getByText('Past issues'));
+    expect(screen.getByText('ESL 60 min · Google 45 min')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Open lesson' }).getAttribute('href')).toBe(
+      '/students/student-2/schedule#lesson-lesson-2',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Keep ESL record' }));
+    await waitFor(() => expect(screen.queryByText('Past issues')).toBeNull());
+    expect(api.keepCalendarLessonRecord).toHaveBeenCalledWith(
+      'workspace-1',
+      'lesson-2',
+      'reviewed-version',
+    );
+    expect(screen.queryByText('Needs attention')).toBeNull();
+  });
   it('requires review of captured recipient and time before explicit operation adoption', async () => {
     api.reviewCalendarOperation.mockResolvedValue({
       id: 'friday',
@@ -586,7 +640,7 @@ describe('Google Calendar scheduling panel', () => {
       invitationRecipient: 'captured@example.test',
     });
     render(<CalendarSchedulingPanel {...props} />);
-    await screen.findByText('Synced');
+    await screen.findByText('Up to date');
     fireEvent.click(screen.getByRole('button', { name: 'Create in Google' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Review row 2 for adoption' }));
     await screen.findByText('Invitation recipient: captured@example.test');
@@ -634,7 +688,7 @@ describe('Google Calendar scheduling panel', () => {
       .mockResolvedValueOnce({ events: [first], nextPageToken: 'protected-cursor' })
       .mockResolvedValueOnce({ events: [first, later], nextPageToken: null });
     render(<CalendarSchedulingPanel {...props} />);
-    await screen.findByText('Synced');
+    await screen.findByText('Up to date');
     fireEvent.click(screen.getByText('Associate an existing Google event'));
     fireEvent.click(screen.getByRole('button', { name: 'Load unlinked events' }));
     await screen.findByText('First synthetic event · Jan 7, 2030, 11:00 AM');

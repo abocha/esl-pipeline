@@ -347,6 +347,7 @@ async function readLessonPage(
      FROM student_lessons ${LESSON_HOMEWORK_JOINS}
      WHERE student_id = $1 AND ${workspacePredicate('workspace_id', '$2', '$3')}
        AND schedule_hidden_at IS NULL
+       ${recent ? '' : "AND (calendar_lesson_link.lesson_id IS NULL OR student_lessons.status<>'canceled')"}
        AND starts_at ${recent ? '< ($4::date::timestamp' : '>= (($4::date + 1)::timestamp'} AT TIME ZONE $5)
        AND ($6::timestamptz IS NULL OR (starts_at, student_lessons.id) ${recent ? '<' : '>'} ($6::timestamptz, $7::uuid))
      ORDER BY starts_at ${order}, id ${order}

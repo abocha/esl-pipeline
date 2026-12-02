@@ -1,4 +1,12 @@
-import { BookOpen, CalendarDays, ChevronDown, Pencil, Plus, RefreshCw, TextQuote } from 'lucide-react';
+import {
+  BookOpen,
+  CalendarDays,
+  ChevronDown,
+  Pencil,
+  Plus,
+  RefreshCw,
+  TextQuote,
+} from 'lucide-react';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, Outlet, useLocation, useMatch, useNavigate } from 'react-router-dom';
 
@@ -21,6 +29,10 @@ import {
 import { normalizeTimezone, timezoneName } from '../../utils/timezones';
 import { formatPlainDate, formatTutorTime } from '../../utils/tutor-time';
 import { CalendarSchedulingPanel } from '../calendar/CalendarSchedulingPanel';
+import {
+  isUpcomingScheduledLesson,
+  useCalendarLessonCancellation,
+} from '../calendar/useCalendarLessonCancellation';
 import { StudioV2Dialog } from '../studio-v2/StudioV2Dialog';
 import { LoadingPlaceholder, PageLoading } from '../system/LoadingPlaceholder';
 import { lessonChargeLabel, lessonHasEnded, useLessonChargeReview } from './LessonChargeReview';
@@ -149,6 +161,7 @@ export const StudentScheduleBillingLayout: React.FC = () => {
 };
 
 const StudentScheduleBillingContent: React.FC<{ split?: boolean }> = ({ split = false }) => {
+  const calendarCancellation = useCalendarLessonCancellation();
   const location = useLocation();
   const billingRoute = useMatch('/students/:studentId/billing');
   const billing = split && Boolean(billingRoute);
@@ -158,6 +171,39 @@ const StudentScheduleBillingContent: React.FC<{ split?: boolean }> = ({ split = 
   const studentName = student?.student ?? 'this student';
   const { requestChargeReview, chargeReview } = useLessonChargeReview(studentId);
   const [surface, setSurface] = useState<StudentScheduleBillingSurface | null>(null);
+  const linkedLessonId = /^#lesson-([0-9a-f-]{36})$/i.exec(location.hash)?.[1];
+  const [linkedLesson, setLinkedLesson] = useState<
+    StudentScheduleBillingSurface['lessons'][number] | null
+  >(null);
+  const [linkedLessonError, setLinkedLessonError] = useState(false);
+  useEffect(() => {
+    setLinkedLessonError(false);
+    if (!linkedLessonId || !studentId || billing || !surface) return;
+    if (
+      [
+        ...surface.lessonWindows.today,
+        ...surface.lessonWindows.recent.items,
+        ...surface.lessonWindows.upcoming.items,
+      ].some((lesson) => lesson.id === linkedLessonId)
+    )
+      return;
+    let current = true;
+    void getStudentLesson(studentId, linkedLessonId).then(
+      (lesson) => {
+        if (current) setLinkedLesson(lesson);
+      },
+      () => {
+        if (current) setLinkedLessonError(true);
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [linkedLessonId, studentId, billing, surface]);
+  const focusLinkedLesson = useCallback((row: HTMLElement | null) => {
+    row?.focus({ preventScroll: true });
+    row?.scrollIntoView?.({ block: 'nearest' });
+  }, []);
   const hiddenLessonsKey = `student-schedule:hidden-legacy-lessons:${studentId}`;
   const [hiddenLessons, setHiddenLessons] = useState<string[]>(() => {
     try {
@@ -776,6 +822,7 @@ const StudentScheduleBillingContent: React.FC<{ split?: boolean }> = ({ split = 
       timezone={scheduleTimezone}
       presentationActive={!billing}
       routeHash={location.hash}
+      onCalendarStatus={calendarCancellation.onCalendarStatus}
       defaultDurationMinutes={surface.lessonPlan.defaultDurationMinutes}
       onLedgerRefresh={async () => {
         const refreshed = await runAction('calendar-refresh', () =>
@@ -789,6 +836,7 @@ const StudentScheduleBillingContent: React.FC<{ split?: boolean }> = ({ split = 
   return (
     <section className={pageClassName}>
       {chargeReview}
+      {calendarCancellation.dialog}
       {error ? (
         <p className="student-schedule-billing-error" role="alert">
           {error}
@@ -914,6 +962,7 @@ const StudentScheduleBillingContent: React.FC<{ split?: boolean }> = ({ split = 
           </div>
         )}
         {split ? calendarPanel : null}
+        {linkedLessonError && <p role="alert">The linked lesson could not be opened.</p>}
         {hiddenLessons.length > 0 && (
           <button
             type="button"
@@ -935,7 +984,16 @@ const StudentScheduleBillingContent: React.FC<{ split?: boolean }> = ({ split = 
             {
               key: 'recent',
               title: 'Recent lessons',
-              items: surface.lessonWindows.recent.items,
+              items:
+                linkedLesson &&
+                linkedLesson.id === linkedLessonId &&
+                ![
+                  ...surface.lessonWindows.today,
+                  ...surface.lessonWindows.recent.items,
+                  ...surface.lessonWindows.upcoming.items,
+                ].some((lesson) => lesson.id === linkedLessonId)
+                  ? [linkedLesson, ...surface.lessonWindows.recent.items]
+                  : surface.lessonWindows.recent.items,
               empty: 'No earlier lessons.',
             },
             {
@@ -960,9 +1018,13 @@ const StudentScheduleBillingContent: React.FC<{ split?: boolean }> = ({ split = 
             ...group,
             items: group.items.filter(
               (lesson) =>
-                showHiddenLessons ||
-                !isLegacyScheduledLesson(lesson) ||
-                !hiddenLessons.includes(lesson.id),
+                lesson.id === linkedLessonId ||
+                ((group.key === 'recent' ||
+                  lesson.status !== 'canceled' ||
+                  lesson.schedulingSource !== 'calendar') &&
+                  (showHiddenLessons ||
+                    !isLegacyScheduledLesson(lesson) ||
+                    !hiddenLessons.includes(lesson.id))),
             ),
           }))
           .map((group) => (
@@ -989,7 +1051,13 @@ const StudentScheduleBillingContent: React.FC<{ split?: boolean }> = ({ split = 
               ) : (
                 <div className="student-schedule-billing-list">
                   {group.items.map((lesson) => (
-                    <article key={lesson.id} className="student-schedule-billing-list-row">
+                    <article
+                      key={lesson.id}
+                      id={`lesson-${lesson.id}`}
+                      ref={lesson.id === linkedLessonId ? focusLinkedLesson : undefined}
+                      tabIndex={-1}
+                      className="student-schedule-billing-list-row"
+                    >
                       <LessonOperations
                         split={split}
                         heading={
@@ -1028,6 +1096,7 @@ const StudentScheduleBillingContent: React.FC<{ split?: boolean }> = ({ split = 
                         }
                         metadata={
                           <>
+                            {calendarCancellation.statusIndicator(lesson.id)}
                             <StudentAreaStatusPill tone="quiet">
                               {lesson.schedulingSource === 'calendar'
                                 ? 'Google Calendar'
@@ -1135,9 +1204,37 @@ const StudentScheduleBillingContent: React.FC<{ split?: boolean }> = ({ split = 
                           ) : null}
                           {lesson.calendarEventUrl ? (
                             <a href={lesson.calendarEventUrl} target="_blank" rel="noreferrer">
-                              Open in Google
+                              {isUpcomingScheduledLesson(lesson)
+                                ? 'Reschedule in Google'
+                                : 'Open in Google'}
                             </a>
                           ) : null}
+                          {isUpcomingScheduledLesson(lesson) &&
+                            lesson.schedulingSource === 'calendar' &&
+                            surface.workspaceId &&
+                            calendarCancellation.canCancel && (
+                              <button
+                                className={
+                                  split ? 'product-button product-button--quiet' : undefined
+                                }
+                                type="button"
+                                disabled={
+                                  calendarCancellation.operationState(lesson.id) === 'pending' ||
+                                  Boolean(saving)
+                                }
+                                onClick={() =>
+                                  calendarCancellation.open({
+                                    workspaceId: surface.workspaceId!,
+                                    studentId,
+                                    id: lesson.id,
+                                    startsAt: lesson.startsAt,
+                                    displayTime: formatDateTime(lesson.startsAt, workspaceTimezone),
+                                  })
+                                }
+                              >
+                                Cancel lesson
+                              </button>
+                            )}
                           {isLegacyScheduledLesson(lesson) && (
                             <button
                               type="button"

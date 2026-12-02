@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 
+import type { CalendarOperationDto } from '@esl-pipeline/contracts';
+
 import { withPgClient, withSanitizedPgLogging } from '../infrastructure/db.js';
 import { assertCalendarConnectionAuthority } from './google-connection-repository.js';
 
@@ -54,7 +56,7 @@ export interface CalendarOperation {
   adopted_by: string | null;
   authority_policy: 'initiator' | 'workspace_service';
   parent_id: string | null;
-  kind: 'setup' | 'create' | 'bind' | 'sync' | 'refresh';
+  kind: CalendarOperationDto['kind'];
   idempotency_key: string;
   request_hash: string;
   request_payload: Record<string, unknown>;

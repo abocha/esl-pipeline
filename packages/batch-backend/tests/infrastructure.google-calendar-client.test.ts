@@ -29,6 +29,17 @@ beforeEach(() => {
 });
 
 describe('Google Calendar concrete adapter', () => {
+  it('conditionally deletes only the requested occurrence and asks Google to notify guests', async () => {
+    const fetcher = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    const client = new GoogleCalendarClient(fetcher);
+    await client.cancel('connection', '3', 'opaque/occurrence', '"version"');
+    const [url, init] = fetcher.mock.calls[0]!;
+    expect((url as URL).pathname).toBe(
+      '/calendar/v3/calendars/selected%40example.test/events/opaque%2Foccurrence',
+    );
+    expect((url as URL).searchParams.get('sendUpdates')).toBe('all');
+    expect(init).toMatchObject({ method: 'DELETE', headers: { 'If-Match': '"version"' } });
+  });
   it('restricts calls to the selected calendar, rechecks access per request, and keeps sync queries compatible', async () => {
     const fetcher = vi
       .fn()

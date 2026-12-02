@@ -64,7 +64,11 @@ Background polling and bounded instance projection run independently of HTTP rea
 and dirty refresh intents are committed together; `Synced` requires projection completion too.
 Incomplete pages are never cancellation proof. A 410 resets provider sync state, not ledger IDs,
 bindings, operations or history. Provider cancellation of an upcoming uncompleted lesson does not
-charge a credit; completed, no-show, charge/history and elapsed cases require explicit review.
+charge a credit. Exact upcoming moves and cancellations retain preparation links. Completed,
+no-show, charged and elapsed records retain their history and surface discrepancies for review.
+An ESL cancellation uses the durable dispatcher, targets the exact event version and lets Google
+notify existing guests. An uncertain write is checked against Google before retry. Past-only
+discrepancies can be acknowledged for the observed difference without changing either record.
 
 ## OAuth and logging readiness
 

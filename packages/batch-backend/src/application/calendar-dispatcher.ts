@@ -23,6 +23,7 @@ import {
 } from '../infrastructure/google-calendar-client.js';
 import { logger } from '../infrastructure/logger.js';
 import { processCalendarBind } from './calendar-association.js';
+import { processCalendarLessonCancellation } from './calendar-cancellation.js';
 import { assertCalendarStudent } from './calendar-scheduling.js';
 import {
   processCalendarRefresh,
@@ -291,6 +292,10 @@ export async function dispatchCalendarWork(
       }
       if (op.kind === 'bind') {
         await processCalendarBind(op, provider);
+        continue;
+      }
+      if (op.kind === 'cancel_lesson') {
+        await processCalendarLessonCancellation(op, provider, signal);
         continue;
       }
       if (op.kind === 'sync') {
