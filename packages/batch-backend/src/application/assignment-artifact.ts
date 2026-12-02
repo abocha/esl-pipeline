@@ -90,10 +90,10 @@ export async function readValidatedAssignment(
   signal?: AbortSignal,
 ) {
   AssignmentArtifactReferenceSchema.parse(reference);
-  const text = await (storage ?? createTranscriptionStorageForUri(reference.storageUri)).getText(
-    reference.storageUri,
-    signal,
-  );
+  const source = storage ?? createTranscriptionStorageForUri(reference.storageUri);
+  const text = signal
+    ? await source.getText(reference.storageUri, signal)
+    : await source.getText(reference.storageUri);
   const assignment = admitAssignment(text, context);
   if (assignmentHash(assignment) !== reference.contentHash)
     throw new Error('Assignment artifact content hash mismatch');
