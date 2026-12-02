@@ -26,6 +26,11 @@ import {
   updateStudentLesson,
   updateStudentLessonPlan,
 } from '../../utils/api';
+import {
+  isLegacyScheduledLesson,
+  readHiddenLegacyLessonIds,
+  saveHiddenLegacyLessonIds,
+} from '../../utils/hidden-legacy-lessons';
 import { normalizeTimezone, timezoneName } from '../../utils/timezones';
 import { formatPlainDate, formatTutorTime } from '../../utils/tutor-time';
 import { CalendarSchedulingPanel } from '../calendar/CalendarSchedulingPanel';
@@ -66,10 +71,6 @@ function formatCredits(value: number): string {
   return `${value} lesson credit${Math.abs(value) === 1 ? '' : 's'}`;
 }
 
-function isLegacyScheduledLesson(lesson: StudentScheduleBillingSurface['lessons'][number]) {
-  return lesson.schedulingSource === 'unmanaged' && lesson.status === 'scheduled';
-}
-
 function formatReminderLessonDetail(
   summary: StudentScheduleBillingSurface['reminders'][number]['lessonSummary'] | null | undefined,
   timezone: string | null,
@@ -77,7 +78,7 @@ function formatReminderLessonDetail(
   if (!summary) return 'Lesson no longer available';
   const topic = summary.title?.trim() ? summary.title.trim() : 'Untitled lesson';
   const date = formatDateTime(summary.startsAt, timezone);
-  return `${date} · ${topic} · Lesson ${summary.lessonId}`;
+  return `${date} · ${topic}`;
 }
 
 function LessonOperations({
@@ -204,15 +205,7 @@ const StudentScheduleBillingContent: React.FC<{ split?: boolean }> = ({ split = 
     row?.focus({ preventScroll: true });
     row?.scrollIntoView?.({ block: 'nearest' });
   }, []);
-  const hiddenLessonsKey = `student-schedule:hidden-legacy-lessons:${studentId}`;
-  const [hiddenLessons, setHiddenLessons] = useState<string[]>(() => {
-    try {
-      const saved: unknown = JSON.parse(localStorage.getItem(hiddenLessonsKey) ?? '[]');
-      return Array.isArray(saved) ? saved.filter((id): id is string => typeof id === 'string') : [];
-    } catch {
-      return [];
-    }
-  });
+  const [hiddenLessons, setHiddenLessons] = useState(() => readHiddenLegacyLessonIds(studentId));
   const [showHiddenLessons, setShowHiddenLessons] = useState(false);
   const setLegacyLessonHidden = (lessonId: string, hidden: boolean) => {
     const next = hidden
@@ -220,11 +213,7 @@ const StudentScheduleBillingContent: React.FC<{ split?: boolean }> = ({ split = 
       : hiddenLessons.filter((id) => id !== lessonId);
     setHiddenLessons(next);
     if (hidden || !next.length) setShowHiddenLessons(false);
-    try {
-      localStorage.setItem(hiddenLessonsKey, JSON.stringify(next));
-    } catch {
-      // A browser that blocks storage can still hide and restore lessons for this visit.
-    }
+    saveHiddenLegacyLessonIds(studentId, next);
   };
   const tutorTimezone = useWorkspaceTimezone();
   const { reconcileTimezone } = useWorkspaceSettings();

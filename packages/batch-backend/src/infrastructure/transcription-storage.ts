@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { Readable, Transform } from 'node:stream';
+import { addAbortSignal, Readable, Transform } from 'node:stream';
 import { finished, pipeline } from 'node:stream/promises';
 
 import type { SttSubmissionSource } from '@esl-pipeline/stt-core';
@@ -65,7 +65,7 @@ export interface TranscriptionStorage {
   putRawResponse(options: PutRawResponseOptions): Promise<StorageWriteResult>;
   putPromptPackage(options: PutPromptPackageOptions): Promise<StorageWriteResult>;
   putDraft(options: PutDraftOptions): Promise<StorageWriteResult>;
-  getText(uri: string): Promise<string>;
+  getText(uri: string, signal?: AbortSignal): Promise<string>;
   getStream(uri: string): Promise<Readable>;
   getProviderSubmissionSource?(uri: string): Promise<SttSubmissionSource>;
   delete(uri: string): Promise<void>;
@@ -205,9 +205,9 @@ export class FilesystemTranscriptionStorage implements TranscriptionStorage {
     return this.writeText(relativePath, options.text);
   }
 
-  async getText(uri: string): Promise<string> {
+  async getText(uri: string, signal?: AbortSignal): Promise<string> {
     const filePath = this.resolveUriToPath(uri);
-    return fs.readFile(filePath, 'utf8');
+    return fs.readFile(filePath, { encoding: 'utf8', signal });
   }
 
   async getStream(uri: string): Promise<Readable> {
@@ -383,16 +383,16 @@ export class S3TranscriptionStorage implements TranscriptionStorage {
     );
   }
 
-  async getText(uri: string): Promise<string> {
-    const stream = await this.getStream(uri);
-    const buffer = await streamToBuffer(stream);
+  async getText(uri: string, signal?: AbortSignal): Promise<string> {
+    const stream = await this.getStream(uri, signal);
+    const buffer = await streamToBuffer(signal ? addAbortSignal(signal, stream) : stream);
     return buffer.toString('utf8');
   }
 
-  async getStream(uri: string): Promise<Readable> {
+  async getStream(uri: string, signal?: AbortSignal): Promise<Readable> {
     const { bucket, key } = parseS3Uri(uri);
     this.ensureBucket(bucket, uri);
-    return this.adapter.getObjectStream(key);
+    return this.adapter.getObjectStream(key, signal);
   }
 
   async getProviderSubmissionSource(uri: string): Promise<SttSubmissionSource> {

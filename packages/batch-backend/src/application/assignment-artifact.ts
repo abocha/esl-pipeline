@@ -87,10 +87,12 @@ export async function readValidatedAssignment(
   reference: AssignmentArtifactReference,
   context: AssignmentValidationContext,
   storage?: TranscriptionStorage,
+  signal?: AbortSignal,
 ) {
   AssignmentArtifactReferenceSchema.parse(reference);
   const text = await (storage ?? createTranscriptionStorageForUri(reference.storageUri)).getText(
     reference.storageUri,
+    signal,
   );
   const assignment = admitAssignment(text, context);
   if (assignmentHash(assignment) !== reference.contentHash)

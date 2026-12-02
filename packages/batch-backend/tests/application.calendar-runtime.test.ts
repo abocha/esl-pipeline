@@ -1,8 +1,12 @@
 import './support/bootstrap-pg-test-env.js';
 import { randomUUID } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { CalendarSetupRequestDto } from '@esl-pipeline/contracts';
+import { serializeAssignmentV1 } from '@esl-pipeline/contracts';
 
 import {
   bindCalendarEvent,
@@ -28,7 +32,13 @@ import {
   projectCalendarObservation,
 } from '../src/application/calendar-sync.js';
 import { getStudentActivity } from '../src/application/student-activity.js';
-import { updateStudentLesson } from '../src/application/student-schedule-billing.js';
+import {
+  getStudentLesson,
+  getStudentScheduleBillingSurface,
+  recordStudentPayment,
+  updateStudentLesson,
+} from '../src/application/student-schedule-billing.js';
+import { getBusinessScheduleSurface } from '../src/application/teacher-business-dashboard.js';
 import { confirmStudentAssignmentSession } from '../src/domain/assignment-session-repository.js';
 import {
   type CalendarOperation,
@@ -42,6 +52,8 @@ import {
   type GoogleCalendarEvent,
   type GoogleCalendarPage,
 } from '../src/infrastructure/google-calendar-client.js';
+import { FilesystemTranscriptionStorage } from '../src/infrastructure/transcription-storage.js';
+import { assignmentFixture, promptPackageFixture } from './assignment-v1.test-harness.js';
 
 const connectionString = process.env.BATCH_BACKEND_TEST_PG?.trim();
 const describePg = connectionString ? describe : describe.skip;
@@ -230,6 +242,149 @@ describePg('Calendar durable runtime with PostgreSQL and a controlled provider',
   afterAll(async () => {
     await closePgPool();
   });
+
+  it('shows the frozen assignment title for a completed Calendar lesson', async ({
+    onTestFinished,
+  }) => {
+    const directory = await mkdtemp(join(tmpdir(), 'esl-calendar-assignment-title-'));
+    onTestFinished(async () => {
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+      await rm(directory, { recursive: true, force: true });
+    });
+    vi.stubEnv('STORAGE_PROVIDER', 'filesystem');
+    vi.stubEnv('FILESYSTEM_UPLOAD_DIR', directory);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2030-01-08T06:00:00Z'));
+
+    const calendarTitle = 'Weekly lesson appointment';
+    const assignmentTitle = 'Making and changing travel plans';
+    await project(await bindingFixture(), occurrence('instance', { summary: calendarTitle }));
+    const lessonId = (
+      await q('SELECT lesson_id FROM calendar_lesson_bindings WHERE connection_id=$1', [connection])
+    ).rows[0].lesson_id;
+    expect(await getStudentLesson(workspace, student, lessonId)).toMatchObject({
+      title: calendarTitle,
+    });
+
+    const recordingId = randomUUID();
+    const transcriptId = randomUUID();
+    const promptId = randomUUID();
+    const draftId = randomUUID();
+    const assignment = assignmentFixture();
+    const { requestEnvelope } = promptPackageFixture();
+    assignment.metadata.student = requestEnvelope.assignmentContext!.studentName;
+    assignment.metadata.title = assignmentTitle;
+    const storage = new FilesystemTranscriptionStorage(directory);
+    const published = await storage.putDraft({
+      draftId,
+      text: serializeAssignmentV1(assignment),
+      format: 'assignment_v1',
+    });
+    await q(
+      `INSERT INTO recordings (id, source, student_id, bytes, status, audio_lifecycle)
+       VALUES ($1, 'manual_transcript', $2, 12, 'transcribed', 'not_retained')`,
+      [recordingId, student],
+    );
+    await q(
+      `INSERT INTO transcripts (id, recording_id, storage_uri, stt_provider, mode, model)
+       VALUES ($1, $2, 'local://transcripts/calendar-title.json', 'manual', 'timeline', 'manual')`,
+      [transcriptId, recordingId],
+    );
+    await q(
+      `INSERT INTO prompt_packages (id, recording_id, transcript_id, student_id, template_version, storage_uri, request_envelope)
+       VALUES ($1, $2, $3, $4, 'assignment_v1', 'local://prompts/calendar-title.txt', $5)`,
+      [promptId, recordingId, transcriptId, student, JSON.stringify(requestEnvelope)],
+    );
+    await q(
+      `INSERT INTO jobs (id, state, student_id, lesson_id, prompt_package_id, draft_id, html_url, assignment_artifact, assignment_renderer_version)
+       VALUES ($1, 'succeeded', $2, $3, $4, $5, 'https://example.test/homework', $6, 3)`,
+      [
+        randomUUID(),
+        student,
+        lessonId,
+        promptId,
+        draftId,
+        JSON.stringify({
+          format: 'assignment_v1',
+          schemaVersion: 1,
+          serializationVersion: 1,
+          workingVersion: 1,
+          storageUri: published.uri,
+          contentHash: published.sha256,
+        }),
+      ],
+    );
+
+    const updated = await updateStudentLesson(
+      workspace,
+      student,
+      lessonId,
+      { status: 'completed' },
+      member,
+    );
+    expect(updated.lessonWindows.recent.items[0]).toMatchObject({
+      id: lessonId,
+      title: assignmentTitle,
+    });
+    const schedule = await getStudentScheduleBillingSurface(workspace, student);
+    expect(schedule?.lessonWindows.recent.items[0]).toMatchObject({
+      id: lessonId,
+      status: 'completed',
+      title: assignmentTitle,
+    });
+    expect(await getStudentLesson(workspace, student, lessonId)).toMatchObject({
+      title: assignmentTitle,
+    });
+    const business = await getBusinessScheduleSurface(workspace, {
+      from: '2030-01-07',
+      to: '2030-01-07',
+    });
+    expect(business.lessons[0]).toMatchObject({ id: lessonId, title: assignmentTitle });
+    expect(
+      (await q('SELECT title FROM student_lessons WHERE id=$1', [lessonId])).rows[0].title,
+    ).toBe(calendarTitle);
+
+    let titleReadAborted = false;
+    const stalledRead = vi.spyOn(FilesystemTranscriptionStorage.prototype, 'getText');
+    stalledRead.mockImplementationOnce(
+      (_uri, signal) =>
+        new Promise((_resolve, reject) => {
+          signal?.addEventListener(
+            'abort',
+            () => {
+              titleReadAborted = true;
+              reject(signal.reason);
+            },
+            { once: true },
+          );
+        }),
+    );
+    onTestFinished(() => {
+      stalledRead.mockRestore();
+    });
+    const paid = await recordStudentPayment(
+      workspace,
+      student,
+      { amountMinor: 1200, currency: 'USD' },
+      member,
+    );
+    expect(titleReadAborted).toBe(true);
+    expect(paid.payments).toMatchObject([{ amountMinor: 1200, currency: 'USD' }]);
+    expect(paid.lessonWindows.recent.items[0]).toMatchObject({
+      id: lessonId,
+      title: calendarTitle,
+    });
+    expect(
+      (await q('SELECT id FROM student_payment_records WHERE student_id=$1', [student])).rowCount,
+    ).toBe(1);
+
+    await storage.delete(published.uri);
+    expect(await getStudentLesson(workspace, student, lessonId)).toMatchObject({
+      title: calendarTitle,
+    });
+  });
+
   it('stores independent Monday/Friday series, scoped idempotency, optional invitations and rejects changed payloads', async () => {
     const setup = await createCalendarSetup(workspace, student, member, 'monday-friday', request);
     const retry = await createCalendarSetup(workspace, student, member, 'monday-friday', request);

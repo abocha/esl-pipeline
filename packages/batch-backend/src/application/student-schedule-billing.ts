@@ -28,6 +28,7 @@ import { ACTIVE_ASSIGNMENT_SESSION_SQL } from '../domain/assignment-session-repo
 import { setStudentActivityActor } from '../domain/student-activity-recording.js';
 import { postgresWorkspaceTimezone, readWorkspaceTimezone } from '../domain/workspace-timezone.js';
 import { withPgClient } from '../infrastructure/db.js';
+import { applyPublishedLessonTitles } from './published-lesson-titles.js';
 
 const DEFAULT_WORKSPACE_ID = '00000000-0000-4000-8000-000000000001';
 const DEFAULT_TIMEZONE = 'UTC';
@@ -220,11 +221,12 @@ export async function getStudentScheduleBillingSurface(
   workspaceId: string,
   studentId: string,
 ): Promise<StudentScheduleBillingSurfaceResponse | null> {
-  return withPgClient(async (client) => {
+  const surface = await withPgClient(async (client) => {
     const context = await getAuthorizedStudentContext(client, workspaceId, studentId);
     if (!context) return null;
     return getSurfaceForContext(client, context);
   });
+  return surface ? withPublishedLessonTitles(workspaceId, surface) : null;
 }
 
 export async function getStudentLesson(
@@ -232,7 +234,7 @@ export async function getStudentLesson(
   studentId: string,
   lessonId: string,
 ): Promise<StudentLessonDto | null> {
-  return withPgClient(async (client) => {
+  const lesson = await withPgClient(async (client) => {
     const context = await getAuthorizedStudentContext(client, workspaceId, studentId);
     if (!context) return null;
     const result = await client.query<LessonRow>(
@@ -244,6 +246,8 @@ export async function getStudentLesson(
     );
     return result.rows[0] ? mapLesson(result.rows[0]) : null;
   });
+  if (lesson) await applyPublishedLessonTitles(workspaceId, [lesson]);
+  return lesson;
 }
 
 const lessonCursorSchema = z
@@ -265,7 +269,7 @@ export async function getStudentLessonPage(
   window: StudentLessonWindow,
   cursor: string,
 ): Promise<StudentLessonPageResponse | null> {
-  return withPgClient(async (client) => {
+  const page = await withPgClient(async (client) => {
     const context = await getAuthorizedStudentContext(client, workspaceId, studentId);
     if (!context) return null;
     let decoded: LessonCursor;
@@ -290,6 +294,8 @@ export async function getStudentLessonPage(
     }
     return readLessonPage(client, context, { timezone, date: decoded.date }, window, 10, decoded);
   });
+  if (page) await applyPublishedLessonTitles(workspaceId, page.items);
+  return page;
 }
 
 async function getScheduleTimezone(client: PoolClient, context: StudentContext): Promise<string> {
@@ -389,7 +395,7 @@ export async function hideStudentLessonFollowupReminder(
   lessonId: string,
   actorUserId?: string | null,
 ): Promise<StudentScheduleBillingSurfaceResponse> {
-  return withPgTransaction(async (client) => {
+  return withScheduleBillingTransaction(workspaceId, async (client) => {
     await setStudentActivityActor(client, actorUserId);
     const context = await requireAuthorizedStudentContext(client, workspaceId, studentId);
     const lesson = await getLessonRow(client, context, lessonId);
@@ -410,7 +416,7 @@ export async function undoLatestHiddenStudentReminder(
   studentId: string,
   actorUserId?: string | null,
 ): Promise<StudentScheduleBillingSurfaceResponse> {
-  return withPgTransaction(async (client) => {
+  return withScheduleBillingTransaction(workspaceId, async (client) => {
     await setStudentActivityActor(client, actorUserId);
     const context = await requireAuthorizedStudentContext(client, workspaceId, studentId);
     const prefs = await getReminderPreferences(client, context);
@@ -447,7 +453,7 @@ export async function updateStudentLessonPlan(
   params: UpdateStudentLessonPlanRequest,
   actorUserId?: string | null,
 ): Promise<StudentScheduleBillingSurfaceResponse> {
-  return withPgTransaction(async (client) => {
+  return withScheduleBillingTransaction(workspaceId, async (client) => {
     await setStudentActivityActor(client, actorUserId);
     const context = await requireAuthorizedStudentContext(client, workspaceId, studentId);
     const result = await client.query(
@@ -621,7 +627,7 @@ export async function updateStudentLesson(
       'Edit either the planned charge or the recorded charge.',
     );
   }
-  return withPgTransaction(async (client) => {
+  return withScheduleBillingTransaction(workspaceId, async (client) => {
     await setStudentActivityActor(client, actorUserId);
     const context = await requireAuthorizedStudentContext(client, workspaceId, studentId);
     await client.query(
@@ -718,7 +724,7 @@ export async function addStudentPackage(
   params: AddStudentPackageRequest,
   actorUserId?: string | null,
 ): Promise<StudentScheduleBillingSurfaceResponse> {
-  return withPgTransaction(async (client) => {
+  return withScheduleBillingTransaction(workspaceId, async (client) => {
     await setStudentActivityActor(client, actorUserId);
     const context = await requireAuthorizedStudentContext(client, workspaceId, studentId);
     let paymentId: string | null = null;
@@ -745,7 +751,7 @@ export async function adjustStudentCredits(
   params: { quantityDelta: number; note?: string | null },
   actorUserId?: string | null,
 ): Promise<StudentScheduleBillingSurfaceResponse> {
-  return withPgTransaction(async (client) => {
+  return withScheduleBillingTransaction(workspaceId, async (client) => {
     await setStudentActivityActor(client, actorUserId);
     const context = await requireAuthorizedStudentContext(client, workspaceId, studentId);
     await insertCreditEvent(client, {
@@ -767,12 +773,35 @@ export async function recordStudentPayment(
   params: RecordStudentPaymentRequest,
   actorUserId?: string | null,
 ): Promise<StudentScheduleBillingSurfaceResponse> {
-  return withPgTransaction(async (client) => {
+  return withScheduleBillingTransaction(workspaceId, async (client) => {
     await setStudentActivityActor(client, actorUserId);
     const context = await requireAuthorizedStudentContext(client, workspaceId, studentId);
     await insertPayment(client, context, randomUUID(), params, actorUserId ?? null);
     return getSurfaceForContext(client, context);
   });
+}
+
+async function withScheduleBillingTransaction(
+  workspaceId: string,
+  operation: (client: PoolClient) => Promise<StudentScheduleBillingSurfaceResponse>,
+): Promise<StudentScheduleBillingSurfaceResponse> {
+  const surface = await withPgTransaction(operation);
+  return withPublishedLessonTitles(workspaceId, surface);
+}
+
+async function withPublishedLessonTitles(
+  workspaceId: string,
+  surface: StudentScheduleBillingSurfaceResponse,
+): Promise<StudentScheduleBillingSurfaceResponse> {
+  const { today, recent, upcoming } = surface.lessonWindows;
+  await applyPublishedLessonTitles(workspaceId, [
+    ...today,
+    ...recent.items,
+    ...upcoming.items,
+    ...surface.lessons,
+    ...(surface.nextLesson ? [surface.nextLesson] : []),
+  ]);
+  return surface;
 }
 
 async function getSurfaceForContext(
@@ -786,14 +815,11 @@ async function getSurfaceForContext(
   const creditEvents = await listCreditEvents(client, context);
   const payments = await listPayments(client, context);
   const reminderPrefs = await getReminderPreferences(client, context);
+  const isFollowupHidden = (lessonId: string) =>
+    reminderPrefs.hiddenLessonFollowupKeys.has(getLessonFollowupSuppressionKey(context, lessonId));
   const elapsedHomeworkFollowups = (
     await listOverdueLessonHomeworkFollowups(client, context)
-  ).filter(
-    (lesson) =>
-      !reminderPrefs.hiddenLessonFollowupKeys.has(
-        getLessonFollowupSuppressionKey(context, lesson.id),
-      ),
-  );
+  ).filter((lesson) => !isFollowupHidden(lesson.id));
   const creditSummary = await getCreditSummary(client, context, reminderPrefs.lowBalanceThreshold);
 
   return {
@@ -807,6 +833,9 @@ async function getSurfaceForContext(
     creditEvents: creditEvents.map((event) => mapCreditEvent(event)),
     payments: payments.map((payment) => mapPayment(payment)),
     latestHiddenReminder: await getLatestHiddenReminder(client, context, reminderPrefs),
+    hiddenLessonFollowupIds: [...lessonWindows.today, ...lessonWindows.recent.items]
+      .map((lesson) => lesson.id)
+      .filter(isFollowupHidden),
     reminders: buildReminderRecommendations({
       studentName: context.name,
       nextLesson,

@@ -52,8 +52,11 @@ Canonical behavior and current status live in:
   **Cancel lesson**. A cancellation is pending until Calendar confirms it. **Review calendar issues**
   opens current exceptions in Calendar settings. **Past issues** shows historical differences and
   lets the tutor open the lesson or keep its existing ESL record.
-- Scheduled legacy lessons can be hidden from the student’s Schedule list in the current browser.
-  **Show hidden legacy lessons** lets the tutor review and restore them.
+- Scheduled legacy lessons can be hidden from the student’s Schedule list and new-assignment
+  suggestions in the current browser. **Show hidden legacy lessons** lets the tutor review and restore
+  them. Hiding a lesson follow-up also removes that lesson from new-assignment suggestions until undone.
+- Student and Business schedules show the published assignment title for a Calendar lesson when one
+  is available. Lessons without a readable published assignment keep their existing title.
 - The v2 assignment list loads active work, completed history and jobs in pages. Filters and
   search apply to loaded work and stay in the URL; older work remains available through Load
   older assignments. Exact session/job links open the full native editor and publication
