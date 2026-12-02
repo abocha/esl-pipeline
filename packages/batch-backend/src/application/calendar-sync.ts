@@ -781,23 +781,22 @@ async function projectCalendarSeriesFamily(
       const event = collection.events.get(link.provider_event_id);
       return collection.missing.has(link.lesson_id) || event?.status === 'cancelled';
     });
-    // A new identity in the previously projected range (or on an unprojected successor)
-    // is replacement evidence. Live siblings and expansion beyond the range are routine.
+    // A restored replacement or a new identity within previously projected coverage is
+    // replacement evidence. Live siblings and expansion beyond that range are routine.
     const replacing = collections.some((collection) =>
       [...collection.events.values()].some((event) => {
         if (event.status === 'cancelled') return false;
         const original = occurrenceIdentity(event);
-        if (
-          collection.binding.projected_until &&
-          original &&
-          Date.parse(original) >= collection.binding.projected_until.getTime()
-        )
-          return false;
-        return !snapshot.known.some(
+        const previous = snapshot.known.find(
           (link) =>
             link.provider_event_id === event.id ||
             (link.schedule_binding_id === collection.binding.id &&
               link.original_start_time === original),
+        );
+        if (previous) return previous.canceled_by_calendar && previous.schedule_hidden_at !== null;
+        return (
+          !collection.binding.projected_until ||
+          Boolean(original && Date.parse(original) < collection.binding.projected_until.getTime())
         );
       }),
     );

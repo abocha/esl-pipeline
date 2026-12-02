@@ -830,7 +830,12 @@ describePg('Calendar durable runtime with PostgreSQL and a controlled provider',
         member,
         student,
         lessonId,
-        JSON.stringify({ student: { studentId: student } }),
+        JSON.stringify({
+          student: { studentId: student },
+          source: null,
+          context: null,
+          create: null,
+        }),
       ],
     );
     const startsAt = '2030-01-07T04:00:00.000Z';
