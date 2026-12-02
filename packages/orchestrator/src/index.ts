@@ -23,8 +23,8 @@ import {
   parseTtsModelId,
   parseTtsProviderId,
   prepareStudyTextSynthesis,
-  type SpeechPerformancePlan,
   resolvePronunciationTtsProvider,
+  type SpeechPerformancePlan,
   type VoicePlan,
 } from '@esl-pipeline/tts-core';
 
