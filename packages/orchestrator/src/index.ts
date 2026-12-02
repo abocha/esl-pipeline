@@ -19,14 +19,12 @@ import { deriveS3UploadAddress, uploadFile } from '@esl-pipeline/storage-uploade
 import {
   buildStudyTextMp3,
   GEMINI_TTS_DESCRIPTOR,
-  getTtsProviderDescriptors,
   hashStudyText,
   parseTtsModelId,
   parseTtsProviderId,
   prepareStudyTextSynthesis,
   type SpeechPerformancePlan,
-  type TtsModelId,
-  type TtsProviderId,
+  resolvePronunciationTtsProvider,
   type VoicePlan,
 } from '@esl-pipeline/tts-core';
 
@@ -174,14 +172,6 @@ function normalizePrimaryPronunciationProviderFromManifest(
     return provider;
   }
   return undefined;
-}
-
-function pronunciationRerunProvider(provider?: TtsProviderId, model?: TtsModelId): TtsProviderId {
-  return (
-    provider ??
-    (model && getTtsProviderDescriptors().find((entry) => entry.models.includes(model))?.id) ??
-    'gemini'
-  );
 }
 
 function resolveProviderCompatibleVoiceId(args: {
@@ -371,11 +361,11 @@ async function applyRerunVoicePreferences(flags: RerunFlags): Promise<void> {
   flags.studyTextVoiceId = studyTextPreferences.voiceId;
   flags.studyTextVoiceAccent = studyTextPreferences.accentPreference;
 
-  flags.pronunciationMainTtsProvider = pronunciationRerunProvider(
+  flags.pronunciationMainTtsProvider = resolvePronunciationTtsProvider(
     flags.pronunciationMainTtsProvider,
     flags.pronunciationMainTtsModel,
   );
-  flags.pronunciationChunkTtsProvider = pronunciationRerunProvider(
+  flags.pronunciationChunkTtsProvider = resolvePronunciationTtsProvider(
     flags.pronunciationChunkTtsProvider,
     flags.pronunciationChunkTtsModel,
   );
