@@ -2051,9 +2051,7 @@ export const MinimalAssignment: React.FC = () => {
   );
   const selectedStudentName = source.selectedStudent?.name?.trim() || null;
   useEffect(() => {
-    document.title = selectedStudentName
-      ? `${selectedStudentName} В· ESL Pipeline`
-      : 'ESL Pipeline';
+    document.title = selectedStudentName ? `${selectedStudentName} · ESL Pipeline` : 'ESL Pipeline';
     return () => {
       document.title = 'ESL Pipeline';
     };
@@ -3089,7 +3087,7 @@ export const MinimalAssignment: React.FC = () => {
       ? exactLinkedLesson.lesson
       : null);
   const lessonSummary = linkedLesson
-    ? `${linkedLesson.title?.trim() || 'Untitled lesson'} В· ${formatTutorTime(linkedLesson.startsAt, timezone)}`
+    ? `${linkedLesson.title?.trim() || 'Untitled lesson'} · ${formatTutorTime(linkedLesson.startsAt, timezone)}`
     : source.selectedStudent?.name;
   const lessonSuggestions = useMemo<AssignmentLessonSuggestion[]>(() => {
     if (!scheduleSurface || scheduleSurface.studentId !== source.selectedStudentId) return [];

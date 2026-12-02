@@ -397,7 +397,7 @@ export function registerJobActionTests() {
     );
 
     it(
-      'defaults pronunciation chunk provider from the persisted job pronunciation mode when no draft is linked',
+      'defaults pronunciation chunks to Gemini when no draft is linked',
       async () => {
         const user = createMinimalUser();
         const _rendered = await renderPublishedAssignment({
@@ -418,7 +418,7 @@ export function registerJobActionTests() {
               name: /^Provider$/i,
             }) as HTMLSelectElement
           ).value,
-        ).toBe('google');
+        ).toBe('gemini');
       },
       INTEGRATION_TEST_TIMEOUT_MS,
     );
