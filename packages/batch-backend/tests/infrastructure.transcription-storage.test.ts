@@ -385,7 +385,9 @@ describe('infrastructure/transcription-storage', () => {
     onTestFinished,
   }) => {
     const body = new Readable({ read() {} });
-    const send = vi.spyOn(S3Client.prototype, 'send').mockResolvedValue({ Body: body });
+    const send = vi
+      .spyOn(S3Client.prototype, 'send')
+      .mockImplementation(async () => ({ Body: body }));
     onTestFinished(() => {
       send.mockRestore();
     });
