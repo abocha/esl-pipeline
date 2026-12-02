@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.1.1] - 2026-12-02
+
+### Changed
+
+- Automated release from PR #502: fix(schedule): align lesson names and assignment suggestions (https://github.com/abocha/esl-pipeline/pull/502)
+
 ## [25.1.0] - 2026-12-02
 
 ### Changed
