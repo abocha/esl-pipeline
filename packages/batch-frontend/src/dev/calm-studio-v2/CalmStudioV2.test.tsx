@@ -129,19 +129,23 @@ describe('Calm Studio design journeys', () => {
     renderStudio('learning', 'maria');
     await user.click(screen.getByText('Preview states'));
     await user.click(screen.getByLabelText('Fail next background-memory preview'));
-    await user.click(screen.getByRole('button', { name: 'Simulate background refresh' }));
-    await user.click(screen.getByText('Preview states'));
-    await waitFor(
-      () => expect(screen.getByText(/The last ready context is retained/)).toBeTruthy(),
-      { timeout: 3500 },
-    );
+    vi.useFakeTimers();
+    fireEvent.click(screen.getByRole('button', { name: 'Simulate background refresh' }));
+    fireEvent.click(screen.getByText('Preview states'));
+    act(() => {
+      vi.runOnlyPendingTimers();
+    });
+    expect(screen.getByText(/The last ready context is retained/)).toBeTruthy();
     expect(screen.getByText(/Previous teaching notes ·/)).toBeTruthy();
     expect(
       within(screen.getByRole('region', { name: 'Learning profile' })).getByText(learners[1].goal),
     ).toBeTruthy();
     expect(screen.getByRole('button', { name: 'View changes' })).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: 'Retry background update' }));
-    await waitFor(() => expect(screen.getByText('Ready snapshot')).toBeTruthy(), { timeout: 3500 });
+    fireEvent.click(screen.getByRole('button', { name: 'Retry background update' }));
+    act(() => {
+      vi.runOnlyPendingTimers();
+    });
+    expect(screen.getByText('Ready snapshot')).toBeTruthy();
     expect(screen.getByText(/Version 2/)).toBeTruthy();
     expect(screen.getByText(learners[1].focus)).toBeTruthy();
   });
@@ -167,9 +171,14 @@ describe('Calm Studio design journeys', () => {
     );
     await user.click(screen.getByRole('button', { name: 'Cancel editing' }));
     await user.click(screen.getByText('Preview states'));
-    await user.click(screen.getByRole('button', { name: 'Simulate background refresh' }));
-    await user.click(screen.getByText('Preview states'));
-    await waitFor(() => expect(screen.getByText('Ready snapshot')).toBeTruthy(), { timeout: 3500 });
+    vi.useFakeTimers();
+    fireEvent.click(screen.getByRole('button', { name: 'Simulate background refresh' }));
+    fireEvent.click(screen.getByText('Preview states'));
+    act(() => {
+      vi.runOnlyPendingTimers();
+    });
+    vi.useRealTimers();
+    expect(screen.getByText('Ready snapshot')).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'View changes' }));
     expect(screen.getByRole('button', { name: 'Undone' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Undone' }).textContent).toContain('Reverted');

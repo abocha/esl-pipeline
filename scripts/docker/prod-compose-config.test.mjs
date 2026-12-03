@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import test from 'node:test';
+import test, { before } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const placeholderSha = '0000000000000000000000000000000000000000';
@@ -70,8 +70,12 @@ function renderProdComposeConfig() {
   }
 }
 
+let config;
+before(() => {
+  config = renderProdComposeConfig();
+});
+
 test('production Compose includes the dedicated student-memory worker service', () => {
-  const config = renderProdComposeConfig();
   const service = config.services['student-memory-worker'];
 
   assert.ok(service, 'student-memory-worker service should be present');
@@ -85,7 +89,6 @@ test('production Compose includes the dedicated student-memory worker service', 
 });
 
 test('production backend-image services mount Google credentials read-only', () => {
-  const config = renderProdComposeConfig();
   const services = ['batch-backend', 'batch-worker', 'student-memory-worker', 'transcribe-worker'];
 
   for (const serviceName of services) {
@@ -107,7 +110,6 @@ test('production backend-image services mount Google credentials read-only', () 
 });
 
 test('production batch-worker mounts the dedicated named TTS cache volume', () => {
-  const config = renderProdComposeConfig();
   const worker = config.services['batch-worker'];
 
   assert.ok(worker, 'batch-worker service should be present');
@@ -135,7 +137,6 @@ test('production batch-worker mounts the dedicated named TTS cache volume', () =
 });
 
 test('production runtime and interpolation use protected env plus image state, ignoring stale checkout env', () => {
-  const config = renderProdComposeConfig();
   for (const name of [
     'batch-backend',
     'batch-worker',

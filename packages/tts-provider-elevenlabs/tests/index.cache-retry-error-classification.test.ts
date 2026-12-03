@@ -18,49 +18,49 @@ import {
 setupTtsTestSuite();
 
 describe('tts elevenlabs integration', () => {
-  it('retries retryable provider statuses before failing with provider_rate_limit', async () => {
-    const dir = await createTempDir('tts-');
-    const { assignmentPath, tempVoiceMapPath } = await writeBasicMonologueFixture(dir);
-    const rateLimitError = Object.assign(new Error('too many requests'), { status: 429 });
-    const convertMock = vi.fn().mockRejectedValue(rateLimitError);
-    vi.spyOn(eleven, 'getElevenClient').mockReturnValue({
-      textToSpeech: { convert: convertMock },
-    } as any);
-    mockConcat();
+  it.each([
+    { status: 429, category: 'provider_rate_limit' },
+    { status: 500, category: 'provider_contract_error' },
+  ])(
+    'retries HTTP $status with backoff before reporting $category',
+    async ({ status, category }) => {
+      const dir = await createTempDir('tts-');
+      const { assignmentPath, tempVoiceMapPath } = await writeBasicMonologueFixture(dir);
+      const providerError = Object.assign(new Error(`Upstream HTTP ${status}`), { status });
+      const firstAttempt = Promise.withResolvers<void>();
+      const convertMock = vi.fn().mockImplementation(async () => {
+        firstAttempt.resolve();
+        throw providerError;
+      });
+      vi.spyOn(eleven, 'getElevenClient').mockReturnValue({
+        textToSpeech: { convert: convertMock },
+      } as any);
+      mockConcat();
 
-    await expect(
-      buildStudyTextMp3FromPath(assignmentPath, {
-        voiceMapPath: tempVoiceMapPath,
-        outPath: dir,
-        ttsStrategy: 'tts',
-      }),
-    ).rejects.toThrow(
-      /Failed to synthesize line with voice "voice_id_default" \[provider_rate_limit\]/,
-    );
-    expect(convertMock).toHaveBeenCalledTimes(3);
-  });
-
-  it('keeps provider_contract_error category for 5xx while preserving retry ladder behavior', async () => {
-    const dir = await createTempDir('tts-');
-    const { assignmentPath, tempVoiceMapPath } = await writeBasicMonologueFixture(dir);
-    const serverError = Object.assign(new Error('upstream server issue'), { status: 500 });
-    const convertMock = vi.fn().mockRejectedValue(serverError);
-    vi.spyOn(eleven, 'getElevenClient').mockReturnValue({
-      textToSpeech: { convert: convertMock },
-    } as any);
-    mockConcat();
-
-    await expect(
-      buildStudyTextMp3FromPath(assignmentPath, {
-        voiceMapPath: tempVoiceMapPath,
-        outPath: dir,
-        ttsStrategy: 'tts',
-      }),
-    ).rejects.toThrow(
-      /Failed to synthesize line with voice "voice_id_default" \[provider_contract_error\]/,
-    );
-    expect(convertMock).toHaveBeenCalledTimes(3);
-  });
+      vi.useFakeTimers();
+      try {
+        const result = buildStudyTextMp3FromPath(assignmentPath, {
+          voiceMapPath: tempVoiceMapPath,
+          outPath: dir,
+          ttsStrategy: 'tts',
+        });
+        await Promise.race([firstAttempt.promise, result]);
+        await vi.advanceTimersByTimeAsync(399);
+        expect(convertMock).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(convertMock).toHaveBeenCalledTimes(2);
+        await vi.advanceTimersByTimeAsync(799);
+        expect(convertMock).toHaveBeenCalledTimes(2);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(convertMock).toHaveBeenCalledTimes(3);
+        await expect(result).rejects.toThrow(
+          `Failed to synthesize line with voice "voice_id_default" [${category}]`,
+        );
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it('reuses generated audio when file already exists', async () => {
     const dir = await createTempDir('tts-');
