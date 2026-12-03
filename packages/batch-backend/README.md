@@ -961,6 +961,8 @@ Planned charge alone does not block same-identity Google timing changes or cance
 tutor charge edits are recorded in lesson activity and retain the existing protection against
 replacing referenced occurrence identities, so a free choice is never silently assigned to a new
 provider identity. Default system-created projections remain replaceable.
+Repeat cancellations of occurrences already hidden by series replacement leave their bindings
+available for restoration. Migration 0078 clears the corresponding false deletion warnings.
 
 Migration 0075 is runtime-incompatible: old API/workers do not enforce the saved charge intent.
 Quiesce old writers through the normal migration protocol; an old image alone is not a safe rollback

@@ -3645,5 +3645,6 @@ VALUES
   ('0074_assignment_material', '355e87270ed685ba9cdf82ef8e0a192dc47724fcf8bbe71c4c49de830c7d104c', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0075_lesson_planned_charge', '0402bbb9e1f7d3f6cc009177d69bd0b3241ab827f834bec2ef7f1a79a2bdf545', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0076_student_profile_maintenance', '243745b0629ba63f128e732fcc6bb4a5eefb657791a4f7d55658ca437d698c25', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
-  ('0077_calendar_lesson_review', '44a15f733bb92634794ff98c2f1a2478ea8de1701d7cc6b864878cf9550d69a7', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
+  ('0077_calendar_lesson_review', '44a15f733bb92634794ff98c2f1a2478ea8de1701d7cc6b864878cf9550d69a7', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
+  ('0078_clear_replaced_calendar_warnings', '0db0cbcf9749d7de6aabe962e3f7c28675f58eb5a48b686ff583922f494da2fe', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
 ON CONFLICT (id) DO NOTHING;
