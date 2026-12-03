@@ -27,9 +27,12 @@ describe('tts elevenlabs integration', () => {
       const dir = await createTempDir('tts-');
       const { assignmentPath, tempVoiceMapPath } = await writeBasicMonologueFixture(dir);
       const providerError = Object.assign(new Error(`Upstream HTTP ${status}`), { status });
-      const firstAttempt = Promise.withResolvers<void>();
+      let markFirstAttempt!: () => void;
+      const firstAttempt = new Promise<void>((resolve) => {
+        markFirstAttempt = resolve;
+      });
       const convertMock = vi.fn().mockImplementation(async () => {
-        firstAttempt.resolve();
+        markFirstAttempt();
         throw providerError;
       });
       vi.spyOn(eleven, 'getElevenClient').mockReturnValue({
@@ -44,7 +47,7 @@ describe('tts elevenlabs integration', () => {
           outPath: dir,
           ttsStrategy: 'tts',
         });
-        await Promise.race([firstAttempt.promise, result]);
+        await Promise.race([firstAttempt, result]);
         await vi.advanceTimersByTimeAsync(399);
         expect(convertMock).toHaveBeenCalledTimes(1);
         await vi.advanceTimersByTimeAsync(1);
