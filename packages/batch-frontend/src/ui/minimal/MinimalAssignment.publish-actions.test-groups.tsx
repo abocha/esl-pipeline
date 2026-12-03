@@ -267,47 +267,13 @@ export function registerJobActionTests() {
       INTEGRATION_TEST_TIMEOUT_MS,
     );
 
-    it(
-      'queues the pronunciation rerun preset for the current job',
-      async () => {
-        vi.useFakeTimers({ shouldAdvanceTime: true });
-        const user = createTimerAwareMinimalUser();
-        await renderPublishedActionsAssignment({ status: { state: 'succeeded' } });
-        openAdvancedActions();
-
-        await user.click(screen.getByRole('button', { name: /Regenerate pronunciation audio/i }));
-
-        await waitFor(() => {
-          expect(api.rerunJob).toHaveBeenCalledWith(
-            'job-1',
-            expect.objectContaining({
-              regeneratePronunciationMainAudio: true,
-              pronunciationMainTtsProvider: 'elevenlabs',
-              regeneratePronunciationChunkAudio: true,
-              pronunciationChunkTtsProvider: 'gemini',
-              pronunciationChunkTtsModel: 'gemini-3.8-flash-lite-tts',
-            }),
-          );
-        });
-        expect(screen.getByText(/Rerun queued/i)).toBeTruthy();
-      },
-      INTEGRATION_TEST_TIMEOUT_MS,
-    );
-
     it.each([
       {
-        label: 'Republish published version',
-        description: 'Refresh the HTML page without regenerating any audio.',
-        payload: { republishOnly: true },
-      },
-      {
         label: 'Regenerate study-text audio',
-        description: 'Replace only the study-text narration.',
         payload: { regenerateStudyTextAudio: true, studyTextTtsProvider: 'elevenlabs' },
       },
       {
         label: 'Regenerate pronunciation audio',
-        description: 'Replace main pronunciation and pronunciation chunk clips.',
         payload: {
           regeneratePronunciationMainAudio: true,
           pronunciationMainTtsProvider: 'elevenlabs',
@@ -318,7 +284,6 @@ export function registerJobActionTests() {
       },
       {
         label: 'Regenerate all audio',
-        description: 'Replace study-text, main pronunciation, and pronunciation chunk audio.',
         payload: {
           regenerateStudyTextAudio: true,
           studyTextTtsProvider: 'elevenlabs',
@@ -339,8 +304,21 @@ export function registerJobActionTests() {
       await user.click(within(quickReruns).getByRole('button', { name: label }));
 
       await waitFor(() => {
-        expect(api.rerunJob).toHaveBeenCalledWith('job-1', expect.objectContaining(payload));
+        expect(api.rerunJob).toHaveBeenCalledExactlyOnceWith(
+          'job-1',
+          expect.objectContaining(payload),
+        );
       });
+      const request = vi.mocked(api.rerunJob).mock.calls[0]![1];
+      const operationFlags = [
+        'republishOnly',
+        'regenerateStudyTextAudio',
+        'regeneratePronunciationMainAudio',
+        'regeneratePronunciationChunkAudio',
+      ] as const;
+      for (const flag of operationFlags) {
+        expect(request?.[flag] ?? false, flag).toBe(Object.hasOwn(payload, flag));
+      }
     });
 
     it(

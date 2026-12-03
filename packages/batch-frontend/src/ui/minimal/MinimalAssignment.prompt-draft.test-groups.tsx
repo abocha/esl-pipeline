@@ -798,7 +798,7 @@ export function registerPromptEditorTests() {
       });
     });
 
-    it('sends teacher notes into prompt package generation', async () => {
+    it('confirms lesson guidance on the new assignment session before generating its prompt', async () => {
       const user = createMinimalUser();
       renderMinimalAssignment();
 
@@ -815,13 +815,21 @@ export function registerPromptEditorTests() {
         screen.getByRole('button', { name: /Confirm and continue|Continue to Create/i }),
       );
       await screen.findByRole('button', { name: /^(Generate assignment|Regenerate)$/i });
+      expect(api.confirmAssignmentSessionStep).toHaveBeenCalledWith(
+        'session-1',
+        expect.objectContaining({
+          step: 'context',
+          teacherNotes: 'Focus on article usage and stress patterns.',
+        }),
+      );
+      expect(api.createPromptPackage).not.toHaveBeenCalled();
       await user.click(screen.getByRole('button', { name: /^(Generate assignment|Regenerate)$/i }));
 
       await waitFor(() => {
         expect(api.createPromptPackage).toHaveBeenCalledWith(
           'rec-1',
           expect.objectContaining({
-            assignmentSessionId: expect.any(String),
+            assignmentSessionId: 'session-1',
             templateId: 'tpl-default',
           }),
         );

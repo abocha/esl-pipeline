@@ -715,7 +715,7 @@ describe('MinimalAssignment - staged workflow UI', () => {
   });
 
   it('retries linked-job loading after a completed Share response is lost', async () => {
-    const { user } = await renderPreviewReadyAssignment();
+    await renderPreviewReadyAssignment();
     const completed = makeAssignmentSession({
       id: 'session-resumed',
       studentId: 'student-alex',
@@ -735,10 +735,28 @@ describe('MinimalAssignment - staged workflow UI', () => {
       .mockRejectedValueOnce(new Error('offline'))
       .mockResolvedValueOnce(linkedJob);
 
-    await user.click(screen.getByRole('button', { name: /Share assignment/i }));
+    vi.useFakeTimers();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Share assignment/i }));
+    });
+    expect(api.getJobStatus).toHaveBeenCalledExactlyOnceWith('job-share');
 
-    await waitFor(() => expect(api.getJobStatus).toHaveBeenCalledTimes(3));
-    expect((await screen.findAllByText(/Job ID: job-share/i)).length).toBeGreaterThan(0);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(250);
+    });
+    expect(api.getJobStatus).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText(/Job ID: job-share/i)).toBeNull();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
+    expect(vi.mocked(api.getJobStatus).mock.calls).toEqual([
+      ['job-share'],
+      ['job-share'],
+      ['job-share'],
+    ]);
+    expect(screen.getAllByText(/Job ID: job-share/i).length).toBeGreaterThan(0);
+    expect(api.shareAssignmentSession).toHaveBeenCalledTimes(1);
   });
 
   it('routes a direct completed-session URL to its linked historical job', async () => {
@@ -1428,14 +1446,15 @@ describe('MinimalAssignment - staged workflow UI', () => {
       );
 
       expect(screen.queryByRole('button', { name: /Use this transcript/i })).toBeNull();
-      await user.click(
-        screen.getByRole('button', { name: /Confirm and continue|Continue to Create/i }),
-      );
-      await waitFor(() =>
-        expect(api.confirmAssignmentSessionStep).toHaveBeenCalledWith(
-          'session-1',
-          expect.objectContaining({ step: 'source', transcriptId: 'tx-1' }),
-        ),
+      vi.useFakeTimers();
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole('button', { name: /Confirm and continue|Continue to Create/i }),
+        );
+      });
+      expect(api.confirmAssignmentSessionStep).toHaveBeenCalledWith(
+        'session-1',
+        expect.objectContaining({ step: 'source', transcriptId: 'tx-1' }),
       );
       expect(api.updateAssignmentSessionRecovery).toHaveBeenCalledWith(
         'session-1',
@@ -1453,15 +1472,13 @@ describe('MinimalAssignment - staged workflow UI', () => {
       expect(vi.mocked(api.attachAssignmentSource).mock.invocationCallOrder[0]).toBeLessThan(
         vi.mocked(api.confirmAssignmentSessionStep).mock.invocationCallOrder[0]!,
       );
-      expect(await screen.findByText(/Preparing learner context from this lesson/i)).toBeTruthy();
-      expect(
-        (
-          screen.getByRole('button', {
-            name: /Confirm and continue|Continue to Create/i,
-          }) as HTMLButtonElement
-        ).disabled,
-      ).toBe(true);
-      expect(api.fetchAssignmentLearnerContext).toHaveBeenCalledWith('session-1');
+      expect(screen.getByText(/Preparing learner context from this lesson/i)).toBeTruthy();
+      const continueButton = () =>
+        screen.getByRole<HTMLButtonElement>('button', {
+          name: /Confirm and continue|Continue to Create/i,
+        });
+      expect(continueButton().disabled).toBe(true);
+      expect(api.fetchAssignmentLearnerContext).toHaveBeenCalledExactlyOnceWith('session-1');
       expect(screen.queryByRole('button', { name: /Populate|Approve/i })).toBeNull();
       expect(
         (screen.getByRole('textbox', { name: /Lesson guidance/i }) as HTMLTextAreaElement).readOnly,
@@ -1480,18 +1497,17 @@ describe('MinimalAssignment - staged workflow UI', () => {
           confirmationAvailable: true,
           warning: 'enrichment_failed',
         });
-      await waitFor(
-        () =>
-          expect(
-            (
-              screen.getByRole('button', {
-                name: /Confirm and continue|Continue to Create/i,
-              }) as HTMLButtonElement
-            ).disabled,
-          ).toBe(false),
-        { timeout: 15_000 },
-      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5_000);
+      });
+      expect(api.fetchAssignmentLearnerContext).toHaveBeenCalledTimes(2);
+      expect(continueButton().disabled).toBe(true);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5_000);
+      });
       expect(api.fetchAssignmentLearnerContext).toHaveBeenCalledTimes(3);
+      expect(continueButton().disabled).toBe(false);
     },
     INTEGRATION_TEST_TIMEOUT_MS,
   );
