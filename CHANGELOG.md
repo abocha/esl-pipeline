@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.1.3] - 2026-12-03
+
+### Changed
+
+- Automated release from PR #506: test: remove avoidable waits from slow suites (https://github.com/abocha/esl-pipeline/pull/506)
+
 ## [25.1.2] - 2026-12-03
 
 ### Changed
