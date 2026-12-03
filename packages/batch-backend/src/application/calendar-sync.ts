@@ -339,12 +339,21 @@ export async function cancelCalendarLesson(
       [link.lesson_id, lesson.credit_event_id],
     )
   ).rows[0];
+  const hasTeachingHistory =
+    lesson.consumes_credit || lesson.credit_event_id || lesson.completed_by || refs.protected;
+  // Series replacement already retired this occurrence. Keep its identity for restoration.
+  if (
+    lesson.status === 'scheduled' &&
+    lesson.schedule_hidden_at &&
+    lesson.schedule_hidden_reason === 'calendar_projection_replaced' &&
+    link.canceled_by_calendar &&
+    link.provider_status === 'cancelled' &&
+    !hasTeachingHistory
+  )
+    return;
   if (
     lesson.status !== 'scheduled' ||
-    lesson.consumes_credit ||
-    lesson.credit_event_id ||
-    lesson.completed_by ||
-    refs.protected ||
+    hasTeachingHistory ||
     new Date(lesson.starts_at) < now ||
     lesson.schedule_hidden_at
   ) {

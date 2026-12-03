@@ -1234,6 +1234,7 @@ describePg('Calendar durable runtime with PostgreSQL and a controlled provider',
       }),
     ).rejects.toMatchObject({ code: '23514', constraint: 'calendar_projection_reference_visible' });
     await processCalendarRefresh(op, f.provider);
+    expect((await getCalendarSchedulingStatus(workspace, owner)).issues?.items).toEqual([]);
     expect(
       (
         await q(
