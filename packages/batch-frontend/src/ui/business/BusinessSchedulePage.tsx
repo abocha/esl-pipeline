@@ -109,6 +109,7 @@ export const BusinessSchedulePage: React.FC = () => {
   const runLessonStatus = async (
     lesson: NonNullable<BusinessScheduleSurface['lessons'][number]>,
     status: 'completed' | 'no_show',
+    skipHomeworkFollowup = false,
   ) => {
     surfaceRef.current
       ?.querySelector<HTMLElement>('.business-status-actions > button[aria-expanded="true"]')
@@ -117,8 +118,15 @@ export const BusinessSchedulePage: React.FC = () => {
     setSavingLessonId(lesson.id);
     setError(null);
     try {
+      const current = skipHomeworkFollowup
+        ? await getStudentLesson(lesson.studentId, lesson.id)
+        : lesson;
+      if (skipHomeworkFollowup && (current.status !== 'scheduled' || !lessonHasEnded(current))) {
+        await load();
+        return;
+      }
       const reviewed =
-        status === 'completed' ? await requestChargeReview(lesson.studentId, lesson) : lesson;
+        status === 'completed' ? await requestChargeReview(lesson.studentId, current) : current;
       if (!reviewed) return;
       await updateStudentLesson(lesson.studentId, lesson.id, {
         status,
@@ -126,6 +134,7 @@ export const BusinessSchedulePage: React.FC = () => {
         ...(status === 'completed'
           ? { expectedPlannedCharge: reviewed.plannedCharge }
           : { consumesCredit: false }),
+        ...(skipHomeworkFollowup ? { skipHomeworkFollowup: true } : {}),
       });
       await load();
     } catch (actionError: unknown) {
@@ -482,6 +491,15 @@ export const BusinessSchedulePage: React.FC = () => {
                                     : lessonChargeLabel(lesson)}
                                 </BusinessInfoHint>
                               </div>
+                              {lessonHasEnded(lesson) ? (
+                                <button
+                                  type="button"
+                                  disabled={savingLessonId !== null}
+                                  onClick={() => void runLessonStatus(lesson, 'completed', true)}
+                                >
+                                  Complete without homework
+                                </button>
+                              ) : null}
                               <button
                                 type="button"
                                 disabled={

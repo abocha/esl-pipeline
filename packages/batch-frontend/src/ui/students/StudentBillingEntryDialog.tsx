@@ -49,6 +49,7 @@ export function StudentBillingEntryDialog({
   saving,
   error,
   onClose,
+  onDiscardAttempt,
   onSave,
 }: {
   open: boolean;
@@ -57,12 +58,15 @@ export function StudentBillingEntryDialog({
   saving: boolean;
   error: string | null;
   onClose: () => void;
+  onDiscardAttempt: () => Promise<boolean>;
   onSave: (entry: StudentBillingEntry) => Promise<boolean>;
 }) {
   const [mode, setMode] = useState<EntryMode>('both');
   const [basis, setBasis] = useState<CalculationBasis>('lessons');
   const [draft, setDraft] = useState(() => emptyDraft(initialCurrency));
   const submitting = useRef(false);
+  const requestId = useRef<string | null>(null);
+  const [hasAttempt, setHasAttempt] = useState(false);
   const lessonInput = useRef<HTMLInputElement>(null);
   const amountInput = useRef<HTMLInputElement>(null);
   if (!open) return null;
@@ -117,6 +121,24 @@ export function StudentBillingEntryDialog({
     }
   }
 
+  const clearDraft = (currency: string) => {
+    requestId.current = null;
+    setHasAttempt(false);
+    setDraft(emptyDraft(currency));
+    setMode('both');
+    setBasis('lessons');
+  };
+
+  const discardAttempt = async () => {
+    if (saving || submitting.current) return;
+    submitting.current = true;
+    try {
+      if (await onDiscardAttempt()) clearDraft(initialCurrency);
+    } finally {
+      submitting.current = false;
+    }
+  };
+
   const submit = async () => {
     if (!canSave || saving || submitting.current) return;
     const note = draft.note.trim() || null;
@@ -132,14 +154,19 @@ export function StudentBillingEntryDialog({
         : null;
     submitting.current = true;
     try {
-      const saved = addsCredits
-        ? await onSave({ kind: 'package', body: { lessons: lessonCount, note, payment } })
-        : payment !== null && (await onSave({ kind: 'payment', body: payment }));
-      if (saved) {
-        setDraft(emptyDraft(payment?.currency ?? initialCurrency));
-        setMode('both');
-        setBasis('lessons');
+      const id = (requestId.current ??= crypto.randomUUID());
+      setHasAttempt(true);
+      if (payment && draft.receivedAt === null) {
+        setDraft((current) => ({ ...current, receivedAt: payment.receivedAt }));
       }
+      const saved = addsCredits
+        ? await onSave({
+            kind: 'package',
+            body: { requestId: id, lessons: lessonCount, note, payment },
+          })
+        : payment !== null &&
+          (await onSave({ kind: 'payment', body: { ...payment, requestId: id } }));
+      if (saved) clearDraft(payment?.currency ?? initialCurrency);
     } finally {
       submitting.current = false;
     }
@@ -300,6 +327,16 @@ export function StudentBillingEntryDialog({
             )}
           </p>
           <div className="studio-v2-dialog__actions">
+            {hasAttempt && (
+              <button
+                type="button"
+                className="product-button product-button--quiet"
+                disabled={saving}
+                onClick={() => void discardAttempt()}
+              >
+                Discard draft &amp; refresh billing
+              </button>
+            )}
             <button
               type="button"
               className="product-button product-button--quiet"

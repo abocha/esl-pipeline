@@ -1801,6 +1801,13 @@ CREATE TABLE public.student_activity (
     CONSTRAINT student_activity_type_check CHECK ((type = ANY (ARRAY['lesson_created'::text, 'lesson_changed'::text, 'lesson_completed'::text, 'lesson_restored'::text, 'lesson_canceled'::text, 'lesson_no_show'::text, 'recurrence_changed'::text, 'profile_saved'::text, 'profile_restored'::text, 'profile_activated'::text, 'candidate_approved'::text, 'candidate_rejected'::text, 'candidate_deferred'::text, 'candidate_promoted'::text, 'student_created'::text, 'student_renamed'::text, 'student_archived'::text, 'student_restored'::text, 'reminder_hidden'::text, 'reminder_restored'::text, 'homework_failed'::text, 'homework_started'::text])))
 );
 
+CREATE TABLE public.student_billing_requests (
+    student_id uuid NOT NULL,
+    request_id uuid NOT NULL,
+    request_hash text NOT NULL,
+    CONSTRAINT student_billing_requests_request_hash_check CHECK ((request_hash ~ '^[0-9a-f]{64}$'::text))
+);
+
 CREATE TABLE public.student_credit_events (
     id uuid NOT NULL,
     student_id uuid NOT NULL,
@@ -2452,6 +2459,9 @@ ALTER TABLE ONLY public.schema_migrations
 
 ALTER TABLE ONLY public.student_activity
     ADD CONSTRAINT student_activity_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY public.student_billing_requests
+    ADD CONSTRAINT student_billing_requests_pkey PRIMARY KEY (student_id, request_id);
 
 ALTER TABLE ONLY public.student_credit_events
     ADD CONSTRAINT student_credit_events_pkey PRIMARY KEY (id);
@@ -3256,6 +3266,9 @@ ALTER TABLE ONLY public.student_activity
 ALTER TABLE ONLY public.student_activity
     ADD CONSTRAINT student_activity_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
 
+ALTER TABLE ONLY public.student_billing_requests
+    ADD CONSTRAINT student_billing_requests_student_id_fkey FOREIGN KEY (student_id) REFERENCES public.students(id) ON DELETE CASCADE;
+
 ALTER TABLE ONLY public.student_credit_events
     ADD CONSTRAINT student_credit_events_activity_id_fkey FOREIGN KEY (activity_id) REFERENCES public.student_activity(id) ON DELETE SET NULL;
 
@@ -3646,5 +3659,6 @@ VALUES
   ('0075_lesson_planned_charge', '0402bbb9e1f7d3f6cc009177d69bd0b3241ab827f834bec2ef7f1a79a2bdf545', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0076_student_profile_maintenance', '243745b0629ba63f128e732fcc6bb4a5eefb657791a4f7d55658ca437d698c25', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0077_calendar_lesson_review', '44a15f733bb92634794ff98c2f1a2478ea8de1701d7cc6b864878cf9550d69a7', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
-  ('0078_clear_replaced_calendar_warnings', '0db0cbcf9749d7de6aabe962e3f7c28675f58eb5a48b686ff583922f494da2fe', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
+  ('0078_clear_replaced_calendar_warnings', '0db0cbcf9749d7de6aabe962e3f7c28675f58eb5a48b686ff583922f494da2fe', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
+  ('0079_student_billing_requests', '49d5c515fad76ba873e4815cb0948a7d0690b9e50a749debecc01e49ce87b7f7', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
 ON CONFLICT (id) DO NOTHING;

@@ -794,6 +794,7 @@ export interface UpdateStudentLessonRequest {
   plannedCharge?: boolean;
   expectedStatus?: StudentLessonStatus;
   expectedPlannedCharge?: boolean | null;
+  skipHomeworkFollowup?: boolean;
   notes?: string | null;
 }
 
@@ -811,6 +812,7 @@ export interface StudentCreditEventDto {
 }
 
 export interface AddStudentPackageRequest {
+  requestId?: string;
   lessons: number;
   note?: string | null;
   payment?: {
@@ -843,6 +845,7 @@ export interface StudentPaymentRecordDto {
 }
 
 export interface RecordStudentPaymentRequest {
+  requestId?: string;
   amountMinor: number;
   currency: string;
   method?: string | null;

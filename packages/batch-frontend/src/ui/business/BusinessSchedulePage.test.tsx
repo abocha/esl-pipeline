@@ -475,6 +475,31 @@ describe('BusinessSchedulePage', () => {
       });
     });
   });
+  it('completes an ended lesson without creating homework from the agenda', async () => {
+    apiMocks.getStudentLesson.mockResolvedValue(makeSurface().lessons[0]);
+    render(
+      <MemoryRouter>
+        <BusinessSchedulePage />
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByText('Actions'));
+    fireEvent.click(screen.getByRole('button', { name: 'Complete without homework' }));
+    await waitFor(() => {
+      expect(apiMocks.updateStudentLesson).toHaveBeenCalledExactlyOnceWith(
+        'student-alex',
+        'lesson-1',
+        {
+          status: 'completed',
+          expectedStatus: 'scheduled',
+          expectedPlannedCharge: true,
+          skipHomeworkFollowup: true,
+        },
+      );
+    });
+    expect(apiMocks.getStudentLesson).toHaveBeenCalledWith('student-alex', 'lesson-1');
+    expect(navigateMock).not.toHaveBeenCalled();
+  });
+
   it('opens assignment with lesson context without a billing mutation', async () => {
     apiMocks.getBusinessScheduleSurface.mockResolvedValue(
       makeSurface({
