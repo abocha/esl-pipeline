@@ -3,6 +3,8 @@ import type { McpProfileDto } from '@esl-pipeline/contracts';
 import { withPgClient } from '../infrastructure/db.js';
 
 export const MCP_READ_SCOPE = 'teaching_context.read';
+export const MCP_BILLING_READ_SCOPE = 'billing.read';
+export const MCP_TEACHING_AND_BILLING_SCOPE = `${MCP_READ_SCOPE} ${MCP_BILLING_READ_SCOPE}`;
 
 export interface OAuthWorkspace {
   id: string;
@@ -18,15 +20,19 @@ export interface BoundOAuthGrant {
   scope: string;
 }
 
-export async function listOAuthWorkspaces(userId: string): Promise<OAuthWorkspace[]> {
+export async function listOAuthWorkspaces(
+  userId: string,
+  billing = false,
+): Promise<OAuthWorkspace[]> {
   return withPgClient(async (client) => {
     const result = await client.query<OAuthWorkspace>(
       `SELECT w.id, w.name FROM workspace_memberships m
        JOIN workspaces w ON w.id = m.workspace_id
        JOIN users u ON u.id = m.user_id
        WHERE m.user_id = $1 AND u.is_active = TRUE
+         AND (NOT $2::boolean OR m.role IN ('owner', 'admin'))
        ORDER BY w.name, w.id`,
-      [userId],
+      [userId, billing],
     );
     return result.rows;
   });
@@ -49,6 +55,7 @@ export async function bindOAuthGrant(
        JOIN workspace_memberships m ON m.user_id = u.id
        JOIN workspaces w ON w.id = m.workspace_id
        WHERE u.id = $2 AND u.is_active = TRUE AND w.id = $3
+         AND ($6 = $8 OR m.role IN ('owner', 'admin'))
        ON CONFLICT (id) DO NOTHING
        RETURNING user_id, workspace_id
        ), provisioned_profile AS (
@@ -65,6 +72,7 @@ export async function bindOAuthGrant(
         input.resource,
         input.scope,
         lifetimeSeconds,
+        MCP_READ_SCOPE,
       ],
     );
     return result.rows[0]?.bound === true;
@@ -107,8 +115,9 @@ export async function findValidOAuthGrant(grantId: string): Promise<BoundOAuthGr
        JOIN users u ON u.id = g.user_id AND u.is_active = TRUE
        JOIN workspaces w ON w.id = g.workspace_id
        JOIN workspace_memberships m ON m.user_id = g.user_id AND m.workspace_id = w.id
-       WHERE g.id = $1 AND g.revoked_at IS NULL AND g.expires_at > NOW()`,
-      [grantId],
+       WHERE g.id = $1 AND g.revoked_at IS NULL AND g.expires_at > NOW()
+         AND (g.scope = $2 OR m.role IN ('owner', 'admin'))`,
+      [grantId, MCP_READ_SCOPE],
     );
     const row = result.rows[0];
     return row

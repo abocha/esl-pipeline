@@ -227,8 +227,9 @@ async function authorize(
   workspaceId?: string,
   authIssuer = issuer,
   authResource = resource,
+  scope = 'teaching_context.read',
 ) {
-  const initial = await browser.request('GET', authorizeUrl({}, authIssuer, authResource));
+  const initial = await browser.request('GET', authorizeUrl({ scope }, authIssuer, authResource));
   const consent = await follow(browser, initial);
   if (consent.statusCode !== 200) return { consent };
   const csrf = /name="csrf" value="([^"]+)"/.exec(consent.body)?.[1];
@@ -345,6 +346,100 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
     await testApp?.app.close();
     await reset();
     await closePgPool();
+  });
+
+  it('requires explicit billing consent and only returns scoped, non-void payments', async () => {
+    const owner = await seedUser(2);
+    const [workspaceId, foreignWorkspaceId] = owner.workspaceIds;
+    const billingApp = await makeApp({ ...oauthConfig, billingClientId: clientId });
+    const scope = 'teaching_context.read billing.read';
+    const connect = async (requested: string) => {
+      const browser = new Browser(billingApp.app, owner.refreshCookie);
+      return authorize(browser, workspaceId, issuer, resource, requested);
+    };
+    const tokenFor = async (consent: Awaited<ReturnType<typeof connect>>) => {
+      expect(consent.callback?.statusCode).toBe(303);
+      const code = new URL(consent.callback!.headers.location!).searchParams.get('code')!;
+      const token = await exchange(billingApp.app, code);
+      expect(token.statusCode, token.body).toBe(200);
+      return token.json().access_token as string;
+    };
+    const rpc = (token: string, method: string, params?: Record<string, unknown>) =>
+      billingApp.app.inject({
+        method: 'POST',
+        url: '/mcp',
+        headers: {
+          authorization: `Bearer ${token}`,
+          accept: 'application/json, text/event-stream',
+          'content-type': 'application/json',
+        },
+        payload: { jsonrpc: '2.0', id: 1, method, params },
+      });
+    const tool = (token: string, studentId: string) =>
+      rpc(token, 'tools/call', {
+        name: 'get_student_billing',
+        arguments: { studentId, receivedFrom: '2026-12-01' },
+      });
+    try {
+      const student = await insertStudent({ student: 'Fixture learner', workspaceId });
+      const foreign = await insertStudent({
+        student: 'Other workspace learner',
+        workspaceId: foreignWorkspaceId,
+      });
+      const paymentId = '12345678-1234-4abc-8def-1234567890ab';
+      await withPgClient(async (db) => {
+        await db.query(
+          `INSERT INTO student_payment_records
+             (id, student_id, workspace_id, amount_minor, currency, received_at, note, external_url, voided_at)
+           VALUES ($1, $2, $3, 800000, 'RUB', '2026-12-02', 'not shared', 'https://example.test/private', NULL),
+                  ($4, $2, $3, 100, 'RUB', '2026-11-30', NULL, NULL, NULL),
+                  ($5, $2, $3, 100, 'RUB', '2026-12-03', NULL, NULL, now())`,
+          [paymentId, student.id, workspaceId, randomUUID(), randomUUID()],
+        );
+        await db.query(
+          `INSERT INTO student_credit_events (id, student_id, workspace_id, event_type, quantity_delta)
+           VALUES ($1, $2, $3, 'credit_adjusted', 3)`,
+          [randomUUID(), student.id, workspaceId],
+        );
+      });
+      const teaching = await connect('teaching_context.read');
+      expect(teaching.consent.body).not.toContain('recorded student payments');
+      const teachingToken = await tokenFor(teaching);
+      expect((await rpc(teachingToken, 'tools/list')).body).toContain('get_student_billing');
+      const denied = rpcBody(await tool(teachingToken, student.id)).result;
+      expect(denied.isError).toBe(true);
+      expect(denied.structuredContent).toBeUndefined();
+      const auth = denied._meta['mcp/www_authenticate'][0] as string;
+      expect(auth).toContain('insufficient_scope');
+      const metadataUrl = /resource_metadata="([^"]+)"/.exec(auth)?.[1];
+      expect(metadataUrl).toBeTruthy();
+      const metadata = new URL(metadataUrl!);
+      const response = await billingApp.app.inject(metadata.pathname + metadata.search);
+      expect(response.json().scopes_supported).toEqual(['teaching_context.read', 'billing.read']);
+
+      const billing = await connect(scope);
+      expect(billing.consent.body).toContain('recorded student payments and credit balances');
+      const token = await tokenFor(billing);
+      expect((await rpc(token, 'tools/list')).body).toContain('get_student_billing');
+      const billingResult = rpcBody(await tool(token, student.id)).result.structuredContent;
+      expect(billingResult).toEqual({
+        remainingCredits: 3,
+        payments: [{ paymentId, amountMinor: 800000, currency: 'RUB', occurredOn: '2026-12-02' }],
+        hasMore: false,
+      });
+      expect(rpcBody(await tool(token, foreign.id)).result.isError).toBe(true);
+
+      await withPgClient(async (db) =>
+        db.query("UPDATE workspace_memberships SET role = 'member' WHERE user_id = $1", [
+          owner.userId,
+        ]),
+      );
+      expect((await tool(token, student.id)).statusCode).toBe(401);
+      expect((await connect(scope)).consent.statusCode).toBe(403);
+      expect((await rpc(teachingToken, 'tools/list')).statusCode).toBe(200);
+    } finally {
+      await billingApp.app.close();
+    }
   });
 
   it('keeps MCP profile identity across grants, refresh, metadata changes and membership recreation', async () => {

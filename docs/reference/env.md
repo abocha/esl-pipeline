@@ -165,6 +165,14 @@ Primary groups:
     keys secret, separate from the REST JWT secret. Retain keys across restarts; rotate with overlap.
     The `/api/mcp` URL is both the OAuth audience and the stateless Streamable HTTP resource.
     This setting remains false by default; production activation is a separate step.
+  - Optional `MCP_OAUTH_BILLING_CLIENT_ID` enables an explicit `billing.read` request in
+    addition to `teaching_context.read` for one pinned connector-specific ChatGPT client.
+    Do not use ChatGPT's shared client or the Codex client. Leave unset until a disposable
+    connection proves the connector requests both scopes; existing teaching grants never gain
+    billing privileges. The consent screen names the financial data; only a workspace owner or
+    admin can approve it. The pinned client can discover the tool before granting billing access,
+    but the tool requests additional OAuth consent and returns no data without it. See the
+    [billing handoff pilot](../operations/mcp-billing-payment-handoff.md) for the staging gate.
   - Caddy production keeps `REFRESH_COOKIE_DOMAIN` absent, `REFRESH_COOKIE_SECURE=true`,
     `REFRESH_COOKIE_PATH=/`, and `ENABLE_CORS=false`. Cookies and browser storage are host-specific;
     a canonical-host change requires browser login and MCP reconnection.
