@@ -9,14 +9,22 @@ The Tutor app does not need billing access.
 Keep billing disabled on ordinary deployment. For a controlled pilot, use an
 isolated workspace with fictional records. This workspace can be on production
 if the connector is restricted to the pilot operator and consent is limited to
-that workspace. Pin its connector-specific OAuth client in
-`MCP_OAUTH_BILLING_CLIENT_ID` and verify that ChatGPT requests
-`teaching_context.read billing.read` and displays a workspace owner/admin
-consent screen that names payments and balances. The standard protected-resource
-metadata remains teaching-only. The billing tool's authorization challenge
-links to billing metadata. Confirm that teaching-only credentials and users
-without the required role cannot read billing. Keep real-data authorization
-off until this check passes.
+that workspace. Configure the dedicated v3 client using the
+[MCP OAuth environment settings](../reference/env.md#batch-backend-service).
+Use the exact callback shown by the actual connection setup. Supply the secret
+through the connection setup and server configuration.
+
+Configure v3 as a provided OAuth client with `client_secret_basic`,
+`baseScopes: ["teaching_context.read"]`, and `defaultScopes: []`. Confirm the
+first connection requests teaching access and all teaching tools work. Confirm
+that calling the billing tool asks ChatGPT to reauthorize and requests
+`teaching_context.read billing.read`. The workspace owner or admin consent
+screen must name payments and balances. Confirm that teaching-only credentials
+and users without the required role cannot read billing. Keep real-data
+authorization off until the actual ChatGPT flow passes.
+
+Keep v2 and the Tutor app on their existing teaching connection during the
+pilot. V3 is intended to replace v2 after the verified cutover.
 
 ## Preview and post once
 
