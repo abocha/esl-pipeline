@@ -13,19 +13,33 @@ import {
 
 import { findStudent } from '../application/find-student.js';
 import {
+  mcpBillingInputSchema,
+  mcpBillingResultSchema,
+  readMcpStudentBilling,
+} from '../application/mcp-student-billing.js';
+import {
   mcpTeachingContextSchema,
   projectMcpTeachingContext,
 } from '../application/mcp-teaching-context.js';
 import { getStudentTeachingContext } from '../application/student-teaching-context.js';
-import { type BoundOAuthGrant, getMcpProfile, MCP_READ_SCOPE } from '../domain/mcp-oauth-grants.js';
+import {
+  getMcpProfile,
+  MCP_BILLING_READ_SCOPE,
+  MCP_READ_SCOPE,
+  MCP_TEACHING_AND_BILLING_SCOPE,
+} from '../domain/mcp-oauth-grants.js';
 import { withSanitizedPgLogging } from '../infrastructure/db.js';
 import {
   getProtectedResourceMetadataUrl,
   type McpOAuthConfig,
+  type McpOAuthCredential,
   verifyMcpOAuthCredential,
 } from './mcp-oauth.js';
 
 const authSchemes = [{ type: 'oauth2', scopes: [MCP_READ_SCOPE] }] as const;
+const billingSchemes = [
+  { type: 'oauth2', scopes: [MCP_READ_SCOPE, MCP_BILLING_READ_SCOPE] },
+] as const;
 const annotations = { readOnlyHint: true, destructiveHint: false, openWorldHint: false } as const;
 const findDescription =
   'Find up to five matching learner names in your connected ESL Pipeline workspace. Use a tutor-supplied name.';
@@ -76,7 +90,7 @@ function unavailable() {
   };
 }
 
-function createServer(config: McpOAuthConfig, grant: BoundOAuthGrant | null): McpServer {
+function createServer(config: McpOAuthConfig, grant: McpOAuthCredential | null): McpServer {
   const server = new McpServer({ name: 'esl-pipeline', version: '1.0.0' });
   server.registerTool(
     'find_student',
@@ -196,6 +210,53 @@ function createServer(config: McpOAuthConfig, grant: BoundOAuthGrant | null): Mc
       securitySchemes: authSchemes,
     },
   ] as unknown as Tool[];
+  if (config.billingClientId && (!grant || grant.clientId === config.billingClientId)) {
+    const name = 'get_student_billing';
+    const descriptor = {
+      title: 'Get student billing',
+      description:
+        'Read the current lesson credit balance and up to 20 recorded, non-voided payments from an inclusive payment date. This does not record income or change balances.',
+      inputSchema: mcpBillingInputSchema,
+      outputSchema: mcpBillingResultSchema,
+      annotations,
+      _meta: { securitySchemes: billingSchemes },
+    };
+    server.registerTool(name, descriptor, async (input) => {
+      if (!grant?.canReadBilling) {
+        const metadata = new URL(getProtectedResourceMetadataUrl(config.resource));
+        metadata.searchParams.set('scope', MCP_BILLING_READ_SCOPE);
+        const error = grant ? 'insufficient_scope' : 'invalid_token';
+        return {
+          isError: true,
+          content: [{ type: 'text', text: 'Separate billing authorization is required.' }],
+          _meta: {
+            'mcp/www_authenticate': [
+              `Bearer resource_metadata="${metadata.href}", scope="${MCP_TEACHING_AND_BILLING_SCOPE}", error="${error}"`,
+            ],
+          },
+        };
+      }
+      try {
+        const billing = await readMcpStudentBilling(grant, input);
+        if (billing) {
+          return {
+            structuredContent: billing,
+            content: [{ type: 'text', text: 'Student billing records retrieved.' }],
+          };
+        }
+      } catch {
+        // Do not expose internal billing data when a request fails.
+      }
+      return { isError: true, content: [{ type: 'text', text: 'Student billing unavailable.' }] };
+    });
+    tools.push({
+      ...descriptor,
+      name,
+      inputSchema: z.toJSONSchema(mcpBillingInputSchema),
+      outputSchema: z.toJSONSchema(mcpBillingResultSchema),
+      securitySchemes: billingSchemes,
+    } as unknown as Tool);
+  }
   server.server.setRequestHandler('tools/list', () => ({ tools }));
   return server;
 }

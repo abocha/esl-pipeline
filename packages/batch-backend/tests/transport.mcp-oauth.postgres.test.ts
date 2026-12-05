@@ -83,9 +83,11 @@ async function reset(): Promise<void> {
   });
 }
 
-async function seedUser(memberships = 1) {
+async function seedUser(memberships = 1, primaryWorkspaceId = randomUUID()) {
   const userId = randomUUID();
-  const workspaceIds = Array.from({ length: memberships }, () => randomUUID());
+  const workspaceIds = Array.from({ length: memberships }, (_, index) =>
+    index === 0 ? primaryWorkspaceId : randomUUID(),
+  );
   await withPgClient(async (client) => {
     await client.query(
       `INSERT INTO users (id, email, password_hash, role, is_active)
@@ -227,8 +229,9 @@ async function authorize(
   workspaceId?: string,
   authIssuer = issuer,
   authResource = resource,
+  scope = 'teaching_context.read',
 ) {
-  const initial = await browser.request('GET', authorizeUrl({}, authIssuer, authResource));
+  const initial = await browser.request('GET', authorizeUrl({ scope }, authIssuer, authResource));
   const consent = await follow(browser, initial);
   if (consent.statusCode !== 200) return { consent };
   const csrf = /name="csrf" value="([^"]+)"/.exec(consent.body)?.[1];
@@ -287,8 +290,12 @@ async function issue(browser: Browser) {
   return response.json() as { access_token: string; refresh_token: string; scope: string };
 }
 
-async function refresh(refreshToken: string, options: Record<string, string> = {}) {
-  return testApp.app.inject({
+async function refresh(
+  refreshToken: string,
+  options: Record<string, string> = {},
+  app = testApp.app,
+) {
+  return app.inject({
     method: 'POST',
     url: '/oauth/token',
     headers: { host: '127.0.0.1:3000', 'content-type': 'application/x-www-form-urlencoded' },
@@ -345,6 +352,160 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
     await testApp?.app.close();
     await reset();
     await closePgPool();
+  });
+
+  it('requires explicit billing consent and workspace ownership, and honors narrowed tokens', async () => {
+    const owner = await seedUser(2, '00000000-0000-4000-8000-000000000001');
+    const [workspaceId, foreignWorkspaceId] = owner.workspaceIds;
+    const billingApp = await makeApp({ ...oauthConfig, billingClientId: clientId });
+    const teachingScope = 'teaching_context.read';
+    const scope = `${teachingScope} billing.read`;
+    const connect = async (requested: string, app = billingApp.app) => {
+      const browser = new Browser(app, owner.refreshCookie);
+      return authorize(browser, workspaceId, issuer, resource, requested);
+    };
+    const tokensFor = async (
+      consent: Awaited<ReturnType<typeof connect>>,
+      app = billingApp.app,
+    ) => {
+      expect(consent.callback?.statusCode).toBe(303);
+      const code = new URL(consent.callback!.headers.location!).searchParams.get('code')!;
+      const token = await exchange(app, code);
+      expect(token.statusCode, token.body).toBe(200);
+      return token.json<{ access_token: string; refresh_token: string }>();
+    };
+    const rpc = (
+      token: string,
+      method: string,
+      params?: Record<string, unknown>,
+      app = billingApp.app,
+    ) =>
+      app.inject({
+        method: 'POST',
+        url: '/mcp',
+        headers: {
+          authorization: `Bearer ${token}`,
+          accept: 'application/json, text/event-stream',
+          'content-type': 'application/json',
+        },
+        payload: { jsonrpc: '2.0', id: 1, method, params },
+      });
+    const tool = (token: string, studentId: string) =>
+      rpc(token, 'tools/call', {
+        name: 'get_student_billing',
+        arguments: { studentId, receivedFrom: '2026-12-01' },
+      });
+    try {
+      const student = await insertStudent({ student: 'Fixture learner', workspaceId });
+      const foreign = await insertStudent({
+        student: 'Other workspace learner',
+        workspaceId: foreignWorkspaceId,
+      });
+      const unowned = await insertStudent({ student: 'Learner without workspace ownership' });
+      const paymentId = '12345678-1234-4abc-8def-1234567890ab';
+      await withPgClient(async (db) => {
+        await db.query(
+          `INSERT INTO student_payment_records
+             (id, student_id, workspace_id, amount_minor, currency, received_at, note, external_url, voided_at)
+           VALUES ($1, $2, $3, 800000, 'RUB', '2026-12-02', 'not shared', 'https://example.test/private', NULL),
+                  ($4, $2, $3, 100, 'RUB', '2026-11-30', NULL, NULL, NULL),
+                  ($5, $2, $3, 100, 'RUB', '2026-12-03', NULL, NULL, now()),
+                  ($6, $2, NULL, 200, 'RUB', '2026-12-03', NULL, NULL, NULL),
+                  ($7, $2, $8, 300, 'RUB', '2026-12-03', NULL, NULL, NULL)`,
+          [
+            paymentId,
+            student.id,
+            workspaceId,
+            randomUUID(),
+            randomUUID(),
+            randomUUID(),
+            randomUUID(),
+            foreignWorkspaceId,
+          ],
+        );
+        await db.query(
+          `INSERT INTO student_credit_events (id, student_id, workspace_id, event_type, quantity_delta)
+           VALUES ($1, $2, $3, 'credit_adjusted', 3),
+                  ($4, $2, NULL, 'credit_adjusted', 8),
+                  ($5, $2, $6, 'credit_adjusted', 9)`,
+          [randomUUID(), student.id, workspaceId, randomUUID(), randomUUID(), foreignWorkspaceId],
+        );
+      });
+      const teaching = await connect(teachingScope, testApp.app);
+      expect(teaching.consent.body).not.toContain('recorded student payments');
+      const { access_token: teachingToken } = await tokensFor(teaching, testApp.app);
+      const disabledTools = await rpc(teachingToken, 'tools/list', undefined, testApp.app);
+      expect(disabledTools.statusCode).toBe(200);
+      expect(disabledTools.body).not.toContain('get_student_billing');
+      expect((await rpc(teachingToken, 'tools/list')).body).toContain('get_student_billing');
+      const denied = rpcBody(await tool(teachingToken, student.id)).result;
+      expect(denied.isError).toBe(true);
+      expect(denied.structuredContent).toBeUndefined();
+      const auth = denied._meta['mcp/www_authenticate'][0] as string;
+      expect(auth).toContain('insufficient_scope');
+      const metadataUrl = /resource_metadata="([^"]+)"/.exec(auth)?.[1];
+      expect(metadataUrl).toBeTruthy();
+      const metadata = new URL(metadataUrl!);
+      const response = await billingApp.app.inject(metadata.pathname + metadata.search);
+      expect(response.json().scopes_supported).toEqual([teachingScope, 'billing.read']);
+      const disabledMetadata = await testApp.app.inject(metadata.pathname + metadata.search);
+      expect(disabledMetadata.json().scopes_supported).toEqual([teachingScope]);
+
+      const billing = await connect(scope);
+      expect(billing.consent.body).toContain('recorded student payments and credit balances');
+      const { access_token: token, refresh_token: refreshToken } = await tokensFor(billing);
+      expect((await rpc(token, 'tools/list')).body).toContain('get_student_billing');
+      const billingResult = rpcBody(await tool(token, student.id)).result.structuredContent;
+      expect(billingResult).toEqual({
+        remainingCredits: 3,
+        payments: [{ paymentId, amountMinor: 800000, currency: 'RUB', occurredOn: '2026-12-02' }],
+        hasMore: false,
+      });
+      expect(rpcBody(await tool(token, foreign.id)).result.isError).toBe(true);
+      const missingOwnership = rpcBody(await tool(token, unowned.id)).result;
+      expect(missingOwnership.isError).toBe(true);
+      expect(missingOwnership.structuredContent).toBeUndefined();
+
+      const profileParams = { name: 'get_profile', arguments: {} };
+      const profile = rpcBody(await rpc(token, 'tools/call', profileParams)).result;
+      expect(profile.isError).toBe(false);
+      const oldProfile = rpcBody(await rpc(teachingToken, 'tools/call', profileParams)).result;
+      expect(oldProfile.structuredContent).toEqual(profile.structuredContent);
+
+      const narrowed = await refresh(refreshToken, { scope: teachingScope }, billingApp.app);
+      expect(narrowed.statusCode).toBe(200);
+      expect(narrowed.json().scope).toBe(teachingScope);
+      const narrowedToken = narrowed.json<{ access_token: string }>().access_token;
+      const narrowedProfile = await rpc(narrowedToken, 'tools/call', profileParams);
+      expect(narrowedProfile.statusCode).toBe(200);
+      expect(rpcBody(narrowedProfile).result.structuredContent).toEqual(profile.structuredContent);
+      const narrowedTeaching = await rpc(narrowedToken, 'tools/call', {
+        name: 'find_student',
+        arguments: { name: 'Fixture learner' },
+      });
+      expect(rpcBody(narrowedTeaching).result.structuredContent).toMatchObject({
+        status: 'single',
+        candidates: [{ studentId: student.id }],
+      });
+      const narrowedBilling = await tool(narrowedToken, student.id);
+      expect(narrowedBilling.statusCode).toBe(200);
+      expect(rpcBody(narrowedBilling).result).toMatchObject({ isError: true });
+      expect(rpcBody(narrowedBilling).result.structuredContent).toBeUndefined();
+      expect(rpcBody(narrowedBilling).result._meta['mcp/www_authenticate'][0]).toContain(
+        'insufficient_scope',
+      );
+
+      await withPgClient(async (db) =>
+        db.query("UPDATE workspace_memberships SET role = 'member' WHERE user_id = $1", [
+          owner.userId,
+        ]),
+      );
+      expect((await tool(token, student.id)).statusCode).toBe(401);
+      expect((await connect(scope)).consent.statusCode).toBe(403);
+      expect((await rpc(teachingToken, 'tools/list')).statusCode).toBe(200);
+    } finally {
+      await billingApp.app.close();
+    }
   });
 
   it('keeps MCP profile identity across grants, refresh, metadata changes and membership recreation', async () => {
