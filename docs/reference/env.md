@@ -165,14 +165,16 @@ Primary groups:
     keys secret, separate from the REST JWT secret. Retain keys across restarts; rotate with overlap.
     The `/api/mcp` URL is both the OAuth audience and the stateless Streamable HTTP resource.
     This setting remains false by default; production activation is a separate step.
-  - Optional `MCP_OAUTH_BILLING_CLIENT_ID` enables an explicit `billing.read` request in
-    addition to `teaching_context.read` for one pinned connector-specific ChatGPT client.
-    Use the connector-specific client ID and leave it unset for ordinary deployment. Verify both
-    scopes on a controlled fictional-workspace connection before authorizing access to real data.
-    Existing teaching grants retain their original privileges. The consent screen names the
-    financial data. Only a workspace owner or admin can approve it. The pinned client can discover
-    the tool with teaching-only credentials. Billing reads require additional OAuth consent.
-    See the [billing handoff pilot](../operations/mcp-billing-payment-handoff.md) for the pilot checks.
+  - Connector v3 is optional. Set `MCP_OAUTH_BILLING_CLIENT_ID`,
+    `MCP_OAUTH_BILLING_CLIENT_SECRET`, and `MCP_OAUTH_BILLING_CLIENT_REDIRECT_URI` together.
+    Leave all three unset until the pilot. Use a dedicated opaque ID with URL-safe characters,
+    a generated secret of at least 32 characters, and the exact HTTPS callback on `chatgpt.com`
+    observed for the connection. Keep the secret in server configuration and the connection
+    setup. A partial or invalid configuration fails preflight when MCP OAuth is enabled.
+    The client uses `client_secret_basic` with PKCE. Initial teaching consent requests only
+    `teaching_context.read`. Billing calls require a separate owner or admin consent for
+    `billing.read`. The shared and callback-specific CIMD clients remain teaching-only.
+    See the [billing handoff pilot](../operations/mcp-billing-payment-handoff.md) for connection setup.
   - Caddy production keeps `REFRESH_COOKIE_DOMAIN` absent, `REFRESH_COOKIE_SECURE=true`,
     `REFRESH_COOKIE_PATH=/`, and `ENABLE_CORS=false`. Cookies and browser storage are host-specific;
     a canonical-host change requires browser login and MCP reconnection.

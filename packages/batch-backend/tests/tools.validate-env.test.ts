@@ -70,6 +70,62 @@ describe('environment validation', () => {
     expect(validateEnvironment({ cwd, profile: 'production', shellEnv: {} }).errors).toEqual([]);
   });
 
+  const v3Environment = {
+    MCP_OAUTH_BILLING_CLIENT_ID: 'fixture-connector-v3',
+    MCP_OAUTH_BILLING_CLIENT_SECRET: 's'.repeat(32),
+    MCP_OAUTH_BILLING_CLIENT_REDIRECT_URI: 'https://chatgpt.com/connector/oauth/fixture-v3',
+  };
+
+  it('accepts the complete confidential v3 configuration in production preflight', () => {
+    const cwd = writeFixture(
+      [
+        ...production,
+        'BATCH_BACKEND_ENABLE_EXTENDED_API=true',
+        ...Object.entries(v3Environment).map(([key, value]) => `${key}=${value}`),
+      ].join('\n'),
+    );
+    expect(validateEnvironment({ cwd, profile: 'production', shellEnv: {} }).errors).toEqual([]);
+  });
+
+  it.each<{
+    label: string;
+    override: Partial<Record<keyof typeof v3Environment, string | undefined>>;
+    error: string;
+  }>([
+    {
+      label: 'only the former billing client ID',
+      override: {
+        MCP_OAUTH_BILLING_CLIENT_SECRET: undefined,
+        MCP_OAUTH_BILLING_CLIENT_REDIRECT_URI: undefined,
+      },
+      error: 'must be configured together',
+    },
+    {
+      label: 'a missing client ID',
+      override: { MCP_OAUTH_BILLING_CLIENT_ID: undefined },
+      error: 'must be configured together',
+    },
+    {
+      label: 'a shared CIMD ID',
+      override: { MCP_OAUTH_BILLING_CLIENT_ID: 'https://chatgpt.com/oauth/client.json' },
+      error: 'distinct, non-URL OAuth client ID',
+    },
+    {
+      label: 'a wildcard redirect',
+      override: { MCP_OAUTH_BILLING_CLIENT_REDIRECT_URI: 'https://chatgpt.com/connector/oauth/*' },
+      error: 'exact HTTPS ChatGPT redirect URI',
+    },
+  ])('rejects v3 configuration with $label', ({ override, error }) => {
+    const billing = Object.entries({ ...v3Environment, ...override }).flatMap(([key, value]) =>
+      value === undefined ? [] : [`${key}=${value}`],
+    );
+    const cwd = writeFixture(
+      [...production, 'BATCH_BACKEND_ENABLE_EXTENDED_API=true', ...billing].join('\n'),
+    );
+    const result = validateEnvironment({ cwd, profile: 'production', shellEnv: {} });
+    expect(result.errors).toContainEqual(expect.stringContaining(error));
+  });
+
   it('reports duplicate keys without exposing their values', () => {
     const cwd = writeFixture('NODE_ENV=development\nNODE_ENV=production\n');
 

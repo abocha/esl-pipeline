@@ -1,6 +1,6 @@
 import './support/bootstrap-pg-test-env.js';
 
-import { createHash, generateKeyPairSync, randomUUID } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import cookie from '@fastify/cookie';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
@@ -36,6 +36,13 @@ const resource = 'http://127.0.0.1:3000/api/mcp';
 const canonicalResourceMetadataUrl = getProtectedResourceMetadataUrl(resource);
 const clientId = 'test-chatgpt';
 const redirectUri = 'http://127.0.0.1:3000/callback';
+const billingClient = {
+  id: 'fixture-connector-v3',
+  secret: randomBytes(32).toString('hex'),
+  redirectUri: 'https://chatgpt.com/connector/oauth/fixture-v3',
+};
+const billingOAuthParams = { client_id: billingClient.id, redirect_uri: billingClient.redirectUri };
+const billingAuthorization = `Basic ${Buffer.from(`${billingClient.id}:${billingClient.secret}`).toString('base64')}`;
 const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const jwk = { ...privateKey.export({ format: 'jwk' }), kid: 'test-key', alg: 'RS256', use: 'sig' };
 const oauthConfig: McpOAuthConfig = {
@@ -214,11 +221,15 @@ function authorizeUrl(
   return `${authIssuer}/auth?${params}`;
 }
 
-async function follow(browser: Browser, response: Injection): Promise<Injection> {
+async function follow(
+  browser: Browser,
+  response: Injection,
+  callbackUri = redirectUri,
+): Promise<Injection> {
   let current = response;
   for (let i = 0; i < 8 && current.statusCode >= 300 && current.statusCode < 400; i++) {
     const next = current.headers.location;
-    if (!next || next.startsWith(redirectUri)) return current;
+    if (!next || next.startsWith(callbackUri)) return current;
     current = await browser.request('GET', next);
   }
   return current;
@@ -229,10 +240,11 @@ async function authorize(
   workspaceId?: string,
   authIssuer = issuer,
   authResource = resource,
-  scope = 'teaching_context.read',
+  params: Record<string, string> = {},
 ) {
-  const initial = await browser.request('GET', authorizeUrl({ scope }, authIssuer, authResource));
-  const consent = await follow(browser, initial);
+  const initial = await browser.request('GET', authorizeUrl(params, authIssuer, authResource));
+  const callbackUri = params.redirect_uri ?? redirectUri;
+  const consent = await follow(browser, initial, callbackUri);
   if (consent.statusCode !== 200) return { consent };
   const csrf = /name="csrf" value="([^"]+)"/.exec(consent.body)?.[1];
   expect(csrf).toBeTruthy();
@@ -250,7 +262,7 @@ async function authorize(
       ...(workspaceId || soleWorkspaceId ? { workspaceId: workspaceId ?? soleWorkspaceId! } : {}),
     }).toString(),
   );
-  const callback = await follow(browser, submitted);
+  const callback = await follow(browser, submitted, callbackUri);
   return { consent, callback };
 }
 
@@ -259,6 +271,7 @@ async function exchange(
   code: string,
   codeVerifier = verifier,
   options: Record<string, string> = {},
+  authorization?: string,
 ) {
   const form = new URLSearchParams({
     grant_type: 'authorization_code',
@@ -276,6 +289,7 @@ async function exchange(
     headers: {
       host: '127.0.0.1:3000',
       'content-type': 'application/x-www-form-urlencoded',
+      ...(authorization ? { authorization } : {}),
     },
     payload: form.toString(),
   });
@@ -294,11 +308,16 @@ async function refresh(
   refreshToken: string,
   options: Record<string, string> = {},
   app = testApp.app,
+  authorization?: string,
 ) {
   return app.inject({
     method: 'POST',
     url: '/oauth/token',
-    headers: { host: '127.0.0.1:3000', 'content-type': 'application/x-www-form-urlencoded' },
+    headers: {
+      host: '127.0.0.1:3000',
+      'content-type': 'application/x-www-form-urlencoded',
+      ...(authorization ? { authorization } : {}),
+    },
     payload: new URLSearchParams({
       grant_type: 'refresh_token',
       client_id: clientId,
@@ -354,28 +373,133 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
     await closePgPool();
   });
 
+  it('uses a confidential v3 client while the shared CIMD client keeps teaching access', async () => {
+    const sharedClient = {
+      client_id: 'https://chatgpt.com/oauth/client.json',
+      redirect_uri: 'https://chatgpt.com/connector_platform_oauth_redirect',
+    };
+    const app = await makeApp({
+      ...oauthConfig,
+      billingClient,
+      fetch: async (input) => {
+        if (String(input) !== sharedClient.client_id) return new Response(null, { status: 404 });
+        return Response.json({
+          client_id: sharedClient.client_id,
+          redirect_uris: [sharedClient.redirect_uri],
+          grant_types: ['authorization_code', 'refresh_token'],
+          response_types: ['code'],
+          token_endpoint_auth_method: 'none',
+        });
+      },
+    });
+    try {
+      const user = await seedUser();
+      const browser = new Browser(app.app, user.refreshCookie);
+      const wrongRedirect = await browser.request(
+        'GET',
+        authorizeUrl({ ...billingOAuthParams, redirect_uri: billingClient.redirectUri + '/other' }),
+      );
+      expect(wrongRedirect.statusCode).toBe(400);
+
+      const { callback } = await authorize(
+        browser,
+        undefined,
+        issuer,
+        resource,
+        billingOAuthParams,
+      );
+      expect(callback?.statusCode).toBe(303);
+      const code = new URL(callback!.headers.location!).searchParams.get('code')!;
+      const missingAuth = await exchange(app.app, code, verifier, billingOAuthParams);
+      expect(missingAuth.json().error).toBe('invalid_client');
+      const invalidAuth = `Basic ${Buffer.from(`${billingClient.id}:incorrect`).toString('base64')}`;
+      const wrongAuth = await exchange(app.app, code, verifier, billingOAuthParams, invalidAuth);
+      expect(wrongAuth.json().error).toBe('invalid_client');
+      const token = await exchange(
+        app.app,
+        code,
+        verifier,
+        billingOAuthParams,
+        billingAuthorization,
+      );
+      expect(token.statusCode).toBe(200);
+      expect(token.json().scope).toBe('teaching_context.read');
+      const missingRefreshAuth = await refresh(
+        token.json().refresh_token,
+        { client_id: billingClient.id },
+        app.app,
+      );
+      expect(missingRefreshAuth.json().error).toBe('invalid_client');
+
+      const sharedBrowser = new Browser(app.app, user.refreshCookie);
+      const sharedTeaching = await authorize(
+        sharedBrowser,
+        undefined,
+        issuer,
+        resource,
+        sharedClient,
+      );
+      expect(sharedTeaching.callback?.statusCode).toBe(303);
+      const sharedCode = new URL(sharedTeaching.callback!.headers.location!).searchParams.get(
+        'code',
+      )!;
+      const sharedToken = await exchange(app.app, sharedCode, verifier, sharedClient);
+      expect(sharedToken.statusCode).toBe(200);
+      expect(sharedToken.json().scope).toBe('teaching_context.read');
+      const tools = await app.app.inject({
+        method: 'POST',
+        url: '/mcp',
+        headers: {
+          authorization: `Bearer ${sharedToken.json().access_token}`,
+          accept: 'application/json, text/event-stream',
+          'content-type': 'application/json',
+        },
+        payload: { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+      });
+      expect(tools.statusCode).toBe(200);
+      expect(rpcBody(tools).result.tools.map(({ name }: { name: string }) => name)).toEqual([
+        'find_student',
+        'get_student_teaching_context',
+        'get_profile',
+      ]);
+      const sharedBilling = await authorize(sharedBrowser, undefined, issuer, resource, {
+        ...sharedClient,
+        scope: 'teaching_context.read billing.read',
+      });
+      expect(sharedBilling.consent.statusCode).toBe(403);
+      expect(sharedBilling.callback).toBeUndefined();
+    } finally {
+      await app.app.close();
+    }
+  });
+
   it('requires explicit billing consent and workspace ownership, and honors narrowed tokens', async () => {
     const owner = await seedUser(2, '00000000-0000-4000-8000-000000000001');
     const [workspaceId, foreignWorkspaceId] = owner.workspaceIds;
-    const billingApp = await makeApp({ ...oauthConfig, billingClientId: clientId });
+    const billingApp = await makeApp({ ...oauthConfig, billingClient });
     const teachingScope = 'teaching_context.read';
     const scope = `${teachingScope} billing.read`;
-    const connect = async (requested: string, app = billingApp.app) => {
-      const browser = new Browser(app, owner.refreshCookie);
-      return authorize(browser, workspaceId, issuer, resource, requested);
-    };
-    const tokensFor = async (
-      consent: Awaited<ReturnType<typeof connect>>,
-      app = billingApp.app,
-    ) => {
+    const browser = new Browser(billingApp.app, owner.refreshCookie);
+    const connect = (requested: string, session = browser) =>
+      authorize(session, workspaceId, issuer, resource, {
+        ...billingOAuthParams,
+        scope: requested,
+      });
+    const tokensFor = async (consent: Awaited<ReturnType<typeof connect>>) => {
       expect(consent.callback?.statusCode).toBe(303);
       const code = new URL(consent.callback!.headers.location!).searchParams.get('code')!;
-      const token = await exchange(app, code);
+      const token = await exchange(
+        billingApp.app,
+        code,
+        verifier,
+        billingOAuthParams,
+        billingAuthorization,
+      );
       expect(token.statusCode, token.body).toBe(200);
       return token.json<{ access_token: string; refresh_token: string }>();
     };
     const rpc = (
-      token: string,
+      token: string | undefined,
       method: string,
       params?: Record<string, unknown>,
       app = billingApp.app,
@@ -384,7 +508,7 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
         method: 'POST',
         url: '/mcp',
         headers: {
-          authorization: `Bearer ${token}`,
+          ...(token ? { authorization: `Bearer ${token}` } : {}),
           accept: 'application/json, text/event-stream',
           'content-type': 'application/json',
         },
@@ -431,10 +555,18 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
           [randomUUID(), student.id, workspaceId, randomUUID(), randomUUID(), foreignWorkspaceId],
         );
       });
-      const teaching = await connect(teachingScope, testApp.app);
+      const teaching = await connect(teachingScope);
       expect(teaching.consent.body).not.toContain('recorded student payments');
-      const { access_token: teachingToken } = await tokensFor(teaching, testApp.app);
-      const disabledTools = await rpc(teachingToken, 'tools/list', undefined, testApp.app);
+      const { access_token: teachingToken, refresh_token: teachingRefresh } =
+        await tokensFor(teaching);
+      const unsolicitedUpgrade = await refresh(
+        teachingRefresh,
+        { client_id: billingClient.id, scope },
+        billingApp.app,
+        billingAuthorization,
+      );
+      expect(unsolicitedUpgrade.json().error).toBe('invalid_scope');
+      const disabledTools = await rpc(undefined, 'tools/list', undefined, testApp.app);
       expect(disabledTools.statusCode).toBe(200);
       expect(disabledTools.body).not.toContain('get_student_billing');
       expect((await rpc(teachingToken, 'tools/list')).body).toContain('get_student_billing');
@@ -443,6 +575,8 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
       expect(denied.structuredContent).toBeUndefined();
       const auth = denied._meta['mcp/www_authenticate'][0] as string;
       expect(auth).toContain('insufficient_scope');
+      expect(auth).toContain(`scope="${scope}"`);
+      expect(auth).toContain('error_description=');
       const metadataUrl = /resource_metadata="([^"]+)"/.exec(auth)?.[1];
       expect(metadataUrl).toBeTruthy();
       const metadata = new URL(metadataUrl!);
@@ -472,7 +606,12 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
       const oldProfile = rpcBody(await rpc(teachingToken, 'tools/call', profileParams)).result;
       expect(oldProfile.structuredContent).toEqual(profile.structuredContent);
 
-      const narrowed = await refresh(refreshToken, { scope: teachingScope }, billingApp.app);
+      const narrowed = await refresh(
+        refreshToken,
+        { client_id: billingClient.id, scope: teachingScope },
+        billingApp.app,
+        billingAuthorization,
+      );
       expect(narrowed.statusCode).toBe(200);
       expect(narrowed.json().scope).toBe(teachingScope);
       const narrowedToken = narrowed.json<{ access_token: string }>().access_token;
@@ -501,7 +640,9 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
         ]),
       );
       expect((await tool(token, student.id)).statusCode).toBe(401);
-      expect((await connect(scope)).consent.statusCode).toBe(403);
+      expect(
+        (await connect(scope, new Browser(billingApp.app, owner.refreshCookie))).consent.statusCode,
+      ).toBe(403);
       expect((await rpc(teachingToken, 'tools/list')).statusCode).toBe(200);
     } finally {
       await billingApp.app.close();

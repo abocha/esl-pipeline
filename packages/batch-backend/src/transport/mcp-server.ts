@@ -210,7 +210,7 @@ function createServer(config: McpOAuthConfig, grant: McpOAuthCredential | null):
       securitySchemes: authSchemes,
     },
   ] as unknown as Tool[];
-  if (config.billingClientId && (!grant || grant.clientId === config.billingClientId)) {
+  if (config.billingClient && (!grant || grant.clientId === config.billingClient.id)) {
     const name = 'get_student_billing';
     const descriptor = {
       title: 'Get student billing',
@@ -231,7 +231,7 @@ function createServer(config: McpOAuthConfig, grant: McpOAuthCredential | null):
           content: [{ type: 'text', text: 'Separate billing authorization is required.' }],
           _meta: {
             'mcp/www_authenticate': [
-              `Bearer resource_metadata="${metadata.href}", scope="${MCP_TEACHING_AND_BILLING_SCOPE}", error="${error}"`,
+              `Bearer resource_metadata="${metadata.href}", scope="${MCP_TEACHING_AND_BILLING_SCOPE}", error="${error}", error_description="Connect with student billing read access"`,
             ],
           },
         };

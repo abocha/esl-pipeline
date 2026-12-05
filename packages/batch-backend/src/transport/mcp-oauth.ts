@@ -41,7 +41,7 @@ export interface McpOAuthConfig {
   refreshCookieName: string;
   cookieKeys: string[];
   jwks: { keys: Array<Record<string, unknown>> };
-  billingClientId?: string;
+  billingClient?: { id: string; secret: string; redirectUri: string };
   allowHttpForTests?: boolean;
   clients?: Configuration['clients'];
   fetch?: Configuration['fetch'];
@@ -76,13 +76,25 @@ export function loadMcpOAuthConfig(refreshCookieName: string): McpOAuthConfig | 
   } catch {
     throw new Error('MCP OAuth key configuration is invalid JSON');
   }
+  const id = process.env.MCP_OAUTH_BILLING_CLIENT_ID;
+  const secret = process.env.MCP_OAUTH_BILLING_CLIENT_SECRET;
+  const redirectUri = process.env.MCP_OAUTH_BILLING_CLIENT_REDIRECT_URI;
+  let billingClient: McpOAuthConfig['billingClient'];
+  if ([id, secret, redirectUri].some((value) => value !== undefined)) {
+    if (!id || !secret || !redirectUri) {
+      throw new Error(
+        'MCP billing client ID, secret, and redirect URI must be configured together',
+      );
+    }
+    billingClient = { id, secret, redirectUri };
+  }
   return validateMcpOAuthConfig({
     issuer,
     resource,
     refreshCookieName,
     cookieKeys,
     jwks,
-    billingClientId: process.env.MCP_OAUTH_BILLING_CLIENT_ID,
+    billingClient,
   });
 }
 
@@ -121,13 +133,29 @@ export function validateMcpOAuthConfig(config: McpOAuthConfig): McpOAuthConfig {
   ) {
     throw new Error('MCP OAuth requires a private signing JWKS');
   }
-  if (
-    config.billingClientId !== undefined &&
-    (!config.billingClientId ||
-      (!config.allowHttpForTests && !CALLBACK_CLIENT.test(config.billingClientId)) ||
-      config.billingClientId === CHATGPT_CODEX_CLIENT)
-  ) {
-    throw new Error('MCP billing requires a connector-specific ChatGPT OAuth client ID');
+  if (config.billingClient) {
+    const { id, secret, redirectUri } = config.billingClient;
+    // Static billing client IDs cannot overlap the supported URL-based CIMD clients.
+    if (
+      !/^[A-Za-z0-9._~-]+$/.test(id) ||
+      config.clients?.some((client) => client.client_id === id)
+    ) {
+      throw new Error('MCP billing requires a distinct, non-URL OAuth client ID');
+    }
+    if (secret.length < 32 || secret.trim() !== secret) {
+      throw new Error('MCP billing requires a client secret of at least 32 characters');
+    }
+    const redirect = URL.parse(redirectUri);
+    if (
+      !redirect ||
+      redirect.origin !== 'https://chatgpt.com' ||
+      redirect.username ||
+      redirect.password ||
+      redirect.href !== redirectUri ||
+      /[?#*]/.test(redirectUri)
+    ) {
+      throw new Error('MCP billing requires one exact HTTPS ChatGPT redirect URI');
+    }
   }
   return config;
 }
@@ -138,7 +166,7 @@ function requestedScope(
   clientId: unknown,
 ): typeof MCP_READ_SCOPE | typeof MCP_TEACHING_AND_BILLING_SCOPE | null {
   if (scope === MCP_READ_SCOPE) return MCP_READ_SCOPE;
-  if (typeof scope !== 'string' || !config.billingClientId || clientId !== config.billingClientId)
+  if (typeof scope !== 'string' || !config.billingClient || clientId !== config.billingClient.id)
     return null;
   const scopes = scope.split(' ');
   return scopes.length === 2 &&
@@ -319,12 +347,29 @@ export function createMcpOAuthProvider(config: McpOAuthConfig, authService: Auth
       ),
     );
 
+  const { billingClient } = config;
   const provider = new Provider(config.issuer, {
     adapter: (name) => new McpOAuthAdapter(name),
-    clients: config.clients,
+    clients: billingClient
+      ? [
+          ...(config.clients ?? []),
+          {
+            client_id: billingClient.id,
+            client_secret: billingClient.secret,
+            redirect_uris: [billingClient.redirectUri],
+            application_type: 'web',
+            response_types: ['code'],
+            grant_types: ['authorization_code', 'refresh_token'],
+            token_endpoint_auth_method: 'client_secret_basic',
+            scope: MCP_TEACHING_AND_BILLING_SCOPE,
+          },
+        ]
+      : config.clients,
     fetch: config.fetch,
-    clientAuthMethods: ['none', 'private_key_jwt'],
-    scopes: config.billingClientId ? [MCP_READ_SCOPE, MCP_BILLING_READ_SCOPE] : [MCP_READ_SCOPE],
+    clientAuthMethods: billingClient
+      ? ['none', 'private_key_jwt', 'client_secret_basic']
+      : ['none', 'private_key_jwt'],
+    scopes: billingClient ? [MCP_READ_SCOPE, MCP_BILLING_READ_SCOPE] : [MCP_READ_SCOPE],
     cookies: {
       keys: config.cookieKeys,
       names: {
@@ -375,7 +420,7 @@ export function createMcpOAuthProvider(config: McpOAuthConfig, authService: Auth
           }
           return {
             scope:
-              config.billingClientId && ctx.oidc.client?.clientId === config.billingClientId
+              billingClient && ctx.oidc.client?.clientId === billingClient.id
                 ? MCP_TEACHING_AND_BILLING_SCOPE
                 : MCP_READ_SCOPE,
             audience: config.resource,
@@ -432,7 +477,7 @@ export function createMcpOAuthProvider(config: McpOAuthConfig, authService: Auth
   provider.use(async (ctx, next) => {
     await next();
     if (ctx.oidc?.route === 'discovery' && ctx.body && typeof ctx.body === 'object') {
-      (ctx.body as Record<string, unknown>).scopes_supported = config.billingClientId
+      (ctx.body as Record<string, unknown>).scopes_supported = billingClient
         ? [MCP_READ_SCOPE, MCP_BILLING_READ_SCOPE]
         : [MCP_READ_SCOPE];
     }
@@ -557,7 +602,7 @@ export function registerMcpOAuthRoutes(
     // Keep the existing teaching-only default. The billing tool points to the
     // alternate metadata representation when requesting additional consent.
     const billing =
-      config.billingClientId &&
+      config.billingClient &&
       (request.query as { scope?: string } | undefined)?.scope === MCP_BILLING_READ_SCOPE;
     return reply.header('cache-control', 'public, max-age=300').send({
       resource: config.resource,
