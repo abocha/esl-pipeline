@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.4.0] - 2026-12-05
+
+### Changed
+
+- Automated release from PR #512: Register a dedicated OAuth client for ESL Connector v3 (https://github.com/abocha/esl-pipeline/pull/512)
+
 ## [25.3.0] - 2026-12-05
 
 ### Changed
