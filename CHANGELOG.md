@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.3.0] - 2026-12-05
+
+### Changed
+
+- Automated release from PR #510: Add opt-in billing reads to the ESL connector (https://github.com/abocha/esl-pipeline/pull/510)
+
 ## [25.2.0] - 2026-12-05
 
 ### Changed
