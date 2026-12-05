@@ -47,6 +47,10 @@ export interface McpOAuthConfig {
   fetch?: Configuration['fetch'];
 }
 
+export interface McpOAuthCredential extends BoundOAuthGrant {
+  canReadBilling: boolean;
+}
+
 export function getProtectedResourceMetadataUrl(resource: string): string {
   const resourceUrl = new URL(resource);
   const resourcePath = resourceUrl.pathname === '/' ? '' : resourceUrl.pathname;
@@ -443,7 +447,7 @@ export async function verifyMcpOAuthCredential(
   provider: Provider,
   credential: string,
   config: McpOAuthConfig,
-): Promise<BoundOAuthGrant | null> {
+): Promise<McpOAuthCredential | null> {
   if (!credential || credential.includes(' ')) return null;
   try {
     const token = await provider.AccessToken.find(credential);
@@ -458,14 +462,19 @@ export async function verifyMcpOAuthCredential(
     )
       return null;
     const grant = await findValidOAuthGrant(token.grantId);
-    return grant &&
-      grant.userId === token.accountId &&
-      grant.clientId === token.clientId &&
-      grant.resource === config.resource &&
-      requestedScope(config, grant.scope, grant.clientId) === grant.scope &&
-      (grant.scope !== MCP_TEACHING_AND_BILLING_SCOPE || token.scopes.has(MCP_BILLING_READ_SCOPE))
-      ? grant
-      : null;
+    if (
+      !grant ||
+      grant.userId !== token.accountId ||
+      grant.clientId !== token.clientId ||
+      grant.resource !== config.resource ||
+      requestedScope(config, grant.scope, grant.clientId) !== grant.scope
+    )
+      return null;
+    return {
+      ...grant,
+      canReadBilling:
+        grant.scope === MCP_TEACHING_AND_BILLING_SCOPE && token.scopes.has(MCP_BILLING_READ_SCOPE),
+    };
   } catch {
     return null;
   }

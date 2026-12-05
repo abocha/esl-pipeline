@@ -23,7 +23,6 @@ import {
 } from '../application/mcp-teaching-context.js';
 import { getStudentTeachingContext } from '../application/student-teaching-context.js';
 import {
-  type BoundOAuthGrant,
   getMcpProfile,
   MCP_BILLING_READ_SCOPE,
   MCP_READ_SCOPE,
@@ -33,6 +32,7 @@ import { withSanitizedPgLogging } from '../infrastructure/db.js';
 import {
   getProtectedResourceMetadataUrl,
   type McpOAuthConfig,
+  type McpOAuthCredential,
   verifyMcpOAuthCredential,
 } from './mcp-oauth.js';
 
@@ -90,7 +90,7 @@ function unavailable() {
   };
 }
 
-function createServer(config: McpOAuthConfig, grant: BoundOAuthGrant | null): McpServer {
+function createServer(config: McpOAuthConfig, grant: McpOAuthCredential | null): McpServer {
   const server = new McpServer({ name: 'esl-pipeline', version: '1.0.0' });
   server.registerTool(
     'find_student',
@@ -222,7 +222,7 @@ function createServer(config: McpOAuthConfig, grant: BoundOAuthGrant | null): Mc
       _meta: { securitySchemes: billingSchemes },
     };
     server.registerTool(name, descriptor, async (input) => {
-      if (grant?.scope !== MCP_TEACHING_AND_BILLING_SCOPE) {
+      if (!grant?.canReadBilling) {
         const metadata = new URL(getProtectedResourceMetadataUrl(config.resource));
         metadata.searchParams.set('scope', MCP_BILLING_READ_SCOPE);
         const error = grant ? 'insufficient_scope' : 'invalid_token';

@@ -4,18 +4,26 @@ This is a manual, read-only export from ESL Pipeline with an operator-confirmed
 journal entry. It does not send money, adjust credits, or create a payment in ESL.
 The Tutor app does not need billing access.
 
-## Stage the connector
+## Verify OAuth consent with a fictional workspace
 
-Use a disposable workspace with fictional records. Pin the connector-specific
-OAuth client in `MCP_OAUTH_BILLING_CLIENT_ID` and verify the real ChatGPT client
-requests `teaching_context.read billing.read`. Keep production unset until
-verified. The standard protected-resource metadata remains teaching-only; the
-billing tool's authorization challenge links to billing metadata. Confirm that
-a new workspace owner/admin consent screen names payments and balances. A
-teaching-only token and a user without that role must never receive billing data.
-Do not reuse a shared ChatGPT client ID as the pin.
+Keep billing disabled on ordinary deployment. For a controlled pilot, use an
+isolated workspace with fictional records. This workspace can be on production
+if the connector is restricted to the pilot operator and consent is limited to
+that workspace. Pin its connector-specific OAuth client in
+`MCP_OAUTH_BILLING_CLIENT_ID` and verify that ChatGPT requests
+`teaching_context.read billing.read` and displays a workspace owner/admin
+consent screen that names payments and balances. The standard protected-resource
+metadata remains teaching-only. The billing tool's authorization challenge
+links to billing metadata. Confirm that teaching-only credentials and users
+without the required role cannot read billing. Keep real-data authorization
+off until this check passes.
 
 ## Preview and post once
+
+Before the first dated entry, deploy the Finance Journal version that supports
+`occurred_on` and confirm the connected `record_cash_flow` tool advertises that
+field. A dated entry requires a Journal reader that supports it, including
+during rollback.
 
 1. Find the learner in the connected workspace and call `get_student_billing`
    with the workspace-local cutover date as `receivedFrom`. Confirm the selected
@@ -35,8 +43,7 @@ Do not reuse a shared ChatGPT client ID as the pin.
    payment is later corrected, reconcile it explicitly instead of auto-posting
    a second entry.
 
-For the stage acceptance check, use a fictional ESL payment read through the
-connector, preview it, write it once to a disposable journal, then replay it.
-Verify the journal records the original payment day independently of the insert
-timestamp and applies exactly one balance change. This test is separate from
-live connector activation and from publishing either service.
+For the pilot, read a fictional ESL payment through the connector, preview it,
+write it once to a disposable journal, then replay it. Verify the journal
+records the original payment day independently of the insert timestamp and
+applies exactly one balance change.

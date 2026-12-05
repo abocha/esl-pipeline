@@ -7,7 +7,6 @@ import {
 import { withPgClient } from '../infrastructure/db.js';
 
 const paymentLimit = 20;
-const defaultWorkspaceId = '00000000-0000-4000-8000-000000000001';
 
 export const mcpBillingInputSchema = z
   .object({ studentId: z.string().uuid(), receivedFrom: z.iso.date() })
@@ -42,22 +41,22 @@ export async function readMcpStudentBilling(
       `SELECT
         (SELECT COALESCE(SUM(c.quantity_delta), 0)::int FROM student_credit_events c
          WHERE c.student_id = s.id AND c.voided_at IS NULL
-           AND COALESCE(c.workspace_id, $8::uuid) = g.workspace_id) AS remaining_credits,
+           AND c.workspace_id = g.workspace_id) AS remaining_credits,
         (SELECT COALESCE(jsonb_agg(jsonb_build_object(
            'paymentId', p.id, 'amountMinor', p.amount_minor,
            'currency', p.currency, 'occurredOn', to_char(p.received_at, 'YYYY-MM-DD')
          ) ORDER BY p.received_at DESC, p.id DESC), '[]'::jsonb)
          FROM (SELECT id, amount_minor, currency, received_at FROM student_payment_records
                WHERE student_id = s.id AND voided_at IS NULL AND received_at >= $7::date
-                 AND COALESCE(workspace_id, $8::uuid) = g.workspace_id
-               ORDER BY received_at DESC, id DESC LIMIT $9) p) AS payments
+                 AND workspace_id = g.workspace_id
+               ORDER BY received_at DESC, id DESC LIMIT $8) p) AS payments
        FROM mcp_oauth_grants g
        JOIN users u ON u.id = g.user_id AND u.is_active = TRUE
        JOIN workspace_memberships m ON m.user_id = g.user_id AND m.workspace_id = g.workspace_id
           AND m.role IN ('owner', 'admin')
-       JOIN students s ON s.id = $6 AND COALESCE(s.workspace_id, $8::uuid) = g.workspace_id
+       JOIN students s ON s.id = $6 AND s.workspace_id = g.workspace_id
        WHERE g.id = $1 AND g.user_id = $2 AND g.workspace_id = $3 AND g.client_id = $4
-         AND g.resource = $5 AND g.scope = $10 AND g.revoked_at IS NULL AND g.expires_at > NOW()
+         AND g.resource = $5 AND g.scope = $9 AND g.revoked_at IS NULL AND g.expires_at > NOW()
          AND s.archived_at IS NULL`,
       [
         grant.id,
@@ -67,7 +66,6 @@ export async function readMcpStudentBilling(
         grant.resource,
         input.studentId,
         input.receivedFrom,
-        defaultWorkspaceId,
         paymentLimit + 1,
         MCP_TEACHING_AND_BILLING_SCOPE,
       ],
