@@ -405,6 +405,7 @@ describe('StudentScheduleBillingPage', () => {
     ).toBeTruthy();
     expect(apiMocks.addStudentPackage).not.toHaveBeenCalled();
     expect(apiMocks.recordStudentPayment).toHaveBeenCalledExactlyOnceWith('student-alex', {
+      requestId: expect.any(String),
       amountMinor: 9750,
       currency: 'EUR',
       receivedAt: '2026-05-03',
@@ -609,6 +610,7 @@ describe('StudentScheduleBillingPage', () => {
       screen.getByRole('table', { name: 'Billing activity' }).querySelector('time')?.dateTime,
     ).toBe('2026-05-04');
     expect(apiMocks.addStudentPackage).toHaveBeenCalledExactlyOnceWith('student-alex', {
+      requestId: expect.any(String),
       lessons: 12,
       note: null,
       payment: {
@@ -646,6 +648,7 @@ describe('StudentScheduleBillingPage', () => {
     fireEvent.click(dialog.getByRole('button', { name: 'Save entry' }));
     await waitFor(() =>
       expect(apiMocks.addStudentPackage).toHaveBeenCalledExactlyOnceWith('student-alex', {
+        requestId: expect.any(String),
         lessons: 8,
         note: null,
         payment: {
@@ -775,11 +778,73 @@ describe('StudentScheduleBillingPage', () => {
     expect(screen.queryByRole('dialog', { name: 'Add billing entry' })).toBeNull();
     expect(document.activeElement).toBe(creditTrigger);
     expect(apiMocks.addStudentPackage).toHaveBeenCalledExactlyOnceWith('student-alex', {
+      requestId: expect.any(String),
       lessons: 12,
       note: 'May top-up',
       payment: null,
     });
     expect(apiMocks.recordStudentPayment).not.toHaveBeenCalled();
+  });
+
+  it('reuses the billing request ID when retrying an entry after a lost response', async () => {
+    renderSplitPage('billing');
+    fireEvent.click(await screen.findByRole('button', { name: 'Add billing entry' }));
+    const dialog = screen.getByRole('dialog', { name: 'Add billing entry' });
+    fireEvent.click(within(dialog).getByRole('radio', { name: 'Credits only' }));
+    fireEvent.change(within(dialog).getByRole('spinbutton', { name: 'Lessons' }), {
+      target: { value: '8' },
+    });
+    apiMocks.addStudentPackage.mockRejectedValueOnce(new Error('Response lost.'));
+    const save = within(dialog).getByRole('button', { name: 'Save entry' });
+    fireEvent.click(save);
+    await within(dialog).findByRole('alert');
+    fireEvent.click(save);
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Add billing entry' })).toBeNull(),
+    );
+
+    expect(apiMocks.addStudentPackage).toHaveBeenCalledTimes(2);
+    const [, first] = apiMocks.addStudentPackage.mock.calls[0] ?? [];
+    expect(first).toMatchObject({ requestId: expect.any(String), lessons: 8 });
+    expect(apiMocks.addStudentPackage.mock.calls[1]).toEqual(
+      apiMocks.addStudentPackage.mock.calls[0],
+    );
+  });
+
+  it('refreshes billing before discarding an uncertain entry and starts a fresh request', async () => {
+    renderSplitPage('billing');
+    const trigger = await screen.findByRole('button', { name: 'Add billing entry' });
+    const openCredits = () => {
+      fireEvent.click(trigger);
+      const dialog = screen.getByRole('dialog', { name: 'Add billing entry' });
+      fireEvent.click(within(dialog).getByRole('radio', { name: 'Credits only' }));
+      return dialog;
+    };
+    let dialog = openCredits();
+    fireEvent.change(within(dialog).getByRole('spinbutton', { name: 'Lessons' }), {
+      target: { value: '8' },
+    });
+    apiMocks.addStudentPackage.mockRejectedValueOnce(new Error('Response lost.'));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save entry' }));
+    await within(dialog).findByRole('alert');
+    const original = apiMocks.addStudentPackage.mock.calls[0]?.[1];
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Discard draft & refresh billing' }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Add billing entry' })).toBeNull(),
+    );
+    expect(apiMocks.getStudentScheduleBillingSurface).toHaveBeenCalledTimes(2);
+    expect(apiMocks.addStudentPackage).toHaveBeenCalledTimes(1);
+    dialog = openCredits();
+    fireEvent.change(within(dialog).getByRole('spinbutton', { name: 'Lessons' }), {
+      target: { value: '3' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save entry' }));
+    await waitFor(() => expect(apiMocks.addStudentPackage).toHaveBeenCalledTimes(2));
+    const next = apiMocks.addStudentPackage.mock.calls[1]?.[1];
+    expect(next).toMatchObject({ requestId: expect.any(String), lessons: 3 });
+    expect(next?.requestId).not.toBe(original?.requestId);
   });
 
   it('lets Cancel and Escape dismiss the credit dialog without writing', async () => {
@@ -1242,6 +1307,49 @@ describe('StudentScheduleBillingPage', () => {
       expect(navigateMock).toHaveBeenCalledWith('/?studentId=student-alex&lessonId=lesson-1');
     });
     expect(apiMocks.updateStudentLesson).not.toHaveBeenCalled();
+  });
+
+  it('records a completed lesson without launching homework from the follow-up', async () => {
+    const original = makeSurface();
+    const lesson = original.lessons[0];
+    if (!lesson) throw new Error('Missing lesson fixture');
+    apiMocks.getStudentScheduleBillingSurface.mockResolvedValue(
+      makeSurface({
+        reminders: [
+          {
+            type: 'lesson_followup',
+            channel: 'manual',
+            actionIntent: 'complete_lesson_and_start_assignment',
+            lessonId: lesson.id,
+            lessonStatus: 'scheduled',
+            severity: 'attention',
+            title: 'Finish lesson follow-up',
+            message: 'Review the lesson outcome.',
+            copyText: '',
+          },
+        ],
+      }),
+    );
+    apiMocks.getStudentLesson.mockResolvedValue(lesson);
+    apiMocks.updateStudentLesson.mockResolvedValue(makeSurface({ reminders: [] }));
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Complete without homework' }));
+
+    await waitFor(() =>
+      expect(apiMocks.updateStudentLesson).toHaveBeenCalledExactlyOnceWith(
+        'student-alex',
+        lesson.id,
+        {
+          status: 'completed',
+          expectedStatus: 'scheduled',
+          expectedPlannedCharge: true,
+          skipHomeworkFollowup: true,
+        },
+      ),
+    );
+    await waitFor(() => expect(screen.queryByText('Finish lesson follow-up')).toBeNull());
+    expect(navigateMock).not.toHaveBeenCalled();
   });
 
   it('shows lesson context, hides follow-up reminders, and offers latest undo', async () => {

@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { Link, MemoryRouter } from 'react-router-dom';
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { StudentDirectoryPage } from './StudentDirectoryPage';
@@ -265,6 +265,26 @@ describe('StudentDirectoryPage', () => {
     await user.click(screen.getByRole('button', { name: 'Add student' }));
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add student' }));
+  });
+
+  it('opens billing after creating a name-only student', async () => {
+    const user = userEvent.setup();
+    apiMocks.createStudentProfile.mockResolvedValue({ id: 'student-sam', student: 'Sam' });
+    render(
+      <MemoryRouter>
+        <StudentDirectoryPage />
+        <Routes>
+          <Route path="/" element={null} />
+          <Route path="/students/student-sam/billing" element={<p>Billing for Sam</p>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await user.click(screen.getByRole('button', { name: 'Add student' }));
+    await user.type(screen.getByRole('textbox', { name: 'Student Name' }), 'Sam');
+    await user.click(screen.getByRole('button', { name: 'Add and open billing' }));
+    expect(await screen.findByText('Billing for Sam')).toBeTruthy();
+    expect(apiMocks.createStudentProfile).toHaveBeenCalledExactlyOnceWith({ student: 'Sam' });
+    expect(apiMocks.listStudents).toHaveBeenCalledTimes(1);
   });
 
   it('searches names, reaches later pages, and distinguishes no matches from an empty roster', async () => {

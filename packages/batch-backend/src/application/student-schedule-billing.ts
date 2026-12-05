@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 
@@ -121,7 +121,7 @@ interface ReminderPreferences {
 
 export class StudentScheduleBillingError extends Error {
   constructor(
-    readonly code: 'not_found' | 'invalid_request' | 'lesson_conflict',
+    readonly code: 'not_found' | 'invalid_request' | 'lesson_conflict' | 'billing_request_conflict',
     readonly status: number,
     message: string,
   ) {
@@ -609,6 +609,7 @@ export async function updateStudentLesson(
           'plannedCharge',
           'expectedStatus',
           'expectedPlannedCharge',
+          'skipHomeworkFollowup',
           'notes',
         ].includes(key),
     ) ||
@@ -658,6 +659,22 @@ export async function updateStudentLesson(
       );
     }
 
+    if (
+      params.skipHomeworkFollowup &&
+      (params.status !== 'completed' ||
+        params.expectedStatus !== 'scheduled' ||
+        typeof params.expectedPlannedCharge !== 'boolean' ||
+        params.plannedCharge !== undefined ||
+        params.consumesCredit !== undefined ||
+        existing.status !== 'scheduled' ||
+        existing.starts_at.getTime() + existing.duration_minutes * 60_000 > Date.now())
+    ) {
+      throw new StudentScheduleBillingError(
+        'invalid_request',
+        400,
+        'Review the charge before completing an ended lesson without homework.',
+      );
+    }
     const nextStatus = params.status ?? existing.status;
     const firstCompletion = nextStatus === 'completed' && existing.status !== 'completed';
     if (firstCompletion && existing.starts_at.getTime() > Date.now()) {
@@ -714,8 +731,59 @@ export async function updateStudentLesson(
       ],
     );
     await reconcileLessonCreditEvent(client, lessonId, actorUserId ?? null);
+    if (params.skipHomeworkFollowup) {
+      await upsertReminderSuppression(client, context, {
+        suppressionKey: getLessonFollowupSuppressionKey(context, existing.id),
+        lessonId: existing.id,
+        actorUserId: actorUserId ?? null,
+      });
+    }
     return getSurfaceForContext(client, context);
   });
+}
+
+function billingPaymentIdentity(payment: RecordStudentPaymentRequest) {
+  return [
+    payment.amountMinor,
+    payment.currency,
+    payment.receivedAt ?? null,
+    payment.method ?? null,
+    payment.externalUrl ?? null,
+    payment.note ?? null,
+  ];
+}
+
+/** Claim a billing intent in the transaction that applies its payment and credits. */
+async function claimBillingRequest(
+  client: PoolClient,
+  context: StudentContext,
+  requestId: string | undefined,
+  payload: unknown[],
+): Promise<boolean> {
+  if (!requestId) return true; // Existing clients may omit the request ID.
+  const digest = createHash('sha256').update(JSON.stringify(payload)).digest('hex');
+  // The globally unique student ID has already been authorized, including legacy students.
+  const key = [context.id, requestId];
+  const inserted = await client.query(
+    `INSERT INTO student_billing_requests (student_id, request_id, request_hash)
+     VALUES ($1, $2, $3)
+     ON CONFLICT (student_id, request_id) DO NOTHING`,
+    [...key, digest],
+  );
+  if (inserted.rowCount === 1) return true;
+  const existing = await client.query<{ request_hash: string }>(
+    `SELECT request_hash FROM student_billing_requests
+     WHERE student_id = $1 AND request_id = $2`,
+    key,
+  );
+  if (existing.rows[0]?.request_hash !== digest) {
+    throw new StudentScheduleBillingError(
+      'billing_request_conflict',
+      409,
+      'This billing entry was already recorded with different values. Check billing activity before retrying.',
+    );
+  }
+  return false;
 }
 
 export async function addStudentPackage(
@@ -727,6 +795,13 @@ export async function addStudentPackage(
   return withScheduleBillingTransaction(workspaceId, async (client) => {
     await setStudentActivityActor(client, actorUserId);
     const context = await requireAuthorizedStudentContext(client, workspaceId, studentId);
+    const shouldRecord = await claimBillingRequest(client, context, params.requestId, [
+      'package',
+      params.lessons,
+      params.note ?? null,
+      params.payment ? billingPaymentIdentity(params.payment) : null,
+    ]);
+    if (!shouldRecord) return getSurfaceForContext(client, context);
     let paymentId: string | null = null;
     if (params.payment) {
       paymentId = randomUUID();
@@ -776,7 +851,12 @@ export async function recordStudentPayment(
   return withScheduleBillingTransaction(workspaceId, async (client) => {
     await setStudentActivityActor(client, actorUserId);
     const context = await requireAuthorizedStudentContext(client, workspaceId, studentId);
-    await insertPayment(client, context, randomUUID(), params, actorUserId ?? null);
+    const shouldRecord = await claimBillingRequest(client, context, params.requestId, [
+      'payment',
+      billingPaymentIdentity(params),
+    ]);
+    if (shouldRecord)
+      await insertPayment(client, context, randomUUID(), params, actorUserId ?? null);
     return getSurfaceForContext(client, context);
   });
 }

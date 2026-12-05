@@ -957,6 +957,17 @@ completion lock. A mismatch returns `assignment_lesson_changed` with HTTP 409 an
 assignment session, without charging. The native UI retains that link, requires fresh charge review
 and retries through the existing request-ID/revision flow. Older callers may omit these fields.
 
+Manual **Complete without homework** requires an ended scheduled lesson and an explicit, current
+charge choice. Completion, credit reconciliation and hiding the homework follow-up commit together.
+It does not create an assignment or transcript; restoring the reminder does not undo completion
+or change the charge.
+
+For payment and package creation, a modern client can supply a billing request ID. The receipt
+and its money/credit effects commit in the same transaction. Replaying an identical request
+returns current billing state without posting again; changing its payload under the same key
+returns HTTP 409. This does not deduplicate separately entered payments. Migration 0079 is
+additive and compatible with old writers; clients without a request ID retain the old behavior.
+
 Planned charge alone does not block same-identity Google timing changes or cancellation. Explicit
 tutor charge edits are recorded in lesson activity and retain the existing protection against
 replacing referenced occurrence identities, so a free choice is never silently assigned to a new

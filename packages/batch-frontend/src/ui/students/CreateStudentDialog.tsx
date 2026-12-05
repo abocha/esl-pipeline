@@ -19,7 +19,7 @@ export interface CreateStudentDialogProps {
 
   onCancel: () => void;
 
-  onSubmit: () => void;
+  onSubmit: (destination: 'learning' | 'billing') => void;
 
   setCreateStudentForm: Dispatch<SetStateAction<CreateStudentFormState>>;
 }
@@ -83,7 +83,9 @@ export function CreateStudentDialog({
           onSubmit={(event) => {
             event.preventDefault();
 
-            if (!isBusy) onSubmit();
+            if (isBusy) return;
+            const submitter = (event.nativeEvent as SubmitEvent).submitter;
+            onSubmit(submitter?.getAttribute('value') === 'billing' ? 'billing' : 'learning');
           }}
         >
           <label className="workspace-field">
@@ -282,6 +284,14 @@ export function CreateStudentDialog({
           <div className="workspace-create-actions">
             <button type="submit" className="workspace-primary-btn" disabled={isBusy}>
               {isBusy ? 'Adding…' : 'Add student'}
+            </button>
+            <button
+              type="submit"
+              value="billing"
+              className="workspace-secondary-btn"
+              disabled={isBusy}
+            >
+              Add and open billing
             </button>
             <button
               type="button"

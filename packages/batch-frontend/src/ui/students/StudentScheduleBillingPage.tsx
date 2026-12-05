@@ -21,6 +21,7 @@ import {
   getStudentScheduleBillingSurface,
   hideStudentLessonFollowupReminder,
   recordStudentPayment,
+  StudentLessonConflictApiError,
   type StudentScheduleBillingSurface,
   undoLatestHiddenStudentReminder,
   updateStudentLesson,
@@ -459,6 +460,30 @@ const StudentScheduleBillingContent: React.FC<{ split?: boolean }> = ({ split = 
         reviewed ? complete(reviewed) : surface!,
       );
     });
+  };
+
+  const completeWithoutHomework = async (lessonId: string) => {
+    if (!surface) throw new Error('Schedule surface is not loaded.');
+    const lesson = await getStudentLesson(studentId, lessonId);
+    const refreshChangedLesson = async () => {
+      const refreshed = await getStudentScheduleBillingSurface(studentId);
+      setError('Lesson changed. The schedule has been refreshed.');
+      return refreshed;
+    };
+    if (lesson.status !== 'scheduled' || !lessonHasEnded(lesson)) return refreshChangedLesson();
+    const reviewed = await requestChargeReview(studentId, lesson);
+    if (!reviewed) return surface;
+    try {
+      return await updateStudentLesson(studentId, reviewed.id, {
+        status: 'completed',
+        expectedStatus: 'scheduled',
+        expectedPlannedCharge: reviewed.plannedCharge,
+        skipHomeworkFollowup: true,
+      });
+    } catch (error) {
+      if (error instanceof StudentLessonConflictApiError) return refreshChangedLesson();
+      throw error;
+    }
   };
 
   const startHomeworkFromReminder = async (
@@ -1549,6 +1574,20 @@ const StudentScheduleBillingContent: React.FC<{ split?: boolean }> = ({ split = 
                   {reminder.actionIntent === 'complete_lesson_and_start_assignment' &&
                   reminder.lessonId ? (
                     <>
+                      {reminder.lessonStatus === 'scheduled' ? (
+                        <button
+                          type="button"
+                          disabled={Boolean(saving)}
+                          onClick={() => {
+                            const lessonId = reminder.lessonId;
+                            if (lessonId) {
+                              void runAction(lessonId, () => completeWithoutHomework(lessonId));
+                            }
+                          }}
+                        >
+                          Complete without homework
+                        </button>
+                      ) : null}
                       <button
                         type="button"
                         aria-label="Add homework from reminder"
@@ -1613,12 +1652,22 @@ const StudentScheduleBillingContent: React.FC<{ split?: boolean }> = ({ split = 
       ) : null}
       {split && (
         <StudentBillingEntryDialog
+          key={studentId}
           open={billing && billingDialog === 'entry'}
           initialCurrency={surface.payments[0]?.currency ?? 'USD'}
           timezone={scheduleTimezone}
           saving={Boolean(saving)}
           error={billingDialogError}
           onClose={closeBillingDialog}
+          onDiscardAttempt={async () => {
+            const refreshed = await runAction(
+              'refresh-billing',
+              () => getStudentScheduleBillingSurface(studentId),
+              setBillingDialogError,
+            );
+            if (refreshed) closeBillingDialog();
+            return refreshed;
+          }}
           onSave={async (entry) => {
             const saved = await runAction(
               entry.kind,

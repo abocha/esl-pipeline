@@ -217,44 +217,45 @@ export const StudentDirectoryPage: React.FC = () => {
     };
   }, [loadStudents]);
 
-  const handleCreateStudent = useCallback(async () => {
-    const built = buildCreateStudentPayload(createStudentForm);
+  const handleCreateStudent = useCallback(
+    async (destination: 'learning' | 'billing') => {
+      const built = buildCreateStudentPayload(createStudentForm);
 
-    if (!built.payload) {
-      setCreateError(built.validationError ?? 'Unable to create student.');
+      if (!built.payload) {
+        setCreateError(built.validationError ?? 'Unable to create student.');
+
+        setCreateSuccess(null);
+
+        return;
+      }
+
+      setCreateBusy(true);
+
+      setCreateError(null);
 
       setCreateSuccess(null);
 
-      return;
-    }
+      try {
+        const created = await createStudentProfile(built.payload);
 
-    setCreateBusy(true);
+        if (!mountedRef.current) return;
+        setCreateSuccess(`Created ${created.student}.`);
 
-    setCreateError(null);
+        setCreateStudentForm(INITIAL_CREATE_STUDENT_FORM);
 
-    setCreateSuccess(null);
+        setCreateOpen(false);
 
-    try {
-      const created = await createStudentProfile(built.payload);
+        navigate(`/students/${encodeURIComponent(created.id)}/${destination}`);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Unable to create student.';
 
-      if (!mountedRef.current) return;
-      setCreateSuccess(`Created ${created.student}. Redirecting to Learning...`);
-
-      setCreateStudentForm(INITIAL_CREATE_STUDENT_FORM);
-
-      setCreateOpen(false);
-
-      await refreshCurrentPageRef.current();
-
-      navigate(`/students/${encodeURIComponent(created.id)}/learning`);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Unable to create student.';
-
-      setCreateError(message);
-    } finally {
-      setCreateBusy(false);
-    }
-  }, [createStudentForm, navigate]);
+        setCreateError(message);
+      } finally {
+        setCreateBusy(false);
+      }
+    },
+    [createStudentForm, navigate],
+  );
 
   const handleRestoreStudent = useCallback(async (student: StudentProfile) => {
     setBusyStudentId(student.id);
@@ -311,7 +312,7 @@ export const StudentDirectoryPage: React.FC = () => {
               setCreateError(null);
             }
           }}
-          onSubmit={() => void handleCreateStudent()}
+          onSubmit={(destination) => void handleCreateStudent(destination)}
           setCreateStudentForm={updateCreateStudentForm}
         />
       </header>

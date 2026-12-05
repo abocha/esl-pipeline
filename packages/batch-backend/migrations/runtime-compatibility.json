@@ -78,6 +78,7 @@
     "0075_lesson_planned_charge": "incompatible",
     "0076_student_profile_maintenance": "incompatible",
     "0077_calendar_lesson_review": "incompatible",
-    "0078_clear_replaced_calendar_warnings": "compatible"
+    "0078_clear_replaced_calendar_warnings": "compatible",
+    "0079_student_billing_requests": "compatible"
   }
 }

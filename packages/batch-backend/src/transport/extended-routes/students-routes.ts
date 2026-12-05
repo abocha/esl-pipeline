@@ -190,6 +190,7 @@ export function registerStudentRoutes(app: FastifyInstance, context: ExtendedRou
       plannedCharge: z.boolean().optional(),
       expectedStatus: z.enum(['scheduled', 'completed', 'canceled', 'no_show']).optional(),
       expectedPlannedCharge: z.boolean().nullable().optional(),
+      skipHomeworkFollowup: z.boolean().optional(),
       notes: optionalTextSchema,
     })
     .strict()
@@ -202,6 +203,7 @@ export function registerStudentRoutes(app: FastifyInstance, context: ExtendedRou
       'At least one lesson field is required',
     );
   const packageBodySchema = z.object({
+    requestId: z.uuid().optional(),
     lessons: z.number().int().positive().max(500),
     note: optionalTextSchema,
     payment: paymentSchema.nullable().optional(),
@@ -792,7 +794,9 @@ export function registerStudentRoutes(app: FastifyInstance, context: ExtendedRou
 
       try {
         const params = paramsSchema.parse(request.params ?? {});
-        const body = paymentSchema.parse(request.body ?? {});
+        const body = paymentSchema
+          .extend({ requestId: z.uuid().optional() })
+          .parse(request.body ?? {});
         const authenticatedUser = getAuthenticatedUser(request);
         const workspaceId = await resolveWorkspaceIdForRequest(request);
         return reply

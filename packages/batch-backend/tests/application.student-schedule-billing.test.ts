@@ -1742,6 +1742,89 @@ describeIfPg('application/student-schedule-billing', () => {
     },
   );
 
+  it('applies a retried package and a standalone payment only once', async () => {
+    const { studentId, userId } = await seedStudent();
+    const pack = {
+      requestId: randomUUID(),
+      lessons: 8,
+      payment: { amountMinor: 1298700, currency: 'RUB', receivedAt: '2000-01-01' },
+    };
+    const submit = () => addStudentPackage(DEFAULT_WORKSPACE_ID, studentId, pack, userId);
+    const first = await Promise.all([submit(), submit()]);
+    for (const surface of first) {
+      expect(surface.creditSummary.remaining).toBe(8);
+      expect(surface.payments).toHaveLength(1);
+      expect(
+        surface.creditEvents.filter((event) => event.eventType === 'credit_added'),
+      ).toHaveLength(1);
+    }
+    await expect(
+      addStudentPackage(DEFAULT_WORKSPACE_ID, studentId, { ...pack, lessons: 9 }, userId),
+    ).rejects.toMatchObject({ code: 'billing_request_conflict', status: 409 });
+    const payment = { ...pack.payment, requestId: randomUUID() };
+    await recordStudentPayment(DEFAULT_WORKSPACE_ID, studentId, payment, userId);
+    const last = await recordStudentPayment(DEFAULT_WORKSPACE_ID, studentId, payment, userId);
+    expect(last.payments).toHaveLength(2);
+    expect(last.creditSummary.remaining).toBe(8);
+  });
+
+  it('completes an ended non-recorded lesson once, without leaving a homework follow-up', async () => {
+    const { studentId, userId } = await seedStudent();
+    const lessonId = await insertBusinessLesson({
+      studentId,
+      startsAt: '2000-01-01T10:00:00.000Z',
+      plannedCharge: true,
+    });
+    await addStudentPackage(
+      DEFAULT_WORKSPACE_ID,
+      studentId,
+      {
+        lessons: 8,
+        payment: { amountMinor: 1298700, currency: 'RUB', receivedAt: '2000-01-01' },
+      },
+      userId,
+    );
+    const completion = {
+      status: 'completed',
+      expectedStatus: 'scheduled',
+      expectedPlannedCharge: true,
+      skipHomeworkFollowup: true,
+    } as const;
+
+    await expect(
+      updateStudentLesson(
+        DEFAULT_WORKSPACE_ID,
+        studentId,
+        lessonId,
+        { status: 'completed', skipHomeworkFollowup: true },
+        userId,
+      ),
+    ).rejects.toMatchObject({ code: 'invalid_request', status: 400 });
+
+    const completed = await updateStudentLesson(
+      DEFAULT_WORKSPACE_ID,
+      studentId,
+      lessonId,
+      completion,
+      userId,
+    );
+    expect(completed.creditSummary).toMatchObject({ remaining: 7, consumed: 1 });
+    expect(
+      completed.payments.map(({ amountMinor, currency }) => ({ amountMinor, currency })),
+    ).toEqual([{ amountMinor: 1298700, currency: 'RUB' }]);
+    expect(completed.reminders.some((item) => item.lessonId === lessonId)).toBe(false);
+    expect(completed.latestHiddenReminder?.lessonId).toBe(lessonId);
+
+    await expect(
+      updateStudentLesson(DEFAULT_WORKSPACE_ID, studentId, lessonId, completion, userId),
+    ).rejects.toMatchObject({ code: 'lesson_conflict', status: 409 });
+    const reread = await getStudentScheduleBillingSurface(DEFAULT_WORKSPACE_ID, studentId);
+    expect(
+      reread?.creditEvents.filter((event) => event.eventType === 'credit_consumed'),
+    ).toHaveLength(1);
+    expect(reread?.payments).toHaveLength(1);
+  });
+
   it('rejects stale charge/outcome actions, preserves a saved free choice and records No-show without a debit', async () => {
     const { studentId, userId } = await seedStudent();
     const lessonId = await insertBusinessLesson({
