@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.2.0] - 2026-12-05
+
+### Changed
+
+- Automated release from PR #508: feat(billing): support lesson-only completion and safe payment retries (https://github.com/abocha/esl-pipeline/pull/508)
+
 ## [25.1.3] - 2026-12-03
 
 ### Changed
