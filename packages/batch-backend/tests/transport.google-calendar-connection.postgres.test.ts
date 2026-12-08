@@ -4,6 +4,7 @@ import cookie from '@fastify/cookie';
 import Fastify from 'fastify';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { dispatchCalendarWork } from '../src/application/calendar-dispatcher.js';
 import { loadConfig } from '../src/config/env.js';
 import {
   calendarTransaction,
@@ -20,6 +21,7 @@ import { authenticate, configureAuthMiddleware } from '../src/transport/auth-mid
 import { CALENDAR_ATTEMPT_COOKIE } from '../src/transport/calendar-attempt-cookie.js';
 import { registerErrorHandler } from '../src/transport/error-handler.js';
 import { registerAuthUserRoutes } from '../src/transport/extended-routes/auth-user-routes.js';
+import { registerCalendarSchedulingRoutes } from '../src/transport/extended-routes/calendar-routes.js';
 import type {
   AsyncPreHandler,
   ExtendedRoutesContext,
@@ -177,6 +179,7 @@ describe('Calendar OAuth browser/session, authority and refresh fences', () => {
     } as unknown as ExtendedRoutesContext;
     registerAuthUserRoutes(app, context);
     registerGoogleCalendarConnectionRoutes(app, context);
+    registerCalendarSchedulingRoutes(app, context);
     await app.ready();
   });
   afterEach(async () => {
@@ -187,6 +190,245 @@ describe('Calendar OAuth browser/session, authority and refresh fences', () => {
     await closePgPool();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it('auto-links existing bookings through Sync now and preserves manual links', async () => {
+    const user = await seed();
+    const connection = await connect(user);
+    const learner = randomUUID();
+    const noEmail = randomUUID();
+    await withPgClient(async (client) => {
+      await client.query(
+        `INSERT INTO students(id,student,workspace_id,email) VALUES
+         ($1,'Learner',$3,'Learner@Example.test'),($2,'No email',$3,NULL),
+         ($4,'Ambiguous learner A',$3,'shared@example.test'),
+         ($5,'Ambiguous learner B',$3,'SHARED@example.test')`,
+        [learner, noEmail, user.workspaceId, randomUUID(), randomUUID()],
+      );
+      await client.query(
+        "UPDATE workspace_calendar_connections SET sync_token='existing-cursor',next_sync_at=now()+interval '1 day' WHERE id=$1",
+        [connection.id],
+      );
+    });
+
+    const dayMs = 86_400_000;
+    const booking = (id: string, email?: string, days = 1) => ({
+      id,
+      status: 'confirmed',
+      summary: id,
+      start: { dateTime: new Date(Date.now() + days * dayMs).toISOString() },
+      end: { dateTime: new Date(Date.now() + days * dayMs + 3600_000).toISOString() },
+      ...(email ? { attendees: [{ email }] } : {}),
+    });
+    const existing = booking('seen-booking', ' LEARNER@example.test ');
+    const latest = booking('new-booking', 'learner@example.test');
+    const manuallyOwned = booking('already-linked', 'learner@example.test');
+    const reserved = booking('queued-manual-link', 'learner@example.test');
+    const mismatch = booking('different-email', 'other@example.test');
+    const noGuest = booking('missing-attendees');
+    const matching = 'learner@example.test';
+    const changedGuest = booking('changed-attendee', matching);
+    const moved = booking('moved-into-past', matching);
+    const selectedPath = '/calendar/v3/calendars/synthetic-calendar/events';
+    const pages = [
+      changedGuest,
+      moved,
+      manuallyOwned,
+      reserved,
+      mismatch,
+      noGuest,
+      booking('ambiguous', 'shared@example.test'),
+      booking('past', matching, -1),
+      booking('outside-window', matching, 121),
+      { ...booking('partial-attendees', matching), attendeesOmitted: true },
+    ];
+    const all = [
+      booking(changedGuest.id, 'other@example.test'),
+      booking(moved.id, matching, -1),
+      existing,
+      latest,
+      ...pages,
+    ];
+    let failSecondPageWith: number | undefined = 503;
+    const fetcher = vi.fn(async (input: string | URL | Request, _init?: RequestInit) => {
+      const url = new URL(String(input));
+      if (url.pathname === selectedPath) {
+        if (url.searchParams.has('syncToken')) {
+          return Response.json({ items: [latest], nextSyncToken: 'next-cursor' });
+        }
+        if (!url.searchParams.has('timeMin')) return new Response(null, { status: 400 });
+        if (!url.searchParams.has('pageToken')) {
+          return Response.json({ items: pages, nextPageToken: 'page-2' });
+        }
+        if (failSecondPageWith) {
+          const status = failSecondPageWith;
+          failSecondPageWith = undefined;
+          return new Response(null, { status });
+        }
+        return Response.json({ items: [existing] });
+      }
+      if (url.pathname === '/calendar/v3/calendars/other-calendar/events') {
+        return Response.json({ items: [booking('other-calendar-booking', matching)] });
+      }
+      const event = all.find(({ id }) => url.pathname === `${selectedPath}/${id}`);
+      return event ? Response.json(event) : new Response(null, { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetcher);
+
+    const post = (action: string, payload?: Record<string, string>) =>
+      app.inject({
+        method: 'POST',
+        url: `/workspaces/${user.workspaceId}/calendar/${action}`,
+        headers: { authorization: `Bearer ${user.accessToken}` },
+        ...(payload ? { payload } : {}),
+      });
+    const lessons = async () =>
+      withPgClient(
+        async (client) =>
+          (
+            await client.query(
+              `SELECT b.provider_event_id AS event, l.student_id, l.id, l.status, l.consumes_credit
+           FROM calendar_lesson_bindings b JOIN student_lessons l ON l.id=b.lesson_id
+           WHERE b.connection_id=$1 ORDER BY b.provider_event_id`,
+              [connection.id],
+            )
+          ).rows,
+      );
+
+    expect(
+      (await post('bindings', { studentId: noEmail, eventId: manuallyOwned.id })).statusCode,
+    ).toBe(202);
+    await dispatchCalendarWork();
+    const [previous] = await lessons();
+
+    expect((await post('sync')).statusCode).toBe(202);
+    expect((await post('sync')).statusCode).toBe(202);
+    expect((await post('bindings', { studentId: noEmail, eventId: reserved.id })).statusCode).toBe(
+      202,
+    );
+    await dispatchCalendarWork(undefined, 10);
+    const retryId = await withPgClient(
+      async (client) =>
+        (
+          await client.query<{ id: string }>(
+            `SELECT id FROM calendar_operations WHERE connection_id=$1 AND kind='sync'
+          AND request_payload ? 'discoveryFrom' AND state='retry_wait'`,
+            [connection.id],
+          )
+        ).rows[0]?.id,
+    );
+    expect(retryId).toBeDefined();
+    expect((await post(`operations/${retryId}/retry`)).statusCode).toBe(202);
+    await dispatchCalendarWork(undefined, 10);
+
+    const staleBindings = await withPgClient((client) =>
+      client.query(
+        'SELECT id FROM calendar_schedule_bindings WHERE connection_id=$1 AND provider_event_id=ANY($2::text[])',
+        [connection.id, [changedGuest.id, moved.id]],
+      ),
+    );
+    expect(staleBindings.rowCount).toBe(0);
+    const linked = await lessons();
+    expect(linked).toEqual([
+      previous,
+      expect.objectContaining({
+        event: latest.id,
+        student_id: learner,
+        status: 'scheduled',
+        consumes_credit: false,
+      }),
+      expect.objectContaining({ event: reserved.id, student_id: noEmail }),
+      expect.objectContaining({
+        event: existing.id,
+        student_id: learner,
+        status: 'scheduled',
+        consumes_credit: false,
+      }),
+    ]);
+    expect((await post('sync')).statusCode).toBe(202);
+    await dispatchCalendarWork(undefined, 10);
+    expect(await lessons()).toEqual(linked);
+
+    expect((await post('bindings', { studentId: learner, eventId: mismatch.id })).statusCode).toBe(
+      202,
+    );
+    expect((await post('bindings', { studentId: noEmail, eventId: noGuest.id })).statusCode).toBe(
+      202,
+    );
+    await dispatchCalendarWork(undefined, 10);
+    expect(await lessons()).toEqual([
+      previous,
+      expect.objectContaining({ event: mismatch.id, student_id: learner }),
+      expect.objectContaining({ event: noGuest.id, student_id: noEmail }),
+      ...linked.slice(1),
+    ]);
+
+    const calls = fetcher.mock.calls.map(([input, init]) => ({
+      url: new URL(String(input)),
+      method: init?.method,
+    }));
+    expect(
+      calls.every(
+        ({ url, method }) =>
+          url.origin === 'https://www.googleapis.com' &&
+          (url.pathname === selectedPath || url.pathname.startsWith(`${selectedPath}/`)) &&
+          method === 'GET',
+      ),
+    ).toBe(true);
+    const lists = calls.filter(({ url }) => url.pathname === selectedPath);
+    expect(
+      lists
+        .filter(({ url }) => url.searchParams.has('syncToken'))
+        .map(({ url }) => url.searchParams.get('syncToken')),
+    ).toEqual(['existing-cursor', 'next-cursor']);
+    const windows = lists
+      .filter(({ url }) => url.searchParams.has('timeMin'))
+      .map(({ url }) => url.searchParams);
+    expect(windows.map((query) => query.get('pageToken'))).toEqual([
+      null,
+      'page-2',
+      'page-2',
+      null,
+      'page-2',
+    ]);
+    expect(windows[2]!.toString()).toBe(windows[1]!.toString());
+    expect(
+      windows.every(
+        (query) =>
+          Date.parse(query.get('timeMax')!) - Date.parse(query.get('timeMin')!) === 120 * dayMs,
+      ),
+    ).toBe(true);
+
+    const schedulingStatus = async () => {
+      const response = await app.inject({
+        method: 'GET',
+        url: `/workspaces/${user.workspaceId}/calendar/scheduling-status`,
+        headers: { authorization: `Bearer ${user.accessToken}` },
+      });
+      expect(response.statusCode).toBe(200);
+      return response.json();
+    };
+    for (const rerun of ['retry', 'sync']) {
+      failSecondPageWith = 400;
+      expect((await post('sync')).statusCode).toBe(202);
+      await dispatchCalendarWork(undefined, 12);
+      const status = await schedulingStatus();
+      expect(status.state).toBe('needs_attention');
+      const failed = status.operations.find((op: { state: string }) => op.state === 'needs_review');
+      expect(failed?.errorCode).toBe('invalid_request');
+
+      const boundary = fetcher.mock.calls.length;
+      const action = rerun === 'retry' ? `operations/${failed.id}/retry` : 'sync';
+      expect((await post(action)).statusCode).toBe(202);
+      await dispatchCalendarWork(undefined, 12);
+      expect((await schedulingStatus()).state).toBe('synced');
+      const recoveredPages = fetcher.mock.calls
+        .slice(boundary)
+        .map(([url]) => new URL(String(url)).searchParams)
+        .filter((query) => query.has('timeMin'))
+        .map((query) => query.get('pageToken'));
+      expect(recoveredPages).toEqual([null, 'page-2']);
+    }
   });
 
   it('keeps authenticated connection polling available when the provider-action budget is exhausted', async () => {

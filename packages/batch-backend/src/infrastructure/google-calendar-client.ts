@@ -19,6 +19,7 @@ export const googleCalendarEventSchema = z.object({
   start: eventTimeSchema.optional(),
   end: eventTimeSchema.optional(),
   recurrence: z.array(z.string()).optional(),
+  attendeesOmitted: z.boolean().optional(),
   attendees: z
     .array(z.object({ email: z.string().optional(), responseStatus: z.string().optional() }))
     .optional(),
@@ -68,6 +69,11 @@ export interface CalendarProvider {
     connectionId: string,
     generation: string,
     query: { syncToken?: string; pageToken?: string },
+  ): Promise<GoogleCalendarPage>;
+  listEvents(
+    connectionId: string,
+    generation: string,
+    query: { timeMin: string; timeMax: string; pageToken?: string },
   ): Promise<GoogleCalendarPage>;
   instances(
     connectionId: string,
@@ -236,6 +242,9 @@ export class GoogleCalendarClient implements CalendarProvider {
       maxResults: '250',
       ...q,
     });
+  }
+  listEvents(c: string, g: string, q: { timeMin: string; timeMax: string; pageToken?: string }) {
+    return this.page(c, g, 'events', { singleEvents: 'false', maxResults: '250', ...q });
   }
   instances(
     c: string,

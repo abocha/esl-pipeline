@@ -291,9 +291,15 @@ export async function retryCalendarOperation(workspaceId: string, userId: string
     if (current.state === 'running') throw new CalendarError('operation_in_flight');
     if (current.state === 'succeeded' || current.state === 'superseded' || current.kind === 'setup')
       throw new CalendarError('operation_not_retryable');
+    const restartDiscovery =
+      typeof current.request_payload.discoveryFrom === 'string' &&
+      ['cursor_expired', 'invalid_request', 'provider_pagination_cycle'].includes(
+        current.error_code ?? '',
+      );
     await client.query(
-      "UPDATE calendar_operations SET state='pending',error_code=NULL,due_at=now(),updated_at=now() WHERE id=$1",
-      [id],
+      `UPDATE calendar_operations SET state='pending',error_code=NULL,due_at=now(),updated_at=now(),
+       request_payload=CASE WHEN $2 THEN request_payload-'pageTokens' ELSE request_payload END WHERE id=$1`,
+      [id, restartDiscovery],
     );
   });
 }

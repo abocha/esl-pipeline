@@ -149,12 +149,26 @@ export async function processCalendarCreate(
   }
   await acceptCalendarCreate(op, event);
 }
-async function enqueueSync(client: PoolClient, connection: CalendarConnection): Promise<void> {
+async function enqueueSync(
+  client: PoolClient,
+  connection: CalendarConnection,
+  discoveryFrom?: string,
+): Promise<void> {
   const key = `sync:${randomUUID()}`;
   await client.query(
-    `INSERT INTO calendar_operations(id,workspace_id,connection_id,connection_generation,authority_policy,kind,idempotency_key,request_hash)
-    SELECT $1,$2,$3,$4,'workspace_service','sync',$5,$5 WHERE NOT EXISTS(SELECT 1 FROM calendar_operations WHERE connection_id=$3 AND kind='sync' AND state IN ('pending','running','retry_wait'))`,
-    [randomUUID(), connection.workspace_id, connection.id, connection.generation, key],
+    `INSERT INTO calendar_operations(id,workspace_id,connection_id,connection_generation,authority_policy,kind,idempotency_key,request_hash,request_payload)
+    SELECT $1,$2,$3,$4,'workspace_service','sync',$5,$5,$6::jsonb WHERE NOT EXISTS(
+      SELECT 1 FROM calendar_operations WHERE connection_id=$3 AND connection_generation=$4
+        AND kind='sync' AND state IN ('pending','running','retry_wait')
+        AND (request_payload ? 'discoveryFrom') = ($6::jsonb ? 'discoveryFrom'))`,
+    [
+      randomUUID(),
+      connection.workspace_id,
+      connection.id,
+      connection.generation,
+      key,
+      JSON.stringify({ discoveryFrom }),
+    ],
   );
 }
 export async function requestCalendarSync(workspaceId: string, userId: string): Promise<void> {
@@ -169,6 +183,8 @@ export async function requestCalendarSync(workspaceId: string, userId: string): 
     if (!row) throw new CalendarError('calendar_required');
     const connection = await lockCalendarConnection(client, row.id);
     await enqueueSync(client, connection);
+    // The change feed may already have seen a booking that had no association at the time.
+    await enqueueSync(client, connection, new Date().toISOString());
   });
 }
 async function scheduleCalendarWork(): Promise<void> {
@@ -180,7 +196,7 @@ async function scheduleCalendarWork(): Promise<void> {
     if (!locked.rows[0]?.locked) return;
     const connections = (
       await client.query<CalendarConnection>(
-        "SELECT c.* FROM workspace_calendar_connections c WHERE c.status='connected' AND c.next_sync_at<=now() AND NOT EXISTS(SELECT 1 FROM calendar_operations o WHERE o.connection_id=c.id AND o.connection_generation=c.generation AND o.kind='sync' AND o.state='needs_review') ORDER BY c.next_sync_at LIMIT 20",
+        "SELECT c.* FROM workspace_calendar_connections c WHERE c.status='connected' AND c.next_sync_at<=now() AND NOT EXISTS(SELECT 1 FROM calendar_operations o WHERE o.connection_id=c.id AND o.connection_generation=c.generation AND o.kind='sync' AND NOT (o.request_payload ? 'discoveryFrom') AND o.state='needs_review') ORDER BY c.next_sync_at LIMIT 20",
       )
     ).rows;
     for (const connection of connections) await enqueueSync(client, connection);

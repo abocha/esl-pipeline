@@ -17,6 +17,8 @@ import type {
 } from '../infrastructure/google-calendar-client.js';
 import { GoogleCalendarError } from '../infrastructure/google-calendar-client.js';
 
+const projectionWindowMs = 120 * 86_400_000;
+
 interface ScheduleBinding {
   id: string;
   workspace_id: string;
@@ -388,10 +390,182 @@ async function fencedProjection(
     );
   });
 }
+async function matchingCalendarStudent(
+  client: PoolClient,
+  connection: CalendarConnection,
+  event: GoogleCalendarEvent,
+  from: Date,
+  until: Date,
+): Promise<string | undefined> {
+  if (
+    event.status === 'cancelled' ||
+    event.attendeesOmitted ||
+    event.recurringEventId ||
+    event.recurrence?.length ||
+    event.extendedProperties?.private?.eslAssociation
+  )
+    return;
+  const startsAt = calendarEventTiming(event)?.startsAt;
+  if (!startsAt || startsAt < from || startsAt >= until) return;
+  const emails = (event.attendees ?? [])
+    .map((attendee) => attendee.email?.trim().toLowerCase())
+    .filter(Boolean);
+  if (!emails.length) return;
+
+  // Operational emails can be shared. Require exactly one active matching student.
+  const { rows: students } = await client.query<{ id: string }>(
+    `SELECT id FROM students WHERE workspace_id=$1 AND archived_at IS NULL
+      AND lower(email)=ANY($2::text[]) LIMIT 2 FOR SHARE`,
+    [connection.workspace_id, emails],
+  );
+  return students.length === 1 ? students[0]!.id : undefined;
+}
+
+// Called under the connection fence when scheduling and again before publishing ownership.
+async function canAutoLinkBooking(
+  client: PoolClient,
+  connectionId: string,
+  eventId: string,
+): Promise<boolean> {
+  const result = await client.query(
+    `SELECT 1 WHERE NOT EXISTS (
+      SELECT 1 FROM calendar_schedule_bindings WHERE connection_id=$1 AND provider_event_id=$2)
+      AND NOT EXISTS (
+        SELECT 1 FROM calendar_lesson_bindings WHERE connection_id=$1 AND provider_event_id=$2)
+      AND NOT EXISTS (
+        SELECT 1 FROM calendar_operations WHERE connection_id=$1 AND provider_event_id=$2
+          AND kind IN ('bind','create'))`,
+    [connectionId, eventId],
+  );
+  return Boolean(result.rowCount);
+}
+
+async function enqueueCalendarBookingCheck(
+  client: PoolClient,
+  connection: CalendarConnection,
+  event: GoogleCalendarEvent,
+  from: Date,
+  until: Date,
+): Promise<void> {
+  if (!(await matchingCalendarStudent(client, connection, event, from, until))) return;
+  if (!(await canAutoLinkBooking(client, connection.id, event.id))) return;
+  const id = randomUUID();
+  await client.query(
+    `INSERT INTO calendar_operations(id,workspace_id,connection_id,connection_generation,authority_policy,kind,idempotency_key,request_hash,request_payload,provider_event_id)
+     SELECT $1::uuid,$2,$3,$4,'workspace_service','refresh',$1::uuid::text,$1::uuid::text,$5,$6
+     WHERE NOT EXISTS (SELECT 1 FROM calendar_operations WHERE connection_id=$3
+       AND connection_generation=$4 AND provider_event_id=$6 AND kind='refresh'
+       AND request_payload ? 'autoLinkUntil' AND state IN ('pending','running','retry_wait'))`,
+    [
+      id,
+      connection.workspace_id,
+      connection.id,
+      connection.generation,
+      JSON.stringify({ autoLinkUntil: until.toISOString() }),
+      event.id,
+    ],
+  );
+}
+
+async function processCalendarBookingCheck(
+  op: CalendarOperation,
+  provider: CalendarProvider,
+  eventId: string,
+  until: Date,
+): Promise<void> {
+  await calendarTransaction((client) => lockCalendarOperation(client, op));
+  const event = await provider.get(op.connection_id, op.connection_generation, eventId);
+  if (!event) return;
+  if (event.id !== eventId) throw new CalendarError('provider_identity_conflict');
+
+  await fencedProjection(op, async (client, current) => {
+    const now = new Date();
+    const studentId = await matchingCalendarStudent(client, current, event, now, until);
+    if (!studentId || !(await canAutoLinkBooking(client, current.id, event.id))) return;
+
+    const { rows } = await client.query<ScheduleBinding>(
+      `INSERT INTO calendar_schedule_bindings(id,workspace_id,student_id,connection_id,provider_event_id,kind,association_marker,source_version,next_projection_at)
+       VALUES($1,$2,$3,$4,$5,'one_off',$6,$7,now()+interval '1 day')
+       ON CONFLICT(connection_id,provider_event_id) DO NOTHING RETURNING *`,
+      [
+        randomUUID(),
+        current.workspace_id,
+        studentId,
+        current.id,
+        event.id,
+        randomUUID(),
+        event.etag ?? null,
+      ],
+    );
+    if (rows[0])
+      await projectCalendarObservation(client, rows[0], event, now, current.calendar_timezone);
+  });
+}
+
+function syncPageTokens(op: CalendarOperation): string[] {
+  return Array.isArray(op.request_payload.pageTokens)
+    ? op.request_payload.pageTokens.filter((item): item is string => typeof item === 'string')
+    : [];
+}
+
+async function continueSyncPage(
+  client: PoolClient,
+  op: CalendarOperation,
+  previousTokens: string[],
+  nextPageToken: string,
+): Promise<void> {
+  await client.query(
+    "UPDATE calendar_operations SET state='pending',lease_token=NULL,lease_expires_at=NULL,due_at=now(),request_payload=jsonb_set(request_payload,'{pageTokens}',$2::jsonb) WHERE id=$1",
+    [op.id, JSON.stringify([...previousTokens.slice(-1000), nextPageToken])],
+  );
+}
+
+async function processCalendarDiscovery(
+  op: CalendarOperation,
+  provider: CalendarProvider,
+  from: Date,
+): Promise<void> {
+  const connection = await calendarTransaction((client) => lockCalendarOperation(client, op));
+  const until = new Date(from.getTime() + projectionWindowMs);
+  const previousTokens = syncPageTokens(op);
+  const pageToken = previousTokens.at(-1);
+  const page = await provider.listEvents(connection.id, String(connection.generation), {
+    timeMin: from.toISOString(),
+    timeMax: until.toISOString(),
+    ...(pageToken ? { pageToken } : {}),
+  });
+  if (page.nextPageToken && previousTokens.includes(page.nextPageToken))
+    throw new CalendarError('provider_pagination_cycle');
+
+  await fencedProjection(op, async (client, current) => {
+    const earliest = new Date(Math.max(from.getTime(), Date.now()));
+    for (const event of page.items)
+      await enqueueCalendarBookingCheck(client, current, event, earliest, until);
+
+    if (page.nextPageToken) {
+      await continueSyncPage(client, op, previousTokens, page.nextPageToken);
+    } else {
+      await client.query(
+        "UPDATE calendar_operations SET state='succeeded',lease_token=NULL,lease_expires_at=NULL,error_code=NULL,updated_at=now() WHERE id=$1",
+        [op.id],
+      );
+      await client.query(
+        `UPDATE calendar_operations SET state='superseded',updated_at=now()
+         WHERE connection_id=$1 AND connection_generation=$2 AND kind='sync'
+           AND request_payload ? 'discoveryFrom' AND state='needs_review'`,
+        [current.id, current.generation],
+      );
+    }
+  });
+}
+
 export async function processCalendarSync(
   op: CalendarOperation,
   provider: CalendarProvider,
 ): Promise<void> {
+  if (typeof op.request_payload.discoveryFrom === 'string') {
+    return processCalendarDiscovery(op, provider, new Date(op.request_payload.discoveryFrom));
+  }
   const connection = await calendarTransaction((client) => lockCalendarOperation(client, op));
   let page;
   try {
@@ -416,15 +590,15 @@ export async function processCalendarSync(
     throw error;
   }
   await fencedProjection(op, async (client, current) => {
-    const previousTokens = Array.isArray(op.request_payload.pageTokens)
-      ? op.request_payload.pageTokens.filter((item): item is string => typeof item === 'string')
-      : [];
+    const previousTokens = syncPageTokens(op);
     if (
       page.nextPageToken &&
       (page.nextPageToken === current.sync_page_token ||
         previousTokens.includes(page.nextPageToken))
     )
       throw new CalendarError('provider_pagination_cycle');
+    const from = new Date();
+    const until = new Date(from.getTime() + projectionWindowMs);
     for (const event of page.items) {
       const ids = (
         await client.query<{ id: string }>(
@@ -518,6 +692,8 @@ export async function processCalendarSync(
             "UPDATE calendar_schedule_bindings SET attention_code='association_provenance_conflict' WHERE connection_id=$1 AND association_marker=$2",
             [current.id, marker],
           );
+      } else if (!ids.length) {
+        await enqueueCalendarBookingCheck(client, current, event, from, until);
       }
     }
     if (page.nextPageToken) {
@@ -525,10 +701,7 @@ export async function processCalendarSync(
         'UPDATE workspace_calendar_connections SET sync_page_token=$2 WHERE id=$1',
         [current.id, page.nextPageToken],
       );
-      await client.query(
-        "UPDATE calendar_operations SET state='pending',lease_token=NULL,lease_expires_at=NULL,due_at=now(),request_payload=jsonb_set(request_payload,'{pageTokens}',$2::jsonb) WHERE id=$1",
-        [op.id, JSON.stringify([...previousTokens.slice(-1000), page.nextPageToken])],
-      );
+      await continueSyncPage(client, op, previousTokens, page.nextPageToken);
     } else {
       if (!page.nextSyncToken) throw new GoogleCalendarError('invalid_provider_response');
       // A full rebaseline revisits every known binding, preserving its ledger and identity.
@@ -557,6 +730,14 @@ export async function processCalendarRefresh(
   signal?: AbortSignal,
 ): Promise<void> {
   if (signal?.aborted) throw new CalendarError('calendar_shutdown');
+  if (op.provider_event_id && typeof op.request_payload.autoLinkUntil === 'string') {
+    return processCalendarBookingCheck(
+      op,
+      provider,
+      op.provider_event_id,
+      new Date(op.request_payload.autoLinkUntil),
+    );
+  }
   const binding = await calendarTransaction(async (client) => {
     await lockCalendarOperation(client, op);
     return (
@@ -671,7 +852,7 @@ async function projectCalendarSeriesFamily(
   });
   const now = new Date(),
     timeMin = now.toISOString(),
-    timeMax = new Date(now.getTime() + 120 * 86400000).toISOString();
+    timeMax = new Date(now.getTime() + projectionWindowMs).toISOString();
   const collections: {
     binding: ScheduleBinding;
     master: GoogleCalendarEvent;
