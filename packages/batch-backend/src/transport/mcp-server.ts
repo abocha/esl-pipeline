@@ -7,11 +7,23 @@ import { z } from 'zod';
 import {
   type FindStudentResultDto,
   type GetStudentTeachingContextResultDto,
+  mcpLessonDetailInputSchema,
+  mcpLessonDetailSchema,
+  mcpLessonHistoryInputSchema,
+  mcpLessonHistorySchema,
   mcpProfileSchema,
+  mcpStudentInputSchema,
+  mcpTeachingSnapshotSchema,
   studentMemoryAvailabilitySchema,
 } from '@esl-pipeline/contracts';
 
 import { findStudent } from '../application/find-student.js';
+import {
+  listMcpStudentLessons,
+  McpLessonHistoryInputError,
+  readMcpStudentLesson,
+  readMcpTeachingSnapshot,
+} from '../application/mcp-lesson-history.js';
 import {
   mcpBillingInputSchema,
   mcpBillingResultSchema,
@@ -210,6 +222,74 @@ function createServer(config: McpOAuthConfig, grant: McpOAuthCredential | null):
       securitySchemes: authSchemes,
     },
   ] as unknown as Tool[];
+  function registerTeachingRead<Schema extends z.ZodObject>(
+    name: string,
+    title: string,
+    description: string,
+    inputSchema: Schema,
+    outputSchema: z.ZodObject,
+    read: (workspaceId: string, input: z.output<Schema>) => Promise<Record<string, unknown> | null>,
+  ) {
+    const descriptor = {
+      title,
+      description,
+      inputSchema,
+      outputSchema,
+      annotations,
+      _meta: { securitySchemes: authSchemes },
+    };
+    server.registerTool<z.ZodObject, z.ZodObject>(name, descriptor, async (input) => {
+      if (!grant) return authError(config);
+      try {
+        const result = await read(grant.workspaceId, input as z.output<Schema>);
+        if (result) {
+          return {
+            structuredContent: result,
+            content: [{ type: 'text', text: JSON.stringify(result) }],
+          };
+        }
+        return { isError: true, content: [{ type: 'text', text: 'Student or lesson not found.' }] };
+      } catch (error) {
+        if (error instanceof McpLessonHistoryInputError) {
+          return { isError: true, content: [{ type: 'text', text: error.message }] };
+        }
+        return unavailable();
+      }
+    });
+    tools.push({
+      ...descriptor,
+      name,
+      inputSchema: z.toJSONSchema(inputSchema),
+      outputSchema: z.toJSONSchema(outputSchema),
+      securitySchemes: authSchemes,
+    } as unknown as Tool);
+  }
+
+  registerTeachingRead(
+    'get_student_teaching_snapshot',
+    'Get teaching snapshot',
+    'Read the stored teaching snapshot for a selected learner, including recommended assignment directions and freshness. Use when asked for deeper long-term teaching context.',
+    mcpStudentInputSchema,
+    mcpTeachingSnapshotSchema,
+    (workspaceId, { studentId }) => readMcpTeachingSnapshot(workspaceId, studentId),
+  );
+  registerTeachingRead(
+    'list_student_lessons',
+    'List dated student lessons',
+    'Find a selected learner’s past lesson occurrences. Dates are inclusive in the workspace timezone. Set from and to to the same date for an exact day. Keep same-day occurrences distinct and use nextCursor with the same date filters.',
+    mcpLessonHistoryInputSchema,
+    mcpLessonHistorySchema,
+    listMcpStudentLessons,
+  );
+  registerTeachingRead(
+    'get_student_lesson',
+    'Get saved student lesson',
+    'Open one past occurrence using its studentId and lessonId from list_student_lessons. Read its saved teaching analysis and published homework link when available.',
+    mcpLessonDetailInputSchema,
+    mcpLessonDetailSchema,
+    readMcpStudentLesson,
+  );
+
   if (config.billingClient && (!grant || grant.clientId === config.billingClient.id)) {
     const name = 'get_student_billing';
     const descriptor = {

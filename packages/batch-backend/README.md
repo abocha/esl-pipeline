@@ -513,8 +513,8 @@ Changing origin requires fresh browser login and explicit MCP reconnection; use 
 Available surfaces are:
 
 - `/api/.well-known/oauth-protected-resource`: metadata for the `/api/mcp` resource.
-- `/api/mcp`: stateless Streamable HTTP MCP endpoint. Discovery exposes two read-only tools without
-  learner data; execution requires the workspace-bound MCP OAuth credential.
+- `/api/mcp` is the stateless Streamable HTTP endpoint. Discovery returns tool definitions, and
+  learner reads require the workspace-bound MCP OAuth credential.
 - `/api/oauth/.well-known/oauth-authorization-server` (and the provider's OIDC discovery alias):
   authorization-server discovery, including authorization, token, revocation, and JWKS URLs under
   `/api/oauth`. Discovery advertises only `teaching_context.read`; OIDC identity and DPoP are not
@@ -620,13 +620,28 @@ discovery, and resource-bound tokens; it prefers CIMD when supported. The
 [MCP authorization specification](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization)
 shaped the path-aware discovery and audience handling. The endpoint uses the official TypeScript
 MCP SDK 2.1.0 with stateless request/response handling for the current 2026-07-28 protocol and
-stateless legacy initialize compatibility. It publishes `find_student` and
-`get_student_teaching_context`, plus the connection tool `get_profile`, each with
-`teaching_context.read` OAuth metadata and read-only
-annotations. Missing credentials receive a tool-level linking challenge; invalid credentials
+stateless legacy initialize compatibility. Teaching and profile tools advertise
+`teaching_context.read` with read-only annotations. Missing credentials receive a tool-level linking challenge. Invalid credentials
 receive HTTP 401 with protected-resource discovery. The teaching-context tool calls the canonical internal
 teaching-context query and returns the independently versioned `mcp_teaching_context.v1` allowlist
 without internal provenance or personal facts. The MCP layer does not cache learner context.
+
+### Tutor teaching reads
+
+- Resolve the learner with `find_student`. The existing compact brief uses
+  `get_student_teaching_context`.
+- Use `get_student_teaching_snapshot` for an on-demand teaching summary from verified stored
+  observations. It includes the snapshot timestamp, availability, stored confidence and priority,
+  and recommended directions with rationale.
+- Use `list_student_lessons` for past occurrences. The inclusive `from` and `to` dates use the
+  workspace timezone. Use the same date for both to find one day, continue with `nextCursor` as
+  needed, and keep same-day occurrences distinct by lesson ID. A completed lesson can have neither
+  artifact. Past canceled, no-show and unconfirmed lessons have `taught: false`.
+- Use `get_student_lesson` with both the learner and occurrence IDs to open saved analysis and the
+  published homework link. The lesson's Calendar source link is included when available.
+
+### MCP connection profile
+
 `get_profile` uses the [documented OpenAI profile schema](https://developers.openai.com/plugins/build/auth#support-multiple-accounts)
 and `openai/profile` marker. Its opaque UUID identifies the authenticated user/workspace pair;
 email and a workspace label are display metadata only. Migration `0067_mcp_profile_identities`
