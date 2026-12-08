@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.6.0] - 2026-12-08
+
+### Changed
+
+- Automated release from PR #519: feat(mcp): expose Tutor teaching snapshot and dated lessons (https://github.com/abocha/esl-pipeline/pull/519)
+
 ## [25.5.0] - 2026-12-08
 
 ### Changed
