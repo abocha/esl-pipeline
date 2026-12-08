@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.5.0] - 2026-12-08
+
+### Changed
+
+- Automated release from PR #514: feat(calendar): auto-link Google Calendar bookings (ESL-115) (https://github.com/abocha/esl-pipeline/pull/514)
+
 ## [25.4.0] - 2026-12-05
 
 ### Changed
