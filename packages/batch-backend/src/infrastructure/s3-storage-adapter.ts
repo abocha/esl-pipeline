@@ -169,14 +169,12 @@ export class S3StorageAdapter {
       }
 
       return Readable.from(body as unknown as Uint8Array | string);
-    } catch (error) {
+    } catch {
       if (signal?.aborted) throw signal.reason;
       logger.error('Failed to fetch object stream from S3', {
-        bucket: this.config.bucket,
-        key: this.getFullKey(key),
-        error: String(error),
+        event: 'storage_object_stream_read_failed',
       });
-      throw new Error(`S3 get stream failed: ${error}`);
+      throw new Error('S3 get stream failed.');
     }
   }
 

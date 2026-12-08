@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { GetObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import cookie from '@fastify/cookie';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import Fastify from 'fastify';
@@ -13,6 +14,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 
 import { mcpLessonHistorySchema, mcpLessonTranscriptSchema } from '@esl-pipeline/contracts';
 
+import {
+  attachAssignmentSourceCandidate,
+  confirmAssignmentSessionStepPersistence,
+  confirmStudentAssignmentSession,
+} from '../src/domain/assignment-session-repository.js';
 import {
   type BoundOAuthGrant,
   bindOAuthGrant,
@@ -1786,17 +1792,20 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
     async function seedSource(
       lessonId: string,
       text: string,
-      state: 'confirmed' | 'working' | 'transcript_only' | 'unfinished_none',
+      state: 'confirmed' | 'working' | 'transcript_only' | 'unfinished_none' | 'unattached',
     ) {
       const transcriptId = randomUUID();
       const recordingId = randomUUID();
       const sessionId = randomUUID();
       const fingerprint = randomBytes(32).toString('hex');
       const pinned = await storage.putTranscript({ transcriptId, text });
-      const working = await storage.putTranscript({
-        transcriptId,
-        text: 'PRIVATE_CHANGED_WORKING_COPY from later edits.',
-      });
+      const working =
+        state === 'unattached'
+          ? pinned
+          : await storage.putTranscript({
+              transcriptId,
+              text: 'PRIVATE_CHANGED_WORKING_COPY from later edits.',
+            });
       const source = {
         lessonId,
         transcriptId,
@@ -1826,9 +1835,10 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
           [recordingId, workspaceId, student.id, fingerprint],
         );
         await db.query(
-          'INSERT INTO transcripts (id, recording_id, storage_uri, working_version, content_hash) VALUES ($1, $2, $3, 2, $4)',
-          [transcriptId, recordingId, working.uri, working.sha256],
+          'INSERT INTO transcripts (id, recording_id, storage_uri, working_version, content_hash) VALUES ($1, $2, $3, $4, $5)',
+          [transcriptId, recordingId, working.uri, state === 'unattached' ? 1 : 2, working.sha256],
         );
+        if (state === 'unattached') return;
         await db.query(
           'INSERT INTO assignment_sessions (id, user_id, student_id, lesson_id, recording_id, transcript_id, revision, confirmed_step, confirmed_snapshot, homework_intent, transcript_completed_at, transcript_completion_history) VALUES ($1, $2, $3, $4, $5, $6, 2, $7, $8, $9, $10, $11)',
           [
@@ -2112,34 +2122,146 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
       expect((await get(allClient, continuation)).structuredContent?.status).toBe('source_changed');
       expect(getStream).not.toHaveBeenCalled();
 
-      // A different confirmed version on the same transcript must invalidate an old page.
-      const replacement = await storage.putTranscript({
-        transcriptId: original.source.transcriptId,
-        text: '[Teacher 02:14] Replacement version.',
-      });
+      // A working replacement leaves the confirmed Source (and its cursor) available.
+      const newAudio = await seedSource(
+        regular,
+        '[Teacher 00:23] A replacement draft.',
+        'unattached',
+      );
+      const lessonMemory = {
+        schemaVersion: 'lesson-memory-test-v1',
+        provider: 'openai',
+        model: 'fixture',
+        requestedAt: new Date(),
+      };
+      const confirm = (
+        id: string,
+        expectedRevision: number,
+        lessonId: string,
+        recordingId: string,
+        transcriptId: string,
+      ) =>
+        confirmAssignmentSessionStepPersistence({
+          id,
+          userId: owner.userId,
+          request: {
+            step: 'source',
+            expectedRevision,
+            lessonId,
+            recordingId,
+            transcriptId,
+            transcriptWorkingVersion: 1,
+          },
+          lessonMemory,
+        });
       await withPgClient((db) =>
         db.query(
-          "UPDATE assignment_sessions SET confirmed_snapshot = jsonb_set(confirmed_snapshot, '{source}', $2::jsonb) WHERE id = $1",
-          [
-            original.sessionId,
-            JSON.stringify({
-              ...original.source,
-              transcriptWorkingVersion: 3,
-              transcriptStorageUri: replacement.uri,
-              transcriptHash: replacement.sha256,
-            }),
-          ],
+          'UPDATE transcripts SET storage_uri = $2, content_hash = $3, working_version = 1 WHERE id = $1',
+          [original.source.transcriptId, original.pinned.uri, original.pinned.sha256],
         ),
       );
+      const reaffirmed = await confirm(
+        original.sessionId,
+        2,
+        regular,
+        original.source.recordingId,
+        original.source.transcriptId,
+      );
+      const attachment = await attachAssignmentSourceCandidate({
+        id: original.sessionId,
+        userId: owner.userId,
+        expectedRevision: reaffirmed.session.revision,
+        recordingId: newAudio.source.recordingId,
+        transcriptId: newAudio.source.transcriptId,
+      });
+      expect(attachment.session.transcriptId).toBe(newAudio.source.transcriptId);
+      expect((await get(transcriptClient)).structuredContent).toEqual(excerpt.structuredContent);
+      expect((await get(transcriptClient, continuation)).structuredContent).toEqual(second);
+      expect(
+        (await get(transcriptClient, { query: 'replacement draft' })).structuredContent?.status,
+      ).toBe('no_match');
+
+      await confirm(
+        original.sessionId,
+        attachment.session.revision,
+        regular,
+        newAudio.source.recordingId,
+        newAudio.source.transcriptId,
+      );
+      getStream.mockClear();
       expect((await get(transcriptClient, continuation)).structuredContent?.status).toBe(
         'source_changed',
       );
       expect(getStream).not.toHaveBeenCalled();
       expect(
-        (await get(transcriptClient, { query: 'replacement' })).structuredContent?.excerpts,
+        (await get(transcriptClient, { query: 'replacement draft' })).structuredContent?.excerpts,
       ).toEqual([
-        { text: 'Replacement version.', speaker: 'Teacher', timestamp: '02:14', clipped: false },
+        { text: 'A replacement draft.', speaker: 'Teacher', timestamp: '00:23', clipped: false },
       ]);
+
+      // The normal attachment path clones a prior source owned by this learner and
+      // keeps the original content-addressed storage object without copying bytes.
+      const reusedLesson = await occurrence(student.id, workspaceId, '35');
+      const fresh = await confirmStudentAssignmentSession({
+        userId: owner.userId,
+        requestId: randomUUID(),
+        studentId: student.id,
+        lessonId: reusedLesson,
+      });
+      const reused = await attachAssignmentSourceCandidate({
+        id: fresh.id,
+        userId: owner.userId,
+        expectedRevision: fresh.revision,
+        recordingId: original.source.recordingId,
+        transcriptId: original.source.transcriptId,
+      });
+      expect(reused.session.recordingId).not.toBe(original.source.recordingId);
+      expect(reused.session.transcriptId).not.toBe(original.source.transcriptId);
+      const confirmedReuse = await confirm(
+        fresh.id,
+        reused.session.revision,
+        reusedLesson,
+        reused.session.recordingId!,
+        reused.session.transcriptId!,
+      );
+      expect(confirmedReuse.session.confirmed.source?.transcriptStorageUri).toBe(
+        original.pinned.uri,
+      );
+      getStream.mockClear();
+      expect((await get(transcriptClient, { lessonId: reusedLesson })).structuredContent).toEqual(
+        excerpt.structuredContent,
+      );
+      expect(getStream).toHaveBeenCalledExactlyOnceWith(
+        original.pinned.uri,
+        expect.any(AbortSignal),
+      );
+      // A foreign prior asset cannot authorize an otherwise correct hash.
+      await withPgClient((db) =>
+        db.query('UPDATE recordings SET student_id = $2 WHERE id = $1', [
+          original.source.recordingId,
+          other.id,
+        ]),
+      );
+      getStream.mockClear();
+      expect(
+        (await get(transcriptClient, { lessonId: reusedLesson })).structuredContent?.status,
+      ).toBe('unavailable');
+      expect(getStream).not.toHaveBeenCalled();
+
+      // Same-workspace ownership alone is insufficient without prior Source history.
+      await withPgClient(async (db) => {
+        await db.query('UPDATE recordings SET student_id = $2 WHERE id = $1', [
+          original.source.recordingId,
+          student.id,
+        ]);
+        await db.query('DELETE FROM lesson_memory_entries WHERE transcript_id = $1', [
+          original.source.transcriptId,
+        ]);
+      });
+      expect(
+        (await get(transcriptClient, { lessonId: reusedLesson })).structuredContent?.status,
+      ).toBe('unavailable');
+      expect(getStream).not.toHaveBeenCalled();
 
       const duplicate = await seedSource(
         regular,
@@ -2157,6 +2279,54 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
       );
       expect((await get(transcriptClient)).structuredContent?.status).toBe('unavailable');
       expect(getStream).not.toHaveBeenCalled();
+
+      const failureLesson = await occurrence();
+      const s3Source = await seedSource(failureLesson, 'Synthetic object contents.', 'confirmed');
+      const bucketName = 'private-fixture-bucket';
+      const objectKey = 'private-fixture-prefix/' + s3Source.pinned.uri.slice('local://'.length);
+      const storageUri = 's3://' + bucketName + '/' + objectKey;
+      const providerDiagnostic = 'SYNTHETIC_PROVIDER_DIAGNOSTIC';
+      await withPgClient((db) =>
+        db.query(
+          "UPDATE assignment_sessions SET confirmed_snapshot = jsonb_set(confirmed_snapshot, '{source,transcriptStorageUri}', to_jsonb($2::text)) WHERE id = $1",
+          [s3Source.sessionId, storageUri],
+        ),
+      );
+      vi.stubEnv('STORAGE_PROVIDER', 's3');
+      vi.stubEnv('S3_BUCKET_NAME', bucketName);
+      vi.stubEnv('S3_ACCESS_KEY_ID', 'fixture-access-key');
+      vi.stubEnv('S3_SECRET_ACCESS_KEY', 'fixture-secret-key');
+      const providerFailure = vi
+        .spyOn(S3Client.prototype, 'send')
+        .mockRejectedValueOnce(new Error(providerDiagnostic + ' ' + storageUri));
+      const storageLog = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+      try {
+        const failure = await get(transcriptClient, { lessonId: failureLesson });
+        expect(failure.structuredContent).toEqual({
+          status: 'unavailable',
+          excerpts: [],
+          nextCursor: null,
+        });
+        const request = providerFailure.mock.calls[0]?.[0];
+        expect(request).toBeInstanceOf(GetObjectCommand);
+        expect((request as GetObjectCommand).input).toMatchObject({
+          Bucket: bucketName,
+          Key: objectKey,
+        });
+        expect(storageLog).toHaveBeenCalledExactlyOnceWith(
+          'Failed to fetch object stream from S3',
+          {
+            event: 'storage_object_stream_read_failed',
+          },
+        );
+        for (const secret of [bucketName, objectKey, storageUri, providerDiagnostic]) {
+          expect(JSON.stringify([storageLog.mock.calls, failure])).not.toContain(secret);
+        }
+      } finally {
+        providerFailure.mockRestore();
+        storageLog.mockRestore();
+        vi.stubEnv('STORAGE_PROVIDER', 'filesystem');
+      }
 
       const localPath = join(fixtures, manual.pinned.uri.slice('local://'.length));
       await writeFile(localPath, 'Corrupted bytes');

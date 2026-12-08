@@ -38,8 +38,17 @@ export class McpLessonTranscriptInputError extends Error {}
 async function selectSource(grant: BoundOAuthGrant, input: Input): Promise<Selection | null> {
   // Use the same occurrence visibility as dated lesson history. Qualify the exact
   // grant and occurrence in the same statement that resolves storage authority.
+  // A replacement upload changes working IDs but leaves the confirmed binding in place.
+  // Reuse can clone IDs while keeping the original content-addressed object. The
+  // original must still belong to this learner and workspace and have prior Source
+  // history for the same recording identity, as required by candidate attachment.
   const result = await withPgClient((client) =>
-    client.query<{ had_confirmation: boolean; has_working_transcript: boolean; sources: Source[] }>(
+    client.query<{
+      had_confirmation: boolean;
+      has_working_transcript: boolean;
+      ambiguous: boolean;
+      sources: Source[];
+    }>(
       `WITH occurrence AS (
         SELECT l.id, l.student_id, s.workspace_id
         FROM mcp_oauth_grants g
@@ -58,11 +67,18 @@ async function selectSource(grant: BoundOAuthGrant, input: Input): Promise<Selec
           a.confirmed_snapshot #>> '{source,transcriptWorkingVersion}' AS working_version,
           a.confirmed_snapshot #>> '{source,transcriptStorageUri}' AS storage_uri,
           a.confirmed_snapshot #>> '{source,transcriptHash}' AS content_hash,
+          r.source_identity_kind, r.source_fingerprint_scheme, r.source_fingerprint,
+          a.student_id, l.workspace_id,
           t.mode,
           ((a.homework_intent = 'create' AND (jsonb_typeof(a.confirmed_snapshot -> 'source') = 'object'
              OR a.confirmed_step <> 'student')) OR jsonb_array_length(a.transcript_completion_history) > 0)
              AS had_confirmation,
-          t.id IS NOT NULL AS has_working_transcript,
+          EXISTS (
+            SELECT 1 FROM recordings working
+            JOIN transcripts working_text ON working_text.recording_id = working.id
+            WHERE working.id = a.recording_id AND working_text.id = a.transcript_id
+              AND working.student_id = l.student_id AND working.workspace_id = l.workspace_id
+          ) AS has_working_transcript,
           (b.workspace_id = l.workspace_id AND b.student_id = l.student_id
             AND b.recording_id = r.id AND b.transcript_id = t.id
             AND b.source_identity_kind = r.source_identity_kind
@@ -75,16 +91,51 @@ async function selectSource(grant: BoundOAuthGrant, input: Input): Promise<Selec
           ) AS canonical
         FROM occurrence l
         JOIN assignment_sessions a ON a.lesson_id = l.id AND a.student_id = l.student_id
-        LEFT JOIN recordings r ON r.id = a.recording_id AND r.student_id = l.student_id
-          AND r.workspace_id = l.workspace_id
-        LEFT JOIN transcripts t ON t.id = a.transcript_id AND t.recording_id = r.id
         LEFT JOIN assignment_source_bindings b ON b.assignment_session_id = a.id
+          AND b.binding_role = 'confirmed'
+        LEFT JOIN recordings r ON r.id = b.recording_id AND r.student_id = l.student_id
+          AND r.workspace_id = l.workspace_id
+        LEFT JOIN transcripts t ON t.id = b.transcript_id AND t.recording_id = r.id
+      ), pinned AS (
+        SELECT c.*, substring(c.storage_uri FROM
+          '^(?:local://|s3://[^/]+/(?:[^/]+/)*)transcripts/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/content/[a-f0-9]{64}[.]txt$'
+        ) AS storage_transcript_id
+        FROM candidates c
+        WHERE c.canonical AND c.working_version ~ '^[1-9][0-9]*$'
+          AND right(c.storage_uri, 68) = c.content_hash || '.txt'
+      ), verified AS (
+        SELECT p.* FROM pinned p
+        WHERE p.storage_transcript_id = p.transcript_id::text OR EXISTS (
+          SELECT 1 FROM transcripts original
+          JOIN recordings original_recording ON original_recording.id = original.recording_id
+          WHERE original.id = p.storage_transcript_id::uuid
+            AND original_recording.student_id = p.student_id
+            AND original_recording.workspace_id = p.workspace_id
+            AND original_recording.source_identity_kind = p.source_identity_kind
+            AND original_recording.source_fingerprint_scheme = p.source_fingerprint_scheme
+            AND original_recording.source_fingerprint = p.source_fingerprint
+            AND (
+              EXISTS (
+                SELECT 1 FROM assignment_sessions prior
+                WHERE prior.id <> p.session_id AND prior.student_id = p.student_id
+                  AND lower(prior.confirmed_snapshot #>> '{source,recordingId}') = original.recording_id::text
+                  AND lower(prior.confirmed_snapshot #>> '{source,transcriptId}') = original.id::text
+              ) OR EXISTS (
+                SELECT 1 FROM lesson_memory_entries prior_memory
+                WHERE prior_memory.assignment_session_id <> p.session_id
+                  AND prior_memory.student_id = p.student_id
+                  AND prior_memory.recording_id = original.recording_id
+                  AND prior_memory.transcript_id = original.id
+              )
+            )
+        )
       )
       SELECT EXISTS (SELECT 1 FROM candidates WHERE had_confirmation) AS had_confirmation,
         EXISTS (SELECT 1 FROM candidates WHERE has_working_transcript) AS has_working_transcript,
+        (SELECT count(*) > 1 FROM (SELECT 1 FROM candidates WHERE canonical LIMIT 2) matches) AS ambiguous,
         (SELECT COALESCE(jsonb_agg(to_jsonb(source)), '[]'::jsonb) FROM (
           SELECT session_id, transcript_id, working_version, storage_uri, content_hash, mode
-          FROM candidates WHERE canonical LIMIT 2
+          FROM verified LIMIT 2
         ) source) AS sources
       FROM occurrence`,
       [
@@ -101,7 +152,7 @@ async function selectSource(grant: BoundOAuthGrant, input: Input): Promise<Selec
   );
   const row = result.rows[0];
   if (!row) return null;
-  if (row.sources.length > 1) return { status: 'ambiguous' };
+  if (row.ambiguous) return { status: 'ambiguous' };
   const source = row.sources[0];
   if (source) return { status: 'available', source };
   if (row.had_confirmation) return { status: 'unavailable' };
@@ -148,17 +199,7 @@ function boundedSlice(text: string, start: number, size: number) {
 }
 
 async function loadPinnedText(source: Source): Promise<string | null> {
-  const {
-    transcript_id: id,
-    content_hash: hash,
-    storage_uri: uri,
-    working_version: version,
-  } = source;
-  if (!/^[a-f0-9]{64}$/.test(hash) || !/^[1-9]\d*$/.test(version) || !uri) return null;
-  const path = `transcripts/${id}/content/${hash}.txt`;
-  if (uri !== `local://${path}` && !(uri.startsWith('s3://') && uri.endsWith(`/${path}`))) {
-    return null;
-  }
+  const { content_hash: hash, storage_uri: uri } = source;
   try {
     const signal = AbortSignal.timeout(10_000);
     const stream = addAbortSignal(

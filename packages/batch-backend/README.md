@@ -651,8 +651,10 @@ credentials cannot read transcripts. A credential with both optional privileges 
 for both, and each read also checks the corresponding access-token scope.
 
 The read requires an authoritative confirmed Source for the occurrence. Transcript-only lessons
-qualify after explicit Finish. Reads verify the immutable confirmed text against its recorded hash,
-including after later edits to the working transcript, and recheck authority before returning it.
+qualify after explicit Finish. A replacement appears only after confirmation, so an unconfirmed
+replacement leaves the last confirmed transcript available. Reused transcripts can share the
+original immutable object when its learner, workspace, recording identity and Source history match.
+Reads verify the immutable text against the confirmed hash and recheck authority before returning it.
 An authorized lesson can report no transcript, a source awaiting confirmation, unavailable evidence,
 or multiple eligible sources. Retired bindings, missing text, and invalid bytes are unavailable.
 The tool does not expose storage or recording metadata.
@@ -686,8 +688,23 @@ details do not read transcripts.
 4. Smoke-test the private Tutor with synthetic data. Cover same-day disambiguation, a known timed
    quote, plain text without markers, explicit full-text pagination, denied access, revoked consent,
    and an ordinary brief. Enable the updated private Tutor only after the authorized connector
-   checks. If the previous backend is restored, it cannot serve newly consented transcript access.
-   Existing teaching and billing grants still work.
+   checks.
+
+#### Rollback and reconnect
+
+1. Restore the approved previous backend release and private Tutor version, then refresh the
+   existing Connector v3 inventory against that backend. Migration `0081` can stay applied. Keep
+   the same OAuth client, callback, and backend resource. The previous backend supports teaching
+   and billing grants, but rejects the entire token family for a grant that includes transcripts.
+2. For a connection that granted `lesson_transcript.read`, disconnect that ESL Pipeline connection
+   in ChatGPT and link Connector v3 again to the same Pipeline workspace. Authorize only
+   `teaching_context.read` for Tutor. Refreshing the old token or requesting narrower scopes on
+   its refresh token cannot restore access on the previous backend. Existing teaching-only and
+   billing connections can continue with their current grants.
+3. With a fictional workspace, verify that the reconnected Tutor opens the ordinary teaching brief
+   and dated lesson history, that the profile ID is unchanged for the same account and workspace,
+   and that the restored tool inventory omits `get_lesson_transcript`. If transcript access should
+   stay withdrawn after a future upgrade, revoke the original transcript grant in Pipeline.
 
 ### MCP connection profile
 
