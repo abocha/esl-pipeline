@@ -173,7 +173,9 @@ Primary groups:
     setup. A partial or invalid configuration fails preflight when MCP OAuth is enabled.
     The client uses `client_secret_basic` with PKCE. Initial teaching consent requests only
     `teaching_context.read`. Billing calls require a separate owner or admin consent for
-    `billing.read`. The shared and callback-specific CIMD clients remain teaching-only.
+    `billing.read`. Selected lesson transcripts require separate owner or admin consent for
+    `lesson_transcript.read` on the same client. The shared and callback-specific CIMD clients
+    remain teaching-only. See the [Tutor rollout handoff](../../packages/batch-backend/README.md#connector-v3-and-private-tutor-rollout).
     See the [billing handoff pilot](../operations/mcp-billing-payment-handoff.md) for connection setup.
   - Caddy production keeps `REFRESH_COOKIE_DOMAIN` absent, `REFRESH_COOKIE_SECURE=true`,
     `REFRESH_COOKIE_PATH=/`, and `ENABLE_CORS=false`. Cookies and browser storage are host-specific;

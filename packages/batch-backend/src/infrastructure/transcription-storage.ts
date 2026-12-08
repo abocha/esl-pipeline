@@ -66,7 +66,7 @@ export interface TranscriptionStorage {
   putPromptPackage(options: PutPromptPackageOptions): Promise<StorageWriteResult>;
   putDraft(options: PutDraftOptions): Promise<StorageWriteResult>;
   getText(uri: string, signal?: AbortSignal): Promise<string>;
-  getStream(uri: string): Promise<Readable>;
+  getStream(uri: string, signal?: AbortSignal): Promise<Readable>;
   getProviderSubmissionSource?(uri: string): Promise<SttSubmissionSource>;
   delete(uri: string): Promise<void>;
 }

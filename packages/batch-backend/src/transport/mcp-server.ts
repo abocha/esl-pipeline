@@ -11,6 +11,8 @@ import {
   mcpLessonDetailSchema,
   mcpLessonHistoryInputSchema,
   mcpLessonHistorySchema,
+  mcpLessonTranscriptInputSchema,
+  mcpLessonTranscriptSchema,
   mcpProfileSchema,
   mcpStudentInputSchema,
   mcpTeachingSnapshotSchema,
@@ -25,6 +27,10 @@ import {
   readMcpTeachingSnapshot,
 } from '../application/mcp-lesson-history.js';
 import {
+  McpLessonTranscriptInputError,
+  readMcpLessonTranscript,
+} from '../application/mcp-lesson-transcript.js';
+import {
   mcpBillingInputSchema,
   mcpBillingResultSchema,
   readMcpStudentBilling,
@@ -36,9 +42,12 @@ import {
 import { getStudentTeachingContext } from '../application/student-teaching-context.js';
 import {
   getMcpProfile,
+  MCP_ALL_READ_SCOPES,
   MCP_BILLING_READ_SCOPE,
   MCP_READ_SCOPE,
   MCP_TEACHING_AND_BILLING_SCOPE,
+  MCP_TEACHING_AND_TRANSCRIPT_SCOPE,
+  MCP_TRANSCRIPT_READ_SCOPE,
 } from '../domain/mcp-oauth-grants.js';
 import { withSanitizedPgLogging } from '../infrastructure/db.js';
 import {
@@ -51,6 +60,9 @@ import {
 const authSchemes = [{ type: 'oauth2', scopes: [MCP_READ_SCOPE] }] as const;
 const billingSchemes = [
   { type: 'oauth2', scopes: [MCP_READ_SCOPE, MCP_BILLING_READ_SCOPE] },
+] as const;
+const transcriptSchemes = [
+  { type: 'oauth2', scopes: [MCP_READ_SCOPE, MCP_TRANSCRIPT_READ_SCOPE] },
 ] as const;
 const annotations = { readOnlyHint: true, destructiveHint: false, openWorldHint: false } as const;
 const findDescription =
@@ -304,14 +316,20 @@ function createServer(config: McpOAuthConfig, grant: McpOAuthCredential | null):
     server.registerTool(name, descriptor, async (input) => {
       if (!grant?.canReadBilling) {
         const metadata = new URL(getProtectedResourceMetadataUrl(config.resource));
-        metadata.searchParams.set('scope', MCP_BILLING_READ_SCOPE);
+        const scope = grant?.canReadTranscript
+          ? MCP_ALL_READ_SCOPES
+          : MCP_TEACHING_AND_BILLING_SCOPE;
+        metadata.searchParams.set(
+          'scope',
+          grant?.canReadTranscript ? scope : MCP_BILLING_READ_SCOPE,
+        );
         const error = grant ? 'insufficient_scope' : 'invalid_token';
         return {
           isError: true,
           content: [{ type: 'text', text: 'Separate billing authorization is required.' }],
           _meta: {
             'mcp/www_authenticate': [
-              `Bearer resource_metadata="${metadata.href}", scope="${MCP_TEACHING_AND_BILLING_SCOPE}", error="${error}", error_description="Connect with student billing read access"`,
+              `Bearer resource_metadata="${metadata.href}", scope="${scope}", error="${error}", error_description="Connect with student billing read access"`,
             ],
           },
         };
@@ -335,6 +353,63 @@ function createServer(config: McpOAuthConfig, grant: McpOAuthCredential | null):
       inputSchema: z.toJSONSchema(mcpBillingInputSchema),
       outputSchema: z.toJSONSchema(mcpBillingResultSchema),
       securitySchemes: billingSchemes,
+    } as unknown as Tool);
+  }
+  if (config.billingClient && (!grant || grant.clientId === config.billingClient.id)) {
+    const name = 'get_lesson_transcript';
+    const descriptor = {
+      title: 'Read selected lesson transcript',
+      description:
+        'Read confirmed transcript evidence for one exact studentId and lessonId from list_student_lessons. Use only on request. Provide a query for excerpts. Set fullText only on explicit request, and repeat both IDs and fullText with the returned cursor.',
+      inputSchema: mcpLessonTranscriptInputSchema,
+      outputSchema: mcpLessonTranscriptSchema,
+      annotations,
+      _meta: { securitySchemes: transcriptSchemes },
+    };
+    server.registerTool(name, descriptor, async (input) => {
+      if (!grant?.canReadTranscript) {
+        const metadata = new URL(getProtectedResourceMetadataUrl(config.resource));
+        const scope = grant?.canReadBilling
+          ? MCP_ALL_READ_SCOPES
+          : MCP_TEACHING_AND_TRANSCRIPT_SCOPE;
+        metadata.searchParams.set(
+          'scope',
+          grant?.canReadBilling ? scope : MCP_TRANSCRIPT_READ_SCOPE,
+        );
+        const error = grant ? 'insufficient_scope' : 'invalid_token';
+        return {
+          isError: true,
+          content: [
+            { type: 'text', text: 'Separate lesson transcript authorization is required.' },
+          ],
+          _meta: {
+            'mcp/www_authenticate': [
+              `Bearer resource_metadata="${metadata.href}", scope="${scope}", error="${error}", error_description="Connect with lesson transcript read access"`,
+            ],
+          },
+        };
+      }
+      try {
+        const result = await readMcpLessonTranscript(grant, input, config.cookieKeys[0]!);
+        if (result) {
+          return {
+            structuredContent: result,
+            content: [{ type: 'text', text: `Lesson transcript result: ${result.status}` }],
+          };
+        }
+      } catch (error) {
+        if (error instanceof McpLessonTranscriptInputError) {
+          return { isError: true, content: [{ type: 'text', text: error.message }] };
+        }
+      }
+      return { isError: true, content: [{ type: 'text', text: 'Lesson transcript unavailable.' }] };
+    });
+    tools.push({
+      ...descriptor,
+      name,
+      inputSchema: z.toJSONSchema(mcpLessonTranscriptInputSchema),
+      outputSchema: z.toJSONSchema(mcpLessonTranscriptSchema),
+      securitySchemes: transcriptSchemes,
     } as unknown as Tool);
   }
   server.server.setRequestHandler('tools/list', () => ({ tools }));

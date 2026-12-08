@@ -2352,6 +2352,14 @@ export async function getCanonicalAssignmentSessionBySourceRecording(params: {
   });
 }
 
+/** Compare the persisted Source confirmation (a) to its canonical binding (b). */
+export const confirmedSourceBindingPredicate = `b.user_id = a.user_id AND b.binding_role = 'confirmed'
+         AND a.confirmed_snapshot #>> '{source,sourceIdentityKind}' = b.source_identity_kind
+         AND a.confirmed_snapshot #>> '{source,sourceFingerprintScheme}' = b.source_fingerprint_scheme
+         AND a.confirmed_snapshot #>> '{source,sourceFingerprint}' = b.source_fingerprint
+         AND lower(a.confirmed_snapshot #>> '{source,recordingId}') = b.recording_id::text
+         AND lower(a.confirmed_snapshot #>> '{source,transcriptId}') = b.transcript_id::text`;
+
 export async function isAssignmentConfirmedSourceCanonical(
   sessionId: string,
   userId: string,
@@ -2361,14 +2369,9 @@ export async function isAssignmentConfirmedSourceCanonical(
     const result = await client.query(
       `SELECT 1
        FROM assignment_source_bindings b
-       JOIN assignment_sessions s ON s.id = b.assignment_session_id
+       JOIN assignment_sessions a ON a.id = b.assignment_session_id
        WHERE b.assignment_session_id = $1 AND b.user_id = $2
-         AND b.binding_role = 'confirmed'
-         AND s.confirmed_snapshot #>> '{source,sourceIdentityKind}' = b.source_identity_kind
-         AND s.confirmed_snapshot #>> '{source,sourceFingerprintScheme}' = b.source_fingerprint_scheme
-         AND s.confirmed_snapshot #>> '{source,sourceFingerprint}' = b.source_fingerprint
-         AND (s.confirmed_snapshot #>> '{source,recordingId}')::uuid = b.recording_id
-         AND (s.confirmed_snapshot #>> '{source,transcriptId}')::uuid = b.transcript_id
+         AND ${confirmedSourceBindingPredicate}
          AND ($3::uuid IS NULL OR b.recording_id = $3)
          AND ($4::uuid IS NULL OR b.transcript_id = $4)`,
       [sessionId, userId, lineage?.recordingId ?? null, lineage?.transcriptId ?? null],

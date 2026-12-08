@@ -2,11 +2,16 @@ import './support/bootstrap-pg-test-env.js';
 
 import { createHash, generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import cookie from '@fastify/cookie';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import Fastify from 'fastify';
 import { Client as PgClient } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { mcpLessonHistorySchema, mcpLessonTranscriptSchema } from '@esl-pipeline/contracts';
 
 import {
   type BoundOAuthGrant,
@@ -20,6 +25,7 @@ import { closePgPool, withPgClient } from '../src/infrastructure/db.js';
 import { logger } from '../src/infrastructure/logger.js';
 import { McpOAuthAdapter } from '../src/infrastructure/mcp-oauth-adapter.js';
 import { runMigrations } from '../src/infrastructure/migrations.js';
+import { FilesystemTranscriptionStorage } from '../src/infrastructure/transcription-storage.js';
 import { authenticate, configureAuthMiddleware } from '../src/transport/auth-middleware.js';
 import {
   getProtectedResourceMetadataUrl,
@@ -243,6 +249,7 @@ async function authorize(
   authIssuer = issuer,
   authResource = resource,
   params: Record<string, string> = {},
+  approveTranscript = true,
 ) {
   const initial = await browser.request('GET', authorizeUrl(params, authIssuer, authResource));
   const callbackUri = params.redirect_uri ?? redirectUri;
@@ -261,6 +268,9 @@ async function authorize(
     new URLSearchParams({
       csrf: csrf!,
       offeredWorkspaceIds: offeredWorkspaceIds!,
+      ...(approveTranscript && consent.body.includes('name="approveTranscript"')
+        ? { approveTranscript: 'yes' }
+        : {}),
       ...(workspaceId || soleWorkspaceId ? { workspaceId: workspaceId ?? soleWorkspaceId! } : {}),
     }).toString(),
   );
@@ -1742,6 +1752,474 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
     for (const name of ['find_student', 'get_student_teaching_context'] as const)
       expect((await rpc(`Bearer ${expiringToken}`, name)).statusCode).toBe(401);
     await Promise.all([client.close(), second.close(), anonymous.close()]);
+  });
+
+  it('reads only the exact confirmed transcript through Connector v3 OAuth and Streamable HTTP', async () => {
+    const owner = await seedUser();
+    const foreignOwner = await seedUser();
+    const workspaceId = owner.workspaceIds[0]!;
+    const [student, other, foreign] = await Promise.all([
+      insertStudent({ student: 'Transcript fixture', workspaceId }),
+      insertStudent({ student: 'Other fixture', workspaceId }),
+      insertStudent({ student: 'Foreign fixture', workspaceId: foreignOwner.workspaceIds[0] }),
+    ]);
+    const fixtures = await mkdtemp(join(tmpdir(), 'esl118-transcripts-'));
+    const storage = new FilesystemTranscriptionStorage(fixtures);
+    vi.stubEnv('STORAGE_PROVIDER', 'filesystem');
+    vi.stubEnv('FILESYSTEM_UPLOAD_DIR', fixtures);
+    const app = await makeApp({ ...oauthConfig, billingClient });
+    const opened: Client[] = [];
+    const openStream = FilesystemTranscriptionStorage.prototype.getStream;
+    const getStream = vi.spyOn(FilesystemTranscriptionStorage.prototype, 'getStream');
+
+    async function occurrence(studentId = student.id, space = workspaceId, minute = '05') {
+      const lessonId = randomUUID();
+      await withPgClient((db) =>
+        db.query(
+          "INSERT INTO student_lessons (id, student_id, workspace_id, starts_at, status) VALUES ($1, $2, $3, $4, 'completed')",
+          [lessonId, studentId, space, '2025-06-05T10:' + minute + ':00Z'],
+        ),
+      );
+      return lessonId;
+    }
+
+    async function seedSource(
+      lessonId: string,
+      text: string,
+      state: 'confirmed' | 'working' | 'transcript_only' | 'unfinished_none',
+    ) {
+      const transcriptId = randomUUID();
+      const recordingId = randomUUID();
+      const sessionId = randomUUID();
+      const fingerprint = randomBytes(32).toString('hex');
+      const pinned = await storage.putTranscript({ transcriptId, text });
+      const working = await storage.putTranscript({
+        transcriptId,
+        text: 'PRIVATE_CHANGED_WORKING_COPY from later edits.',
+      });
+      const source = {
+        lessonId,
+        transcriptId,
+        recordingId,
+        transcriptWorkingVersion: 1,
+        transcriptHash: pinned.sha256,
+        transcriptStorageUri: pinned.uri,
+        sourceIdentityKind: 'audio',
+        sourceFingerprintScheme: 'prepared-media-sha256-v1',
+        sourceFingerprint: fingerprint,
+      };
+      const completedAt = state === 'transcript_only' ? '2025-06-05T11:00:00.000Z' : null;
+      const history = completedAt
+        ? [
+            {
+              expectedRevision: 1,
+              resultingRevision: 2,
+              studentId: student.id,
+              completedAt,
+              source,
+            },
+          ]
+        : [];
+      await withPgClient(async (db) => {
+        await db.query(
+          "INSERT INTO recordings (id, source, workspace_id, student_id, bytes, status, audio_lifecycle, source_identity_kind, source_fingerprint_scheme, source_fingerprint) VALUES ($1, 'upload', $2, $3, 100, 'ingested', 'deleted', 'audio', 'prepared-media-sha256-v1', $4)",
+          [recordingId, workspaceId, student.id, fingerprint],
+        );
+        await db.query(
+          'INSERT INTO transcripts (id, recording_id, storage_uri, working_version, content_hash) VALUES ($1, $2, $3, 2, $4)',
+          [transcriptId, recordingId, working.uri, working.sha256],
+        );
+        await db.query(
+          'INSERT INTO assignment_sessions (id, user_id, student_id, lesson_id, recording_id, transcript_id, revision, confirmed_step, confirmed_snapshot, homework_intent, transcript_completed_at, transcript_completion_history) VALUES ($1, $2, $3, $4, $5, $6, 2, $7, $8, $9, $10, $11)',
+          [
+            sessionId,
+            owner.userId,
+            student.id,
+            lessonId,
+            recordingId,
+            transcriptId,
+            state === 'working' ? 'student' : 'source',
+            {
+              student: { studentId: student.id },
+              source: state === 'working' ? null : source,
+              context: null,
+              create: null,
+            },
+            state === 'transcript_only' || state === 'unfinished_none' ? 'none' : 'create',
+            completedAt,
+            JSON.stringify(history),
+          ],
+        );
+        await db.query(
+          "INSERT INTO assignment_source_bindings (id, workspace_id, user_id, student_id, assignment_session_id, source_identity_kind, source_fingerprint_scheme, source_fingerprint, binding_role, recording_id, transcript_id) VALUES ($1, $2, $3, $4, $5, 'audio', 'prepared-media-sha256-v1', $6, $7, $8, $9)",
+          [
+            randomUUID(),
+            workspaceId,
+            owner.userId,
+            student.id,
+            sessionId,
+            fingerprint,
+            state === 'working' ? 'working' : 'confirmed',
+            recordingId,
+            transcriptId,
+          ],
+        );
+      });
+      return { source, pinned, sessionId };
+    }
+
+    async function consent(
+      scope: string,
+      person = owner,
+      staticClient = true,
+      approveTranscript = true,
+    ) {
+      return authorize(
+        new Browser(app.app, person.refreshCookie),
+        person.workspaceIds[0],
+        issuer,
+        resource,
+        { ...(staticClient ? billingOAuthParams : {}), scope },
+        approveTranscript,
+      );
+    }
+
+    async function connect(scope: string, person = owner) {
+      const { consent: page, callback } = await consent(scope, person);
+      expect(page.body.includes('confirmed transcript of a selected lesson')).toBe(
+        scope.includes('lesson_transcript.read'),
+      );
+      expect(page.body.includes('recorded student payments and credit balances')).toBe(
+        scope.includes('billing.read'),
+      );
+      expect(callback?.statusCode).toBe(303);
+      const code = new URL(callback!.headers.location!).searchParams.get('code')!;
+      const response = await exchange(
+        app.app,
+        code,
+        verifier,
+        billingOAuthParams,
+        billingAuthorization,
+      );
+      expect(response.statusCode).toBe(200);
+      return response.json<{ access_token: string; refresh_token: string; scope: string }>();
+    }
+
+    try {
+      const url = await app.app.listen({ host: '127.0.0.1', port: 0 });
+      async function clientFor(token?: string) {
+        const client = new Client({ name: 'fixture-tutor', version: '1' });
+        opened.push(client);
+        await client.connect(
+          new StreamableHTTPClientTransport(new URL(url + '/mcp'), {
+            requestInit: { headers: token ? { authorization: 'Bearer ' + token } : {} },
+          }),
+        );
+        return client;
+      }
+
+      const regular = await occurrence();
+      const lessonOnly = await occurrence(student.id, workspaceId, '10');
+      const absent = await occurrence();
+      const draft = await occurrence();
+      const unfinished = await occurrence();
+      const foreignLesson = await occurrence(foreign.id, foreignOwner.workspaceIds[0]);
+      const firstLine = '[Teacher 00:14] I went to the market.\r\n';
+      const text =
+        firstLine +
+        'x'.repeat(3999 - firstLine.length) +
+        '😀\r\n[Speaker 3 01:41] I had gone earlier.\r\n' +
+        'narrow ' +
+        'z'.repeat(900) +
+        ' narrow synthetic target.\r\n' +
+        'lantern sample.\r\n'.repeat(8);
+      const original = await seedSource(regular, text, 'confirmed');
+      const manual = await seedSource(
+        lessonOnly,
+        'Lesson-only evidence includes a lantern.',
+        'transcript_only',
+      );
+      await seedSource(draft, 'Do not disclose draft.', 'working');
+      await seedSource(
+        unfinished,
+        'Do not disclose unfinished no-homework source.',
+        'unfinished_none',
+      );
+
+      const transcriptScope = 'teaching_context.read lesson_transcript.read';
+      const billingScope = 'teaching_context.read billing.read';
+      const allScope = billingScope + ' lesson_transcript.read';
+      const deniedPublic = await consent(transcriptScope, owner, false);
+      expect(deniedPublic.callback).toBeUndefined();
+      const declined = await consent(transcriptScope, owner, true, false);
+      expect(declined.callback?.statusCode).toBe(403);
+      const issued = await connect(transcriptScope);
+      expect(issued.scope).toBe(transcriptScope);
+      const transcriptClient = await clientFor(issued.access_token);
+      const teachingClient = await clientFor((await connect('teaching_context.read')).access_token);
+      const billingOnlyClient = await clientFor((await connect(billingScope)).access_token);
+      const allClient = await clientFor((await connect(allScope)).access_token);
+      const foreignClient = await clientFor(
+        (await connect(transcriptScope, foreignOwner)).access_token,
+      );
+      const anonymous = await clientFor();
+
+      const descriptor = (await transcriptClient.listTools()).tools.find(
+        (tool) => tool.name === 'get_lesson_transcript',
+      );
+      expect(descriptor?.annotations?.readOnlyHint).toBe(true);
+      expect(descriptor?._meta?.securitySchemes).toEqual([
+        { type: 'oauth2', scopes: ['teaching_context.read', 'lesson_transcript.read'] },
+      ]);
+      const get = async (client: Client, args: Record<string, unknown> = {}) => {
+        const result = await client.callTool({
+          name: 'get_lesson_transcript',
+          arguments: {
+            studentId: student.id,
+            lessonId: regular,
+            query: 'went to the market',
+            ...args,
+          },
+        });
+        return {
+          ...result,
+          structuredContent:
+            result.structuredContent === undefined
+              ? undefined
+              : mcpLessonTranscriptSchema.parse(result.structuredContent),
+        };
+      };
+
+      for (const client of [anonymous, teachingClient, billingOnlyClient]) {
+        const denied = await get(client);
+        expect(denied.isError).toBe(true);
+        expect(denied._meta?.['mcp/www_authenticate']).toEqual([
+          expect.stringContaining('lesson_transcript.read'),
+        ]);
+        expect(denied.structuredContent).toBeUndefined();
+      }
+      const billingFromTranscript = await transcriptClient.callTool({
+        name: 'get_student_billing',
+        arguments: { studentId: student.id, receivedFrom: '2025-01-01' },
+      });
+      expect(billingFromTranscript.isError).toBe(true);
+      expect(
+        (
+          await allClient.callTool({
+            name: 'get_student_billing',
+            arguments: { studentId: student.id, receivedFrom: '2025-01-01' },
+          })
+        ).structuredContent,
+      ).toMatchObject({ remainingCredits: 0 });
+      const narrowed = await refresh(
+        issued.refresh_token,
+        { client_id: billingClient.id, scope: 'teaching_context.read' },
+        app.app,
+        billingAuthorization,
+      );
+      expect(narrowed.statusCode).toBe(200);
+      expect((await get(await clientFor(narrowed.json().access_token))).isError).toBe(true);
+      for (const denied of [
+        await get(transcriptClient, { studentId: other.id }),
+        await get(transcriptClient, { studentId: foreign.id, lessonId: foreignLesson }),
+        await get(foreignClient),
+      ]) {
+        expect(denied.isError).toBe(true);
+        expect(denied.structuredContent).toBeUndefined();
+      }
+
+      const brief = await transcriptClient.callTool({
+        name: 'get_student_teaching_context',
+        arguments: { studentId: student.id },
+      });
+      expect(brief.structuredContent).toMatchObject({
+        context: { contractVersion: 'mcp_teaching_context.v1' },
+      });
+      expect(JSON.stringify(brief)).not.toContain('I went to the market');
+      const day = await transcriptClient.callTool({
+        name: 'list_student_lessons',
+        arguments: { studentId: student.id, from: '2025-06-05', to: '2025-06-05' },
+      });
+      expect(mcpLessonHistorySchema.parse(day.structuredContent).lessons).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ lessonId: regular }),
+          expect.objectContaining({ lessonId: lessonOnly }),
+        ]),
+      );
+      for (const [lessonId, status] of [
+        [absent, 'no_transcript'],
+        [draft, 'not_confirmed'],
+        [unfinished, 'not_confirmed'],
+      ]) {
+        expect((await get(transcriptClient, { lessonId })).structuredContent).toEqual({
+          status,
+          excerpts: [],
+          nextCursor: null,
+        });
+      }
+      expect((await get(transcriptClient, { lessonId: undefined })).isError).toBe(true);
+      expect((await get(transcriptClient, { query: undefined })).isError).toBe(true);
+      expect(getStream).not.toHaveBeenCalled();
+
+      const excerpt = await get(transcriptClient);
+      expect(excerpt.structuredContent).toEqual({
+        status: 'available',
+        excerpts: [
+          { text: 'I went to the market.', speaker: 'Teacher', timestamp: '00:14', clipped: false },
+        ],
+        nextCursor: null,
+      });
+      expect(JSON.stringify(excerpt)).not.toMatch(
+        /local:\/\/|recordingId|transcriptId|PRIVATE_CHANGED_WORKING_COPY/,
+      );
+      expect(getStream.mock.calls[0]?.[0]).toBe(original.pinned.uri);
+      expect((await get(allClient, { query: 'gone earlier' })).structuredContent?.excerpts).toEqual(
+        [{ text: 'I had gone earlier.', speaker: 'Speaker 3', timestamp: '01:41', clipped: false }],
+      );
+      expect(
+        (await get(transcriptClient, { lessonId: lessonOnly, query: 'lantern' })).structuredContent,
+      ).toEqual({
+        status: 'available',
+        excerpts: [{ text: 'Lesson-only evidence includes a lantern.', clipped: false }],
+        nextCursor: null,
+      });
+      expect((await get(transcriptClient, { query: 'zucchini' })).structuredContent?.status).toBe(
+        'no_match',
+      );
+
+      const clipped = await get(transcriptClient, { query: 'narrow synthetic target' });
+      expect(clipped.structuredContent?.excerpts[0]).toMatchObject({
+        text: expect.stringContaining('narrow synthetic target'),
+        clipped: true,
+      });
+      expect(
+        (await get(transcriptClient, { query: 'lantern' })).structuredContent?.excerpts,
+      ).toHaveLength(5);
+
+      const first = (await get(transcriptClient, { query: undefined, fullText: true }))
+        .structuredContent!;
+      expect(first.text).toHaveLength(3999);
+      expect(first.nextCursor).toEqual(expect.any(String));
+      const continuation = { query: undefined, fullText: true, cursor: first.nextCursor };
+      const second = (await get(transcriptClient, continuation)).structuredContent!;
+      expect(String(first.text) + second.text).toBe(text);
+      expect(second.nextCursor).toBeNull();
+      getStream.mockClear();
+      expect(
+        (await get(transcriptClient, { ...continuation, lessonId: lessonOnly })).structuredContent
+          ?.status,
+      ).toBe('source_changed');
+      expect((await get(allClient, continuation)).structuredContent?.status).toBe('source_changed');
+      expect(getStream).not.toHaveBeenCalled();
+
+      // A different confirmed version on the same transcript must invalidate an old page.
+      const replacement = await storage.putTranscript({
+        transcriptId: original.source.transcriptId,
+        text: '[Teacher 02:14] Replacement version.',
+      });
+      await withPgClient((db) =>
+        db.query(
+          "UPDATE assignment_sessions SET confirmed_snapshot = jsonb_set(confirmed_snapshot, '{source}', $2::jsonb) WHERE id = $1",
+          [
+            original.sessionId,
+            JSON.stringify({
+              ...original.source,
+              transcriptWorkingVersion: 3,
+              transcriptStorageUri: replacement.uri,
+              transcriptHash: replacement.sha256,
+            }),
+          ],
+        ),
+      );
+      expect((await get(transcriptClient, continuation)).structuredContent?.status).toBe(
+        'source_changed',
+      );
+      expect(getStream).not.toHaveBeenCalled();
+      expect(
+        (await get(transcriptClient, { query: 'replacement' })).structuredContent?.excerpts,
+      ).toEqual([
+        { text: 'Replacement version.', speaker: 'Teacher', timestamp: '02:14', clipped: false },
+      ]);
+
+      const duplicate = await seedSource(
+        regular,
+        'Conflicting source; do not select arbitrarily.',
+        'confirmed',
+      );
+      getStream.mockClear();
+      expect((await get(transcriptClient)).structuredContent?.status).toBe('ambiguous');
+      expect(getStream).not.toHaveBeenCalled();
+      await withPgClient((db) =>
+        db.query(
+          'DELETE FROM assignment_source_bindings WHERE assignment_session_id = ANY($1::uuid[])',
+          [[original.sessionId, duplicate.sessionId]],
+        ),
+      );
+      expect((await get(transcriptClient)).structuredContent?.status).toBe('unavailable');
+      expect(getStream).not.toHaveBeenCalled();
+
+      const localPath = join(fixtures, manual.pinned.uri.slice('local://'.length));
+      await writeFile(localPath, 'Corrupted bytes');
+      expect(
+        (await get(transcriptClient, { lessonId: lessonOnly, query: 'lantern' })).structuredContent
+          ?.status,
+      ).toBe('unavailable');
+      await rm(localPath);
+      expect(
+        (await get(transcriptClient, { lessonId: lessonOnly, query: 'lantern' })).structuredContent
+          ?.status,
+      ).toBe('unavailable');
+
+      await storage.putTranscript({
+        transcriptId: manual.source.transcriptId,
+        text: 'Lesson-only evidence includes a lantern.',
+      });
+      const { id: grantId } = (await verifyMcpOAuthCredential(app.provider!, issued.access_token, {
+        ...oauthConfig,
+        billingClient,
+      }))!;
+      getStream.mockImplementationOnce(async function (
+        this: FilesystemTranscriptionStorage,
+        uri: string,
+      ) {
+        await withPgClient((db) =>
+          db.query('UPDATE mcp_oauth_grants SET revoked_at = now() WHERE id = $1', [grantId]),
+        );
+        return openStream.call(this, uri);
+      });
+      const revokedDuringRead = await get(transcriptClient, {
+        lessonId: lessonOnly,
+        query: 'lantern',
+      });
+      expect(revokedDuringRead.isError).toBe(true);
+      expect(revokedDuringRead.structuredContent).toBeUndefined();
+      getStream.mockClear();
+      const revoked = await app.app.inject({
+        method: 'POST',
+        url: '/mcp',
+        headers: {
+          authorization: 'Bearer ' + issued.access_token,
+          accept: 'application/json, text/event-stream',
+        },
+        payload: {
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: {
+            name: 'get_lesson_transcript',
+            arguments: { studentId: student.id, lessonId: lessonOnly, fullText: true },
+          },
+        },
+      });
+      expect(revoked.statusCode).toBe(401);
+      expect(getStream).not.toHaveBeenCalled();
+    } finally {
+      getStream.mockRestore();
+      vi.unstubAllEnvs();
+      await Promise.all(opened.map((client) => client.close()));
+      await app.app.close();
+      await rm(fixtures, { recursive: true, force: true });
+    }
   });
 
   it('reads the selected v3 learner snapshot and dated lesson details through MCP', async () => {
