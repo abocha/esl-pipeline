@@ -36,6 +36,10 @@ interface ActivityRow {
   effects: StudentActivityFact[];
 }
 
+// The activity feed and teaching history use the same retained HTML publication criteria.
+// Both queries bind the job table as j.
+export const publishedHomeworkActivityPredicate = "j.state='succeeded' AND j.html_url IS NOT NULL";
+
 // One mandatory query owns all parent identities, filtering and ordering. Related
 // credit effects attach only AFTER parents have been paged, by persisted identity.
 const activityQuery = `
@@ -140,7 +144,7 @@ WITH authorized_student AS (
   LEFT JOIN drafts d ON d.id=j.draft_id
   LEFT JOIN prompt_packages pd ON pd.id=d.prompt_package_id
   JOIN authorized_student s ON s.id=COALESCE(j.student_id,r.student_id,p.student_id,d.student_id,pd.student_id)
-  WHERE j.state='succeeded' AND j.html_url IS NOT NULL
+  WHERE ${publishedHomeworkActivityPredicate}
 
   UNION ALL
   SELECT 'legacy-failure:'||j.id,'homework_failed','lessons',COALESCE(j.finished_at,j.updated_at),j.id,

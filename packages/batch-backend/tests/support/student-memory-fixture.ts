@@ -6,6 +6,8 @@ export async function insertLessonMemory(args: {
   studentId: string;
   status: 'ready' | 'superseded';
   withConfirmedSource: boolean;
+  lessonId?: string;
+  homeworkIntent?: 'create' | 'none';
 }) {
   const recordingId = randomUUID();
   const transcriptId = randomUUID();
@@ -49,8 +51,8 @@ export async function insertLessonMemory(args: {
       await client.query(
         `INSERT INTO assignment_sessions (
            id, user_id, student_id, recording_id, transcript_id, revision,
-           confirmed_step, confirmed_snapshot
-         ) VALUES ($1, $2, $3, $4, $5, 2, 'source', $6::jsonb)`,
+           confirmed_step, confirmed_snapshot, lesson_id, homework_intent
+         ) VALUES ($1, $2, $3, $4, $5, 2, 'source', $6::jsonb, $7, $8)`,
         [
           assignmentSessionId,
           userId,
@@ -60,7 +62,7 @@ export async function insertLessonMemory(args: {
           JSON.stringify({
             student: { studentId: args.studentId },
             source: {
-              lessonId: null,
+              lessonId: args.lessonId ?? null,
               recordingId,
               transcriptId,
               transcriptWorkingVersion: 1,
@@ -73,6 +75,8 @@ export async function insertLessonMemory(args: {
             context: null,
             create: null,
           }),
+          args.lessonId ?? null,
+          args.homeworkIntent ?? 'create',
         ],
       );
       await client.query(
