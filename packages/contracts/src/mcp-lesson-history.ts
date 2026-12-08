@@ -21,9 +21,6 @@ export const mcpTeachingSnapshotSchema = z
         activeReviewBacklog: notes,
         recentProgress: notes,
         unresolvedIssues: notes.element.extend({ priority: level }).array().max(5),
-        recommendedAssignmentDirections: z
-          .array(z.object({ direction: text, rationale: text }).strict())
-          .max(5),
       })
       .strict()
       .nullable(),

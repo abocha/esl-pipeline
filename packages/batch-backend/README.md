@@ -631,12 +631,13 @@ without internal provenance or personal facts. The MCP layer does not cache lear
 - Resolve the learner with `find_student`. The existing compact brief uses
   `get_student_teaching_context`.
 - Use `get_student_teaching_snapshot` for an on-demand teaching summary from verified stored
-  observations. It includes the snapshot timestamp, availability, stored confidence and priority,
-  and recommended directions with rationale.
+  observations. It includes the snapshot timestamp, availability, stored confidence and priority.
+  Tutor's snapshot excludes personalized recommendations because their free text can contain personal facts.
 - Use `list_student_lessons` for past occurrences. The inclusive `from` and `to` dates use the
   workspace timezone. Use the same date for both to find one day, continue with `nextCursor` as
   needed, and keep same-day occurrences distinct by lesson ID. A completed lesson can have neither
-  artifact. Past canceled, no-show and unconfirmed lessons have `taught: false`.
+  artifact. Past canceled, no-show and unconfirmed lessons have `taught: false`. Saved artifact
+  availability follows the linked records independently of attendance.
 - Use `get_student_lesson` with both the learner and occurrence IDs to open saved analysis and the
   published homework link. The lesson's Calendar source link is included when available.
 

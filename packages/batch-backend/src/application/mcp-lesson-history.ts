@@ -50,6 +50,7 @@ export async function readMcpTeachingSnapshot(
 
   const notes = (items: Array<{ label: string; note: string }>) =>
     items.slice(0, SECTION_LIMIT).map((item) => note(item.label, item.note));
+  // The narrative overview and personalized recommendations can contain personal facts.
   return {
     studentId,
     availability,
@@ -73,12 +74,6 @@ export async function readMcpTeachingSnapshot(
         ...note(item.label, item.note),
         priority: item.priority,
       })),
-      recommendedAssignmentDirections: snapshot.recommendedAssignmentDirections
-        .slice(0, SECTION_LIMIT)
-        .map((item) => ({
-          direction: boundText(item.direction),
-          rationale: boundText(item.rationale),
-        })),
     },
   };
 }
@@ -123,6 +118,7 @@ interface LessonDetailRow extends LessonRow {
 
 // Activity timestamps record when a change was saved. This read follows the same
 // canonical lesson identity and schedule visibility, keyed by occurrence time.
+// Compare local dates directly because midnight can occur twice on some dates.
 async function readOccurrences(
   client: PoolClient,
   workspaceId: string,
@@ -134,11 +130,12 @@ async function readOccurrences(
   return client.query<LessonDetailRow>(
     `WITH occurrences AS (
       SELECT l.* FROM student_lessons l
-      JOIN students s ON s.id = l.student_id AND s.workspace_id = l.workspace_id
-      WHERE l.student_id = $1 AND l.workspace_id = $2 AND s.archived_at IS NULL
+      JOIN students s ON s.id = l.student_id AND s.workspace_id = $2 AND s.archived_at IS NULL
+      WHERE l.student_id = $1
+        AND (l.workspace_id = $2 OR (l.workspace_id IS NULL AND $2 = '00000000-0000-4000-8000-000000000001'::uuid))
         AND l.schedule_hidden_at IS NULL AND l.starts_at <= statement_timestamp()
-        AND ($4::date IS NULL OR l.starts_at >= ($4::date::timestamp AT TIME ZONE $3))
-        AND ($5::date IS NULL OR l.starts_at < (($5::date + 1)::timestamp AT TIME ZONE $3))
+        AND ($4::date IS NULL OR (l.starts_at AT TIME ZONE $3)::date >= $4::date)
+        AND ($5::date IS NULL OR (l.starts_at AT TIME ZONE $3)::date <= $5::date)
         AND ($6::timestamptz IS NULL OR (l.starts_at, l.id) < ($6::timestamptz, $7::uuid))
         AND ($8::uuid IS NULL OR l.id = $8)
       ORDER BY l.starts_at DESC, l.id DESC LIMIT $9
@@ -160,7 +157,7 @@ async function readOccurrences(
     LEFT JOIN calendar_lesson_bindings calendar ON calendar.lesson_id = l.id AND EXISTS (
       SELECT 1 FROM calendar_schedule_bindings schedule
       WHERE schedule.id = calendar.schedule_binding_id AND schedule.connection_id = calendar.connection_id
-        AND schedule.student_id = l.student_id AND schedule.workspace_id = l.workspace_id
+        AND schedule.student_id = l.student_id AND schedule.workspace_id = $2
     )
     LEFT JOIN LATERAL (
       SELECT a.id ${
@@ -172,7 +169,7 @@ async function readOccurrences(
       }
       FROM assignment_sessions sess
       JOIN lesson_memory_entries a ON a.assignment_session_id = sess.id AND a.student_id = l.student_id
-      WHERE l.status = 'completed' AND sess.lesson_id = l.id AND sess.student_id = l.student_id
+      WHERE sess.lesson_id = l.id AND sess.student_id = l.student_id
         AND sess.confirmed_snapshot #>> '{source,lessonId}' = l.id::text
         AND a.status = 'ready' AND a.source_content_hash IS NOT NULL
         AND ${buildVerifiedLessonMemoryEvidenceSqlPredicate('a')}
@@ -181,7 +178,7 @@ async function readOccurrences(
     LEFT JOIN LATERAL (
       SELECT j.id, j.html_url, COALESCE(j.finished_at, j.updated_at, j.created_at) AS published_at
       FROM jobs j
-      WHERE l.status = 'completed' AND j.lesson_id = l.id AND j.student_id = l.student_id
+      WHERE j.lesson_id = l.id AND j.student_id = l.student_id
         AND ${publishedHomeworkActivityPredicate}
       ORDER BY published_at DESC, j.id DESC LIMIT 1
     ) published ON TRUE

@@ -268,7 +268,7 @@ function createServer(config: McpOAuthConfig, grant: McpOAuthCredential | null):
   registerTeachingRead(
     'get_student_teaching_snapshot',
     'Get teaching snapshot',
-    'Read the stored teaching snapshot for a selected learner, including recommended assignment directions and freshness. Use when asked for deeper long-term teaching context.',
+    'Read the stored teaching snapshot for a selected learner, including progress, confidence, review priorities, and freshness. Use when asked for deeper long-term teaching context.',
     mcpStudentInputSchema,
     mcpTeachingSnapshotSchema,
     (workspaceId, { studentId }) => readMcpTeachingSnapshot(workspaceId, studentId),

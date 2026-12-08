@@ -1745,7 +1745,7 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
   });
 
   it('reads the selected v3 learner snapshot and dated lesson details through MCP', async () => {
-    const user = await seedUser();
+    const user = await seedUser(1, '00000000-0000-4000-8000-000000000001');
     const foreignUser = await seedUser();
     const workspaceId = user.workspaceIds[0]!;
     const [student, other, foreign] = await Promise.all([
@@ -1760,6 +1760,8 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
     const homeworkUrl = 'https://example.test/published/past-tense';
     const sourceUrl = 'https://calendar.google.com/calendar/event?eid=synthetic-fixture';
     const publishedJob = randomUUID();
+    const scheduledLesson = randomUUID();
+    const scheduledHomeworkUrl = 'https://example.test/published/scheduled';
     await withPgClient(async (db) => {
       await db.query(
         "INSERT INTO workspace_business_settings (workspace_id, timezone) VALUES ($1, 'Asia/Ho_Chi_Minh')",
@@ -1787,6 +1789,11 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
           foreign.id,
           foreignUser.workspaceIds[0],
         ],
+      );
+      await db.query(
+        `INSERT INTO student_lessons (id, student_id, workspace_id, starts_at, status)
+         VALUES ($1, $2, $3, '2025-06-06T09:00:00Z', 'scheduled')`,
+        [scheduledLesson, student.id, workspaceId],
       );
       const calendarGrant = randomUUID();
       const connection = randomUUID();
@@ -1828,8 +1835,20 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
           `INSERT INTO jobs (id, student_id, lesson_id, state, html_url, md, finished_at)
            VALUES ($1, $2, $3, 'succeeded', $4, 'PRIVATE_JOB_BODY', '2025-06-07T13:00Z'),
                   ($5, $2, $3, 'failed', 'https://example.test/draft', 'PRIVATE_DRAFT', '2025-06-08T13:00Z'),
-                  ($6, $7, $3, 'succeeded', 'https://example.test/foreign', NULL, '2025-06-09T13:00Z')`,
-          [publishedJob, student.id, regular, homeworkUrl, randomUUID(), randomUUID(), foreign.id],
+                  ($6, $7, $3, 'succeeded', 'https://example.test/foreign', NULL, '2025-06-09T13:00Z'),
+                  ($8, $2, $9, 'succeeded', $10, NULL, '2025-06-06T11:00Z')`,
+          [
+            publishedJob,
+            student.id,
+            regular,
+            homeworkUrl,
+            randomUUID(),
+            randomUUID(),
+            foreign.id,
+            randomUUID(),
+            scheduledLesson,
+            scheduledHomeworkUrl,
+          ],
         );
         await db.query(
           `INSERT INTO homework_memory_entries
@@ -1855,6 +1874,12 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
       status: 'ready',
       withConfirmedSource: true,
       lessonId: regular,
+    });
+    const scheduledAnalysis = await insertLessonMemory({
+      studentId: student.id,
+      status: 'ready',
+      withConfirmedSource: true,
+      lessonId: scheduledLesson,
     });
     const lessonOnlyAnalysis = await insertLessonMemory({
       studentId: student.id,
@@ -1888,6 +1913,19 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
         "UPDATE lesson_memory_entries SET lesson_summary = 'Practiced final consonants.' WHERE id = $1",
         [lessonOnlyAnalysis],
       );
+      // The source was confirmed while the scheduled occurrence was in progress.
+      // Its analysis and publication were saved after the scheduled end.
+      await db.query(
+        `UPDATE assignment_sessions SET created_at = '2025-06-06T09:15:00Z', updated_at = '2025-06-06T09:15:00Z'
+         WHERE id = (SELECT assignment_session_id FROM lesson_memory_entries WHERE id = $1)`,
+        [scheduledAnalysis],
+      );
+      await db.query(
+        `UPDATE lesson_memory_entries SET generated_at = '2025-06-06T10:30:00Z',
+           lesson_summary = 'Practiced time markers.'
+         WHERE id = $1`,
+        [scheduledAnalysis],
+      );
     });
 
     await insertCanonicalReadyStudentMemorySnapshot({
@@ -1916,8 +1954,8 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
       ],
       recommendedAssignmentDirections: [
         {
-          direction: 'Retell a short story',
-          rationale: 'Practice irregular past forms in context.',
+          direction: 'Retell a story about PRIVATE_PERSONAL_DIRECTION',
+          rationale: 'Practice irregular past forms using PRIVATE_SNAPSHOT_FACT.',
         },
       ],
       personalFacts: [
@@ -2001,18 +2039,15 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
       expect(brief.context.contractVersion).toBe('mcp_teaching_context.v1');
       expect(brief.context.memory).not.toHaveProperty('recommendedAssignmentDirections');
 
-      expect(await read('get_student_teaching_snapshot', { studentId })).toMatchObject({
+      const snapshotResult = await read('get_student_teaching_snapshot', { studentId });
+      expect(snapshotResult.snapshot).not.toHaveProperty('recommendedAssignmentDirections');
+      expect(snapshotResult).toMatchObject({
         studentId,
         availability: { state: 'available', lessonReferenceCount: 2 },
         snapshot: {
           generatedAt: '2025-06-10T09:00:00.000Z',
           summary: ['Sequenced past events independently.', 'Review final consonants.'],
-          recommendedAssignmentDirections: [
-            {
-              direction: 'Retell a short story',
-              rationale: 'Practice irregular past forms in context.',
-            },
-          ],
+
           recurringIssues: [{ confidence: 'high' }],
           unresolvedIssues: [{ priority: 'medium' }],
         },
@@ -2135,6 +2170,74 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
       ]) {
         expect(rpcBody(await call('list_student_lessons', args)).result.isError).toBe(true);
       }
+
+      expect(
+        await read('list_student_lessons', {
+          studentId,
+          from: '2025-06-06',
+          to: '2025-06-06',
+        }),
+      ).toMatchObject({
+        lessons: [
+          {
+            lessonId: scheduledLesson,
+            status: 'scheduled',
+            taught: false,
+            analysisAvailable: true,
+            publishedHomeworkAvailable: true,
+          },
+        ],
+      });
+      expect(
+        await read('get_student_lesson', { studentId, lessonId: scheduledLesson }),
+      ).toMatchObject({
+        lesson: { lessonId: scheduledLesson, status: 'scheduled', taught: false },
+        analysis: { summary: 'Practiced time markers.' },
+        homework: { url: scheduledHomeworkUrl },
+      });
+
+      const legacyLesson = randomUUID();
+      const afterClockChange = randomUUID();
+      await withPgClient(async (db) => {
+        await db.query(
+          "UPDATE workspace_business_settings SET timezone = 'America/Havana' WHERE workspace_id = $1",
+          [workspaceId],
+        );
+        await db.query(
+          `INSERT INTO student_lessons (id, student_id, workspace_id, starts_at, status)
+           VALUES ($1, $3, NULL, '2025-11-02T04:30:00Z', 'completed'),
+                  ($2, $3, $4, '2025-11-02T05:30:00Z', 'completed')`,
+          [legacyLesson, afterClockChange, student.id, workspaceId],
+        );
+      });
+      const repeatedMidnight = { studentId, from: '2025-11-02', to: '2025-11-02' };
+      const repeats = await read('list_student_lessons', repeatedMidnight);
+      expect(repeats.lessons).toMatchObject([
+        { lessonId: afterClockChange, date: '2025-11-02', startsAt: '2025-11-02T05:30:00.000Z' },
+        { lessonId: legacyLesson, date: '2025-11-02', startsAt: '2025-11-02T04:30:00.000Z' },
+      ]);
+      expect(
+        await read('list_student_lessons', {
+          studentId,
+          from: '2025-11-01',
+          to: '2025-11-01',
+        }),
+      ).toMatchObject({ lessons: [] });
+      expect(await read('get_student_lesson', { studentId, lessonId: legacyLesson })).toMatchObject(
+        {
+          lesson: { lessonId: legacyLesson, date: '2025-11-02', taught: true },
+        },
+      );
+      const foreignToken = (await issue(new Browser(testApp.app, foreignUser.refreshCookie)))
+        .access_token;
+      expect(
+        rpcBody(await call('list_student_lessons', repeatedMidnight, foreignToken)).result,
+      ).toEqual(notFound);
+      expect(
+        rpcBody(
+          await call('get_student_lesson', { studentId, lessonId: legacyLesson }, foreignToken),
+        ).result,
+      ).toEqual(notFound);
 
       const adapter = new McpOAuthAdapter('AccessToken');
       const payload = await adapter.find(token);
