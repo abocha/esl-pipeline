@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.7.0] - 2026-12-08
+
+### Changed
+
+- Automated release from PR #520: feat(mcp): read selected confirmed lesson transcripts (ESL-118) (https://github.com/abocha/esl-pipeline/pull/520)
+
 ## [25.6.0] - 2026-12-08
 
 ### Changed
