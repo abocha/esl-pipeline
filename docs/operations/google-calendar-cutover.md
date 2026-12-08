@@ -52,8 +52,9 @@ never silently changes credits.
 Only selected-calendar events with verified internal bindings become lessons. Sync can link
 upcoming one-off bookings within the 120-day projection window when their attendee emails match
 exactly one active student in the workspace. Email comparison ignores case and surrounding spaces.
-**Sync now** also checks bookings already seen by the change feed. Existing links and queued manual
-links take precedence. **Link existing event** remains available regardless of email.
+**Sync now** also checks bookings already seen by the change feed. The dispatcher rereads each
+candidate before creating the binding and first lesson in one transaction. Existing links and
+queued manual links take precedence. **Link existing event** remains available regardless of email.
 Copies/splits cannot establish occurrence identity through title, email, time proximity,
 iCalUID or marker alone. Provider instance original start and stable event/master mapping are
 independent of actual moved start time. Preserve protected history and display discrepancies.

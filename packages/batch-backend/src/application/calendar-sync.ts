@@ -390,13 +390,13 @@ async function fencedProjection(
     );
   });
 }
-async function autoLinkCalendarBooking(
+async function matchingCalendarStudent(
   client: PoolClient,
   connection: CalendarConnection,
   event: GoogleCalendarEvent,
   from: Date,
   until: Date,
-): Promise<void> {
+): Promise<string | undefined> {
   if (
     event.status === 'cancelled' ||
     event.attendeesOmitted ||
@@ -418,29 +418,88 @@ async function autoLinkCalendarBooking(
       AND lower(email)=ANY($2::text[]) LIMIT 2 FOR SHARE`,
     [connection.workspace_id, emails],
   );
-  if (students.length !== 1) return;
+  return students.length === 1 ? students[0]!.id : undefined;
+}
 
-  // Use the same connection lock and provider identity as manual binding. Respect accepted
-  // manual binds and creates that have reserved the identity but have yet to publish a binding.
-  const bindingId = randomUUID();
-  const binding = await client.query(
-    `INSERT INTO calendar_schedule_bindings(id,workspace_id,student_id,connection_id,provider_event_id,kind,association_marker,source_version)
-     SELECT $1,$2,$3,$4,$5,'one_off',$6,$7
-     WHERE NOT EXISTS (SELECT 1 FROM calendar_operations WHERE connection_id=$4
-       AND provider_event_id=$5 AND kind IN ('bind','create'))
-       AND NOT EXISTS (SELECT 1 FROM calendar_lesson_bindings WHERE connection_id=$4 AND provider_event_id=$5)
-     ON CONFLICT(connection_id,provider_event_id) DO NOTHING`,
+// Called under the connection fence when scheduling and again before publishing ownership.
+async function canAutoLinkBooking(
+  client: PoolClient,
+  connectionId: string,
+  eventId: string,
+): Promise<boolean> {
+  const result = await client.query(
+    `SELECT 1 WHERE NOT EXISTS (
+      SELECT 1 FROM calendar_schedule_bindings WHERE connection_id=$1 AND provider_event_id=$2)
+      AND NOT EXISTS (
+        SELECT 1 FROM calendar_lesson_bindings WHERE connection_id=$1 AND provider_event_id=$2)
+      AND NOT EXISTS (
+        SELECT 1 FROM calendar_operations WHERE connection_id=$1 AND provider_event_id=$2
+          AND kind IN ('bind','create'))`,
+    [connectionId, eventId],
+  );
+  return Boolean(result.rowCount);
+}
+
+async function enqueueCalendarBookingCheck(
+  client: PoolClient,
+  connection: CalendarConnection,
+  event: GoogleCalendarEvent,
+  from: Date,
+  until: Date,
+): Promise<void> {
+  if (!(await matchingCalendarStudent(client, connection, event, from, until))) return;
+  if (!(await canAutoLinkBooking(client, connection.id, event.id))) return;
+  const id = randomUUID();
+  await client.query(
+    `INSERT INTO calendar_operations(id,workspace_id,connection_id,connection_generation,authority_policy,kind,idempotency_key,request_hash,request_payload,provider_event_id)
+     SELECT $1::uuid,$2,$3,$4,'workspace_service','refresh',$1::uuid::text,$1::uuid::text,$5,$6
+     WHERE NOT EXISTS (SELECT 1 FROM calendar_operations WHERE connection_id=$3
+       AND connection_generation=$4 AND provider_event_id=$6 AND kind='refresh'
+       AND request_payload ? 'autoLinkUntil' AND state IN ('pending','running','retry_wait'))`,
     [
-      bindingId,
+      id,
       connection.workspace_id,
-      students[0]!.id,
       connection.id,
+      connection.generation,
+      JSON.stringify({ autoLinkUntil: until.toISOString() }),
       event.id,
-      randomUUID(),
-      event.etag ?? null,
     ],
   );
-  if (binding.rowCount) await enqueueCalendarRefresh(client, connection, bindingId);
+}
+
+async function processCalendarBookingCheck(
+  op: CalendarOperation,
+  provider: CalendarProvider,
+  eventId: string,
+  until: Date,
+): Promise<void> {
+  await calendarTransaction((client) => lockCalendarOperation(client, op));
+  const event = await provider.get(op.connection_id, op.connection_generation, eventId);
+  if (!event) return;
+  if (event.id !== eventId) throw new CalendarError('provider_identity_conflict');
+
+  await fencedProjection(op, async (client, current) => {
+    const now = new Date();
+    const studentId = await matchingCalendarStudent(client, current, event, now, until);
+    if (!studentId || !(await canAutoLinkBooking(client, current.id, event.id))) return;
+
+    const { rows } = await client.query<ScheduleBinding>(
+      `INSERT INTO calendar_schedule_bindings(id,workspace_id,student_id,connection_id,provider_event_id,kind,association_marker,source_version,next_projection_at)
+       VALUES($1,$2,$3,$4,$5,'one_off',$6,$7,now()+interval '1 day')
+       ON CONFLICT(connection_id,provider_event_id) DO NOTHING RETURNING *`,
+      [
+        randomUUID(),
+        current.workspace_id,
+        studentId,
+        current.id,
+        event.id,
+        randomUUID(),
+        event.etag ?? null,
+      ],
+    );
+    if (rows[0])
+      await projectCalendarObservation(client, rows[0], event, now, current.calendar_timezone);
+  });
 }
 
 function syncPageTokens(op: CalendarOperation): string[] {
@@ -481,7 +540,7 @@ async function processCalendarDiscovery(
   await fencedProjection(op, async (client, current) => {
     const earliest = new Date(Math.max(from.getTime(), Date.now()));
     for (const event of page.items)
-      await autoLinkCalendarBooking(client, current, event, earliest, until);
+      await enqueueCalendarBookingCheck(client, current, event, earliest, until);
 
     if (page.nextPageToken) {
       await continueSyncPage(client, op, previousTokens, page.nextPageToken);
@@ -489,6 +548,12 @@ async function processCalendarDiscovery(
       await client.query(
         "UPDATE calendar_operations SET state='succeeded',lease_token=NULL,lease_expires_at=NULL,error_code=NULL,updated_at=now() WHERE id=$1",
         [op.id],
+      );
+      await client.query(
+        `UPDATE calendar_operations SET state='superseded',updated_at=now()
+         WHERE connection_id=$1 AND connection_generation=$2 AND kind='sync'
+           AND request_payload ? 'discoveryFrom' AND state='needs_review'`,
+        [current.id, current.generation],
       );
     }
   });
@@ -628,7 +693,7 @@ export async function processCalendarSync(
             [current.id, marker],
           );
       } else if (!ids.length) {
-        await autoLinkCalendarBooking(client, current, event, from, until);
+        await enqueueCalendarBookingCheck(client, current, event, from, until);
       }
     }
     if (page.nextPageToken) {
@@ -665,6 +730,14 @@ export async function processCalendarRefresh(
   signal?: AbortSignal,
 ): Promise<void> {
   if (signal?.aborted) throw new CalendarError('calendar_shutdown');
+  if (op.provider_event_id && typeof op.request_payload.autoLinkUntil === 'string') {
+    return processCalendarBookingCheck(
+      op,
+      provider,
+      op.provider_event_id,
+      new Date(op.request_payload.autoLinkUntil),
+    );
+  }
   const binding = await calendarTransaction(async (client) => {
     await lockCalendarOperation(client, op);
     return (

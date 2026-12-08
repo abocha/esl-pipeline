@@ -227,8 +227,12 @@ describe('Calendar OAuth browser/session, authority and refresh fences', () => {
     const mismatch = booking('different-email', 'other@example.test');
     const noGuest = booking('missing-attendees');
     const matching = 'learner@example.test';
+    const changedGuest = booking('changed-attendee', matching);
+    const moved = booking('moved-into-past', matching);
     const selectedPath = '/calendar/v3/calendars/synthetic-calendar/events';
     const pages = [
+      changedGuest,
+      moved,
       manuallyOwned,
       reserved,
       mismatch,
@@ -238,8 +242,14 @@ describe('Calendar OAuth browser/session, authority and refresh fences', () => {
       booking('outside-window', matching, 121),
       { ...booking('partial-attendees', matching), attendeesOmitted: true },
     ];
-    const all = [existing, latest, ...pages];
-    let failSecondPage = true;
+    const all = [
+      booking(changedGuest.id, 'other@example.test'),
+      booking(moved.id, matching, -1),
+      existing,
+      latest,
+      ...pages,
+    ];
+    let failSecondPageWith: number | undefined = 503;
     const fetcher = vi.fn(async (input: string | URL | Request, _init?: RequestInit) => {
       const url = new URL(String(input));
       if (url.pathname === selectedPath) {
@@ -250,9 +260,10 @@ describe('Calendar OAuth browser/session, authority and refresh fences', () => {
         if (!url.searchParams.has('pageToken')) {
           return Response.json({ items: pages, nextPageToken: 'page-2' });
         }
-        if (failSecondPage) {
-          failSecondPage = false;
-          return new Response(null, { status: 503 });
+        if (failSecondPageWith) {
+          const status = failSecondPageWith;
+          failSecondPageWith = undefined;
+          return new Response(null, { status });
         }
         return Response.json({ items: [existing] });
       }
@@ -310,6 +321,13 @@ describe('Calendar OAuth browser/session, authority and refresh fences', () => {
     expect((await post(`operations/${retryId}/retry`)).statusCode).toBe(202);
     await dispatchCalendarWork(undefined, 10);
 
+    const staleBindings = await withPgClient((client) =>
+      client.query(
+        'SELECT id FROM calendar_schedule_bindings WHERE connection_id=$1 AND provider_event_id=ANY($2::text[])',
+        [connection.id, [changedGuest.id, moved.id]],
+      ),
+    );
+    expect(staleBindings.rowCount).toBe(0);
     const linked = await lessons();
     expect(linked).toEqual([
       previous,
@@ -380,6 +398,37 @@ describe('Calendar OAuth browser/session, authority and refresh fences', () => {
           Date.parse(query.get('timeMax')!) - Date.parse(query.get('timeMin')!) === 120 * dayMs,
       ),
     ).toBe(true);
+
+    const schedulingStatus = async () => {
+      const response = await app.inject({
+        method: 'GET',
+        url: `/workspaces/${user.workspaceId}/calendar/scheduling-status`,
+        headers: { authorization: `Bearer ${user.accessToken}` },
+      });
+      expect(response.statusCode).toBe(200);
+      return response.json();
+    };
+    for (const rerun of ['retry', 'sync']) {
+      failSecondPageWith = 400;
+      expect((await post('sync')).statusCode).toBe(202);
+      await dispatchCalendarWork(undefined, 12);
+      const status = await schedulingStatus();
+      expect(status.state).toBe('needs_attention');
+      const failed = status.operations.find((op: { state: string }) => op.state === 'needs_review');
+      expect(failed?.errorCode).toBe('invalid_request');
+
+      const boundary = fetcher.mock.calls.length;
+      const action = rerun === 'retry' ? `operations/${failed.id}/retry` : 'sync';
+      expect((await post(action)).statusCode).toBe(202);
+      await dispatchCalendarWork(undefined, 12);
+      expect((await schedulingStatus()).state).toBe('synced');
+      const recoveredPages = fetcher.mock.calls
+        .slice(boundary)
+        .map(([url]) => new URL(String(url)).searchParams)
+        .filter((query) => query.has('timeMin'))
+        .map((query) => query.get('pageToken'));
+      expect(recoveredPages).toEqual([null, 'page-2']);
+    }
   });
 
   it('keeps authenticated connection polling available when the provider-action budget is exhausted', async () => {
