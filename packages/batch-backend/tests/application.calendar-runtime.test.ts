@@ -121,7 +121,14 @@ function providerFixture() {
   const changes = vi.fn(async () => ({ items: [], nextSyncToken: 'sync-1' }) as GoogleCalendarPage);
   const instances = vi.fn(async () => ({ items: [] }) as GoogleCalendarPage);
   return {
-    provider: { get, insert, cancel, changes, instances } satisfies CalendarProvider,
+    provider: {
+      get,
+      insert,
+      cancel,
+      changes,
+      listEvents: vi.fn(async () => ({ items: [] })),
+      instances,
+    } satisfies CalendarProvider,
     events,
     insert,
     get,

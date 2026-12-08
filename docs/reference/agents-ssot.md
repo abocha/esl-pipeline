@@ -106,8 +106,9 @@ For deep system maps, prefer the linked docs rather than growing this file again
 - ESL-62 scheduling uses one selected Google Calendar per workspace. Google owns event timing and
   recurrence; ESL owns lesson identity, completion/no-show/charge decisions, credits and
   homework/history lineage. Google is required only for scheduling. Optional student operational
-  email is not an identity key. Durable per-series operations retain event identity across retries;
-  recovery cannot resend invitations. Exact provider identities retain lesson IDs. Unused future
+  email can suggest a new binding for an unambiguous upcoming one-off event on the selected calendar.
+  The provider event identity and persisted binding govern subsequent sync. Durable per-series
+  operations retain event identity across retries. Recovery cannot resend invitations. Exact provider identities retain lesson IDs. Unused future
   projections may be replaced atomically when Google replaces identities, preserving the visible
   schedule without duplicate/canceled replacement noise; completed, charged, elapsed and linked
   history stays protected from identity replacement and retroactive schedule changes. On an exact
