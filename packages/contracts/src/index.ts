@@ -11,6 +11,7 @@ export type {
 import type { ContractVersionRegistry } from './contract-versions.js';
 
 export * from './mcp-lesson-history.js';
+export * from './mcp-lesson-transcript.js';
 export { type McpProfileDto, mcpProfileSchema } from './mcp-profile.js';
 export {
   type FindStudentResultDto,

@@ -6,6 +6,15 @@ export const MCP_READ_SCOPE = 'teaching_context.read';
 export const MCP_BILLING_READ_SCOPE = 'billing.read';
 export const MCP_TEACHING_AND_BILLING_SCOPE = `${MCP_READ_SCOPE} ${MCP_BILLING_READ_SCOPE}`;
 
+export const MCP_TRANSCRIPT_READ_SCOPE = 'lesson_transcript.read';
+export const MCP_TEACHING_AND_TRANSCRIPT_SCOPE = `${MCP_READ_SCOPE} ${MCP_TRANSCRIPT_READ_SCOPE}`;
+export const MCP_ALL_READ_SCOPES = `${MCP_TEACHING_AND_BILLING_SCOPE} ${MCP_TRANSCRIPT_READ_SCOPE}`;
+
+export const hasBillingScope = (scope: string): boolean =>
+  scope === MCP_TEACHING_AND_BILLING_SCOPE || scope === MCP_ALL_READ_SCOPES;
+export const hasTranscriptScope = (scope: string): boolean =>
+  scope === MCP_TEACHING_AND_TRANSCRIPT_SCOPE || scope === MCP_ALL_READ_SCOPES;
+
 export interface OAuthWorkspace {
   id: string;
   name: string;
@@ -22,7 +31,7 @@ export interface BoundOAuthGrant {
 
 export async function listOAuthWorkspaces(
   userId: string,
-  billing = false,
+  ownerOrAdminOnly = false,
 ): Promise<OAuthWorkspace[]> {
   return withPgClient(async (client) => {
     const result = await client.query<OAuthWorkspace>(
@@ -32,7 +41,7 @@ export async function listOAuthWorkspaces(
        WHERE m.user_id = $1 AND u.is_active = TRUE
          AND (NOT $2::boolean OR m.role IN ('owner', 'admin'))
        ORDER BY w.name, w.id`,
-      [userId, billing],
+      [userId, ownerOrAdminOnly],
     );
     return result.rows;
   });

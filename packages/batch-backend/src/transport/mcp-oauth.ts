@@ -6,10 +6,15 @@ import {
   type BoundOAuthGrant,
   bindOAuthGrant,
   findValidOAuthGrant,
+  hasBillingScope,
+  hasTranscriptScope,
   listOAuthWorkspaces,
+  MCP_ALL_READ_SCOPES,
   MCP_BILLING_READ_SCOPE,
   MCP_READ_SCOPE,
   MCP_TEACHING_AND_BILLING_SCOPE,
+  MCP_TEACHING_AND_TRANSCRIPT_SCOPE,
+  MCP_TRANSCRIPT_READ_SCOPE,
   revokeOAuthGrant,
 } from '../domain/mcp-oauth-grants.js';
 import { getUserById } from '../domain/user-repository.js';
@@ -49,6 +54,7 @@ export interface McpOAuthConfig {
 
 export interface McpOAuthCredential extends BoundOAuthGrant {
   canReadBilling: boolean;
+  canReadTranscript: boolean;
 }
 
 export function getProtectedResourceMetadataUrl(resource: string): string {
@@ -160,19 +166,22 @@ export function validateMcpOAuthConfig(config: McpOAuthConfig): McpOAuthConfig {
   return config;
 }
 
-function requestedScope(
-  config: McpOAuthConfig,
-  scope: unknown,
-  clientId: unknown,
-): typeof MCP_READ_SCOPE | typeof MCP_TEACHING_AND_BILLING_SCOPE | null {
+function requestedScope(config: McpOAuthConfig, scope: unknown, clientId: unknown): string | null {
   if (scope === MCP_READ_SCOPE) return MCP_READ_SCOPE;
   if (typeof scope !== 'string' || !config.billingClient || clientId !== config.billingClient.id)
     return null;
   const scopes = scope.split(' ');
-  return scopes.length === 2 &&
-    scopes.includes(MCP_READ_SCOPE) &&
-    scopes.includes(MCP_BILLING_READ_SCOPE)
-    ? MCP_TEACHING_AND_BILLING_SCOPE
+  if (new Set(scopes).size !== scopes.length) return null;
+  const canonical = [MCP_READ_SCOPE, MCP_BILLING_READ_SCOPE, MCP_TRANSCRIPT_READ_SCOPE]
+    .filter((candidate) => scopes.includes(candidate))
+    .join(' ');
+  return scopes.length === canonical.split(' ').length &&
+    [
+      MCP_TEACHING_AND_BILLING_SCOPE,
+      MCP_TEACHING_AND_TRANSCRIPT_SCOPE,
+      MCP_ALL_READ_SCOPES,
+    ].includes(canonical)
+    ? canonical
     : null;
 }
 
@@ -361,7 +370,7 @@ export function createMcpOAuthProvider(config: McpOAuthConfig, authService: Auth
             response_types: ['code'],
             grant_types: ['authorization_code', 'refresh_token'],
             token_endpoint_auth_method: 'client_secret_basic',
-            scope: MCP_TEACHING_AND_BILLING_SCOPE,
+            scope: MCP_ALL_READ_SCOPES,
           },
         ]
       : config.clients,
@@ -369,7 +378,7 @@ export function createMcpOAuthProvider(config: McpOAuthConfig, authService: Auth
     clientAuthMethods: billingClient
       ? ['none', 'private_key_jwt', 'client_secret_basic']
       : ['none', 'private_key_jwt'],
-    scopes: billingClient ? [MCP_READ_SCOPE, MCP_BILLING_READ_SCOPE] : [MCP_READ_SCOPE],
+    scopes: billingClient ? MCP_ALL_READ_SCOPES.split(' ') : [MCP_READ_SCOPE],
     cookies: {
       keys: config.cookieKeys,
       names: {
@@ -421,7 +430,7 @@ export function createMcpOAuthProvider(config: McpOAuthConfig, authService: Auth
           return {
             scope:
               billingClient && ctx.oidc.client?.clientId === billingClient.id
-                ? MCP_TEACHING_AND_BILLING_SCOPE
+                ? MCP_ALL_READ_SCOPES
                 : MCP_READ_SCOPE,
             audience: config.resource,
             accessTokenFormat: 'opaque',
@@ -478,7 +487,7 @@ export function createMcpOAuthProvider(config: McpOAuthConfig, authService: Auth
     await next();
     if (ctx.oidc?.route === 'discovery' && ctx.body && typeof ctx.body === 'object') {
       (ctx.body as Record<string, unknown>).scopes_supported = billingClient
-        ? [MCP_READ_SCOPE, MCP_BILLING_READ_SCOPE]
+        ? MCP_ALL_READ_SCOPES.split(' ')
         : [MCP_READ_SCOPE];
     }
   });
@@ -517,8 +526,9 @@ export async function verifyMcpOAuthCredential(
       return null;
     return {
       ...grant,
-      canReadBilling:
-        grant.scope === MCP_TEACHING_AND_BILLING_SCOPE && token.scopes.has(MCP_BILLING_READ_SCOPE),
+      canReadBilling: hasBillingScope(grant.scope) && token.scopes.has(MCP_BILLING_READ_SCOPE),
+      canReadTranscript:
+        hasTranscriptScope(grant.scope) && token.scopes.has(MCP_TRANSCRIPT_READ_SCOPE),
     };
   } catch {
     return null;
@@ -599,15 +609,20 @@ export function registerMcpOAuthRoutes(
   app.all('/oauth/*', async (_request, reply) => reply.code(404).send());
 
   const sendProtectedResourceMetadata = (request: FastifyRequest, reply: FastifyReply) => {
-    // Keep the existing teaching-only default. The billing tool points to the
-    // alternate metadata representation when requesting additional consent.
-    const billing =
-      config.billingClient &&
-      (request.query as { scope?: string } | undefined)?.scope === MCP_BILLING_READ_SCOPE;
+    // The unqualified metadata stays teaching-only. An optional tool challenge
+    // points to the scoped discovery variant for the permissions being requested.
+    const scope = (request.query as { scope?: string } | undefined)?.scope;
+    const scopedDiscovery = config.billingClient
+      ? scope === MCP_ALL_READ_SCOPES
+        ? MCP_ALL_READ_SCOPES.split(' ')
+        : scope === MCP_TRANSCRIPT_READ_SCOPE || scope === MCP_BILLING_READ_SCOPE
+          ? [MCP_READ_SCOPE, scope]
+          : [MCP_READ_SCOPE]
+      : [MCP_READ_SCOPE];
     return reply.header('cache-control', 'public, max-age=300').send({
       resource: config.resource,
       authorization_servers: [config.issuer],
-      scopes_supported: billing ? [MCP_READ_SCOPE, MCP_BILLING_READ_SCOPE] : [MCP_READ_SCOPE],
+      scopes_supported: scopedDiscovery,
     });
   };
   const metadataPaths = new Set([
@@ -668,8 +683,9 @@ export function registerMcpOAuthRoutes(
       ) {
         return reply.code(403).send({ error: 'authorization_denied' });
       }
-      const billing = scope === MCP_TEACHING_AND_BILLING_SCOPE;
-      const workspaces = await listOAuthWorkspaces(user.id, billing);
+      const billing = hasBillingScope(scope);
+      const transcript = hasTranscriptScope(scope);
+      const workspaces = await listOAuthWorkspaces(user.id, billing || transcript);
       if (workspaces.length === 0) return reply.code(403).send({ error: 'workspace_required' });
       const offeredWorkspaceIds = workspaces.map((workspace) => workspace.id).join(',');
       const csrf = consentCsrf(
@@ -705,14 +721,21 @@ export function registerMcpOAuthRoutes(
        <form method="post" action="/api/oauth/interaction/${encodeURIComponent(details.uid)}/confirm">
        <input type="hidden" name="csrf" value="${csrf}">
        <input type="hidden" name="offeredWorkspaceIds" value="${offeredWorkspaceIds}">
-       ${choices}<p><button type="submit">Authorize read access</button></p></form></html>`,
+       ${choices}
+       ${transcript ? '<p><label><input type="checkbox" name="approveTranscript" value="yes" required> Allow ChatGPT to read the confirmed transcript of a selected lesson, including the full text when explicitly requested.</label></p>' : ''}
+       <p><button type="submit">Authorize read access</button></p></form></html>`,
         );
     },
   );
 
   app.post<{
     Params: { uid: string };
-    Body: { csrf?: string; workspaceId?: string; offeredWorkspaceIds?: string };
+    Body: {
+      csrf?: string;
+      workspaceId?: string;
+      offeredWorkspaceIds?: string;
+      approveTranscript?: string;
+    };
   }>('/oauth/interaction/:uid/confirm', interactionOptions, async (request, reply) => {
     reply.header('cache-control', 'no-store');
     const details = await provider.interactionDetails(request.raw, reply.raw);
@@ -740,7 +763,11 @@ export function registerMcpOAuthRoutes(
     if (!request.body?.csrf || !offeredWorkspaceIds || !csrfMatches(request.body.csrf, expected)) {
       return reply.code(403).send({ error: 'invalid_csrf' });
     }
-    const workspaces = await listOAuthWorkspaces(user.id, scope === MCP_TEACHING_AND_BILLING_SCOPE);
+    const transcript = hasTranscriptScope(scope);
+    if (transcript && request.body.approveTranscript !== 'yes') {
+      return reply.code(403).send({ error: 'transcript_consent_required' });
+    }
+    const workspaces = await listOAuthWorkspaces(user.id, hasBillingScope(scope) || transcript);
     const selected = offeredWorkspaceIds.split(',').includes(request.body.workspaceId ?? '')
       ? workspaces.find((workspace) => workspace.id === request.body.workspaceId)
       : undefined;

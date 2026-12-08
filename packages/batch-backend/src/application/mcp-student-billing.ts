@@ -1,9 +1,6 @@
 import { z } from 'zod';
 
-import {
-  type BoundOAuthGrant,
-  MCP_TEACHING_AND_BILLING_SCOPE,
-} from '../domain/mcp-oauth-grants.js';
+import { type BoundOAuthGrant, hasBillingScope } from '../domain/mcp-oauth-grants.js';
 import { withPgClient } from '../infrastructure/db.js';
 
 const paymentLimit = 20;
@@ -35,7 +32,7 @@ export async function readMcpStudentBilling(
   grant: BoundOAuthGrant,
   input: z.infer<typeof mcpBillingInputSchema>,
 ): Promise<z.infer<typeof mcpBillingResultSchema> | null> {
-  if (grant.scope !== MCP_TEACHING_AND_BILLING_SCOPE) return null;
+  if (!hasBillingScope(grant.scope)) return null;
   return withPgClient(async (client) => {
     const result = await client.query<{ remaining_credits: number; payments: unknown[] }>(
       `SELECT
@@ -67,7 +64,7 @@ export async function readMcpStudentBilling(
         input.studentId,
         input.receivedFrom,
         paymentLimit + 1,
-        MCP_TEACHING_AND_BILLING_SCOPE,
+        grant.scope,
       ],
     );
     const row = result.rows[0];
