@@ -98,6 +98,7 @@ interface LessonRow {
   title: string | null;
   event_url: string | null;
   analysis_id: string | null;
+  archived_id?: string | null;
   html_url: string | null;
   published_at: Date | null;
 }
@@ -114,6 +115,11 @@ interface LessonDetailRow extends LessonRow {
   progress_signals: LessonMemoryRecord['progressSignals'];
   follow_up_recommendations: LessonMemoryRecord['followUpRecommendations'];
   homework_summary: string | null;
+  archived_generated_at?: Date;
+  archived_grammar?: unknown;
+  archived_grammar_reviewed?: unknown;
+  archived_vocabulary?: unknown;
+  archived_pronunciation?: unknown;
 }
 
 // Activity timestamps record when a change was saved. This read follows the same
@@ -127,6 +133,7 @@ async function readOccurrences(
   cursor?: z.infer<typeof cursorSchema>,
 ) {
   const detail = 'lessonId' in input;
+  const includeArchived = input.includeArchivedAnalysis === true;
   return client.query<LessonDetailRow>(
     `WITH occurrences AS (
       SELECT l.* FROM student_lessons l
@@ -145,6 +152,20 @@ async function readOccurrences(
       to_char(l.starts_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS start_key,
       analysis.id AS analysis_id, published.html_url, published.published_at,
       calendar.event_url
+      ${
+        includeArchived
+          ? `, archived.id AS archived_id${
+              detail
+                ? `,
+        archived.generated_at AS archived_generated_at,
+        archived.grammar_watchlist AS archived_grammar,
+        archived.grammar_reviewed AS archived_grammar_reviewed,
+        archived.vocabulary_focus AS archived_vocabulary,
+        archived.pronunciation_focus AS archived_pronunciation`
+                : ''
+            }`
+          : ''
+      }
       ${
         detail
           ? `, analysis.generated_at, analysis.lesson_summary, analysis.topics_discussed,
@@ -175,6 +196,44 @@ async function readOccurrences(
         AND ${buildVerifiedLessonMemoryEvidenceSqlPredicate('a')}
       ORDER BY a.generated_at DESC, a.created_at DESC, a.id DESC LIMIT 1
     ) analysis ON TRUE
+    ${
+      includeArchived
+        ? `LEFT JOIN LATERAL (
+  SELECT candidate.* FROM (
+    SELECT m.id, m.generated_at, m.grammar_watchlist, m.grammar_reviewed,
+      m.vocabulary_focus, m.pronunciation_focus, count(*) OVER () AS candidate_count
+    FROM schema_migrations cut
+    JOIN lesson_memory_entries m ON m.superseded_at = cut.applied_at
+    JOIN recordings r ON r.id = m.recording_id AND r.student_id = l.student_id AND r.workspace_id = $2
+    JOIN transcripts t ON t.id = m.transcript_id AND t.recording_id = r.id
+    WHERE cut.id = '0044_assignment_step_confirmation_contract'
+      AND l.status = 'completed'
+      AND m.student_id = l.student_id AND m.status = 'superseded'
+      AND m.superseded_by_id IS NULL AND m.assignment_session_id IS NULL
+      AND m.source_storage_uri IS NULL AND m.source_content_hash IS NULL
+      AND m.source_kind = 'lesson_transcript' AND m.schema_version = 'lesson-memory.v1'
+      AND m.generated_at < cut.applied_at
+      AND NULLIF(btrim(m.lesson_summary), '') IS NOT NULL
+      AND EXISTS (
+        SELECT 1 FROM jobs legacy
+        WHERE legacy.student_id = l.student_id AND legacy.lesson_id = l.id
+          AND legacy.recording_id = r.id AND legacy.transcript_id = t.id
+          AND legacy.state = 'succeeded' AND legacy.created_at < cut.applied_at
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM jobs other
+        WHERE other.state = 'succeeded' AND (other.recording_id = r.id OR other.transcript_id = t.id)
+          AND (other.student_id IS DISTINCT FROM l.student_id
+            OR (other.lesson_id IS NOT NULL AND other.lesson_id <> l.id))
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM assignment_source_bindings b
+        WHERE b.binding_role = 'confirmed' AND (b.recording_id = r.id OR b.transcript_id = t.id)
+      )
+  ) candidate WHERE candidate_count = 1
+) archived ON TRUE`
+        : ''
+    }
     LEFT JOIN LATERAL (
       SELECT j.id, j.html_url, COALESCE(j.finished_at, j.updated_at, j.created_at) AS published_at
       FROM jobs j
@@ -218,6 +277,9 @@ function projectOccurrence(row: LessonRow): Occurrence {
     taught: row.status === 'completed',
     title: row.title === null ? null : boundText(row.title),
     analysisAvailable: row.analysis_id !== null,
+    ...(row.archived_id === undefined
+      ? {}
+      : { archivedAnalysisAvailable: row.archived_id !== null }),
     publishedHomeworkAvailable: publicUrl(row.html_url) !== null,
   };
 }
@@ -236,7 +298,16 @@ export async function listMcpStudentLessons(
   return withPgClient(async (client) => {
     const timezone = await readWorkspaceTimezone(client, workspaceId);
     const scope = createHash('sha256')
-      .update(JSON.stringify([workspaceId, student.id, timezone, from, to]))
+      .update(
+        JSON.stringify([
+          workspaceId,
+          student.id,
+          timezone,
+          from,
+          to,
+          ...(input.includeArchivedAnalysis ? [true] : []),
+        ]),
+      )
       .digest('hex');
     let cursor: z.infer<typeof cursorSchema> | undefined;
     if (input.cursor) {
@@ -265,6 +336,36 @@ export async function listMcpStudentLessons(
   });
 }
 
+function archiveNotes(value: unknown, label: 'name' | 'text' | 'label') {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, SECTION_LIMIT).flatMap((item: unknown) => {
+    const parsed = z
+      .object({
+        name: z.string().optional(),
+        text: z.string().optional(),
+        label: z.string().optional(),
+        note: z.string(),
+      })
+      .safeParse(item);
+    if (!parsed.success) return [];
+    const name = parsed.data[label];
+    return name ? [note(name, parsed.data.note)] : [];
+  });
+}
+
+function projectArchivedAnalysis(row: LessonDetailRow): Detail['archivedAnalysis'] {
+  if (row.archived_id === undefined) return undefined;
+  if (!row.archived_id || !row.archived_generated_at) return null;
+  return {
+    evidenceKind: 'pre_cutover_unverified_source',
+    generatedAt: row.archived_generated_at.toISOString(),
+    grammar: archiveNotes(row.archived_grammar, 'name'),
+    grammarReviewed: archiveNotes(row.archived_grammar_reviewed, 'name'),
+    vocabulary: archiveNotes(row.archived_vocabulary, 'text'),
+    pronunciation: archiveNotes(row.archived_pronunciation, 'label'),
+  };
+}
+
 export async function readMcpStudentLesson(
   workspaceId: string,
   input: DetailInput,
@@ -276,10 +377,12 @@ export async function readMcpStudentLesson(
     } = await readOccurrences(client, workspaceId, input, timezone);
     if (!row) return null;
     const url = publicUrl(row.html_url);
+    const archivedAnalysis = projectArchivedAnalysis(row);
     return {
       timezone,
       lesson: projectOccurrence(row),
       sourceUrl: publicUrl(row.event_url),
+      ...(archivedAnalysis === undefined ? {} : { archivedAnalysis }),
       analysis: row.generated_at
         ? {
             generatedAt: row.generated_at.toISOString(),

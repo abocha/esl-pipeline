@@ -288,7 +288,7 @@ function createServer(config: McpOAuthConfig, grant: McpOAuthCredential | null):
   registerTeachingRead(
     'list_student_lessons',
     'List dated student lessons',
-    'Find a selected learner’s past lesson occurrences. Dates are inclusive in the workspace timezone. Set from and to to the same date for an exact day. Keep same-day occurrences distinct and use nextCursor with the same date filters.',
+    'Find a selected learner’s past lesson occurrences. Dates are inclusive in the workspace timezone. Set from and to to the same date for an exact day. Keep same-day occurrences distinct and use nextCursor with the same filters and archive opt-in. Set includeArchivedAnalysis only for explicit historical review.',
     mcpLessonHistoryInputSchema,
     mcpLessonHistorySchema,
     listMcpStudentLessons,
@@ -296,7 +296,7 @@ function createServer(config: McpOAuthConfig, grant: McpOAuthCredential | null):
   registerTeachingRead(
     'get_student_lesson',
     'Get saved student lesson',
-    'Open one past occurrence using its studentId and lessonId from list_student_lessons. Read its saved teaching analysis and published homework link when available.',
+    'Open one past occurrence using its studentId and lessonId from list_student_lessons. Read its saved teaching analysis and published homework link when available. For explicit historical review only, includeArchivedAnalysis returns separately labeled archive evidence, never a confirmed analysis.',
     mcpLessonDetailInputSchema,
     mcpLessonDetailSchema,
     readMcpStudentLesson,

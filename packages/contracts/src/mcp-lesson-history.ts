@@ -27,7 +27,15 @@ export const mcpTeachingSnapshotSchema = z
   })
   .strict();
 
+const includeArchivedAnalysis = z
+  .literal(true)
+  .optional()
+  .describe(
+    'Opt in to separately labeled pre-cutover lesson evidence for an explicit historical review.',
+  );
+
 export const mcpLessonHistoryInputSchema = mcpStudentInputSchema.extend({
+  includeArchivedAnalysis,
   from: z.iso.date().optional().describe('First lesson date, inclusive, in the workspace timezone'),
   to: z.iso.date().optional().describe('Last lesson date, inclusive, in the workspace timezone'),
   limit: z.number().int().min(1).max(20).optional(),
@@ -39,7 +47,10 @@ export const mcpLessonHistoryInputSchema = mcpStudentInputSchema.extend({
     .describe('Repeat the same date filters when continuing a page'),
 });
 
-export const mcpLessonDetailInputSchema = mcpStudentInputSchema.extend({ lessonId: z.uuid() });
+export const mcpLessonDetailInputSchema = mcpStudentInputSchema.extend({
+  lessonId: z.uuid(),
+  includeArchivedAnalysis,
+});
 
 const lesson = z
   .object({
@@ -51,6 +62,7 @@ const lesson = z
     taught: z.boolean(),
     title: text.nullable(),
     analysisAvailable: z.boolean(),
+    archivedAnalysisAvailable: z.boolean().optional(),
     publishedHomeworkAvailable: z.boolean(),
   })
   .strict();
@@ -83,6 +95,18 @@ export const mcpLessonDetailSchema = z
       })
       .strict()
       .nullable(),
+    archivedAnalysis: z
+      .object({
+        evidenceKind: z.literal('pre_cutover_unverified_source'),
+        generatedAt: z.iso.datetime(),
+        grammar: notes,
+        grammarReviewed: notes,
+        vocabulary: notes,
+        pronunciation: notes,
+      })
+      .strict()
+      .nullable()
+      .optional(),
     homework: z
       .object({
         url: z.httpUrl(),

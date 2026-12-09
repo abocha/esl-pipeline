@@ -642,6 +642,21 @@ without internal provenance or personal facts. The MCP layer does not cache lear
 - Use `get_student_lesson` with both the learner and occurrence IDs to open saved analysis and the
   published homework link. The lesson's Calendar source link is included when available.
 
+For an explicit longitudinal/archive review, pass `includeArchivedAnalysis: true` to both
+dated reads. Repeat the option when following the list cursor. The list can report
+`archivedAnalysisAvailable` separately; the detail returns `archivedAnalysis` with
+`evidenceKind: pre_cutover_unverified_source`, the analysis creation time, and bounded
+teaching fields (grammar, vocabulary, pronunciation). The occurrence date is independent of
+the analysis date. The archived projection deliberately does not include narrative summaries,
+personal facts, transcript quotes, raw text, or storage references.
+
+The archive accepts only a unique populated observation retired at migration 0044, backed by
+a succeeded pre-cutover job explicitly linked to the completed occurrence and consistent
+learner/workspace/recording/transcript ownership. A conflicting occurrence, learner, confirmed
+binding or multiple surviving observations excludes the item. Missing provenance stays missing;
+the reader never uses date/filename proximity. Archived evidence does not alter canonical
+availability, current briefs, snapshot admission, or generation.
+
 ### Selected lesson transcript evidence
 
 `get_lesson_transcript` reads one exact occurrence, using the `studentId` and `lessonId` returned by
