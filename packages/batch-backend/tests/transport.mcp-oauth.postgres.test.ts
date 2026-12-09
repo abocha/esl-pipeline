@@ -2517,6 +2517,44 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
       }
     });
 
+    const archivedRecording = randomUUID();
+    const archivedTranscript = randomUUID();
+    await withPgClient(async (db) => {
+      await db.query('BEGIN');
+      try {
+        await db.query(
+          `INSERT INTO recordings (id, source, workspace_id, student_id, bytes, status, audio_lifecycle, source_identity_kind, source_fingerprint_scheme, source_fingerprint)
+           VALUES ($1, 'upload', $2, $3, 100, 'ingested', 'deleted', 'audio', 'prepared-media-sha256-v1', $4)`,
+          [archivedRecording, workspaceId, student.id, 'a'.repeat(64)],
+        );
+        await db.query(
+          'INSERT INTO transcripts (id, recording_id, storage_uri) VALUES ($1, $2, $3)',
+          [archivedTranscript, archivedRecording, 's3://fixture/PRIVATE_ARCHIVE_SOURCE'],
+        );
+        await db.query('ALTER TABLE jobs DISABLE TRIGGER historical_jobs_read_only');
+        await db.query(
+          `INSERT INTO jobs (id, student_id, lesson_id, recording_id, transcript_id, state, created_at)
+           SELECT $1, $2, $3, $4, $5, 'succeeded', applied_at - interval '1 hour'
+           FROM schema_migrations WHERE id = '0044_assignment_step_confirmation_contract'`,
+          [randomUUID(), student.id, bare, archivedRecording, archivedTranscript],
+        );
+        await db.query('ALTER TABLE jobs ENABLE TRIGGER historical_jobs_read_only');
+        await db.query(
+          `INSERT INTO lesson_memory_entries
+            (id, student_id, recording_id, transcript_id, schema_version, generated_at, provider,
+             model, status, source_kind, superseded_at, lesson_summary, grammar_reviewed)
+           SELECT $1, $2, $3, $4, 'lesson-memory.v1', applied_at - interval '1 hour',
+             'openai', 'fixture', 'superseded', 'lesson_transcript', applied_at,
+             'PRIVATE_ARCHIVE_NARRATIVE', '[{"name":"Past forms","note":"Used in prompted sentences."}]'::jsonb
+           FROM schema_migrations WHERE id = '0044_assignment_step_confirmation_contract'`,
+          [randomUUID(), student.id, archivedRecording, archivedTranscript],
+        );
+        await db.query('COMMIT');
+      } catch (error) {
+        await db.query('ROLLBACK');
+        throw error;
+      }
+    });
     const regularAnalysis = await insertLessonMemory({
       studentId: student.id,
       status: 'ready',
@@ -2712,6 +2750,75 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
 
       const day = { studentId, from: '2025-06-05', to: '2025-06-05' };
       const first = await read('list_student_lessons', { ...day, limit: 3 });
+
+      expect(first.lessons[0]).not.toHaveProperty('archivedAnalysisAvailable');
+      const archivedPage = await read('list_student_lessons', {
+        ...day,
+        limit: 1,
+        includeArchivedAnalysis: true,
+      });
+      expect(archivedPage.lessons).toMatchObject([
+        { lessonId: bare, analysisAvailable: false, archivedAnalysisAvailable: true },
+      ]);
+      expect(
+        rpcBody(await call('list_student_lessons', { ...day, cursor: archivedPage.nextCursor }))
+          .result.isError,
+      ).toBe(true);
+      expect(await read('get_student_lesson', { studentId, lessonId: bare })).not.toHaveProperty(
+        'archivedAnalysis',
+      );
+      expect(
+        await read('get_student_lesson', {
+          studentId,
+          lessonId: bare,
+          includeArchivedAnalysis: true,
+        }),
+      ).toMatchObject({
+        analysis: null,
+        archivedAnalysis: {
+          evidenceKind: 'pre_cutover_unverified_source',
+          grammarReviewed: [{ label: 'Past forms', note: 'Used in prompted sentences.' }],
+        },
+      });
+      expect(
+        await read('get_student_lesson', {
+          studentId,
+          lessonId: canceled,
+          includeArchivedAnalysis: true,
+        }),
+      ).toMatchObject({ archivedAnalysis: null });
+      expect(
+        rpcBody(
+          await call('get_student_lesson', {
+            studentId: other.id,
+            lessonId: bare,
+            includeArchivedAnalysis: true,
+          }),
+        ).result.isError,
+      ).toBe(true);
+
+      await withPgClient((db) =>
+        db.query(
+          `INSERT INTO lesson_memory_entries
+             (id, student_id, recording_id, transcript_id, schema_version, generated_at, provider,
+              model, status, source_kind, superseded_at, lesson_summary)
+           SELECT $1, $2, $3, $4, 'lesson-memory.v1', applied_at - interval '2 hours',
+             'openai', 'fixture', 'superseded', 'lesson_transcript', applied_at, 'Conflicting row'
+           FROM schema_migrations WHERE id = '0044_assignment_step_confirmation_contract'`,
+          [randomUUID(), student.id, archivedRecording, archivedTranscript],
+        ),
+      );
+      expect(
+        await read('get_student_lesson', {
+          studentId,
+          lessonId: bare,
+          includeArchivedAnalysis: true,
+        }),
+      ).toMatchObject({
+        analysis: null,
+        archivedAnalysis: null,
+        lesson: { archivedAnalysisAvailable: false },
+      });
       expect(first.timezone).toBe('Asia/Ho_Chi_Minh');
       expect(first.lessons.map((lesson: { lessonId: string }) => lesson.lessonId)).toEqual([
         bare,
