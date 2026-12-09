@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.8.0] - 2026-12-09
+
+### Changed
+
+- Automated release from PR #522: feat(mcp): expose opt-in archived lesson analysis (https://github.com/abocha/esl-pipeline/pull/522)
+
 ## [25.7.0] - 2026-12-08
 
 ### Changed
