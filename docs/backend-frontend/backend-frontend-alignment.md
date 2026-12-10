@@ -111,6 +111,11 @@ revision content/history are preserved.
   resumed by copying the URL to another browser profile. The authorization marker now follows
   saved consent and includes the confirmation request ID. Production rollout and reconnect checks
   for both ChatGPT integrations remain separate acceptance steps.
+- Tutor's MCP lesson history supports a topic search scoped to one selected learner. It searches
+  available lesson titles, saved analyses and published-homework metadata using the established
+  lesson ownership rules. Pre-cutover analysis requires explicit opt-in. See
+  [Tutor teaching reads](../../packages/batch-backend/README.md#tutor-teaching-reads) for coverage
+  and private Tutor rollout checks.
 - Use production observations and tutor reports to select work from
   [`docs/plans/2026-06-23-alpha-readiness.md`](../plans/2026-06-23-alpha-readiness.md).
 - Treat reproduced reliability or workflow failures as priority evidence.

@@ -7,6 +7,8 @@ import {
   type mcpLessonDetailSchema,
   type mcpLessonHistoryInputSchema,
   type mcpLessonHistorySchema,
+  type mcpLessonSearchInputSchema,
+  type mcpLessonSearchSchema,
   type mcpTeachingSnapshotSchema,
 } from '@esl-pipeline/contracts';
 
@@ -24,7 +26,10 @@ type Detail = z.infer<typeof mcpLessonDetailSchema>;
 type Occurrence = Detail['lesson'];
 type Snapshot = z.infer<typeof mcpTeachingSnapshotSchema>;
 type HistoryInput = z.infer<typeof mcpLessonHistoryInputSchema>;
+type SearchInput = z.infer<typeof mcpLessonSearchInputSchema>;
+type Search = z.infer<typeof mcpLessonSearchSchema>;
 type DetailInput = z.infer<typeof mcpLessonDetailInputSchema>;
+type MatchSource = Search['lessons'][number]['matchedIn'][number];
 
 const SECTION_LIMIT = 5;
 const boundText = (value: string) => value.slice(0, 1000);
@@ -120,6 +125,75 @@ interface LessonDetailRow extends LessonRow {
   archived_grammar_reviewed?: unknown;
   archived_vocabulary?: unknown;
   archived_pronunciation?: unknown;
+  matched_in: MatchSource[];
+}
+
+function topicPattern(query: string) {
+  const phrase = query
+    .normalize()
+    .split(/\s+/u)
+    .map((word) => word.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&'))
+    .join('[[:space:]-]+');
+  return `(?<![[:alnum:]_])${phrase}(?![[:alnum:]_])`;
+}
+
+function matchesFields(...fields: string[]) {
+  const values = fields.map((field) => `(${field})`).join(', ');
+  return `EXISTS (SELECT 1 FROM (VALUES ${values}) field(value)
+    WHERE normalize(field.value) ~* $10)`;
+}
+
+// Match only teaching fields, one at a time. Evidence quotes, private facts,
+// JSON keys and phrases spanning unrelated values cannot create a hit.
+function matchesNotes(column: string, label: string, note: string, archive = false) {
+  const title = `item.value->>'${label}'`;
+  const body = `item.value->>'${note}'`;
+  const bounds = archive ? `AND item.ordinality <= 5 AND ${title} <> ''` : '';
+  const fields = archive ? [`left(${title}, 1000)`, `left(${body}, 1000)`] : [title, body];
+  return `EXISTS (
+    SELECT 1
+    FROM jsonb_array_elements(CASE WHEN jsonb_typeof(${column}) = 'array'
+      THEN ${column} ELSE '[]'::jsonb END) WITH ORDINALITY item(value, ordinality)
+    WHERE jsonb_typeof(item.value->'${label}') = 'string'
+      AND jsonb_typeof(item.value->'${note}') = 'string' ${bounds}
+      AND ${matchesFields(...fields)}
+  )`;
+}
+
+function searchMatches(includeArchived: boolean) {
+  const analysis = [
+    matchesFields('analysis.lesson_title', 'analysis.lesson_summary'),
+    matchesNotes('analysis.topics_discussed', 'topic', 'note'),
+    matchesNotes('analysis.mistake_patterns', 'label', 'explanation'),
+    matchesNotes('analysis.grammar_watchlist', 'name', 'note'),
+    matchesNotes('analysis.grammar_reviewed', 'name', 'note'),
+    matchesNotes('analysis.vocabulary_focus', 'text', 'note'),
+    matchesNotes('analysis.pronunciation_focus', 'label', 'note'),
+    matchesNotes('analysis.progress_signals', 'label', 'note'),
+    matchesNotes('analysis.follow_up_recommendations', 'label', 'note'),
+  ];
+  const homework = [
+    matchesFields('homework.topic', 'homework.homework_summary', 'homework.communicative_outcome'),
+    matchesNotes('homework.grammar_targets', 'name', 'note'),
+    matchesNotes('homework.vocabulary_targets', 'text', 'note'),
+    matchesNotes('homework.review_targets', 'label', 'note'),
+    matchesNotes('homework.pronunciation_focus', 'target', 'action'),
+  ];
+  const archive = [
+    matchesNotes('archived.grammar_watchlist', 'name', 'note', true),
+    matchesNotes('archived.grammar_reviewed', 'name', 'note', true),
+    matchesNotes('archived.vocabulary_focus', 'text', 'note', true),
+    matchesNotes('archived.pronunciation_focus', 'label', 'note', true),
+  ];
+  const sources = {
+    lesson_title: [matchesFields('l.title')],
+    saved_analysis: analysis,
+    published_homework: homework,
+    ...(includeArchived ? { archived_analysis: archive } : {}),
+  };
+  return Object.entries(sources)
+    .map(([source, conditions]) => `CASE WHEN ${conditions.join(' OR ')} THEN '${source}' END`)
+    .join(', ');
 }
 
 // Activity timestamps record when a change was saved. This read follows the same
@@ -131,8 +205,10 @@ async function readOccurrences(
   input: HistoryInput | DetailInput,
   timezone: string,
   cursor?: z.infer<typeof cursorSchema>,
+  pattern?: string,
 ) {
   const detail = 'lessonId' in input;
+  const search = pattern !== undefined;
   const includeArchived = input.includeArchivedAnalysis === true;
   return client.query<LessonDetailRow>(
     `WITH occurrences AS (
@@ -145,13 +221,14 @@ async function readOccurrences(
         AND ($5::date IS NULL OR (l.starts_at AT TIME ZONE $3)::date <= $5::date)
         AND ($6::timestamptz IS NULL OR (l.starts_at, l.id) < ($6::timestamptz, $7::uuid))
         AND ($8::uuid IS NULL OR l.id = $8)
-      ORDER BY l.starts_at DESC, l.id DESC LIMIT $9
+      ${search ? '' : 'ORDER BY l.starts_at DESC, l.id DESC LIMIT $9'}
     )
     SELECT l.id, l.starts_at, l.duration_minutes, l.status, l.title,
       to_char(l.starts_at AT TIME ZONE $3, 'YYYY-MM-DD') AS local_date,
       to_char(l.starts_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS start_key,
       analysis.id AS analysis_id, published.html_url, published.published_at,
       calendar.event_url
+      ${search ? ', matches.matched_in' : ''}
       ${
         includeArchived
           ? `, archived.id AS archived_id${
@@ -182,8 +259,8 @@ async function readOccurrences(
     )
     LEFT JOIN LATERAL (
       SELECT a.id ${
-        detail
-          ? `, a.generated_at, a.lesson_summary, a.topics_discussed, a.mistake_patterns,
+        detail || search
+          ? `, a.generated_at, a.lesson_title, a.lesson_summary, a.topics_discussed, a.mistake_patterns,
         a.grammar_watchlist, a.grammar_reviewed, a.vocabulary_focus, a.pronunciation_focus,
         a.progress_signals, a.follow_up_recommendations`
           : ''
@@ -242,9 +319,13 @@ async function readOccurrences(
       ORDER BY published_at DESC, j.id DESC LIMIT 1
     ) published ON TRUE
     ${
-      detail
+      detail || search
         ? `LEFT JOIN LATERAL (
-      SELECT h.homework_summary
+      SELECT h.homework_summary${
+        search
+          ? ', h.topic, h.communicative_outcome, h.grammar_targets, h.vocabulary_targets, h.review_targets, h.pronunciation_focus'
+          : ''
+      }
       FROM homework_memory_entries h
       WHERE h.job_id = published.id AND h.lesson_id = l.id AND h.student_id = l.student_id
         AND h.status = 'ready' AND ${buildVerifiedHomeworkMemoryEvidenceSqlPredicate('h')}
@@ -252,7 +333,16 @@ async function readOccurrences(
     ) homework ON TRUE`
         : ''
     }
-    ORDER BY l.starts_at DESC, l.id DESC`,
+    ${
+      search
+        ? `CROSS JOIN LATERAL (
+      SELECT array_remove(ARRAY[${searchMatches(includeArchived)}], NULL) AS matched_in
+    ) matches
+    WHERE cardinality(matches.matched_in) > 0`
+        : ''
+    }
+    ORDER BY l.starts_at DESC, l.id DESC
+    ${search ? 'LIMIT $9' : ''}`,
     [
       input.studentId,
       workspaceId,
@@ -263,6 +353,7 @@ async function readOccurrences(
       cursor?.id ?? null,
       detail ? input.lessonId : null,
       detail ? 1 : (input.limit ?? 10) + 1,
+      ...(search ? [pattern] : []),
     ],
   );
 }
@@ -284,16 +375,14 @@ function projectOccurrence(row: LessonRow): Occurrence {
   };
 }
 
-export async function listMcpStudentLessons(
-  workspaceId: string,
-  input: HistoryInput,
-): Promise<History | null> {
+async function readLessonPage(workspaceId: string, input: HistoryInput | SearchInput) {
   const from = input.from ?? null;
   const to = input.to ?? null;
   if (from && to && from > to)
     throw new McpLessonHistoryInputError('The start date must be on or before the end date.');
   const student = await getStudentById(input.studentId, { workspaceId });
   if (!student) return null;
+  const pattern = 'query' in input ? topicPattern(input.query) : undefined;
 
   return withPgClient(async (client) => {
     const timezone = await readWorkspaceTimezone(client, workspaceId);
@@ -306,6 +395,7 @@ export async function listMcpStudentLessons(
           from,
           to,
           ...(input.includeArchivedAnalysis ? [true] : []),
+          ...(pattern === undefined ? [] : [pattern]),
         ]),
       )
       .digest('hex');
@@ -320,12 +410,12 @@ export async function listMcpStudentLessons(
         throw new McpLessonHistoryInputError('Lesson history filters changed. Start a new lookup.');
       }
     }
-    const { rows } = await readOccurrences(client, workspaceId, input, timezone, cursor);
+    const { rows } = await readOccurrences(client, workspaceId, input, timezone, cursor, pattern);
     const page = rows.slice(0, input.limit ?? 10);
     const last = page.at(-1);
     return {
       timezone,
-      lessons: page.map(projectOccurrence),
+      page,
       nextCursor:
         rows.length > page.length && last
           ? Buffer.from(JSON.stringify({ scope, startsAt: last.start_key, id: last.id })).toString(
@@ -334,6 +424,41 @@ export async function listMcpStudentLessons(
           : null,
     };
   });
+}
+
+export async function listMcpStudentLessons(
+  workspaceId: string,
+  input: HistoryInput,
+): Promise<History | null> {
+  const result = await readLessonPage(workspaceId, input);
+  if (!result) return null;
+  const { page, ...paging } = result;
+  return { ...paging, lessons: page.map(projectOccurrence) };
+}
+
+export async function searchMcpStudentLessons(
+  workspaceId: string,
+  input: SearchInput,
+): Promise<Search | null> {
+  const result = await readLessonPage(workspaceId, input);
+  if (!result) return null;
+  const { page, ...paging } = result;
+  return {
+    ...paging,
+    status: page.length ? 'matches' : input.cursor ? 'no_more_matches' : 'no_match',
+    coverage:
+      'Searched available past lesson titles, saved teaching analyses, and stored teaching metadata for the latest linked published homework per lesson. ' +
+      'Some lessons may lack searchable analysis or homework metadata. Full handouts, drafts and transcripts were outside this search. ' +
+      (input.includeArchivedAnalysis
+        ? 'Eligible pre-cutover grammar, vocabulary and pronunciation evidence was also searched.'
+        : 'Archived analysis was outside this search.'),
+    lessons: page.map((row) => ({
+      ...projectOccurrence(row),
+      matchedIn: row.matched_in,
+      sourceUrl: publicUrl(row.event_url),
+      homeworkUrl: publicUrl(row.html_url),
+    })),
+  };
 }
 
 function archiveNotes(value: unknown, label: 'name' | 'text' | 'label') {
