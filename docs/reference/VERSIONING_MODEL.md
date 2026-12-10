@@ -103,6 +103,10 @@ For `release:patch`, `release:minor`, or `release:major`, it then:
 6. Build and publish production `batch-backend`, `batch-frontend`, and `telegram-ops-bot` images to
    GHCR for `linux/amd64`, tagged with both the 40-character release-commit SHA and `vX.Y.Z`.
 
+The backend image embeds the root package version on every release. The publication workflow runs
+`GET /meta/version` in the SHA-tagged image and checks that `repoVersion` matches the release tag
+without its leading `v`. The frontend and bot can reuse unchanged images from the previous release.
+
 The release workflow publishes images but does not deploy them. Production deployment remains a
 separate operator action using the immutable release SHA.
 

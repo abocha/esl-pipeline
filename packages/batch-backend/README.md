@@ -297,7 +297,8 @@ Useful indexes:
   settings writers; pre-0060 binaries still reference the removed ID. This local cleanup does
   not authorize changes to the ongoing GitHub #298 v12.0.1 cutover.
   Planning evidence: [ABO-13 canonical data-model audit, candidate 1](https://linear.app/abocha/document/abo-13-canonical-data-model-audit-repository-e2a6435-24ab79a60688).
-- `/meta/version` reports the release's expected migration head, derived from the backend's packaged
+- `/meta/version` reports the repository release version packaged in the production image and the
+  release's expected migration head, derived from the backend's packaged
   `migrations/*.sql` files. The shared DB contract version is a separate semantic compatibility signal.
 - Extended API and ops-control surfaces are additive and must be explicitly enabled.
 

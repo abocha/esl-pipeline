@@ -53,7 +53,6 @@ test('merge workflow revalidates policy before deciding whether to release', () 
   assert.match(decision, /--json/u);
   assert.match(decision, /should_release/u);
   assert.match(decision, /resolve-production-image-scope\.mjs/u);
-  assert.match(decision, /build_backend/u);
   assert.match(decision, /build_frontend/u);
   assert.match(decision, /build_bot/u);
 
@@ -81,4 +80,14 @@ test('production images use pinned Docker actions and preserve a complete releas
   assert.match(images, /docker buildx imagetools create/u);
   assert.match(images, /docker buildx imagetools create\s+\\\s+--prefer-index=false/u);
   assert.match(images, /PREVIOUS_TAG/u);
+});
+
+test('every release publishes a fresh backend and verifies its commit-addressed version', () => {
+  const images = jobBlock(release, 'publish-images');
+  assert.match(images, /- name: Build and publish backend\n\s+uses: docker\/build-push-action@/u);
+  assert.doesNotMatch(images, /reuse_image batch-backend|BUILD_BACKEND/u);
+  assert.match(
+    images,
+    /verify-backend-image-version\.mjs "\$backend_image" "\$\{RELEASE_TAG#v\}"/u,
+  );
 });
