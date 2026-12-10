@@ -1,6 +1,6 @@
 {
   "name": "esl-pipeline",
-  "version": "25.8.1",
+  "version": "25.9.0",
   "private": true,
   "description": "ESL assignment pipeline tooling (validation, HTML publishing, TTS, S3 upload).",
   "keywords": [

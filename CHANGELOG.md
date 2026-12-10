@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.9.0] - 2026-12-10
+
+### Changed
+
+- Automated release from PR #527: feat(mcp): search one learner's lesson and homework history (ESL-117) (https://github.com/abocha/esl-pipeline/pull/527)
+
 ## [25.8.1] - 2026-12-10
 
 ### Changed
