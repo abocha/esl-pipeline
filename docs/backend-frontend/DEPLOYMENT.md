@@ -209,8 +209,9 @@ Use GitHub Actions as the clean validation authority on pull requests: install d
 scratch, lint, type-check, validate docs and contracts, run automated tests, and test database
 migrations. The blocking CI lanes are listed below in [CI Expectations](#ci-expectations). After a
 PR merges, the release bot commits the version bump, pushes a `vX.Y.Z` tag, and then publishes a
-complete production image bundle from that bot-authored release commit. Changed images are built;
-unchanged image manifests are retagged server-side in GHCR. Every bundle still has all three images
+complete production image bundle from that bot-authored release commit. Every release builds the
+backend with its repository version. Unchanged frontend and bot manifests are retagged server-side
+in GHCR. Every bundle still has all three images
 under the release commit SHA and release tag, and deployments use explicit SHA-tagged refs, not
 mutable tags such as `latest`.
 
@@ -379,14 +380,15 @@ all three images. `.env.example`, `.nvmrc`, Compose, docs and known repository/r
 no images: deployment importance does not imply image build ownership. Named release/host utilities
 are explicit non-image inputs; arbitrary new scripts are not exempt. Unknown paths or incomplete,
 malformed changed-file/workspace metadata fail closed to all images. The release summary retains
-every contributing reason, including mixed package/shared/unknown impacts. Unaffected images still
-reuse/retag the previous version.
+every contributing reason, including mixed package/shared/unknown impacts. The backend is built
+for each release because `GET /meta/version` reads the version packaged in that image. Unaffected
+frontend and bot images reuse the previous manifests.
 
 Changed-image release builds use `pull: true`, commit-pinned Docker actions, persistent per-image GHA
 build caches, and digest-pinned Node and nginx bases. GHA cache export is best-effort
 because it is only a build acceleration; image pushes and unchanged-image reuse remain fatal.
-Infrastructure-only releases reuse the prior image manifests without downloading and re-uploading
-their layers. Do not build production images on the Lightsail VPS, introduce a second worker image,
+Reusing frontend and bot manifests does not download or upload their layers. Do not build production
+images on the Lightsail VPS, introduce a second worker image,
 or change the PostgreSQL base family without a separate data/collation migration design.
 
 ## Production HTTPS Edge Profile
@@ -475,8 +477,9 @@ A reviewed production deployment should broadly follow:
 2. After a deployable merge (`release:patch`, `release:minor`, or `release:major`), `Release On
 Merge` revalidates the release decision, creates the release commit and `vX.Y.Z` tag, then
    publishes a complete backend, frontend, and Telegram bot bundle to GHCR with the release commit
-   SHA tag and the `vX.Y.Z` tag. It rebuilds only affected images and server-side retags unchanged
-   manifests from the previous version. A validated maintenance-only `release:none` merge creates no
+   SHA tag and the `vX.Y.Z` tag. It checks `GET /meta/version` in the published backend image
+   against the release tag and retags unchanged frontend and bot manifests from the previous
+   version. A validated maintenance-only `release:none` merge creates no
    release or images and therefore has nothing to deploy.
    `packages/batch-backend/prompt-assets/**` is backend runtime content and never qualifies for
    `release:none`.
@@ -493,16 +496,16 @@ Merge` revalidates the release decision, creates the release commit and `vX.Y.Z`
 
    If publication fails after the release commit and tag exist, do not deploy that release. After
    confirming which images were already published, use the manually dispatched
-   `Recover Release Image Bundle` workflow to copy only the unchanged images from the last complete
-   release. The workflow verifies that the release-SHA and semantic-version refs resolve to the same
-   digest for all three production images before it succeeds. For example:
+   `Recover Release Image Bundle` workflow to copy only unchanged frontend and bot images from the
+   last complete release. Recovery checks that the published backend reports the target version
+   before retagging either image. It verifies that the release-SHA and semantic-version refs resolve
+   to the same digest for all three production images before it succeeds. For example:
 
    ```bash
    gh workflow run recover-release-image-bundle.yml \
      -f release_sha=<40-char-release-sha> \
      -f release_tag=<vX.Y.Z> \
      -f previous_tag=<previous-vX.Y.Z> \
-     -f reuse_batch_backend=true \
      -f reuse_batch_frontend=false \
      -f reuse_telegram_ops_bot=true
    ```

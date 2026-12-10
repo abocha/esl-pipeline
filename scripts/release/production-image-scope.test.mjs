@@ -303,21 +303,13 @@ test('nested workspace packages retain the longest owning directory', () => {
   assert.deepEqual(result.affectedPackages, ['@esl-pipeline/backend-example']);
 });
 
-test('release CLI preserves boolean outputs and explains build/reuse with the live graph', () => {
+test('release CLI builds backend even without backend changes and explains image reuse', () => {
   const directory = mkdtempSync(path.join(os.tmpdir(), 'image-scope-'));
   try {
     const input = path.join(directory, 'files.json');
     const output = path.join(directory, 'output.txt');
     const summary = path.join(directory, 'summary.md');
-    writeFileSync(
-      input,
-      JSON.stringify(
-        payload(
-          { filename: 'packages/batch-backend/src/main.ts' },
-          { filename: 'docs/example.md' },
-        ),
-      ),
-    );
+    writeFileSync(input, JSON.stringify(payload({ filename: 'docs/example.md' })));
     const run = spawnSync(
       process.execPath,
       [
@@ -332,15 +324,11 @@ test('release CLI preserves boolean outputs and explains build/reuse with the li
       { encoding: 'utf8' },
     );
     assert.equal(run.status, 0, run.stderr);
-    assert.equal(
-      readFileSync(output, 'utf8'),
-      'build_backend=true\nbuild_frontend=false\nbuild_bot=false\n',
-    );
+    assert.equal(readFileSync(output, 'utf8'), 'build_frontend=false\nbuild_bot=false\n');
     const text = readFileSync(summary, 'utf8');
-    assert.match(text, /Backend: build/u);
+    assert.match(text, /Backend: build to embed the repository release version/u);
     assert.match(text, /Frontend: reuse/u);
     assert.match(text, /Telegram bot: reuse/u);
-    assert.match(text, /workspace-package \[backend\]: @esl-pipeline\/batch-backend/u);
     assert.match(text, /known-non-image: docs\/example.md/u);
   } finally {
     rmSync(directory, { recursive: true, force: true });

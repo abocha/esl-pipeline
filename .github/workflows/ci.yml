@@ -748,8 +748,16 @@ jobs:
           platforms: linux/amd64
           pull: true
           push: false
+          load: true
+          tags: esl-pipeline/batch-backend:packaging-ci
           provenance: false
           sbom: false
+
+      - name: Verify backend image reports the repository version
+        run: |
+          set -euo pipefail
+          expected_version="$(node -p "require('./package.json').version")"
+          node scripts/check/verify-backend-image-version.mjs esl-pipeline/batch-backend:packaging-ci "$expected_version"
 
   ci-gate:
     name: CI gate

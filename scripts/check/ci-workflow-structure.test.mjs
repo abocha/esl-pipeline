@@ -334,6 +334,11 @@ test('production backend packaging matches the release build path', () => {
   assert.match(packaging, /platforms: linux\/amd64/u);
   assert.match(packaging, /pull: true/u);
   assert.match(packaging, /push: false/u);
+  assert.match(packaging, /load: true/u);
+  assert.match(
+    packaging,
+    /verify-backend-image-version\.mjs esl-pipeline\/batch-backend:packaging-ci "\$expected_version"/u,
+  );
   assert.doesNotMatch(packaging, /cache-from:|cache-to:/u);
 });
 

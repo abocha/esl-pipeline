@@ -31,11 +31,7 @@ const outputPath = valueAfter('--github-output') ?? process.env.GITHUB_OUTPUT;
 if (!outputPath) throw new Error('--github-output or GITHUB_OUTPUT is required');
 appendFileSync(
   outputPath,
-  [
-    `build_backend=${result.backend}`,
-    `build_frontend=${result.frontend}`,
-    `build_bot=${result.bot}`,
-  ].join('\n') + '\n',
+  [`build_frontend=${result.frontend}`, `build_bot=${result.bot}`].join('\n') + '\n',
 );
 
 const summaryPath = valueAfter('--summary') ?? process.env.GITHUB_STEP_SUMMARY;
@@ -45,7 +41,7 @@ if (summaryPath) {
     [
       '### Production image scope',
       '',
-      `- Backend: ${result.backend ? 'build' : 'reuse'}`,
+      '- Backend: build to embed the repository release version',
       `- Frontend: ${result.frontend ? 'build' : 'reuse'}`,
       `- Telegram bot: ${result.bot ? 'build' : 'reuse'}`,
       '',

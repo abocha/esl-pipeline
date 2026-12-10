@@ -15,11 +15,6 @@ on:
         description: Complete prior release tag used for unchanged images
         required: true
         type: string
-      reuse_batch_backend:
-        description: Copy batch-backend from the previous release
-        required: true
-        default: false
-        type: boolean
       reuse_batch_frontend:
         description: Copy batch-frontend from the previous release
         required: true
@@ -49,7 +44,6 @@ jobs:
       RELEASE_SHA: ${{ inputs.release_sha }}
       RELEASE_TAG: ${{ inputs.release_tag }}
       PREVIOUS_TAG: ${{ inputs.previous_tag }}
-      REUSE_BATCH_BACKEND: ${{ inputs.reuse_batch_backend }}
       REUSE_BATCH_FRONTEND: ${{ inputs.reuse_batch_frontend }}
       REUSE_TELEGRAM_OPS_BOT: ${{ inputs.reuse_telegram_ops_bot }}
     steps:
@@ -83,7 +77,7 @@ jobs:
             echo "Release tag ${RELEASE_TAG} does not resolve to ${RELEASE_SHA}"
             exit 1
           fi
-          if [[ "$REUSE_BATCH_BACKEND" != "true" && "$REUSE_BATCH_FRONTEND" != "true" && "$REUSE_TELEGRAM_OPS_BOT" != "true" ]]; then
+          if [[ "$REUSE_BATCH_FRONTEND" != "true" && "$REUSE_TELEGRAM_OPS_BOT" != "true" ]]; then
             echo "Select at least one image to reuse"
             exit 1
           fi
@@ -124,10 +118,13 @@ jobs:
             echo "Verified ${name} at ${sha_digest}"
           }
 
-          [[ "$REUSE_BATCH_BACKEND" == "true" ]] && reuse_image batch-backend
+          verify_image batch-backend
+          backend_image="${IMAGE_PREFIX}/batch-backend:${RELEASE_SHA}"
+          docker pull "$backend_image"
+          node scripts/check/verify-backend-image-version.mjs "$backend_image" "${RELEASE_TAG#v}"
+
           [[ "$REUSE_BATCH_FRONTEND" == "true" ]] && reuse_image batch-frontend
           [[ "$REUSE_TELEGRAM_OPS_BOT" == "true" ]] && reuse_image telegram-ops-bot
 
-          verify_image batch-backend
           verify_image batch-frontend
           verify_image telegram-ops-bot

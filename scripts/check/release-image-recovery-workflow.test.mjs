@@ -11,7 +11,14 @@ test('release image recovery reuses selected manifests and verifies the complete
   assert.match(recovery, /workflow_dispatch:/u);
   assert.match(recovery, /--prefer-index=false/u);
   for (const target of ['batch-backend', 'batch-frontend', 'telegram-ops-bot']) {
-    assert.match(recovery, new RegExp(`reuse_${target.replaceAll('-', '_')}:`, 'u'));
     assert.match(recovery, new RegExp(`verify_image ${target}`, 'u'));
   }
+  for (const target of ['batch_frontend', 'telegram_ops_bot']) {
+    assert.match(recovery, new RegExp(`reuse_${target}:`, 'u'));
+  }
+  assert.doesNotMatch(recovery, /reuse_batch_backend|reuse_image batch-backend/iu);
+  assert.match(
+    recovery,
+    /verify-backend-image-version\.mjs "\$backend_image" "\$\{RELEASE_TAG#v\}"/u,
+  );
 });

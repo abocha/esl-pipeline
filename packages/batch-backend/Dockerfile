@@ -28,7 +28,8 @@ COPY packages ./packages
 RUN --network=none find packages -name '*.tsbuildinfo' -delete \
     && pnpm --filter @esl-pipeline/batch-backend... install --offline --frozen-lockfile \
     && pnpm -r --workspace-concurrency=1 --filter @esl-pipeline/batch-backend... run build \
-    && pnpm --store-dir=/app/.pnpm-store/v11 --offline --trust-lockfile --frozen-lockfile --filter @esl-pipeline/batch-backend deploy --prod /app/deployed
+    && pnpm --store-dir=/app/.pnpm-store/v11 --offline --trust-lockfile --frozen-lockfile --filter @esl-pipeline/batch-backend deploy --prod /app/deployed \
+    && node -p 'JSON.stringify({version: require("./package.json").version})' > /app/deployed/repo-version.json
 
 FROM node:24.22.3-trixie-slim@sha256:af02d57b57719b9657a45199a79264a9437940cd55b3c7b3fc99615654f124a0 AS runtime
 

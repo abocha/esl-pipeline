@@ -1,10 +1,8 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 
-import {
-  CONTRACT_VERSIONS,
-  type VersionMetaResponse,
-} from '@esl-pipeline/contracts';
+import { CONTRACT_VERSIONS, type VersionMetaResponse } from '@esl-pipeline/contracts';
 
+const PACKAGED_REPO_VERSION_URL = new URL('../../repo-version.json', import.meta.url);
 const REPO_PACKAGE_JSON_URL = new URL('../../../../package.json', import.meta.url);
 // The backend package and production image include this same directory for
 // migration execution. Keep the expected release head tied to that artifact.
@@ -28,7 +26,10 @@ function loadRepoVersion(): string {
   }
 
   try {
-    const raw = readFileSync(REPO_PACKAGE_JSON_URL, 'utf8');
+    const versionUrl = existsSync(PACKAGED_REPO_VERSION_URL)
+      ? PACKAGED_REPO_VERSION_URL
+      : REPO_PACKAGE_JSON_URL;
+    const raw = readFileSync(versionUrl, 'utf8');
     const parsed = JSON.parse(raw) as { version?: unknown };
     if (typeof parsed.version === 'string' && parsed.version.trim().length > 0) {
       cachedRepoVersion = parsed.version.trim();

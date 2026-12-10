@@ -22,7 +22,6 @@ jobs:
     timeout-minutes: 10
     outputs:
       should_release: ${{ steps.policy.outputs.should_release }}
-      build_backend: ${{ steps.image_scope.outputs.build_backend }}
       build_frontend: ${{ steps.image_scope.outputs.build_frontend }}
       build_bot: ${{ steps.image_scope.outputs.build_bot }}
     steps:
@@ -242,7 +241,6 @@ jobs:
           password: ${{ github.token }}
 
       - name: Build and publish backend
-        if: needs.release-decision.outputs.build_backend == 'true'
         uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a
         with:
           context: .
@@ -260,6 +258,13 @@ jobs:
             org.opencontainers.image.version=${{ env.RELEASE_TAG }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           cache-from: type=gha,scope=batch-backend
+
+      - name: Verify published backend reports the release version
+        run: |
+          set -euo pipefail
+          backend_image="${IMAGE_PREFIX}/batch-backend:${RELEASE_SHA}"
+          docker pull "$backend_image"
+          node scripts/check/verify-backend-image-version.mjs "$backend_image" "${RELEASE_TAG#v}"
 
       - name: Build and publish frontend
         if: needs.release-decision.outputs.build_frontend == 'true'
@@ -303,7 +308,6 @@ jobs:
 
       - name: Reuse unchanged production images
         env:
-          BUILD_BACKEND: ${{ needs.release-decision.outputs.build_backend }}
           BUILD_FRONTEND: ${{ needs.release-decision.outputs.build_frontend }}
           BUILD_BOT: ${{ needs.release-decision.outputs.build_bot }}
         run: |
@@ -318,7 +322,6 @@ jobs:
               "${IMAGE_PREFIX}/${name}:${PREVIOUS_TAG}"
           }
 
-          [[ "$BUILD_BACKEND" == "true" ]] || reuse_image batch-backend
           [[ "$BUILD_FRONTEND" == "true" ]] || reuse_image batch-frontend
           [[ "$BUILD_BOT" == "true" ]] || reuse_image telegram-ops-bot
 
