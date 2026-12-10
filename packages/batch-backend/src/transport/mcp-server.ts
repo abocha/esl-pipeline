@@ -11,6 +11,8 @@ import {
   mcpLessonDetailSchema,
   mcpLessonHistoryInputSchema,
   mcpLessonHistorySchema,
+  mcpLessonSearchInputSchema,
+  mcpLessonSearchSchema,
   mcpLessonTranscriptInputSchema,
   mcpLessonTranscriptSchema,
   mcpProfileSchema,
@@ -25,6 +27,7 @@ import {
   McpLessonHistoryInputError,
   readMcpStudentLesson,
   readMcpTeachingSnapshot,
+  searchMcpStudentLessons,
 } from '../application/mcp-lesson-history.js';
 import {
   McpLessonTranscriptInputError,
@@ -294,9 +297,17 @@ function createServer(config: McpOAuthConfig, grant: McpOAuthCredential | null):
     listMcpStudentLessons,
   );
   registerTeachingRead(
+    'search_student_lessons',
+    'Search one learner’s lesson and homework history',
+    'Search a selected learner’s available past lesson titles, saved teaching analyses and published homework metadata for a literal topic or phrase. Return dated matches, saved links and coverage. Keep the same query, dates and archive option when paging. Opt in to separately labeled archived evidence only for explicit historical review.',
+    mcpLessonSearchInputSchema,
+    mcpLessonSearchSchema,
+    searchMcpStudentLessons,
+  );
+  registerTeachingRead(
     'get_student_lesson',
     'Get saved student lesson',
-    'Open one past occurrence using its studentId and lessonId from list_student_lessons. Read its saved teaching analysis and published homework link when available. For explicit historical review only, includeArchivedAnalysis returns separately labeled archive evidence, never a confirmed analysis.',
+    'Open one past occurrence using its studentId and lessonId from a dated lesson lookup or search. Read its saved teaching analysis and published homework link when available. For explicit historical review only, includeArchivedAnalysis returns separately labeled archive evidence, never a confirmed analysis.',
     mcpLessonDetailInputSchema,
     mcpLessonDetailSchema,
     readMcpStudentLesson,

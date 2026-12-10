@@ -642,6 +642,16 @@ without internal provenance or personal facts. The MCP layer does not cache lear
   availability follows the linked records independently of attendance.
 - Use `get_student_lesson` with both the learner and occurrence IDs to open saved analysis and the
   published homework link. The lesson's Calendar source link is included when available.
+- Use `search_student_lessons` for “When did we cover X?” or “Which homework covered X?” after
+  resolving one learner. Search a literal topic or phrase, optionally within inclusive
+  workspace-local dates. Matching is case-insensitive and uses word boundaries. Spaces between
+  words can match whitespace or hyphens. A hit can come from the occurrence title, saved teaching
+  analysis, or verified teaching metadata for the latest linked published homework. Matches carry
+  the occurrence date, attendance status, matching sources, and available Calendar and homework
+  links. Repeat the same learner, query, date filters and archive option when following the cursor.
+  Explain an empty result using its coverage text because some occurrences lack searchable
+  metadata. Use `get_student_lesson` for supporting detail and preserve the distinction between a
+  match in saved material and evidence that a lesson was taught.
 
 For an explicit longitudinal/archive review, pass `includeArchivedAnalysis: true` to both
 dated reads. Repeat the option when following the list cursor. The list can report
@@ -650,6 +660,10 @@ dated reads. Repeat the option when following the list cursor. The list can repo
 teaching fields (grammar, vocabulary, pronunciation). The occurrence date is independent of
 the analysis date. The archived projection deliberately does not include narrative summaries,
 personal facts, transcript quotes, raw text, or storage references.
+
+Search uses the same explicit `includeArchivedAnalysis: true` option and marks archive hits as
+`archived_analysis`. Those hits are limited to the bounded teaching fields available from the archive
+detail. Full handouts, drafts and transcripts are outside search coverage.
 
 The archive accepts only a unique populated observation retired at migration 0044, backed by
 a succeeded pre-cutover job explicitly linked to the completed occurrence and consistent
@@ -685,6 +699,13 @@ The storage read is capped at 4 MiB and ten seconds. Routine teaching briefs and
 details do not read transcripts.
 
 #### Connector v3 and private Tutor rollout
+
+To enable lesson and homework search after the backend release is approved and deployed, refresh
+Connector v3 discovery and confirm `search_student_lessons` advertises only `teaching_context.read`.
+Allow that tool in the private Tutor overlay. In its learner-context instructions, route topical
+history requests through the one-learner search flow above. Preserve date lookup for requests about a
+specific occurrence and use the archive option only on explicit historical review. Verify the private
+Tutor with a fictional learner using a known match, a miss and an explicit archive request.
 
 1. After independent review and merge, deploy the approved backend release with migration
    `0081_mcp_lesson_transcript_read_grants`. Keep the existing Connector v3 client, callback and

@@ -52,6 +52,19 @@ export const mcpLessonDetailInputSchema = mcpStudentInputSchema.extend({
   includeArchivedAnalysis,
 });
 
+export const mcpLessonSearchInputSchema = mcpLessonHistoryInputSchema.extend({
+  query: z
+    .string()
+    .trim()
+    .min(1)
+    .max(160)
+    .refine((value) => !value.includes('\0'), 'Search query cannot contain a null character.')
+    .describe('One lesson topic or phrase'),
+  cursor: mcpLessonHistoryInputSchema.shape.cursor.describe(
+    'Repeat the same query, date filters and archive option when continuing a search',
+  ),
+});
+
 const lesson = z
   .object({
     lessonId: z.uuid(),
@@ -72,6 +85,25 @@ export const mcpLessonHistorySchema = z
     timezone: z.string(),
     lessons: lesson.array().max(20),
     nextCursor: z.string().nullable(),
+  })
+  .strict();
+
+export const mcpLessonSearchSchema = mcpLessonHistorySchema
+  .extend({
+    status: z.enum(['matches', 'no_match', 'no_more_matches']),
+    coverage: z.string(),
+    lessons: lesson
+      .extend({
+        matchedIn: z
+          .enum(['lesson_title', 'saved_analysis', 'published_homework', 'archived_analysis'])
+          .array()
+          .min(1)
+          .max(4),
+        sourceUrl: z.httpUrl().nullable(),
+        homeworkUrl: z.httpUrl().nullable(),
+      })
+      .array()
+      .max(20),
   })
   .strict();
 

@@ -481,6 +481,7 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
         'get_profile',
         'get_student_teaching_snapshot',
         'list_student_lessons',
+        'search_student_lessons',
         'get_student_lesson',
       ]);
       const sharedBilling = await authorize(sharedBrowser, undefined, issuer, resource, {
@@ -1536,7 +1537,7 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
     );
     expect(
       wireDiscovery.result.tools.map((tool: { securitySchemes: unknown }) => tool.securitySchemes),
-    ).toEqual(Array(6).fill([{ type: 'oauth2', scopes: ['teaching_context.read'] }]));
+    ).toEqual(Array(7).fill([{ type: 'oauth2', scopes: ['teaching_context.read'] }]));
     expect(rawDiscovery.body).not.toContain('Anna 1');
     const tools = (await client.listTools()).tools;
     expect(tools.map((tool) => tool.name)).toEqual([
@@ -1545,6 +1546,7 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
       'get_profile',
       'get_student_teaching_snapshot',
       'list_student_lessons',
+      'search_student_lessons',
       'get_student_lesson',
     ]);
     expect(Object.keys(tools[0]!.inputSchema.properties ?? {})).toEqual(['name']);
@@ -1672,7 +1674,7 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
     ).toBe(true);
 
     const anonymous = await connect();
-    expect((await anonymous.listTools()).tools).toHaveLength(6);
+    expect((await anonymous.listTools()).tools).toHaveLength(7);
     const linking = await anonymous.callTool({ name: 'find_student', arguments: { name: 'Anna' } });
     expect(linking.isError).toBe(true);
     expect(linking._meta?.['mcp/www_authenticate']).toEqual([
@@ -2440,9 +2442,14 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
       );
       await db.query(
         `INSERT INTO student_lessons (id, student_id, workspace_id, starts_at, status)
-         VALUES ($1, $2, $3, '2025-06-06T09:00:00Z', 'scheduled')`,
-        [scheduledLesson, student.id, workspaceId],
+         VALUES ($1, $2, $3, '2025-06-06T09:00:00Z', 'scheduled'),
+                ($4, $5, $3, '2025-06-05T08:00:00Z', 'completed')`,
+        [scheduledLesson, student.id, workspaceId, randomUUID(), other.id],
       );
+      await db.query('UPDATE student_lessons SET title = $2 WHERE student_id = $1', [
+        other.id,
+        'Second learner only',
+      ]);
       const calendarGrant = randomUUID();
       const connection = randomUUID();
       const schedule = randomUUID();
@@ -2501,9 +2508,9 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
         await db.query(
           `INSERT INTO homework_memory_entries
              (id, student_id, job_id, assignment_lineage_key, lesson_id, schema_version,
-              provider, model, status, published_at, generated_at, content_hash, homework_summary)
+              provider, model, status, published_at, generated_at, content_hash, homework_summary, topic)
            VALUES ($1, $2, $3, $3, $4, 'homework-memory.v1',
-                   'openai', 'fixture', 'ready', '2025-06-07T13:00Z', now(), 'fixture-hash', 'Past-tense practice.')`,
+                   'openai', 'fixture', 'ready', '2025-06-07T13:00Z', now(), 'fixture-hash', 'Past-tense practice.', 'Holiday idioms')`,
           [randomUUID(), student.id, publishedJob, regular],
         );
         await db.query('ALTER TABLE jobs ENABLE TRIGGER historical_jobs_read_only');
@@ -2590,13 +2597,16 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
              mistake_patterns = '[{"label":"past tense","explanation":"Verb form consistency","confidence":"high",
                "evidence":[{"evidenceQuote":"PRIVATE_TRANSCRIPT_QUOTE"}]}]',
              grammar_reviewed = '[{"name":"Irregular past","note":"Retold yesterday’s events."}]',
+             topics_discussed = '[{"topic":"Spoken English","note":"Practiced narrative transitions."}]',
              progress_signals = '[{"label":"Sequence","note":"Used clear time markers."}]',
              student_facts = '[{"fact":"PRIVATE_ANALYSIS_FACT"}]'
          WHERE id = $1`,
         [regularAnalysis, 'Practiced recounting past events.'],
       );
       await db.query(
-        "UPDATE lesson_memory_entries SET lesson_summary = 'Practiced final consonants.' WHERE id = $1",
+        `UPDATE lesson_memory_entries SET lesson_summary = 'Practiced final consonants.',
+           topics_discussed = '[{"topic":"Spoken English","note":"Practiced C++ vocabulary."}]'
+         WHERE id = $1`,
         [lessonOnlyAnalysis],
       );
       // The source was confirmed while the scheduled occurrence was in progress.
@@ -2749,6 +2759,8 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
       });
 
       const day = { studentId, from: '2025-06-05', to: '2025-06-05' };
+      const search = 'search_student_lessons';
+      const archivedQuery = { studentId, query: 'Past forms', includeArchivedAnalysis: true };
       const first = await read('list_student_lessons', { ...day, limit: 3 });
 
       expect(first.lessons[0]).not.toHaveProperty('archivedAnalysisAvailable');
@@ -2780,6 +2792,18 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
           grammarReviewed: [{ label: 'Past forms', note: 'Used in prompted sentences.' }],
         },
       });
+      expect(await read(search, { studentId, query: archivedQuery.query })).toMatchObject({
+        status: 'no_match',
+      });
+      expect(await read(search, archivedQuery)).toMatchObject({
+        lessons: [
+          { lessonId: bare, archivedAnalysisAvailable: true, matchedIn: ['archived_analysis'] },
+        ],
+        coverage: expect.stringContaining('pre-cutover'),
+      });
+      expect(
+        await read(search, { ...archivedQuery, query: 'PRIVATE_ARCHIVE_NARRATIVE' }),
+      ).toMatchObject({ status: 'no_match' });
       expect(
         await read('get_student_lesson', {
           studentId,
@@ -2819,6 +2843,7 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
         archivedAnalysis: null,
         lesson: { archivedAnalysisAvailable: false },
       });
+      expect(await read(search, archivedQuery)).toMatchObject({ status: 'no_match' });
       expect(first.timezone).toBe('Asia/Ho_Chi_Minh');
       expect(first.lessons.map((lesson: { lessonId: string }) => lesson.lessonId)).toEqual([
         bare,
@@ -2865,6 +2890,86 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
       expect(await read('list_student_lessons', { studentId, to: '2025-06-04' })).toMatchObject({
         lessons: [{ lessonId: previousDate, date: '2025-06-04' }],
       });
+
+      expect(await read(search, { ...day, query: 'pAsT tense' })).toMatchObject({
+        status: 'matches',
+        timezone: 'Asia/Ho_Chi_Minh',
+        lessons: [
+          {
+            lessonId: regular,
+            date: '2025-06-05',
+            taught: true,
+            sourceUrl,
+            homeworkUrl,
+            matchedIn: ['lesson_title', 'saved_analysis', 'published_homework'],
+          },
+        ],
+        nextCursor: null,
+      });
+      expect(await read(search, { studentId, query: 'holiday idioms' })).toMatchObject({
+        status: 'matches',
+        lessons: [{ lessonId: regular, matchedIn: ['published_homework'], homeworkUrl }],
+      });
+      expect(await read(search, { studentId, query: 'C++' })).toMatchObject({
+        status: 'matches',
+        lessons: [{ lessonId: lessonOnly, matchedIn: ['saved_analysis'], homeworkUrl: null }],
+      });
+      const searchArgs = { ...day, query: 'spoken English', limit: 1 };
+      const searchPage = await read(search, searchArgs);
+      expect(searchPage.lessons).toMatchObject([{ lessonId: lessonOnly }]);
+      expect(searchPage.nextCursor).toEqual(expect.any(String));
+      const continuation = { ...searchArgs, cursor: searchPage.nextCursor };
+      expect(await read(search, continuation)).toMatchObject({
+        lessons: [{ lessonId: regular, date: '2025-06-05', matchedIn: ['saved_analysis'] }],
+        nextCursor: null,
+      });
+      for (const changed of [
+        { query: 'different phrase' },
+        { studentId: other.id },
+        { from: '2025-06-04' },
+        { includeArchivedAnalysis: true },
+        { cursor: first.nextCursor },
+      ]) {
+        expect(rpcBody(await call(search, { ...continuation, ...changed })).result.isError).toBe(
+          true,
+        );
+      }
+      for (const query of [
+        'past tens',
+        'holiday %',
+        'topic',
+        'English Practiced',
+        'Future',
+        'Foreign',
+        'Second learner only',
+        'PRIVATE_LESSON_NOTES',
+        'PRIVATE_JOB_BODY',
+        'PRIVATE_DRAFT',
+        'PRIVATE_TRANSCRIPT_QUOTE',
+        'PRIVATE_ANALYSIS_FACT',
+      ]) {
+        expect(await read(search, { studentId, query })).toMatchObject({
+          status: 'no_match',
+          coverage: expect.stringContaining('may lack searchable analysis or homework metadata'),
+          lessons: [],
+          nextCursor: null,
+        });
+      }
+      expect(
+        await read(search, { studentId: other.id, query: 'Second learner only' }),
+      ).toMatchObject({
+        status: 'matches',
+        lessons: [{ title: 'Second learner only', matchedIn: ['lesson_title'] }],
+      });
+      expect(await read(search, { studentId: other.id, query: 'holiday idioms' })).toMatchObject({
+        status: 'no_match',
+      });
+      expect(await read(search, { studentId, query: 'Canceled' })).toMatchObject({
+        lessons: [{ lessonId: canceled, taught: false, matchedIn: ['lesson_title'] }],
+      });
+      expect(
+        rpcBody(await call(search, { studentId: foreign.id, query: 'Foreign' })).result,
+      ).toEqual(rpcBody(await call(search, { studentId: randomUUID(), query: 'Foreign' })).result);
 
       expect(await read('get_student_lesson', { studentId, lessonId: regular })).toMatchObject({
         lesson: { lessonId: regular, date: '2025-06-05', taught: true },
@@ -2989,6 +3094,9 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
         rpcBody(await call('list_student_lessons', repeatedMidnight, foreignToken)).result,
       ).toEqual(notFound);
       expect(
+        rpcBody(await call(search, { studentId, query: 'past tense' }, foreignToken)).result,
+      ).toEqual(notFound);
+      expect(
         rpcBody(
           await call('get_student_lesson', { studentId, lessonId: legacyLesson }, foreignToken),
         ).result,
@@ -3006,6 +3114,7 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
       for (const [name, args] of [
         ['get_student_teaching_snapshot', { studentId }],
         ['list_student_lessons', day],
+        [search, { studentId, query: 'past tense' }],
         ['get_student_lesson', { studentId, lessonId: regular }],
       ] as const) {
         expect((await call(name, args, deniedToken)).statusCode).toBe(401);
