@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.8.1] - 2026-12-10
+
+### Changed
+
+- Automated release from PR #526: fix(release): report the backend image release version (ESL-123) (https://github.com/abocha/esl-pipeline/pull/526)
+
 ## [25.8.0] - 2026-12-09
 
 ### Changed
