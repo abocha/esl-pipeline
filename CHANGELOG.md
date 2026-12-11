@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.10.1] - 2026-12-11
+
+### Changed
+
+- Automated release from PR #529: fix(mcp): limit private income report discovery (https://github.com/abocha/esl-pipeline/pull/529)
+
 ## [25.10.0] - 2026-12-11
 
 ### Changed
