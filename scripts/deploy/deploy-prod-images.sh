@@ -12,7 +12,7 @@ DEPLOY_STATE_DIR="${DEPLOY_STATE_DIR:-/var/lib/esl-pipeline/deploy}"
 IMAGE_PREFIX_OVERRIDE="${ESL_IMAGE_PREFIX:-}"
 ESL_IMAGE_PREFIX="${IMAGE_PREFIX_OVERRIDE:-ghcr.io/abocha/esl-pipeline}"
 ESL_ECR_REGISTRY="${ESL_ECR_REGISTRY:-}"
-ECR_CREDENTIALS_FILE="${ESL_ECR_CREDENTIALS_FILE:-${HOME}/.aws/esl-ecr-credentials}"
+ECR_CREDENTIALS_FILE="${ESL_ECR_CREDENTIALS_FILE:-/etc/esl-pipeline/ecr-credentials}"
 ECR_BUNDLE_READY=false
 DEPLOY_MIN_FREE_MB="${DEPLOY_MIN_FREE_MB:-2048}"
 DEPLOY_INCLUDE_EDGE="${DEPLOY_INCLUDE_EDGE:-true}"
@@ -48,8 +48,8 @@ Environment:
   COMPOSE_FILE            Defaults to $APP_DIR/docker-compose.prod.yml.
   DEPLOY_STATE_DIR        Defaults to /var/lib/esl-pipeline/deploy.
   ESL_IMAGE_PREFIX        Explicit registry prefix, bypasses automatic ECR selection.
-  ESL_ECR_REGISTRY        Optional Singapore ECR host; GHCR remains the default/fallback.
-  ESL_ECR_CREDENTIALS_FILE  Defaults to ~/.aws/esl-ecr-credentials (profile esl-ecr).
+  ESL_ECR_REGISTRY        Optional override of /etc/esl-pipeline/ecr-registry (Singapore).
+  ESL_ECR_CREDENTIALS_FILE  Defaults to /etc/esl-pipeline/ecr-credentials (profile esl-ecr).
   DEPLOY_MIN_FREE_MB      Defaults to 2048.
   DEPLOY_INCLUDE_EDGE     Defaults to true.
   DEPLOY_INCLUDE_OPS_BOT  Defaults to false. Also enabled by COMPOSE_PROFILES=ops-bot.
@@ -865,6 +865,11 @@ main() {
   local backend_image frontend_image bot_image backend_digest frontend_digest bot_digest caddy_digest application_digest
   local current_backend_image current_frontend_image current_bot_image
   local current_backend_digest current_frontend_digest current_bot_digest current_caddy_digest current_application_digest
+  if [[ -z "$IMAGE_PREFIX_OVERRIDE" && -z "$ESL_ECR_REGISTRY" && -e /etc/esl-pipeline/ecr-registry ]]; then
+    [[ -O /etc/esl-pipeline/ecr-registry && ! -L /etc/esl-pipeline/ecr-registry ]] \
+      || die "unsafe ECR registry configuration file"
+    ESL_ECR_REGISTRY="$(cat /etc/esl-pipeline/ecr-registry)"
+  fi
   if [[ -z "$IMAGE_PREFIX_OVERRIDE" && -n "$ESL_ECR_REGISTRY" ]]; then
     [[ "$ESL_ECR_REGISTRY" =~ ^[0-9]{12}\.dkr\.ecr\.ap-southeast-1\.amazonaws\.com$ ]] \
       || die "ESL_ECR_REGISTRY must be an ECR registry in ap-southeast-1"

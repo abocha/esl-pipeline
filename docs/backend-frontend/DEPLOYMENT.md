@@ -550,8 +550,9 @@ verifies that the release SHA and version tags resolve to the same digest in bot
 A partial publication is not a successful release; do not deploy it.
 
 On the Lightsail host, the `esl-ecr` AWS profile is isolated in
-`~/.aws/esl-ecr-credentials` (mode 0600, pull-only and restricted to the VPS static IPv4).
-Do not use this identity to push. Enable ECR selection for the usual deployment:
+`/etc/esl-pipeline/ecr-credentials` (root-owned) (mode 0600, pull-only and restricted to the VPS static IPv4).
+Do not use this identity to push. Set `/etc/esl-pipeline/ecr-registry` to the Singapore registry host
+(root-owned, one line); the usual deployment then selects ECR automatically. To test explicitly:
 
 ```bash
 ESL_ECR_REGISTRY=<account>.dkr.ecr.ap-southeast-1.amazonaws.com \
