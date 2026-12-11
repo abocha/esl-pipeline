@@ -14,6 +14,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 import { mcpLessonHistorySchema, mcpLessonTranscriptSchema } from '@esl-pipeline/contracts';
 
+import { loadConfig } from '../src/config/env.js';
 import {
   attachAssignmentSourceCandidate,
   confirmAssignmentSessionStepPersistence,
@@ -23,6 +24,7 @@ import {
   type BoundOAuthGrant,
   bindOAuthGrant,
   getMcpProfile,
+  MCP_INCOME_REPORT_WORKSPACE_ID,
 } from '../src/domain/mcp-oauth-grants.js';
 import { insertCanonicalReadyStudentMemorySnapshot } from '../src/domain/student-memory-snapshot-repository.js';
 import { insertStudent } from '../src/domain/student-repository.js';
@@ -33,6 +35,7 @@ import { McpOAuthAdapter } from '../src/infrastructure/mcp-oauth-adapter.js';
 import { runMigrations } from '../src/infrastructure/migrations.js';
 import { FilesystemTranscriptionStorage } from '../src/infrastructure/transcription-storage.js';
 import { authenticate, configureAuthMiddleware } from '../src/transport/auth-middleware.js';
+import { registerStudentRoutes } from '../src/transport/extended-routes/students-routes.js';
 import {
   getProtectedResourceMetadataUrl,
   type McpOAuthConfig,
@@ -93,6 +96,13 @@ async function makeApp(config = oauthConfig) {
   configureAuthMiddleware(authService);
   const provider = registerMcpOAuthRoutes(app, config, authService);
   registerMcpServer(app, provider, config);
+  if (config.paymentWriteWorkspaceId) {
+    registerStudentRoutes(app, {
+      authenticate,
+      config: loadConfig(),
+      paymentWriteWorkspaceId: config.paymentWriteWorkspaceId,
+    });
+  }
   app.get('/rest-protected', { preHandler: authenticate }, async () => ({ ok: true }));
   await app.ready();
   return { app, provider };
@@ -414,8 +424,9 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
     let request: {
       studentId: string;
       requestId: string;
-      amountMinor: number;
+      amount: string;
       currency: string;
+      receiptReference: string;
       receivedOn: string;
       credits: number | null;
     };
@@ -438,8 +449,9 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
       request = {
         studentId,
         requestId: randomUUID(),
-        amountMinor: 1200000,
+        amount: '12000',
         currency: 'VND',
+        receiptReference: 'bank:fixture-001',
         receivedOn: '2024-02-29',
         credits: 8,
       };
@@ -620,7 +632,10 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
         { receivedOn: '2099-01-01' },
         { credits: 0 },
         { credits: undefined },
-        { amountMinor: 2147483648 },
+        { amount: '21474836.48', currency: 'EUR' },
+        { amount: '12000.01' },
+        { amount: '2.345', currency: 'KWD' },
+        { receiptReference: undefined },
         { confirmed: true },
       ]) {
         const denied = await rpc(token, 'tools/call', {
@@ -635,13 +650,27 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
         receivedOn: '2024-02-29',
         timezone: 'Asia/Ho_Chi_Minh',
         amountMinor: 1200000,
+        amountDisplay: 'VND 12,000.00',
         currency: 'VND',
+        receiptReference: request.receiptReference,
         credits: 8,
       });
       expect(original.page.body).toContain('Fictional &lt;Learner&gt;');
-      expect(original.page.body).toContain('1,200,000');
+      expect(original.page.body).toContain(`/students/${studentId}/overview`);
+      expect(original.page.body).toContain('VND 12,000.00');
+      expect(
+        (
+          await prepare(token, {
+            ...request,
+            requestId: randomUUID(),
+            receiptReference: 'bank:kwd',
+            amount: '2.340',
+            currency: 'KWD',
+          })
+        ).structuredContent,
+      ).toMatchObject({ amountMinor: 234, amountDisplay: 'KWD 2.34' });
       expect((await prepare(token)).structuredContent.confirmationUrl).toBe(original.url);
-      expect((await prepare(token, { ...request, amountMinor: 1 })).isError).toBe(true);
+      expect((await prepare(token, { ...request, amount: '1' })).isError).toBe(true);
       const competing = await preview(token, { ...request, requestId: randomUUID(), credits: 9 });
       expect((await review(original.url, other.refreshCookie)).statusCode).toBe(404);
       expect((await review(original.url, '')).statusCode).toBe(401);
@@ -685,6 +714,193 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
       expect(first.body).toContain('Credit balance when recorded</dt><dd>8');
       // A lost POST response can be recovered by reopening the same link.
       expect((await review(original.url)).body).toBe(first.body);
+    });
+
+    it('uses the same identified receipt in Business and Tutor and accepts distinct equal payments', async () => {
+      await withPgClient((client) =>
+        client.query(
+          "UPDATE workspace_memberships SET role = 'member' WHERE user_id = $1 AND workspace_id = $2",
+          [owner.userId, owner.workspaceIds[1]],
+        ),
+      );
+      const token = (await connect()).access_token;
+      const headers = { authorization: `Bearer ${owner.restToken}` };
+      const payment = { amountMinor: 1200000, currency: 'VND', receivedAt: request.receivedOn };
+      const business = (receiptReference?: string, fields = payment) =>
+        target.app.inject({
+          method: 'POST',
+          url: `/students/${studentId}/packages`,
+          headers,
+          payload: {
+            requestId: randomUUID(),
+            lessons: 8,
+            payment: { ...fields, receiptReference },
+          },
+        });
+      const surface = await target.app.inject({
+        method: 'GET',
+        url: `/students/${studentId}/surfaces/schedule-billing`,
+        headers,
+      });
+      expect(surface.statusCode).toBe(200);
+      expect(surface.json().paymentReferenceRequired).toBe(true);
+      expect((await business()).statusCode).toBe(400);
+      expect(
+        (await business('bank:bad-precision', { ...payment, amountMinor: 1200001 })).statusCode,
+      ).toBe(400);
+
+      const fromBusiness = await business(request.receiptReference);
+      expect(fromBusiness.statusCode).toBe(201);
+      expect(fromBusiness.json()).toMatchObject({
+        paymentReferenceRequired: true,
+        payments: [
+          expect.objectContaining({ ...payment, receiptReference: request.receiptReference }),
+        ],
+        creditSummary: { remaining: 8 },
+      });
+      const repeated = await preview(token);
+      expect((await confirm(repeated.url, repeated.csrf)).statusCode).toBe(409);
+      expect((await ledger()).credits).toHaveLength(1);
+
+      // Equal amount, currency, date and learner still represent a distinct receipt.
+      const fromTutor = await preview(token, {
+        ...request,
+        requestId: randomUUID(),
+        receiptReference: 'bank:fixture-002',
+      });
+      const recorded = await confirm(fromTutor.url, fromTutor.csrf);
+      expect(recorded.statusCode).toBe(200);
+      expect(recorded.body).toContain('VND 12,000.00');
+      expect((await business('bank:fixture-002')).statusCode).toBe(409);
+
+      const racing = await preview(token, {
+        ...request,
+        requestId: randomUUID(),
+        receiptReference: 'bank:fixture-003',
+      });
+      const results = await Promise.all([
+        business('bank:fixture-003'),
+        confirm(racing.url, racing.csrf),
+      ]);
+      expect(results.filter((response) => response.statusCode === 409)).toHaveLength(1);
+      expect(
+        results.filter((response) => response.statusCode === 200 || response.statusCode === 201),
+      ).toHaveLength(1);
+      const persisted = await ledger();
+      expect(persisted.payments).toHaveLength(3);
+      expect(persisted.credits).toHaveLength(3);
+      expect(persisted.credits.map((entry) => entry.source_payment_id).sort()).toEqual(
+        persisted.payments.map((entry) => entry.id).sort(),
+      );
+    });
+
+    it('applies current combined-grant eligibility to exchange, MCP and browser confirmation', async () => {
+      workspaceId = MCP_INCOME_REPORT_WORKSPACE_ID;
+      await withPgClient(async (client) => {
+        await client.query(
+          "INSERT INTO workspaces (id, name) VALUES ($1, 'Default') ON CONFLICT DO NOTHING",
+          [workspaceId],
+        );
+        await client.query(
+          "INSERT INTO workspace_memberships (workspace_id, user_id, role) VALUES ($1, $2, 'owner')",
+          [workspaceId, owner.userId],
+        );
+      });
+      studentId = (await insertStudent({ student: 'Fictional report learner', workspaceId })).id;
+      request = { ...request, studentId };
+      await target.app.close();
+      const current = {
+        ...oauthConfig,
+        billingClient,
+        paymentWriteWorkspaceId: workspaceId,
+        incomeReportEnabled: true,
+      };
+      target = await makeApp(current);
+      const scope = `${teaching} billing.read income_report.read payment.write`;
+      const { access_token: token, refresh_token: refreshToken } = await connect(scope);
+      const pending = await preview(token);
+      const noWrite = await refresh(
+        refreshToken,
+        { ...billingOAuthParams, scope: teaching },
+        target.app,
+        billingAuthorization,
+      );
+      expect(noWrite.statusCode).toBe(200);
+      expect((await prepare(noWrite.json().access_token)).isError).toBe(true);
+
+      const callMcp = (app = target.app) =>
+        app.inject({
+          method: 'POST',
+          url: '/mcp',
+          headers: {
+            authorization: `Bearer ${token}`,
+            accept: 'application/json, text/event-stream',
+          },
+          payload: { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+        });
+      const codeFor = async () => {
+        const { callback } = await consent(scope);
+        expect(callback?.statusCode).toBe(303);
+        return new URL(callback!.headers.location!).searchParams.get('code')!;
+      };
+      const demotedCode = await codeFor();
+      await withPgClient((client) =>
+        client.query(
+          "UPDATE workspace_memberships SET role = 'admin' WHERE user_id = $1 AND workspace_id = $2",
+          [owner.userId, workspaceId],
+        ),
+      );
+      expect((await callMcp()).statusCode).toBe(401);
+      expect((await confirm(pending.url, pending.csrf)).statusCode).toBe(404);
+      expect(
+        (
+          await exchange(
+            target.app,
+            demotedCode,
+            verifier,
+            billingOAuthParams,
+            billingAuthorization,
+          )
+        ).statusCode,
+      ).toBeGreaterThanOrEqual(400);
+
+      await withPgClient((client) =>
+        client.query(
+          "UPDATE workspace_memberships SET role = 'owner' WHERE user_id = $1 AND workspace_id = $2",
+          [owner.userId, workspaceId],
+        ),
+      );
+      for (const config of [
+        { ...current, incomeReportEnabled: false },
+        { ...current, paymentWriteWorkspaceId: owner.workspaceIds[1] },
+        { ...current, paymentWriteWorkspaceId: undefined },
+      ]) {
+        const changed = await makeApp(config);
+        try {
+          expect((await callMcp(changed.app)).statusCode).toBe(401);
+          expect(
+            (await new Browser(changed.app, owner.refreshCookie).request('GET', pending.url))
+              .statusCode,
+          ).toBe(404);
+          const code = await codeFor();
+          expect(
+            (await exchange(changed.app, code, verifier, billingOAuthParams, billingAuthorization))
+              .statusCode,
+          ).toBeGreaterThanOrEqual(400);
+        } finally {
+          await changed.app.close();
+        }
+      }
+      expect(await ledger()).toEqual({ payments: [], credits: [] });
+      await withPgClient((client) =>
+        client.query(
+          "INSERT INTO student_credit_events (id, student_id, event_type, quantity_delta) VALUES ($1, $2, 'credit_added', 3)",
+          [randomUUID(), studentId],
+        ),
+      );
+      const success = await confirm(pending.url, pending.csrf);
+      expect(success.statusCode).toBe(200);
+      expect(success.body).toContain('Credit balance when recorded</dt><dd>11');
     });
 
     it('rolls back a partial payment and credit write, then retries the same confirmation', async () => {

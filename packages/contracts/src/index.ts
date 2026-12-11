@@ -825,6 +825,7 @@ export interface AddStudentPackageRequest {
     method?: string | null;
     receivedAt?: string;
     externalUrl?: string | null;
+    receiptReference?: string;
     note?: string | null;
   } | null;
 }
@@ -843,6 +844,7 @@ export interface StudentPaymentRecordDto {
   method: string | null;
   receivedAt: string;
   externalUrl: string | null;
+  receiptReference?: string;
   note: string | null;
   voidedAt: string | null;
   createdAt: string;
@@ -855,6 +857,7 @@ export interface RecordStudentPaymentRequest {
   method?: string | null;
   receivedAt?: string;
   externalUrl?: string | null;
+  receiptReference?: string;
   note?: string | null;
 }
 
@@ -925,6 +928,7 @@ export interface StudentScheduleBillingSurfaceResponse {
   creditSummary: StudentCreditSummaryDto;
   creditEvents: StudentCreditEventDto[];
   payments: StudentPaymentRecordDto[];
+  paymentReferenceRequired?: boolean;
   reminders: StudentReminderRecommendationDto[];
   latestHiddenReminder: StudentLatestHiddenReminderDto | null;
   /** IDs in the initial Today and Recent windows with a hidden lesson follow-up. */

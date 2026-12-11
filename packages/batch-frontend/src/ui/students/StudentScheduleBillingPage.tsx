@@ -10,7 +10,11 @@ import {
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, Outlet, useLocation, useMatch, useNavigate } from 'react-router-dom';
 
-import type { StudentLessonWindow } from '@esl-pipeline/contracts';
+import {
+  formatStudentPaymentAmount as formatMoney,
+  parseStudentPaymentAmount,
+  type StudentLessonWindow,
+} from '@esl-pipeline/contracts';
 
 import { useWorkspaceSettings, useWorkspaceTimezone } from '../../context/WorkspaceTimezoneContext';
 import {
@@ -59,13 +63,6 @@ import './StudentScheduleBillingV2.css';
 
 function formatDateTime(value: string | null | undefined, timezone: string | null): string {
   return formatTutorTime(value, timezone);
-}
-
-function formatMoney(amountMinor: number, currency: string): string {
-  return `${currency} ${(amountMinor / 100).toLocaleString('en-US', {
-    maximumFractionDigits: 2,
-    minimumFractionDigits: 2,
-  })}`;
 }
 
 function formatCredits(value: number): string {
@@ -265,12 +262,14 @@ const StudentScheduleBillingContent: React.FC<{ split?: boolean }> = ({ split = 
     amountMajor: '',
     currency: 'USD',
     method: '',
+    receiptReference: '',
     note: '',
   });
   const [paymentForm, setPaymentForm] = useState({
     amountMajor: '',
     currency: 'USD',
     method: '',
+    receiptReference: '',
     note: '',
   });
   const [editingLessonId, setEditingLessonId] = useState<string | null>(null);
@@ -673,21 +672,30 @@ const StudentScheduleBillingContent: React.FC<{ split?: boolean }> = ({ split = 
       )}
     </form>
   );
-  const submitPackage = () =>
-    runAction('package', () =>
+  const submitPackage = () => {
+    const amount = parseStudentPaymentAmount(packageForm.amountMajor);
+    if (packageForm.amountMajor.trim() && amount === null) {
+      setError('Enter an exact amount with up to two decimal places.');
+      return;
+    }
+    const reference = packageForm.receiptReference.trim();
+    return runAction('package', () =>
       addStudentPackage(studentId, {
         lessons: Number(packageForm.lessons),
         note: packageForm.note || null,
-        payment: packageForm.amountMajor.trim()
-          ? {
-              amountMinor: Math.round(Number(packageForm.amountMajor) * 100),
-              currency: packageForm.currency.toUpperCase(),
-              method: packageForm.method || null,
-              note: packageForm.note || null,
-            }
-          : null,
+        payment:
+          amount !== null
+            ? {
+                amountMinor: amount,
+                currency: packageForm.currency.toUpperCase(),
+                ...(reference ? { receiptReference: reference } : {}),
+                method: packageForm.method || null,
+                note: packageForm.note || null,
+              }
+            : null,
       }),
     );
+  };
   const packageFormContent = (
     <form
       className="student-schedule-billing-form"
@@ -732,6 +740,19 @@ const StudentScheduleBillingContent: React.FC<{ split?: boolean }> = ({ split = 
           onChange={(event) => setPackageForm({ ...packageForm, method: event.target.value })}
         />
       </label>
+      {packageForm.amountMajor.trim() && (
+        <label>
+          Receipt reference{surface.paymentReferenceRequired ? '' : ' (optional)'}
+          <input
+            maxLength={80}
+            required={surface.paymentReferenceRequired}
+            value={packageForm.receiptReference}
+            onChange={(event) =>
+              setPackageForm({ ...packageForm, receiptReference: event.target.value })
+            }
+          />
+        </label>
+      )}
       <label className="student-schedule-billing-wide">
         Note
         <textarea
@@ -753,15 +774,23 @@ const StudentScheduleBillingContent: React.FC<{ split?: boolean }> = ({ split = 
       {packageFormContent}
     </StudentAreaPanel>
   );
-  const submitPayment = () =>
-    runAction('payment', () =>
+  const submitPayment = () => {
+    const amount = parseStudentPaymentAmount(paymentForm.amountMajor);
+    if (amount === null) {
+      setError('Enter an exact amount with up to two decimal places.');
+      return;
+    }
+    const reference = paymentForm.receiptReference.trim();
+    return runAction('payment', () =>
       recordStudentPayment(studentId, {
-        amountMinor: Math.round(Number(paymentForm.amountMajor) * 100),
+        amountMinor: amount,
         currency: paymentForm.currency.toUpperCase(),
+        ...(reference ? { receiptReference: reference } : {}),
         method: paymentForm.method || null,
         note: paymentForm.note || null,
       }),
     );
+  };
   const paymentFormContent = (
     <form
       className="student-schedule-billing-form"
@@ -793,6 +822,17 @@ const StudentScheduleBillingContent: React.FC<{ split?: boolean }> = ({ split = 
         <input
           value={paymentForm.method}
           onChange={(event) => setPaymentForm({ ...paymentForm, method: event.target.value })}
+        />
+      </label>
+      <label>
+        Receipt reference{surface.paymentReferenceRequired ? '' : ' (optional)'}
+        <input
+          maxLength={80}
+          required={surface.paymentReferenceRequired}
+          value={paymentForm.receiptReference}
+          onChange={(event) =>
+            setPaymentForm({ ...paymentForm, receiptReference: event.target.value })
+          }
         />
       </label>
       <label className="student-schedule-billing-wide">
@@ -1532,6 +1572,7 @@ const StudentScheduleBillingContent: React.FC<{ split?: boolean }> = ({ split = 
                     {payment.method ? ` · ${payment.method}` : ''}
                   </small>
                 </span>
+                {payment.receiptReference && <small>Receipt {payment.receiptReference}</small>}
                 {payment.note ? <small>{payment.note}</small> : null}
               </article>
             ))}
@@ -1656,6 +1697,7 @@ const StudentScheduleBillingContent: React.FC<{ split?: boolean }> = ({ split = 
           open={billing && billingDialog === 'entry'}
           initialCurrency={surface.payments[0]?.currency ?? 'USD'}
           timezone={scheduleTimezone}
+          paymentReferenceRequired={surface.paymentReferenceRequired}
           saving={Boolean(saving)}
           error={billingDialogError}
           onClose={closeBillingDialog}

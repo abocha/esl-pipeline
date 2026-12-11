@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { type Adapter, type AdapterPayload, errors } from 'oidc-provider';
 import type { PoolClient } from 'pg';
 
+import { type McpGrantPolicy, readEligibleOAuthGrant } from '../domain/mcp-oauth-grants.js';
 import { withPgClient } from './db.js';
 import { recordOAuthLifecycle } from './mcp-oauth-diagnostics.js';
 
@@ -47,7 +48,10 @@ async function revokeFamily(client: PoolClient, grantId: string): Promise<void> 
 }
 
 export class McpOAuthAdapter implements Adapter {
-  constructor(private readonly kind: string) {}
+  constructor(
+    private readonly kind: string,
+    private readonly grantPolicy?: McpGrantPolicy,
+  ) {}
 
   private get bearerArtifact(): boolean {
     return ['AccessToken', 'RefreshToken', 'AuthorizationCode'].includes(this.kind);
@@ -68,7 +72,13 @@ export class McpOAuthAdapter implements Adapter {
     }
     const saved = await inTransaction(async (client) => {
       if (this.grantBoundArtifact) {
-        if (!(await lockLiveGrant(client, payload.grantId as string))) return false;
+        const grantId = payload.grantId as string;
+        if (!(await lockLiveGrant(client, grantId))) return false;
+        if (this.grantPolicy) {
+          const grant = await readEligibleOAuthGrant(client, grantId, this.grantPolicy, true);
+          if (!grant || grant.userId !== payload.accountId || grant.clientId !== payload.clientId)
+            return false;
+        }
       }
       await client.query(
         `INSERT INTO mcp_oauth_artifacts (kind, id_hash, payload, grant_id, uid, expires_at)
@@ -91,7 +101,7 @@ export class McpOAuthAdapter implements Adapter {
     });
     if (!saved) {
       recordOAuthLifecycle('grant_unavailable', payload.grantId as string);
-      throw new errors.InvalidGrant('OAuth grant is revoked or expired');
+      throw new errors.InvalidGrant('OAuth grant is unavailable');
     }
     if (this.kind === 'RefreshToken')
       recordOAuthLifecycle('refresh_saved', payload.grantId as string);

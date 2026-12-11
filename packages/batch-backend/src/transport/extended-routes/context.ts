@@ -14,6 +14,7 @@ export type AsyncPreHandler = (request: FastifyRequest, reply: FastifyReply) => 
 
 export interface ExtendedRouteOptions {
   config: BatchBackendConfig;
+  paymentWriteWorkspaceId?: string;
   authService: AuthService;
   authenticate: AsyncPreHandler;
   uploadRateLimitMiddleware: AsyncPreHandler;

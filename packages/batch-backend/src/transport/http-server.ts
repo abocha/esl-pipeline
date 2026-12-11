@@ -149,6 +149,7 @@ export async function createHttpServer(): Promise<FastifyInstance> {
 
     registerExtendedRoutes(app, {
       config,
+      paymentWriteWorkspaceId: mcpOAuthConfig?.paymentWriteWorkspaceId,
       authService,
       authenticate,
       uploadRateLimitMiddleware,

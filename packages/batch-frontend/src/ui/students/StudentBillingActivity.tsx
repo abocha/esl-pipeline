@@ -2,7 +2,11 @@ import { ArrowUpRight, CalendarDays, ChevronRight, History } from 'lucide-react'
 import { useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 
-import type { StudentCreditEventDto, StudentPaymentRecordDto } from '@esl-pipeline/contracts';
+import {
+  formatStudentPaymentAmount,
+  type StudentCreditEventDto,
+  type StudentPaymentRecordDto,
+} from '@esl-pipeline/contracts';
 
 import { dateInputInTimezone } from '../../utils/scheduling-time';
 import { formatPlainDate, formatTutorTime } from '../../utils/tutor-time';
@@ -67,10 +71,7 @@ function billingEntries(
 }
 
 function paymentLabel(payment: StudentPaymentRecordDto) {
-  return `${payment.currency} ${(payment.amountMinor / 100).toLocaleString('en-US', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
+  return formatStudentPaymentAmount(payment.amountMinor, payment.currency);
 }
 
 function signedCredits(delta: number) {
@@ -201,6 +202,9 @@ export function StudentBillingActivity({
                   {selected.payment.receivedAt.slice(0, 4)}
                 </p>
                 {selected.payment.method && <p>{selected.payment.method}</p>}
+                {selected.payment.receiptReference && (
+                  <p>Receipt {selected.payment.receiptReference}</p>
+                )}
                 {selected.payment.note && <p>{selected.payment.note}</p>}
                 {paymentLink && /^https?:\/\//i.test(paymentLink) && (
                   <a href={paymentLink} target="_blank" rel="noreferrer">

@@ -187,6 +187,7 @@ Primary groups:
     `MCP_OAUTH_PAYMENT_WRITE_CLIENT_ID` to match the configured private client and
     `MCP_OAUTH_PAYMENT_WRITE_WORKSPACE_ID` to name the pilot workspace UUID. Owner or admin consent
     for `payment.write` and a separate first-party browser confirmation are required.
+    Business and Tutor require a shared receipt reference for new payments in that workspace.
     See the [Tutor payment recording pilot](../operations/tutor-payment-recording.md).
   - Caddy production keeps `REFRESH_COOKIE_DOMAIN` absent, `REFRESH_COOKIE_SECURE=true`,
     `REFRESH_COOKIE_PATH=/`, and `ENABLE_CORS=false`. Cookies and browser storage are host-specific;

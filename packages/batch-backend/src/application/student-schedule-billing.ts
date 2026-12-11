@@ -23,6 +23,7 @@ import type {
   UpdateStudentLessonPlanRequest,
   UpdateStudentLessonRequest,
 } from '@esl-pipeline/contracts';
+import { isRepresentableStudentPayment } from '@esl-pipeline/contracts';
 
 import { ACTIVE_ASSIGNMENT_SESSION_SQL } from '../domain/assignment-session-repository.js';
 import { setStudentActivityActor } from '../domain/student-activity-recording.js';
@@ -93,6 +94,7 @@ interface PaymentRow {
   method: string | null;
   received_at: Date | string;
   external_url: string | null;
+  receipt_reference: string | null;
   note: string | null;
   voided_at: Date | null;
   created_at: Date;
@@ -750,6 +752,7 @@ function billingPaymentIdentity(payment: RecordStudentPaymentRequest) {
     payment.method ?? null,
     payment.externalUrl ?? null,
     payment.note ?? null,
+    ...(payment.receiptReference ? [payment.receiptReference] : []),
   ];
 }
 
@@ -791,6 +794,7 @@ export async function addStudentPackage(
   studentId: string,
   params: AddStudentPackageRequest,
   actorUserId?: string | null,
+  requireReceiptReference = false,
 ): Promise<StudentScheduleBillingSurfaceResponse> {
   return withScheduleBillingTransaction(workspaceId, async (client) => {
     await setStudentActivityActor(client, actorUserId);
@@ -803,10 +807,14 @@ export async function addStudentPackage(
     ]);
     if (!shouldRecord) return getSurfaceForContext(client, context);
     if (params.payment) {
-      await insertReceivedStudentPayment(client, context, params.payment, actorUserId ?? null, {
-        lessons: params.lessons,
-        note: params.note ?? null,
-      });
+      await insertReceivedStudentPayment(
+        client,
+        context,
+        params.payment,
+        actorUserId ?? null,
+        { lessons: params.lessons, note: params.note ?? null },
+        requireReceiptReference,
+      );
     } else {
       await insertCreditEvent(client, {
         context,
@@ -849,6 +857,7 @@ export async function recordStudentPayment(
   studentId: string,
   params: RecordStudentPaymentRequest,
   actorUserId?: string | null,
+  requireReceiptReference = false,
 ): Promise<StudentScheduleBillingSurfaceResponse> {
   return withScheduleBillingTransaction(workspaceId, async (client) => {
     await setStudentActivityActor(client, actorUserId);
@@ -858,7 +867,14 @@ export async function recordStudentPayment(
       billingPaymentIdentity(params),
     ]);
     if (shouldRecord)
-      await insertReceivedStudentPayment(client, context, params, actorUserId ?? null, null);
+      await insertReceivedStudentPayment(
+        client,
+        context,
+        params,
+        actorUserId ?? null,
+        null,
+        requireReceiptReference,
+      );
     return getSurfaceForContext(client, context);
   });
 }
@@ -1196,6 +1212,7 @@ async function listPayments(client: PoolClient, context: StudentContext): Promis
       method,
       received_at::text AS received_at,
       external_url,
+      receipt_reference,
       note,
       voided_at,
       created_at
@@ -1321,7 +1338,25 @@ export async function insertReceivedStudentPayment(
   payment: RecordStudentPaymentRequest,
   actorUserId: string | null,
   creditPackage: { lessons: number; note: string | null } | null,
+  requireReceiptReference = false,
 ): Promise<{ paymentId: string; creditEventId: string | null }> {
+  if (requireReceiptReference && !payment.receiptReference) {
+    throw new StudentScheduleBillingError(
+      'invalid_request',
+      400,
+      'Enter the original receipt reference for this payment.',
+    );
+  }
+  if (
+    payment.receiptReference &&
+    !isRepresentableStudentPayment(payment.amountMinor, payment.currency)
+  ) {
+    throw new StudentScheduleBillingError(
+      'invalid_request',
+      400,
+      'The amount must be exact in the supported currency and fit the ESL ledger.',
+    );
+  }
   const paymentId = randomUUID();
   await insertPayment(client, context, paymentId, payment, actorUserId);
   const creditEventId = creditPackage
@@ -1346,28 +1381,6 @@ export async function getRemainingStudentCredits(
   return summary.remaining;
 }
 
-export async function hasMatchingStudentReceipt(
-  client: PoolClient,
-  context: StudentContext,
-  payment: Pick<RecordStudentPaymentRequest, 'amountMinor' | 'currency'> & { receivedAt: string },
-): Promise<boolean> {
-  const match = await client.query(
-    `SELECT 1 FROM student_payment_records
-     WHERE student_id = $1 AND ${workspacePredicate('workspace_id', '$2', '$3')}
-       AND amount_minor = $4 AND currency = $5 AND received_at = $6
-       AND voided_at IS NULL LIMIT 1`,
-    [
-      context.id,
-      context.workspaceId,
-      DEFAULT_WORKSPACE_ID,
-      payment.amountMinor,
-      payment.currency,
-      payment.receivedAt,
-    ],
-  );
-  return match.rowCount === 1;
-}
-
 async function insertPayment(
   client: PoolClient,
   context: StudentContext,
@@ -1375,13 +1388,14 @@ async function insertPayment(
   params: RecordStudentPaymentRequest,
   actorUserId: string | null,
 ): Promise<void> {
-  await client.query(
+  const inserted = await client.query(
     `
     INSERT INTO student_payment_records (
       id, student_id, workspace_id, amount_minor, currency, method,
-      received_at, external_url, note, created_by
+      received_at, external_url, note, created_by, receipt_reference
     )
-    VALUES ($1, $2, $3, $4, $5, $6, $7::date, $8, $9, $10)
+    VALUES ($1, $2, $3, $4, $5, $6, $7::date, $8, $9, $10, $11)
+    ON CONFLICT (workspace_id, receipt_reference) WHERE receipt_reference IS NOT NULL DO NOTHING
     `,
     [
       id,
@@ -1400,8 +1414,16 @@ async function insertPayment(
       params.externalUrl ?? null,
       params.note ?? null,
       actorUserId,
+      params.receiptReference ?? null,
     ],
   );
+  if (inserted.rowCount === 0) {
+    throw new StudentScheduleBillingError(
+      'billing_request_conflict',
+      409,
+      'This receipt reference is already recorded. Check billing activity.',
+    );
+  }
 }
 
 function buildReminderRecommendations(params: {
@@ -1665,6 +1687,7 @@ function mapPayment(row: PaymentRow): StudentPaymentRecordDto {
     method: row.method ?? null,
     receivedAt,
     externalUrl: row.external_url ?? null,
+    ...(row.receipt_reference ? { receiptReference: row.receipt_reference } : {}),
     note: row.note ?? null,
     voidedAt: row.voided_at ? row.voided_at.toISOString() : null,
     createdAt: row.created_at.toISOString(),

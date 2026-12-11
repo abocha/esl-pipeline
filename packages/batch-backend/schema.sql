@@ -1614,6 +1614,7 @@ CREATE TABLE public.mcp_payment_previews (
     learner_name text NOT NULL,
     amount_minor integer NOT NULL,
     currency character(3) NOT NULL,
+    receipt_reference text NOT NULL,
     received_on date NOT NULL,
     timezone text NOT NULL,
     credits integer,
@@ -1625,7 +1626,8 @@ CREATE TABLE public.mcp_payment_previews (
     CONSTRAINT mcp_payment_previews_amount_minor_check CHECK ((amount_minor > 0)),
     CONSTRAINT mcp_payment_previews_check CHECK ((((confirmed_at IS NULL) AND (payment_id IS NULL) AND (credit_event_id IS NULL) AND (remaining_credits IS NULL)) OR ((confirmed_at IS NOT NULL) AND (payment_id IS NOT NULL) AND (remaining_credits IS NOT NULL) AND ((credit_event_id IS NULL) = (credits IS NULL))))),
     CONSTRAINT mcp_payment_previews_credits_check CHECK (((credits >= 1) AND (credits <= 500))),
-    CONSTRAINT mcp_payment_previews_currency_check CHECK ((currency ~ '^[A-Z]{3}$'::text))
+    CONSTRAINT mcp_payment_previews_currency_check CHECK ((currency ~ '^[A-Z]{3}$'::text)),
+    CONSTRAINT mcp_payment_previews_receipt_reference_check CHECK ((receipt_reference ~ '^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$'::text))
 );
 
 CREATE TABLE public.mcp_profile_identities (
@@ -2018,8 +2020,10 @@ CREATE TABLE public.student_payment_records (
     voided_by uuid,
     created_by uuid,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    receipt_reference text COLLATE pg_catalog."C",
     CONSTRAINT student_payment_records_amount_check CHECK ((amount_minor > 0)),
-    CONSTRAINT student_payment_records_currency_check CHECK ((currency ~ '^[A-Z]{3}$'::text))
+    CONSTRAINT student_payment_records_currency_check CHECK ((currency ~ '^[A-Z]{3}$'::text)),
+    CONSTRAINT student_payment_records_receipt_reference_check CHECK (((receipt_reference IS NULL) OR ((workspace_id IS NOT NULL) AND (receipt_reference ~ '^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$'::text))))
 );
 
 CREATE TABLE public.student_profile_candidate_draft_revisions (
@@ -2893,6 +2897,8 @@ CREATE INDEX profile_initial_enrichment_success_student_idx ON public.profile_in
 
 CREATE UNIQUE INDEX student_memory_snapshot_replay_key ON public.student_memory_snapshots USING btree (student_id, ((generation_notes ->> 'replayKey'::text))) WHERE (((generation_notes ->> 'replayKey'::text) IS NOT NULL) AND ((generation_notes ->> 'pendingEntryId'::text) IS NULL));
 
+CREATE UNIQUE INDEX student_payment_records_workspace_receipt_reference_idx ON public.student_payment_records USING btree (workspace_id, receipt_reference) WHERE (receipt_reference IS NOT NULL);
+
 CREATE INDEX student_profile_maintenance_changes_page ON public.student_profile_maintenance_changes USING btree (student_id, applied_at DESC, id DESC);
 
 CREATE UNIQUE INDEX student_profile_revisions_single_active ON public.student_profile_revisions USING btree (student_id) WHERE (status = 'active'::text);
@@ -3708,5 +3714,5 @@ VALUES
   ('0081_mcp_lesson_transcript_read_grants', 'cede1a7e66ed5e573d1a8f8966f0c5087b9e7af598322031ee96ee0c2e5823d7', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0082_mcp_income_report_read_grants', '92143259f5d4fba763ad23285796dba76edff6d44a5aeba56f5666a203d122d3', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0083_mcp_income_report_reconnect_scopes', '051e378ed8134c8640ab99c1ab0b1664aacf91a19b1b796bdf6ff1ffb27b73db', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
-  ('0084_mcp_payment_write', 'f121a9f3999c3982e81d06a31754f8d839fde83150cfe99aeaae7c448e3e46f3', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
+  ('0084_mcp_payment_write', '1c8fbf960cae51e00426378bd79ebd1a6b9aeec3a7c20ba51fc8297e445fe4a3', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
 ON CONFLICT (id) DO NOTHING;

@@ -4,6 +4,7 @@ import Provider, { type Configuration, errors, interactionPolicy } from 'oidc-pr
 import { z } from 'zod';
 
 import {
+  advertisedPrivateScopes,
   type BoundOAuthGrant,
   bindOAuthGrant,
   findValidOAuthGrant,
@@ -18,6 +19,8 @@ import {
   MCP_PAYMENT_WRITE_SCOPE,
   MCP_READ_SCOPE,
   MCP_TRANSCRIPT_READ_SCOPE,
+  type McpGrantPolicy,
+  requestedScope,
   revokeOAuthGrant,
 } from '../domain/mcp-oauth-grants.js';
 import { getUserById } from '../domain/user-repository.js';
@@ -44,15 +47,12 @@ const CHATGPT_CODEX_METADATA_REDIRECTS = new Set([
   'http://localhost/callback',
 ]);
 
-export interface McpOAuthConfig {
+export interface McpOAuthConfig extends McpGrantPolicy {
   issuer: string;
-  resource: string;
   refreshCookieName: string;
   cookieKeys: string[];
   jwks: { keys: Array<Record<string, unknown>> };
   billingClient?: { id: string; secret: string; redirectUri: string };
-  incomeReportEnabled?: boolean;
-  paymentWriteWorkspaceId?: string;
   allowHttpForTests?: boolean;
   clients?: Configuration['clients'];
   fetch?: Configuration['fetch'];
@@ -199,27 +199,6 @@ export function validateMcpOAuthConfig(config: McpOAuthConfig): McpOAuthConfig {
     throw new Error('The payment write pilot requires a workspace UUID and a private v3 client');
   }
   return config;
-}
-
-function advertisedPrivateScopes(config: McpOAuthConfig): string {
-  return [
-    MCP_ALL_READ_SCOPES,
-    ...(config.incomeReportEnabled ? [MCP_INCOME_REPORT_READ_SCOPE] : []),
-    ...(config.paymentWriteWorkspaceId ? [MCP_PAYMENT_WRITE_SCOPE] : []),
-  ].join(' ');
-}
-
-function requestedScope(config: McpOAuthConfig, scope: unknown, clientId: unknown): string | null {
-  if (scope === MCP_READ_SCOPE) return MCP_READ_SCOPE;
-  if (typeof scope !== 'string' || !config.billingClient || clientId !== config.billingClient.id)
-    return null;
-  const requested = scope.split(' ');
-  const scopes = new Set(requested);
-  if (!scopes.has(MCP_READ_SCOPE) || scopes.size !== requested.length) return null;
-  const canonical = advertisedPrivateScopes(config)
-    .split(' ')
-    .filter((candidate) => scopes.has(candidate));
-  return canonical.length === scopes.size ? canonical.join(' ') : null;
 }
 
 function expectedRedirect(clientId: string): string | null {
@@ -396,7 +375,7 @@ export function createMcpOAuthProvider(config: McpOAuthConfig, authService: Auth
   const { billingClient } = config;
   const billingClientScopes = advertisedPrivateScopes(config);
   const provider = new Provider(config.issuer, {
-    adapter: (name) => new McpOAuthAdapter(name),
+    adapter: (name) => new McpOAuthAdapter(name, config),
     clients: billingClient
       ? [
           ...(config.clients ?? []),
@@ -502,25 +481,11 @@ export function createMcpOAuthProvider(config: McpOAuthConfig, authService: Auth
       Interaction: 600,
       Session: 3600,
     },
-    async extraTokenClaims(_ctx, token) {
-      if (token.kind !== 'AccessToken') return undefined;
-      const grant = await findValidOAuthGrant(token.grantId);
-      if (
-        !grant ||
-        grant.userId !== token.accountId ||
-        grant.clientId !== token.clientId ||
-        grant.resource !== config.resource ||
-        requestedScope(config, grant.scope, grant.clientId) !== grant.scope
-      ) {
-        throw new errors.AccessDenied('Pipeline grant is no longer valid');
-      }
-      return undefined;
-    },
   });
   installOAuthDiagnostics(provider, config.resource, config.cookieKeys[0]!);
   // oidc-provider always includes its built-in `openid` claim scope in
   // discovery. This OAuth-only integration does not offer an OIDC identity
-  // scope; consent accepts only the resource's read scope.
+  // scope. Publish only the resource's supported scopes.
   provider.use(async (ctx, next) => {
     await next();
     if (ctx.oidc?.route === 'discovery' && ctx.body && typeof ctx.body === 'object') {
@@ -553,14 +518,8 @@ export async function verifyMcpOAuthCredential(
       !token.scopes.has(MCP_READ_SCOPE)
     )
       return null;
-    const grant = await findValidOAuthGrant(token.grantId);
-    if (
-      !grant ||
-      grant.userId !== token.accountId ||
-      grant.clientId !== token.clientId ||
-      grant.resource !== config.resource ||
-      requestedScope(config, grant.scope, grant.clientId) !== grant.scope
-    )
+    const grant = await findValidOAuthGrant(token.grantId, config);
+    if (!grant || grant.userId !== token.accountId || grant.clientId !== token.clientId)
       return null;
     return {
       ...grant,
@@ -572,9 +531,7 @@ export async function verifyMcpOAuthCredential(
       canReadTranscript:
         hasTranscriptScope(grant.scope) && token.scopes.has(MCP_TRANSCRIPT_READ_SCOPE),
       canPreparePayment:
-        grant.workspaceId === config.paymentWriteWorkspaceId &&
-        hasPaymentWriteScope(grant.scope) &&
-        token.scopes.has(MCP_PAYMENT_WRITE_SCOPE),
+        hasPaymentWriteScope(grant.scope) && token.scopes.has(MCP_PAYMENT_WRITE_SCOPE),
     };
   } catch {
     return null;
@@ -692,8 +649,8 @@ export function registerMcpOAuthRoutes(
   };
   if (config.paymentWriteWorkspaceId && config.billingClient) {
     registerMcpPaymentConfirmation(app, {
+      grantPolicy: config,
       origin: new URL(config.resource).origin,
-      resource: config.resource,
       workspaceId: config.paymentWriteWorkspaceId,
       clientId: config.billingClient.id,
       requirePipelineUser,

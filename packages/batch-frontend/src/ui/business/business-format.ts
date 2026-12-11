@@ -17,12 +17,7 @@ export function formatDateTime(value: string, timezone?: string): string {
   });
 }
 
-export function formatMoney(amountMinor: number, currency: string): string {
-  return `${currency} ${(amountMinor / 100).toLocaleString('en-US', {
-    maximumFractionDigits: 2,
-    minimumFractionDigits: 2,
-  })}`;
-}
+export { formatStudentPaymentAmount as formatMoney } from '@esl-pipeline/contracts';
 
 export function formatHours(minutes: number): string {
   const hours = minutes / 60;

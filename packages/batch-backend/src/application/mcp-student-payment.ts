@@ -1,14 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 
-import type { McpPaymentPreviewInput } from '@esl-pipeline/contracts';
+import { type McpPaymentPreviewInput, parseStudentPaymentAmount } from '@esl-pipeline/contracts';
 
-import { type BoundOAuthGrant, MCP_PAYMENT_WRITE_SCOPE } from '../domain/mcp-oauth-grants.js';
+import {
+  type BoundOAuthGrant,
+  hasPaymentWriteScope,
+  type McpGrantPolicy,
+  readEligibleOAuthGrant,
+} from '../domain/mcp-oauth-grants.js';
 import { setStudentActivityActor } from '../domain/student-activity-recording.js';
 import { readWorkspaceTimezone } from '../domain/workspace-timezone.js';
 import {
   getRemainingStudentCredits,
-  hasMatchingStudentReceipt,
   insertReceivedStudentPayment,
   withPgTransaction,
 } from './student-schedule-billing.js';
@@ -21,6 +25,7 @@ export interface PaymentPreview {
   workspace_name: string;
   amount_minor: number;
   currency: string;
+  receipt_reference: string;
   received_date: string;
   timezone: string;
   credits: number | null;
@@ -31,7 +36,7 @@ export interface PaymentPreview {
   remaining_credits: string | null;
 }
 
-type PaymentAccess = Pick<BoundOAuthGrant, 'userId' | 'workspaceId' | 'clientId' | 'resource'>;
+type PaymentAccess = Pick<BoundOAuthGrant, 'userId' | 'workspaceId' | 'clientId'>;
 const previewColumns =
   "*, to_char(received_on, 'YYYY-MM-DD') AS received_date, expires_at <= clock_timestamp() AS expired";
 
@@ -49,39 +54,31 @@ async function requirePaymentContext(
   access: PaymentAccess,
   grantId: string,
   studentId: string,
+  policy: McpGrantPolicy,
   lock: boolean,
 ) {
+  const grant = await readEligibleOAuthGrant(client, grantId, policy, true);
+  if (
+    !grant ||
+    !hasPaymentWriteScope(grant.scope) ||
+    grant.userId !== access.userId ||
+    grant.workspaceId !== access.workspaceId ||
+    grant.clientId !== access.clientId
+  )
+    throw new PaymentPreviewError(404, 'Payment preview unavailable.');
   const {
     rows: [target],
-  } = await client.query<{ student: string; workspace: string }>(
-    `SELECT s.student, w.name AS workspace
-     FROM mcp_oauth_grants g
-     JOIN users u ON u.id = g.user_id AND u.is_active
-     JOIN workspaces w ON w.id = g.workspace_id
-     JOIN workspace_memberships m ON m.user_id = u.id AND m.workspace_id = w.id
-     JOIN students s ON s.id = $7 AND s.workspace_id = w.id AND s.archived_at IS NULL
-     WHERE g.id = $1 AND g.user_id = $2 AND g.workspace_id = $3
-       AND g.client_id = $4 AND g.resource = $5
-       AND $6 = ANY(string_to_array(g.scope, ' '))
-       AND m.role IN ('owner', 'admin')
-       AND g.revoked_at IS NULL AND g.expires_at > clock_timestamp()
-     ${lock ? 'FOR SHARE OF g, u, w, m FOR NO KEY UPDATE OF s' : ''}`,
-    [
-      grantId,
-      access.userId,
-      access.workspaceId,
-      access.clientId,
-      access.resource,
-      MCP_PAYMENT_WRITE_SCOPE,
-      studentId,
-    ],
+  } = await client.query<{ student: string }>(
+    `SELECT student FROM students WHERE id = $1 AND workspace_id = $2 AND archived_at IS NULL
+     ${lock ? 'FOR NO KEY UPDATE' : ''}`,
+    [studentId, grant.workspaceId],
   );
   if (!target) throw new PaymentPreviewError(404, 'Payment preview unavailable.');
   return {
     id: studentId,
     name: target.student,
     workspaceId: access.workspaceId,
-    workspaceName: target.workspace,
+    workspaceName: grant.workspaceName,
     timezone: await readWorkspaceTimezone(client, access.workspaceId),
   };
 }
@@ -109,10 +106,12 @@ function checkPreview(
 export async function createPaymentPreview(
   grant: BoundOAuthGrant,
   input: McpPaymentPreviewInput,
+  policy: McpGrantPolicy,
 ): Promise<PaymentPreview> {
   return withPgTransaction(async (client) => {
     const studentId = input.studentId.toLowerCase();
-    const target = await requirePaymentContext(client, grant, grant.id, studentId, false);
+    const target = await requirePaymentContext(client, grant, grant.id, studentId, policy, false);
+    const amountMinor = parseStudentPaymentAmount(input.amount)!; // Validated by the MCP input schema.
     const today = new Intl.DateTimeFormat('en-CA', {
       timeZone: target.timezone,
       year: 'numeric',
@@ -128,8 +127,8 @@ export async function createPaymentPreview(
     await client.query(
       `INSERT INTO mcp_payment_previews (
         id, grant_id, request_id, actor_id, workspace_id, student_id,
-        workspace_name, learner_name, amount_minor, currency, received_on, timezone, credits, expires_at
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,clock_timestamp() + interval '10 minutes')
+        workspace_name, learner_name, amount_minor, currency, receipt_reference, received_on, timezone, credits, expires_at
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,clock_timestamp() + interval '10 minutes')
        ON CONFLICT (grant_id, request_id) DO NOTHING`,
       [
         randomUUID(),
@@ -140,8 +139,9 @@ export async function createPaymentPreview(
         studentId,
         target.workspaceName,
         target.name,
-        input.amountMinor,
+        amountMinor,
         input.currency,
+        input.receiptReference,
         input.receivedOn,
         target.timezone,
         input.credits,
@@ -156,8 +156,9 @@ export async function createPaymentPreview(
     if (!preview) throw new PaymentPreviewError(404, 'Payment preview unavailable.');
     if (
       preview.student_id !== studentId ||
-      preview.amount_minor !== input.amountMinor ||
+      preview.amount_minor !== amountMinor ||
       preview.currency !== input.currency ||
+      preview.receipt_reference !== input.receiptReference ||
       preview.received_date !== input.receivedOn ||
       preview.credits !== input.credits
     ) {
@@ -175,6 +176,7 @@ export async function reviewPaymentPreview(
   access: PaymentAccess,
   previewId: string,
   confirm: boolean,
+  policy: McpGrantPolicy,
 ): Promise<PaymentPreview> {
   return withPgTransaction(async (client) => {
     const {
@@ -191,24 +193,18 @@ export async function reviewPaymentPreview(
       access,
       preview.grant_id,
       preview.student_id,
+      policy,
       confirm,
     );
     checkPreview(preview, target);
     if (!confirm || preview.payment_id) return preview;
 
-    // Tutor confirmations serialize on the learner row. The canonical ledger
-    // also detects an existing matching receipt recorded directly in Business.
     const payment = {
       amountMinor: preview.amount_minor,
       currency: preview.currency,
       receivedAt: preview.received_date,
+      receiptReference: preview.receipt_reference,
     };
-    if (await hasMatchingStudentReceipt(client, target, payment)) {
-      throw new PaymentPreviewError(
-        409,
-        'A matching receipt already exists. Review the payment in Business.',
-      );
-    }
     await setStudentActivityActor(client, access.userId);
     const { paymentId, creditEventId } = await insertReceivedStudentPayment(
       client,
@@ -216,6 +212,7 @@ export async function reviewPaymentPreview(
       payment,
       access.userId,
       preview.credits === null ? null : { lessons: preview.credits, note: null },
+      true,
     );
     const balance = await getRemainingStudentCredits(client, target);
     const {

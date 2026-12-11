@@ -1,11 +1,15 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 
+import { formatStudentPaymentAmount } from '@esl-pipeline/contracts';
+
 import {
   type PaymentPreview,
   PaymentPreviewError,
   reviewPaymentPreview,
 } from '../application/mcp-student-payment.js';
+import { StudentScheduleBillingError } from '../application/student-schedule-billing.js';
+import type { McpGrantPolicy } from '../domain/mcp-oauth-grants.js';
 import { withSanitizedPgLogging } from '../infrastructure/db.js';
 
 const route = '/mcp/payment-confirmation/:id';
@@ -20,8 +24,8 @@ export function paymentConfirmationPath(id: string): string {
 export function registerMcpPaymentConfirmation(
   app: FastifyInstance,
   options: {
+    grantPolicy: McpGrantPolicy;
     origin: string;
-    resource: string;
     workspaceId: string;
     clientId: string;
     requirePipelineUser: (request: FastifyRequest) => Promise<BrowserUser | null>;
@@ -48,18 +52,12 @@ export function registerMcpPaymentConfirmation(
   }
 
   function previewPage(reply: FastifyReply, preview: PaymentPreview, user: BrowserUser) {
-    const formatter = new Intl.NumberFormat('en', {
-      style: 'currency',
-      currency: preview.currency,
-      currencyDisplay: 'code',
-    });
-    const amount = formatter.format(
-      preview.amount_minor / 10 ** formatter.resolvedOptions().maximumFractionDigits!,
-    );
+    const amount = formatStudentPaymentAmount(preview.amount_minor, preview.currency);
     const details = `<dl>
       <dt>Workspace</dt><dd>${escapeHtml(preview.workspace_name)}</dd>
       <dt>Learner</dt><dd><a href="/students/${preview.student_id}/overview" target="_blank" rel="noopener noreferrer">${escapeHtml(preview.learner_name)}</a></dd>
       <dt>Amount received</dt><dd>${escapeHtml(amount)}</dd>
+      <dt>Receipt reference</dt><dd>${escapeHtml(preview.receipt_reference)}</dd>
       <dt>Date received</dt><dd>${preview.received_date} (${escapeHtml(preview.timezone)})</dd>
       <dt>Lesson credits to add</dt><dd>${preview.credits ?? 'None'}</dd></dl>`;
     if (preview.payment_id) {
@@ -117,10 +115,11 @@ export function registerMcpPaymentConfirmation(
           { ...options, userId: user.id },
           id.data,
           confirm,
+          options.grantPolicy,
         );
         return previewPage(reply, preview, user);
       } catch (error) {
-        if (error instanceof PaymentPreviewError) {
+        if (error instanceof PaymentPreviewError || error instanceof StudentScheduleBillingError) {
           return sendPage(
             reply.code(error.status),
             'Payment preview unavailable',

@@ -6,6 +6,7 @@ import { z } from 'zod';
 
 import {
   type FindStudentResultDto,
+  formatStudentPaymentAmount,
   type GetStudentTeachingContextResultDto,
   mcpLessonDetailInputSchema,
   mcpLessonDetailSchema,
@@ -522,7 +523,7 @@ function createServer(config: McpOAuthConfig, grant: McpOAuthCredential | null):
     const descriptor = {
       title: 'Prepare a received payment',
       description:
-        'Prepare a record for money the tutor already received. Ask if the learner, amount, currency, workspace-local receipt date, or number of credits is unclear. Resolve the exact learner with find_student. Use null credits only for a cash-only receipt. Show the returned preview and send the tutor to the ESL Pipeline link to confirm and see the recorded IDs and balance.',
+        'Prepare a record for money already received. Resolve the learner with find_student and ask the tutor to identify the exact ESL learner if several match. Get the exact amount, currency, workspace-local receipt date, credit count, and original receipt reference from the tutor. Reuse that reference across Tutor and Business. Use null credits only for a cash-only receipt. Show amountDisplay in the preview and use the ESL Pipeline link for confirmation and the recorded IDs and balance.',
       inputSchema: mcpPaymentPreviewInputSchema,
       outputSchema: mcpPaymentPreviewSchema,
       annotations: {
@@ -551,14 +552,16 @@ function createServer(config: McpOAuthConfig, grant: McpOAuthCredential | null):
         };
       }
       try {
-        const preview = await createPaymentPreview(grant, input);
+        const preview = await createPaymentPreview(grant, input, config);
         return {
           structuredContent: {
             workspace: preview.workspace_name,
             studentId: preview.student_id,
             learner: preview.learner_name,
             amountMinor: preview.amount_minor,
+            amountDisplay: formatStudentPaymentAmount(preview.amount_minor, preview.currency),
             currency: preview.currency,
+            receiptReference: preview.receipt_reference,
             receivedOn: preview.received_date,
             timezone: preview.timezone,
             credits: preview.credits,
