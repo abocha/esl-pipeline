@@ -257,6 +257,7 @@ async function authorize(
   params: Record<string, string> = {},
   approveTranscript = true,
   approveIncomeReport = true,
+  approveBilling = true,
 ) {
   const initial = await browser.request('GET', authorizeUrl(params, authIssuer, authResource));
   const callbackUri = params.redirect_uri ?? redirectUri;
@@ -277,6 +278,9 @@ async function authorize(
       offeredWorkspaceIds: offeredWorkspaceIds!,
       ...(approveTranscript && consent.body.includes('name="approveTranscript"')
         ? { approveTranscript: 'yes' }
+        : {}),
+      ...(approveBilling && consent.body.includes('name="approveBilling"')
+        ? { approveBilling: 'yes' }
         : {}),
       ...(approveIncomeReport && consent.body.includes('name="approveIncomeReport"')
         ? { approveIncomeReport: 'yes' }
@@ -506,18 +510,26 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
     const disabled = await makeApp({ ...oauthConfig, billingClient });
     const teaching = 'teaching_context.read';
     const income = `${teaching} income_report.read`;
-    const connect = (scope: string, approve = true, selectedWorkspace = workspaceId) =>
+    const connect = (
+      scope: string,
+      approve = true,
+      selectedWorkspace = workspaceId,
+      browser = new Browser(pilot.app, owner.refreshCookie),
+      approveBilling = true,
+      approveTranscript = true,
+    ) =>
       authorize(
-        new Browser(pilot.app, owner.refreshCookie),
+        browser,
         selectedWorkspace,
         issuer,
         resource,
         { ...billingOAuthParams, scope },
-        true,
+        approveTranscript,
         approve,
+        approveBilling,
       );
-    const tokenFor = async (scope: string, selectedWorkspace = workspaceId) => {
-      const { callback } = await connect(scope, true, selectedWorkspace);
+    const tokenFor = async (scope: string, selectedWorkspace = workspaceId, browser?: Browser) => {
+      const { callback } = await connect(scope, true, selectedWorkspace, browser);
       expect(callback?.statusCode).toBe(303);
       const code = new URL(callback!.headers.location!).searchParams.get('code')!;
       const response = await exchange(
@@ -605,7 +617,9 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
       expect(denied.callback?.json().error).toBe('income_report_consent_required');
 
       const teachingToken = (await tokenFor(teaching)).access_token;
-      const billingToken = (await tokenFor(`${teaching} billing.read`)).access_token;
+      const reconnectBrowser = new Browser(pilot.app, owner.refreshCookie);
+      const billed = await tokenFor(`${teaching} billing.read`, workspaceId, reconnectBrowser);
+      const billingToken = billed.access_token;
       for (const token of [teachingToken, billingToken]) {
         const result = rpcBody(await report(token)).result;
         expect(result.isError).toBe(true);
@@ -633,6 +647,60 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
       expect((await rpc(foreignToken, 'tools/list')).body).not.toContain(
         'get_workspace_income_report',
       );
+
+      // ChatGPT keeps previously granted scopes when reopening the tool's authorization challenge.
+      const challenge = rpcBody(await report(billingToken)).result._meta['mcp/www_authenticate'][0];
+      const challengedScopes = /scope="([^"]+)"/.exec(challenge)?.[1];
+      expect(challengedScopes).toBe(income);
+      const reconnectScopes = `billing.read ${challengedScopes}`;
+      const deniedReport = await connect(reconnectScopes, false, workspaceId, reconnectBrowser);
+      expect(deniedReport.consent.body).toContain('name="approveIncomeReport"');
+      expect(deniedReport.consent.body).toContain('name="approveBilling"');
+      expect(deniedReport.callback?.json().error).toBe('income_report_consent_required');
+      const deniedBilling = await connect(
+        reconnectScopes,
+        true,
+        workspaceId,
+        reconnectBrowser,
+        false,
+      );
+      expect(deniedBilling.callback?.json().error).toBe('billing_consent_required');
+      const deniedTranscript = await connect(
+        `${reconnectScopes} lesson_transcript.read`,
+        true,
+        workspaceId,
+        reconnectBrowser,
+        true,
+        false,
+      );
+      expect(deniedTranscript.callback?.json().error).toBe('transcript_consent_required');
+      const reconnectToken = (await tokenFor(reconnectScopes, workspaceId, reconnectBrowser))
+        .access_token;
+      expect(rpcBody(await report(reconnectToken)).result.structuredContent.scope).toBe(
+        'active_assigned_learners',
+      );
+      expect(rpcBody(await report(billingToken)).result.structuredContent).toBeUndefined();
+      const preservedBilling = rpcBody(
+        await rpc(reconnectToken, 'tools/call', {
+          name: 'get_student_billing',
+          arguments: { studentId: active.id, receivedFrom: '2026-12-01' },
+        }),
+      ).result;
+      expect(preservedBilling.structuredContent.payments).toHaveLength(2);
+      const transcriptAndIncome = (
+        await tokenFor(`${reconnectScopes} lesson_transcript.read`, workspaceId, reconnectBrowser)
+      ).access_token;
+      expect(rpcBody(await report(transcriptAndIncome)).result.structuredContent.scope).toBe(
+        'active_assigned_learners',
+      );
+      const unsolicitedUpgrade = await refresh(
+        billed.refresh_token,
+        { client_id: billingClient.id, scope: reconnectScopes },
+        pilot.app,
+        billingAuthorization,
+      );
+      expect(unsolicitedUpgrade.statusCode).toBe(400);
+      expect(unsolicitedUpgrade.json().error).toBe('invalid_scope');
 
       const { access_token: incomeToken, refresh_token: incomeRefresh } = await tokenFor(income);
       expect((await rpc(incomeToken, 'tools/list', undefined, disabled.app)).statusCode).toBe(401);
@@ -675,6 +743,8 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
         ),
       );
       expect((await report(incomeToken)).statusCode).toBe(401);
+      expect((await report(reconnectToken)).statusCode).toBe(401);
+      expect((await report(transcriptAndIncome)).statusCode).toBe(401);
     } finally {
       await pilot.app.close();
       await disabled.app.close();

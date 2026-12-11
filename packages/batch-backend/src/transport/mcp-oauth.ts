@@ -7,15 +7,13 @@ import {
   bindOAuthGrant,
   findValidOAuthGrant,
   hasBillingScope,
+  hasIncomeReportScope,
   hasTranscriptScope,
   listOAuthWorkspaces,
   MCP_ALL_READ_SCOPES,
   MCP_BILLING_READ_SCOPE,
   MCP_INCOME_REPORT_READ_SCOPE,
   MCP_READ_SCOPE,
-  MCP_TEACHING_AND_BILLING_SCOPE,
-  MCP_TEACHING_AND_INCOME_REPORT_SCOPE,
-  MCP_TEACHING_AND_TRANSCRIPT_SCOPE,
   MCP_TRANSCRIPT_READ_SCOPE,
   revokeOAuthGrant,
 } from '../domain/mcp-oauth-grants.js';
@@ -178,31 +176,23 @@ export function validateMcpOAuthConfig(config: McpOAuthConfig): McpOAuthConfig {
   return config;
 }
 
+function advertisedPrivateScopes(config: McpOAuthConfig): string {
+  return config.incomeReportEnabled
+    ? `${MCP_ALL_READ_SCOPES} ${MCP_INCOME_REPORT_READ_SCOPE}`
+    : MCP_ALL_READ_SCOPES;
+}
+
 function requestedScope(config: McpOAuthConfig, scope: unknown, clientId: unknown): string | null {
   if (scope === MCP_READ_SCOPE) return MCP_READ_SCOPE;
   if (typeof scope !== 'string' || !config.billingClient || clientId !== config.billingClient.id)
     return null;
-  const scopes = scope.split(' ');
-  if (
-    config.incomeReportEnabled &&
-    scopes.length === 2 &&
-    scopes.includes(MCP_READ_SCOPE) &&
-    scopes.includes(MCP_INCOME_REPORT_READ_SCOPE)
-  ) {
-    return MCP_TEACHING_AND_INCOME_REPORT_SCOPE;
-  }
-  if (new Set(scopes).size !== scopes.length) return null;
-  const canonical = [MCP_READ_SCOPE, MCP_BILLING_READ_SCOPE, MCP_TRANSCRIPT_READ_SCOPE]
-    .filter((candidate) => scopes.includes(candidate))
-    .join(' ');
-  return scopes.length === canonical.split(' ').length &&
-    [
-      MCP_TEACHING_AND_BILLING_SCOPE,
-      MCP_TEACHING_AND_TRANSCRIPT_SCOPE,
-      MCP_ALL_READ_SCOPES,
-    ].includes(canonical)
-    ? canonical
-    : null;
+  const requested = scope.split(' ');
+  const scopes = new Set(requested);
+  if (!scopes.has(MCP_READ_SCOPE) || scopes.size !== requested.length) return null;
+  const canonical = advertisedPrivateScopes(config)
+    .split(' ')
+    .filter((candidate) => scopes.has(candidate));
+  return canonical.length === scopes.size ? canonical.join(' ') : null;
 }
 
 function expectedRedirect(clientId: string): string | null {
@@ -377,9 +367,7 @@ export function createMcpOAuthProvider(config: McpOAuthConfig, authService: Auth
     );
 
   const { billingClient } = config;
-  const billingClientScopes = config.incomeReportEnabled
-    ? `${MCP_ALL_READ_SCOPES} ${MCP_INCOME_REPORT_READ_SCOPE}`
-    : MCP_ALL_READ_SCOPES;
+  const billingClientScopes = advertisedPrivateScopes(config);
   const provider = new Provider(config.issuer, {
     adapter: (name) => new McpOAuthAdapter(name),
     clients: billingClient
@@ -551,7 +539,7 @@ export async function verifyMcpOAuthCredential(
       ...grant,
       canReadIncomeReport:
         config.incomeReportEnabled === true &&
-        grant.scope === MCP_TEACHING_AND_INCOME_REPORT_SCOPE &&
+        hasIncomeReportScope(grant.scope) &&
         token.scopes.has(MCP_INCOME_REPORT_READ_SCOPE),
       canReadBilling: hasBillingScope(grant.scope) && token.scopes.has(MCP_BILLING_READ_SCOPE),
       canReadTranscript:
@@ -714,7 +702,7 @@ export function registerMcpOAuthRoutes(
       }
       const billing = hasBillingScope(scope);
       const transcript = hasTranscriptScope(scope);
-      const incomeReport = scope === MCP_TEACHING_AND_INCOME_REPORT_SCOPE;
+      const incomeReport = hasIncomeReportScope(scope);
       const workspaces = await listOAuthWorkspaces(
         user.id,
         billing || transcript || incomeReport,
@@ -756,6 +744,7 @@ export function registerMcpOAuthRoutes(
        <input type="hidden" name="csrf" value="${csrf}">
        <input type="hidden" name="offeredWorkspaceIds" value="${offeredWorkspaceIds}">
        ${choices}
+       ${incomeReport && billing ? '<p><label><input type="checkbox" name="approveBilling" value="yes" required> Keep read access to recorded student payments and credit balances.</label></p>' : ''}
        ${transcript ? '<p><label><input type="checkbox" name="approveTranscript" value="yes" required> Allow ChatGPT to read the confirmed transcript of a selected lesson, including the full text when explicitly requested.</label></p>' : ''}
        ${incomeReport ? '<p><label><input type="checkbox" name="approveIncomeReport" value="yes" required> Allow ChatGPT to read monthly payment totals, completed lesson value and prepaid lesson coverage for active learners assigned to the Default workspace. Only a workspace owner can approve. Archived learners and unassigned records are excluded. Totals may differ from Business.</label></p>' : ''}
        <p><button type="submit">Authorize read access</button></p></form></html>`,
@@ -771,6 +760,7 @@ export function registerMcpOAuthRoutes(
       offeredWorkspaceIds?: string;
       approveTranscript?: string;
       approveIncomeReport?: string;
+      approveBilling?: string;
     };
   }>('/oauth/interaction/:uid/confirm', interactionOptions, async (request, reply) => {
     reply.header('cache-control', 'no-store');
@@ -803,7 +793,10 @@ export function registerMcpOAuthRoutes(
     if (transcript && request.body.approveTranscript !== 'yes') {
       return reply.code(403).send({ error: 'transcript_consent_required' });
     }
-    const incomeReport = scope === MCP_TEACHING_AND_INCOME_REPORT_SCOPE;
+    const incomeReport = hasIncomeReportScope(scope);
+    if (incomeReport && hasBillingScope(scope) && request.body.approveBilling !== 'yes') {
+      return reply.code(403).send({ error: 'billing_consent_required' });
+    }
     if (incomeReport && request.body.approveIncomeReport !== 'yes') {
       return reply.code(403).send({ error: 'income_report_consent_required' });
     }
