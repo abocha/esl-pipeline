@@ -560,7 +560,7 @@ ESL_ECR_REGISTRY=<account>.dkr.ecr.ap-southeast-1.amazonaws.com \
 ```
 
 Omit `--plan` only for an authorized deploy. The script tries the whole enabled image bundle from
-ECR with bounded timeouts. On failure, it uses GHCR for the *entire* bundle before any database or
+ECR with bounded timeouts. On failure, it uses GHCR for the _entire_ bundle before any database or
 service changes. To force GHCR, set `ESL_IMAGE_PREFIX=ghcr.io/abocha/esl-pipeline` for that run.
 A registry change alone does not restart services or run migrations when the digests are identical.
 Rollback still uses the retained image refs and the usual schema checks. Do not expire the current

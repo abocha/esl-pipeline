@@ -23,7 +23,12 @@ else if (args[0] === 'login') {
   if (scenario.ecrLoginFail) fail();
 } else if (args[0] === 'pull') {
   output('fixture layer: Pull complete');
-  if (scenario.pullFail || (scenario.ecrPullFail && args.at(-1).includes('.ecr.') && args.at(-1).includes('/batch-frontend:'))) {
+  if (
+    scenario.pullFail ||
+    (scenario.ecrPullFail &&
+      args.at(-1).includes('.ecr.') &&
+      args.at(-1).includes('/batch-frontend:'))
+  ) {
     console.error('fixture registry unavailable');
     process.exit(17);
   }
