@@ -138,7 +138,7 @@ test('backend runtime image copies the runtime-owned prompt asset tree', () => {
 test('production infrastructure stays on controlled official image lines', () => {
   assert.match(
     dockerfiles.get('frontend'),
-    /^FROM nginx:1\.31\.8-alpine3\.24-slim@sha256:[\da-f]{64} AS runtime$/mu,
+    /^FROM nginx:1\.31\.11-alpine3\.24-slim@sha256:[\da-f]{64} AS runtime$/mu,
   );
   assert.match(
     composeService('caddy-edge'),

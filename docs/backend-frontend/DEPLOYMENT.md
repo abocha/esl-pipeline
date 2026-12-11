@@ -299,14 +299,15 @@ or pull explicit image refs first, export the image variables above, then run `p
 ### Production image bases
 
 The backend, frontend builder, and Telegram bot Node stages use digest-pinned
-`node:24.22.3-trixie-slim`. Build and runtime stages share Debian/glibc so native dependencies
+`node:24.24.0-trixie-slim`. Build and runtime stages share Debian/glibc so native dependencies
 compile against the runtime's C library. The frontend runtime remains rootless nginx on the controlled
 Alpine-slim line; Caddy, PostgreSQL, and Redis remain on controlled official Alpine variants. See
 the three production Dockerfiles and [`docker-compose.prod.yml`](../../docker-compose.prod.yml) for
 the current lines.
 
-The frontend runtime uses `nginx:1.31.8-alpine3.24-slim`. See the
-[Nginx advisories](https://nginx.org/en/security_advisories.html).
+The frontend runtime uses `nginx:1.31.11-alpine3.24-slim` and requires Alpine's fixed `zlib` version
+`1.4-r0` or later. See the [nginx advisories](https://nginx.org/en/security_advisories.html) and
+[Alpine security tracker](https://security.alpinelinux.org/vuln/CVE-2026-4738).
 The current Nginx configuration terminates no TLS/HTTP/3 and enables no AIO, alias, slice or SSI;
 version-based CVE matches alone do not establish exploitability. Keep patch selection current
 without treating this dated selection as a permanent security guarantee.

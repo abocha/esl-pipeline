@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 
-FROM node:24.22.3-trixie-slim@sha256:af02d57b57719b9657a45199a79264a9437940cd55b3c7b3fc99615654f124a0 AS build
+FROM node:24.24.0-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b80577e25f9cbf303aa6f7 AS build
 
 ENV CI=true
 
@@ -31,7 +31,7 @@ RUN --network=none --mount=type=cache,id=pnpm-store,target=/app/.pnpm-store/v11 
     pnpm -r --workspace-concurrency=1 --filter @esl-pipeline/telegram-ops-bot... run build \
     && pnpm --store-dir=/app/.pnpm-store/v11 --offline --trust-lockfile --frozen-lockfile --filter @esl-pipeline/telegram-ops-bot deploy --prod /app/deployed
 
-FROM node:24.22.3-trixie-slim@sha256:af02d57b57719b9657a45199a79264a9437940cd55b3c7b3fc99615654f124a0 AS runtime
+FROM node:24.24.0-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b80577e25f9cbf303aa6f7 AS runtime
 
 ENV NODE_ENV=production \
     CI=true
