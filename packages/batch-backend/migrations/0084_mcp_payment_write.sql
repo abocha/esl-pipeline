@@ -7,11 +7,10 @@ ALTER TABLE mcp_oauth_grants
 ALTER TABLE student_payment_records
   ADD COLUMN receipt_reference text COLLATE "C",
   ADD CONSTRAINT student_payment_records_receipt_reference_check CHECK (
-    receipt_reference IS NULL OR (
-      workspace_id IS NOT NULL AND receipt_reference ~ '^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$'
-    )
+    receipt_reference IS NULL OR receipt_reference ~ '^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$'
   );
 
+-- Workspace deletion detaches retained receipts. NULL workspace IDs are distinct in this index.
 CREATE UNIQUE INDEX student_payment_records_workspace_receipt_reference_idx
   ON student_payment_records (workspace_id, receipt_reference)
   WHERE receipt_reference IS NOT NULL;

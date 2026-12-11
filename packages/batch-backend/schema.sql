@@ -2023,7 +2023,7 @@ CREATE TABLE public.student_payment_records (
     receipt_reference text COLLATE pg_catalog."C",
     CONSTRAINT student_payment_records_amount_check CHECK ((amount_minor > 0)),
     CONSTRAINT student_payment_records_currency_check CHECK ((currency ~ '^[A-Z]{3}$'::text)),
-    CONSTRAINT student_payment_records_receipt_reference_check CHECK (((receipt_reference IS NULL) OR ((workspace_id IS NOT NULL) AND (receipt_reference ~ '^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$'::text))))
+    CONSTRAINT student_payment_records_receipt_reference_check CHECK (((receipt_reference IS NULL) OR (receipt_reference ~ '^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$'::text)))
 );
 
 CREATE TABLE public.student_profile_candidate_draft_revisions (
@@ -3714,5 +3714,5 @@ VALUES
   ('0081_mcp_lesson_transcript_read_grants', 'cede1a7e66ed5e573d1a8f8966f0c5087b9e7af598322031ee96ee0c2e5823d7', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0082_mcp_income_report_read_grants', '92143259f5d4fba763ad23285796dba76edff6d44a5aeba56f5666a203d122d3', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0083_mcp_income_report_reconnect_scopes', '051e378ed8134c8640ab99c1ab0b1664aacf91a19b1b796bdf6ff1ffb27b73db', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
-  ('0084_mcp_payment_write', '1c8fbf960cae51e00426378bd79ebd1a6b9aeec3a7c20ba51fc8297e445fe4a3', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
+  ('0084_mcp_payment_write', 'd8ea7b9e16bf07ac75a89f2172083ca8912650b15ae3eb0861474f0ba13dd1b9', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
 ON CONFLICT (id) DO NOTHING;

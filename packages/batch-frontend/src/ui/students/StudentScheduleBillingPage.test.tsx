@@ -419,6 +419,7 @@ describe('StudentScheduleBillingPage', () => {
     fireEvent.click(paymentTrigger);
     const dialog = screen.getByRole('dialog', { name: 'Add billing entry' });
     fireEvent.click(within(dialog).getByRole('radio', { name: 'Payment only' }));
+    expect(within(dialog).queryByLabelText(/^Receipt reference/)).toBeNull();
     const form = within(dialog).getByRole('button', { name: 'Save entry' }).closest('form')!;
     fireEvent.change(within(form).getByLabelText('Amount received'), {
       target: { value: '97.50' },

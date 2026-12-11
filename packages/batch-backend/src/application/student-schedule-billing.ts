@@ -1358,7 +1358,7 @@ export async function insertReceivedStudentPayment(
     );
   }
   const paymentId = randomUUID();
-  await insertPayment(client, context, paymentId, payment, actorUserId);
+  await insertPayment(client, context, paymentId, payment, actorUserId, requireReceiptReference);
   const creditEventId = creditPackage
     ? await insertCreditEvent(client, {
         context,
@@ -1387,7 +1387,41 @@ async function insertPayment(
   id: string,
   params: RecordStudentPaymentRequest,
   actorUserId: string | null,
+  requireReceiptReference: boolean,
 ): Promise<void> {
+  const currency = params.currency.toUpperCase();
+  const receivedAt =
+    params.receivedAt ??
+    new Intl.DateTimeFormat('en-CA', {
+      timeZone: await getScheduleTimezone(client, context),
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+  if (requireReceiptReference) {
+    const matchingLegacyReceipt = await client.query(
+      `SELECT 1 FROM student_payment_records
+       WHERE student_id = $1 AND ${workspacePredicate('workspace_id', '$2', '$3')}
+         AND received_at = $4::date AND amount_minor = $5 AND currency = $6
+         AND receipt_reference IS NULL AND voided_at IS NULL
+       LIMIT 1`,
+      [
+        context.id,
+        context.workspaceId,
+        DEFAULT_WORKSPACE_ID,
+        receivedAt,
+        params.amountMinor,
+        currency,
+      ],
+    );
+    if (matchingLegacyReceipt.rowCount === 1) {
+      throw new StudentScheduleBillingError(
+        'billing_request_conflict',
+        409,
+        'A payment with these details has no receipt reference. Reconcile it in Business before recording another payment.',
+      );
+    }
+  }
   const inserted = await client.query(
     `
     INSERT INTO student_payment_records (
@@ -1402,15 +1436,9 @@ async function insertPayment(
       context.id,
       context.workspaceId,
       params.amountMinor,
-      params.currency.toUpperCase(),
+      currency,
       params.method ?? null,
-      params.receivedAt ??
-        new Intl.DateTimeFormat('en-CA', {
-          timeZone: await getScheduleTimezone(client, context),
-          year: 'numeric',
-          month: '2-digit',
-          day: '2-digit',
-        }).format(new Date()),
+      receivedAt,
       params.externalUrl ?? null,
       params.note ?? null,
       actorUserId,

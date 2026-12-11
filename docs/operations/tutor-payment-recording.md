@@ -40,10 +40,12 @@ The ledger stores hundredths of the currency unit, including VND. Enter the exac
 amount in Tutor and Business. For example, 12,000 VND is stored as 1,200,000 and shown as
 VND 12,000.00. New referenced receipts must use a supported currency and an amount that fits its
 precision and the ledger exactly. Existing receipts keep their stored amounts and references.
-Receipts recorded before this pilot may have no reference. Before recording any older payment
-with either entry point, check the existing Business record. The pilot exercises new fictional
-payments. The displayed credit balance uses the canonical Business ledger, including legacy
-unassigned credit events only in the Default workspace under the existing ownership rules.
+If an active receipt visible in Business has the same learner, amount, currency and date but
+has no reference, both pilot entry points block the new receipt and any linked credits. Reconcile
+the prior payment in Business. The pilot does not modify older receipts. Referenced receipts
+with the same details can still be recorded separately when their references differ. The
+displayed credit balance uses the canonical Business ledger, including legacy unassigned credit
+events only in the Default workspace under the existing ownership rules.
 
 The browser page is the only confirmation surface. An MCP request can prepare or replay a preview.
 Billing read, lesson transcript and income-report access each keep their own consent.
@@ -52,6 +54,9 @@ For a private pilot, verify actual ChatGPT tool discovery, scope escalation and 
 form in the supported browser. Disable the pilot by clearing `MCP_OAUTH_PAYMENT_WRITE_ENABLED`
 and revoke the pilot grant. Reconnect with teaching-only access if needed. Disabling the pilot
 leaves its confirmed Business records and audit attribution intact.
+The receipt-entry controls appear in Business only for the pilot workspace. Saved references
+remain visible in billing details. Workspace removal detaches retained receipts and credits
+under the existing retention rules, and retained receipts keep their reference.
 Migration 0084 preserves earlier grant scopes and Business amounts. Run the pilot on the same
 backend version for both Business and Tutor. An earlier backend can still read the receipts,
 but its payment form does not enforce receipt references.

@@ -672,13 +672,17 @@ const StudentScheduleBillingContent: React.FC<{ split?: boolean }> = ({ split = 
       )}
     </form>
   );
+  const requiresReceiptReference = surface.paymentReferenceRequired === true;
+  const readPaymentAmount = (value: string) =>
+    requiresReceiptReference ? parseStudentPaymentAmount(value) : Math.round(Number(value) * 100);
   const submitPackage = () => {
-    const amount = parseStudentPaymentAmount(packageForm.amountMajor);
-    if (packageForm.amountMajor.trim() && amount === null) {
+    const hasPayment = Boolean(packageForm.amountMajor.trim());
+    const amount = hasPayment ? readPaymentAmount(packageForm.amountMajor) : null;
+    if (hasPayment && amount === null) {
       setError('Enter an exact amount with up to two decimal places.');
       return;
     }
-    const reference = packageForm.receiptReference.trim();
+    const reference = requiresReceiptReference ? packageForm.receiptReference.trim() : '';
     return runAction('package', () =>
       addStudentPackage(studentId, {
         lessons: Number(packageForm.lessons),
@@ -740,12 +744,12 @@ const StudentScheduleBillingContent: React.FC<{ split?: boolean }> = ({ split = 
           onChange={(event) => setPackageForm({ ...packageForm, method: event.target.value })}
         />
       </label>
-      {packageForm.amountMajor.trim() && (
+      {requiresReceiptReference && packageForm.amountMajor.trim() && (
         <label>
-          Receipt reference{surface.paymentReferenceRequired ? '' : ' (optional)'}
+          Receipt reference
           <input
             maxLength={80}
-            required={surface.paymentReferenceRequired}
+            required
             value={packageForm.receiptReference}
             onChange={(event) =>
               setPackageForm({ ...packageForm, receiptReference: event.target.value })
@@ -775,12 +779,12 @@ const StudentScheduleBillingContent: React.FC<{ split?: boolean }> = ({ split = 
     </StudentAreaPanel>
   );
   const submitPayment = () => {
-    const amount = parseStudentPaymentAmount(paymentForm.amountMajor);
+    const amount = readPaymentAmount(paymentForm.amountMajor);
     if (amount === null) {
       setError('Enter an exact amount with up to two decimal places.');
       return;
     }
-    const reference = paymentForm.receiptReference.trim();
+    const reference = requiresReceiptReference ? paymentForm.receiptReference.trim() : '';
     return runAction('payment', () =>
       recordStudentPayment(studentId, {
         amountMinor: amount,
@@ -824,17 +828,19 @@ const StudentScheduleBillingContent: React.FC<{ split?: boolean }> = ({ split = 
           onChange={(event) => setPaymentForm({ ...paymentForm, method: event.target.value })}
         />
       </label>
-      <label>
-        Receipt reference{surface.paymentReferenceRequired ? '' : ' (optional)'}
-        <input
-          maxLength={80}
-          required={surface.paymentReferenceRequired}
-          value={paymentForm.receiptReference}
-          onChange={(event) =>
-            setPaymentForm({ ...paymentForm, receiptReference: event.target.value })
-          }
-        />
-      </label>
+      {requiresReceiptReference && (
+        <label>
+          Receipt reference
+          <input
+            maxLength={80}
+            required
+            value={paymentForm.receiptReference}
+            onChange={(event) =>
+              setPaymentForm({ ...paymentForm, receiptReference: event.target.value })
+            }
+          />
+        </label>
+      )}
       <label className="student-schedule-billing-wide">
         Note
         <textarea
