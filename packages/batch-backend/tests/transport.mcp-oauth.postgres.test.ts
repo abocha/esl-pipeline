@@ -16,6 +16,7 @@ import { mcpLessonHistorySchema, mcpLessonTranscriptSchema } from '@esl-pipeline
 
 import { recordStudentPayment } from '../src/application/student-schedule-billing.js';
 import { loadConfig } from '../src/config/env.js';
+import type { McpOAuthConfig } from '../src/config/mcp-oauth.js';
 import {
   attachAssignmentSourceCandidate,
   confirmAssignmentSessionStepPersistence,
@@ -39,7 +40,6 @@ import { authenticate, configureAuthMiddleware } from '../src/transport/auth-mid
 import { registerStudentRoutes } from '../src/transport/extended-routes/students-routes.js';
 import {
   getProtectedResourceMetadataUrl,
-  type McpOAuthConfig,
   registerMcpOAuthRoutes,
   verifyMcpOAuthCredential,
 } from '../src/transport/mcp-oauth.js';

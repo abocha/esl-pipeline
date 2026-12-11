@@ -13,6 +13,7 @@ import { resumePersistedOpsActionsOnStartup } from '../application/ops-control.j
 import { validateTranscriptionConfig } from '../application/validate-transcription-config.js';
 import { loadBatchBackendEnv } from '../bootstrap/env.js';
 import { loadConfig } from '../config/env.js';
+import { loadMcpOAuthConfig } from '../config/mcp-oauth.js';
 import { createAuthService } from '../infrastructure/auth-service.js';
 import {
   createFileSanitizationService,
@@ -37,7 +38,7 @@ import { authenticate, configureAuthMiddleware } from './auth-middleware.js';
 import { registerCoreRoutes } from './core-routes.js';
 import { registerErrorHandler } from './error-handler.js';
 import { registerExtendedRoutes } from './extended-routes.js';
-import { loadMcpOAuthConfig, registerMcpOAuthRoutes } from './mcp-oauth.js';
+import { registerMcpOAuthRoutes } from './mcp-oauth.js';
 import { registerMcpServer } from './mcp-server.js';
 import {
   createRateLimiterService,

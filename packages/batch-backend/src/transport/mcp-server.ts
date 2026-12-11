@@ -48,6 +48,7 @@ import {
 } from '../application/mcp-teaching-context.js';
 import { getStudentTeachingContext } from '../application/student-teaching-context.js';
 import { readMcpIncomeReport } from '../application/teacher-business-dashboard.js';
+import type { McpOAuthConfig } from '../config/mcp-oauth.js';
 import {
   getMcpProfile,
   hasPaymentWriteScope,
@@ -65,7 +66,6 @@ import {
 import { withSanitizedPgLogging } from '../infrastructure/db.js';
 import {
   getProtectedResourceMetadataUrl,
-  type McpOAuthConfig,
   type McpOAuthCredential,
   verifyMcpOAuthCredential,
 } from './mcp-oauth.js';
