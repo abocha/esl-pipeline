@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.10.3] - 2026-12-11
+
+### Changed
+
+- Automated release from PR #531: Publish ESL release images to Singapore ECR (https://github.com/abocha/esl-pipeline/pull/531)
+
 ## [25.10.2] - 2026-12-11
 
 ### Changed
