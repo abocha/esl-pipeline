@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.10.2] - 2026-12-11
+
+### Changed
+
+- Automated release from PR #530: fix(mcp): preserve consented scopes on Tutor income reconnect (https://github.com/abocha/esl-pipeline/pull/530)
+
 ## [25.10.1] - 2026-12-11
 
 ### Changed
