@@ -20,7 +20,7 @@ services:
       retries: 30
 
   redis:
-    image: redis:8.10.3-alpine3.23
+    image: redis:8.10.5-alpine3.23
     volumes:
       - redis_data:/data
     ports:

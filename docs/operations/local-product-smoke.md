@@ -59,7 +59,7 @@ again. Do not point ordinary applications at smoke ports.
 | Component             | Execution           | Local address/state                                                |
 | --------------------- | ------------------- | ------------------------------------------------------------------ |
 | PostgreSQL 18.7       | Docker              | `127.0.0.1:55432`, `esl_smoke`, `esl-pipeline-smoke_postgres_data` |
-| Redis 8.10.3 Alpine   | Docker              | `127.0.0.1:56379`, `esl-pipeline-smoke_redis_data`                 |
+| Redis 8.10.5 Alpine   | Docker              | `127.0.0.1:56379`, `esl-pipeline-smoke_redis_data`                 |
 | API                   | Host pnpm/tsx watch | `http://127.0.0.1:18080`                                           |
 | Student-memory worker | Host pnpm/tsx watch | isolated smoke queue/state                                         |
 | Frontend              | Host Vite           | `http://127.0.0.1:15173`, proxy to smoke API                       |
