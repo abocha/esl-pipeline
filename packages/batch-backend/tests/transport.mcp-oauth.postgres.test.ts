@@ -256,6 +256,7 @@ async function authorize(
   authResource = resource,
   params: Record<string, string> = {},
   approveTranscript = true,
+  approveIncomeReport = true,
 ) {
   const initial = await browser.request('GET', authorizeUrl(params, authIssuer, authResource));
   const callbackUri = params.redirect_uri ?? redirectUri;
@@ -276,6 +277,9 @@ async function authorize(
       offeredWorkspaceIds: offeredWorkspaceIds!,
       ...(approveTranscript && consent.body.includes('name="approveTranscript"')
         ? { approveTranscript: 'yes' }
+        : {}),
+      ...(approveIncomeReport && consent.body.includes('name="approveIncomeReport"')
+        ? { approveIncomeReport: 'yes' }
         : {}),
       ...(workspaceId || soleWorkspaceId ? { workspaceId: workspaceId ?? soleWorkspaceId! } : {}),
     }).toString(),
@@ -492,6 +496,173 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
       expect(sharedBilling.callback).toBeUndefined();
     } finally {
       await app.app.close();
+    }
+  });
+
+  it('keeps the workspace income report behind explicit active-learner consent', async () => {
+    const owner = await seedUser(2, '00000000-0000-4000-8000-000000000001');
+    const [workspaceId, otherWorkspaceId] = owner.workspaceIds;
+    const pilot = await makeApp({ ...oauthConfig, billingClient, incomeReportEnabled: true });
+    const disabled = await makeApp({ ...oauthConfig, billingClient });
+    const teaching = 'teaching_context.read';
+    const income = `${teaching} income_report.read`;
+    const connect = (scope: string, approve = true) =>
+      authorize(
+        new Browser(pilot.app, owner.refreshCookie),
+        workspaceId,
+        issuer,
+        resource,
+        { ...billingOAuthParams, scope },
+        true,
+        approve,
+      );
+    const tokenFor = async (scope: string) => {
+      const { callback } = await connect(scope);
+      expect(callback?.statusCode).toBe(303);
+      const code = new URL(callback!.headers.location!).searchParams.get('code')!;
+      const response = await exchange(
+        pilot.app,
+        code,
+        verifier,
+        billingOAuthParams,
+        billingAuthorization,
+      );
+      expect(response.statusCode).toBe(200);
+      return response.json<{ access_token: string; refresh_token: string }>();
+    };
+    const rpc = (token: string, method: string, params?: object, app = pilot.app) =>
+      app.inject({
+        method: 'POST',
+        url: '/mcp',
+        headers: {
+          authorization: `Bearer ${token}`,
+          accept: 'application/json, text/event-stream',
+          'content-type': 'application/json',
+        },
+        payload: { jsonrpc: '2.0', id: 1, method, params },
+      });
+    const report = (token: string, input: object = { month: '2026-12' }) =>
+      rpc(token, 'tools/call', { name: 'get_workspace_income_report', arguments: input });
+    try {
+      const active = await insertStudent({ student: 'Pilot learner', workspaceId });
+      const archived = await insertStudent({ student: 'Archived pilot learner', workspaceId });
+      const unassigned = await insertStudent({ student: 'Legacy pilot learner' });
+      const foreign = await insertStudent({
+        student: 'Unrelated workspace learner',
+        workspaceId: otherWorkspaceId,
+      });
+      await withPgClient(async (db) => {
+        await db.query('UPDATE students SET archived_at = NOW() WHERE id = $1', [archived.id]);
+        await db.query('UPDATE students SET workspace_id = NULL WHERE id = $1', [unassigned.id]);
+        for (const [studentId, rowWorkspace, amount, currency] of [
+          [active.id, workspaceId, 12000, 'USD'],
+          [active.id, workspaceId, 5000, 'EUR'],
+          [archived.id, workspaceId, 90000, 'CAD'],
+          [unassigned.id, workspaceId, 90000, 'AUD'],
+          [active.id, null, 90000, 'GBP'],
+          [foreign.id, otherWorkspaceId, 90000, 'CHF'],
+          [foreign.id, workspaceId, 90000, 'JPY'],
+          [active.id, otherWorkspaceId, 90000, 'NZD'],
+        ]) {
+          await db.query(
+            'INSERT INTO student_payment_records (id, student_id, workspace_id, amount_minor, currency, received_at) VALUES ($1, $2, $3, $4, $5, $6)',
+            [randomUUID(), studentId, rowWorkspace, amount, currency, '2026-12-01'],
+          );
+        }
+        for (const [studentId, rowWorkspace, days] of [
+          [active.id, workspaceId, 1],
+          [active.id, workspaceId, 2],
+          [active.id, null, 3],
+          [archived.id, workspaceId, 4],
+          [unassigned.id, workspaceId, 5],
+          [foreign.id, otherWorkspaceId, 6],
+        ]) {
+          await db.query(
+            "INSERT INTO student_lessons (id, student_id, workspace_id, starts_at, planned_charge) VALUES ($1, $2, $3, NOW() + $4 * interval '1 day', true)",
+            [randomUUID(), studentId, rowWorkspace, days],
+          );
+        }
+        await db.query(
+          "INSERT INTO student_credit_events (id, student_id, workspace_id, event_type, quantity_delta) VALUES ($1, $2, $3, 'credit_added', 1), ($4, $2, NULL, 'credit_added', 5)",
+          [randomUUID(), active.id, workspaceId, randomUUID()],
+        );
+      });
+      const nonDefault = await authorize(
+        new Browser(pilot.app, owner.refreshCookie),
+        otherWorkspaceId,
+        issuer,
+        resource,
+        { ...billingOAuthParams, scope: income },
+      );
+      expect(nonDefault.callback?.statusCode).toBe(403);
+      expect(nonDefault.callback?.json().error).toBe('workspace_required');
+
+      const denied = await connect(income, false);
+      expect(denied.consent.body).toContain(
+        'Archived learners and unassigned records are excluded',
+      );
+      expect(denied.callback?.statusCode).toBe(403);
+      expect(denied.callback?.json().error).toBe('income_report_consent_required');
+
+      const teachingToken = (await tokenFor(teaching)).access_token;
+      const billingToken = (await tokenFor(`${teaching} billing.read`)).access_token;
+      for (const token of [teachingToken, billingToken]) {
+        const result = rpcBody(await report(token)).result;
+        expect(result.isError).toBe(true);
+        expect(result.structuredContent).toBeUndefined();
+        expect(result._meta['mcp/www_authenticate'][0]).toContain('income_report.read');
+      }
+      expect((await rpc(teachingToken, 'tools/list', undefined, disabled.app)).body).not.toContain(
+        'get_workspace_income_report',
+      );
+      expect((await rpc(teachingToken, 'tools/list')).body).toContain(
+        'get_workspace_income_report',
+      );
+
+      const { access_token: incomeToken, refresh_token: incomeRefresh } = await tokenFor(income);
+      expect((await rpc(incomeToken, 'tools/list', undefined, disabled.app)).statusCode).toBe(401);
+      const result = rpcBody(await report(incomeToken)).result.structuredContent;
+      expect(result).toMatchObject({ scope: 'active_assigned_learners', month: '2026-12' });
+      expect(result.infographicHtml).toContain('120,00 USD');
+      expect(result.infographicHtml).toContain('50,00 EUR');
+      expect(result.infographicHtml).toContain('Суммы могут отличаться от раздела Business.');
+      expect(result.infographicHtml).not.toMatch(/CAD|AUD|GBP|CHF|JPY|NZD|Pilot learner/);
+      expect(result.infographicHtml).not.toContain(active.id);
+      expect(result.infographicHtml).toContain('<dt>Покрыто кредитами</dt><dd>1</dd>');
+      expect(result.infographicHtml).toContain('<dt>Без покрытия</dt><dd>1</dd>');
+      expect(
+        rpcBody(await report(incomeToken, { month: '2026-12', workspaceId: otherWorkspaceId }))
+          .result.isError,
+      ).toBe(true);
+      const perStudent = rpcBody(
+        await rpc(incomeToken, 'tools/call', {
+          name: 'get_student_billing',
+          arguments: { studentId: active.id, receivedFrom: '2026-12-01' },
+        }),
+      ).result;
+      expect(perStudent.isError).toBe(true);
+      expect(perStudent.structuredContent).toBeUndefined();
+
+      const narrowed = await refresh(
+        incomeRefresh,
+        { client_id: billingClient.id, scope: teaching },
+        pilot.app,
+        billingAuthorization,
+      );
+      expect(narrowed.statusCode).toBe(200);
+      expect(
+        rpcBody(await report(narrowed.json().access_token)).result.structuredContent,
+      ).toBeUndefined();
+      await withPgClient((db) =>
+        db.query(
+          "UPDATE workspace_memberships SET role = 'admin' WHERE user_id = $1 AND workspace_id = $2",
+          [owner.userId, workspaceId],
+        ),
+      );
+      expect((await report(incomeToken)).statusCode).toBe(401);
+    } finally {
+      await pilot.app.close();
+      await disabled.app.close();
     }
   });
 

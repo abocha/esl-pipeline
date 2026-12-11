@@ -1,0 +1,70 @@
+{
+  "workspaceId": "00000000-0000-4000-8000-000000000101",
+  "scope": "active_assigned_learners",
+  "month": "2026-05",
+  "timezone": "Asia/Ho_Chi_Minh",
+  "period": {
+    "fromDate": "2026-05-01",
+    "toExclusiveDate": "2026-06-01"
+  },
+  "cashReceived": [
+    {
+      "currency": "USD",
+      "amountMinor": 12000
+    },
+    {
+      "currency": "EUR",
+      "amountMinor": 5000
+    }
+  ],
+  "dailyCashReceived": [
+    {
+      "date": "2026-05-01",
+      "currency": "USD",
+      "amountMinor": 9000,
+      "paymentCount": 2
+    },
+    {
+      "date": "2026-05-04",
+      "currency": "EUR",
+      "amountMinor": 5000,
+      "paymentCount": 1
+    },
+    {
+      "date": "2026-05-04",
+      "currency": "USD",
+      "amountMinor": 3000,
+      "paymentCount": 1
+    }
+  ],
+  "taughtValue": {
+    "currency": "USD",
+    "rateMinor": 3000,
+    "completedChargeableLessons": 1,
+    "amountMinor": 3000
+  },
+  "creditProjection": {
+    "from": "2026-05-05T00:00:00.000Z",
+    "toExclusive": "2026-06-19T00:00:00.000Z",
+    "scheduleCoverage": "available_scheduled_lessons",
+    "students": [
+      {
+        "studentId": "00000000-0000-4000-8000-000000000102",
+        "remainingCredits": 2,
+        "existingDeficitCredits": 0,
+        "coveredLessons": 2,
+        "uncoveredLessons": 1,
+        "unknownChargeLessons": 0,
+        "firstUncoveredLesson": {
+          "id": "00000000-0000-4000-8000-000000000103",
+          "startsAt": "2026-05-08T20:00:00.000Z",
+          "localDate": "2026-05-09"
+        }
+      }
+    ]
+  },
+  "estimatedTopUp": {
+    "amountMinor": null,
+    "receiptDate": null
+  }
+}

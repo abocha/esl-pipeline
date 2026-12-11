@@ -1600,7 +1600,7 @@ CREATE TABLE public.mcp_oauth_grants (
     expires_at timestamp with time zone NOT NULL,
     revoked_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT mcp_oauth_grants_scope_check CHECK ((scope = ANY (ARRAY['teaching_context.read'::text, 'teaching_context.read billing.read'::text, 'teaching_context.read lesson_transcript.read'::text, 'teaching_context.read billing.read lesson_transcript.read'::text])))
+    CONSTRAINT mcp_oauth_grants_scope_check CHECK ((scope = ANY (ARRAY['teaching_context.read'::text, 'teaching_context.read billing.read'::text, 'teaching_context.read lesson_transcript.read'::text, 'teaching_context.read billing.read lesson_transcript.read'::text, 'teaching_context.read income_report.read'::text])))
 );
 
 CREATE TABLE public.mcp_profile_identities (
@@ -3662,5 +3662,6 @@ VALUES
   ('0078_clear_replaced_calendar_warnings', '0db0cbcf9749d7de6aabe962e3f7c28675f58eb5a48b686ff583922f494da2fe', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0079_student_billing_requests', '49d5c515fad76ba873e4815cb0948a7d0690b9e50a749debecc01e49ce87b7f7', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0080_mcp_billing_read_grants', '738418826fe202e1dc21bbc6b4a66649b6c73e21489f2f3862f2dddbf8ce4b37', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
-  ('0081_mcp_lesson_transcript_read_grants', 'cede1a7e66ed5e573d1a8f8966f0c5087b9e7af598322031ee96ee0c2e5823d7', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
+  ('0081_mcp_lesson_transcript_read_grants', 'cede1a7e66ed5e573d1a8f8966f0c5087b9e7af598322031ee96ee0c2e5823d7', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
+  ('0082_mcp_income_report_read_grants', '92143259f5d4fba763ad23285796dba76edff6d44a5aeba56f5666a203d122d3', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
 ON CONFLICT (id) DO NOTHING;

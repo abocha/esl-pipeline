@@ -177,6 +177,11 @@ Primary groups:
     `lesson_transcript.read` on the same client. The shared and callback-specific CIMD clients
     remain teaching-only. See the [Tutor rollout handoff](../../packages/batch-backend/README.md#connector-v3-and-private-tutor-rollout).
     See the [billing handoff pilot](../operations/mcp-billing-payment-handoff.md) for connection setup.
+  - `MCP_OAUTH_INCOME_REPORT_ENABLED=true` enables the private income-report pilot for the
+    configured v3 client. It defaults to off. Enable only when
+    `MCP_OAUTH_INCOME_REPORT_CLIENT_ID` exactly matches the verified private v3 client ID.
+    The Default workspace owner must grant fresh `income_report.read` consent.
+    See the [Tutor income pilot](../operations/tutor-income-reporting.md).
   - Caddy production keeps `REFRESH_COOKIE_DOMAIN` absent, `REFRESH_COOKIE_SECURE=true`,
     `REFRESH_COOKIE_PATH=/`, and `ENABLE_CORS=false`. Cookies and browser storage are host-specific;
     a canonical-host change requires browser login and MCP reconnection.

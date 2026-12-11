@@ -43,12 +43,15 @@ import {
   projectMcpTeachingContext,
 } from '../application/mcp-teaching-context.js';
 import { getStudentTeachingContext } from '../application/student-teaching-context.js';
+import { readMcpIncomeReport } from '../application/teacher-business-dashboard.js';
 import {
   getMcpProfile,
   MCP_ALL_READ_SCOPES,
   MCP_BILLING_READ_SCOPE,
+  MCP_INCOME_REPORT_READ_SCOPE,
   MCP_READ_SCOPE,
   MCP_TEACHING_AND_BILLING_SCOPE,
+  MCP_TEACHING_AND_INCOME_REPORT_SCOPE,
   MCP_TEACHING_AND_TRANSCRIPT_SCOPE,
   MCP_TRANSCRIPT_READ_SCOPE,
 } from '../domain/mcp-oauth-grants.js';
@@ -64,6 +67,25 @@ const authSchemes = [{ type: 'oauth2', scopes: [MCP_READ_SCOPE] }] as const;
 const billingSchemes = [
   { type: 'oauth2', scopes: [MCP_READ_SCOPE, MCP_BILLING_READ_SCOPE] },
 ] as const;
+const incomeReportSchemes = [
+  { type: 'oauth2', scopes: [MCP_READ_SCOPE, MCP_INCOME_REPORT_READ_SCOPE] },
+] as const;
+const incomeReportInput = z
+  .object({
+    month: z
+      .string()
+      .regex(/^[1-9]\d{3}-(0[1-9]|1[0-2])$/)
+      .optional(),
+  })
+  .strict();
+const incomeReportOutput = z
+  .object({
+    scope: z.literal('active_assigned_learners'),
+    month: z.string(),
+    timezone: z.string(),
+    infographicHtml: z.string(),
+  })
+  .strict();
 const transcriptSchemes = [
   { type: 'oauth2', scopes: [MCP_READ_SCOPE, MCP_TRANSCRIPT_READ_SCOPE] },
 ] as const;
@@ -364,6 +386,63 @@ function createServer(config: McpOAuthConfig, grant: McpOAuthCredential | null):
       inputSchema: z.toJSONSchema(mcpBillingInputSchema),
       outputSchema: z.toJSONSchema(mcpBillingResultSchema),
       securitySchemes: billingSchemes,
+    } as unknown as Tool);
+  }
+  if (
+    config.incomeReportEnabled &&
+    config.billingClient &&
+    (!grant || grant.clientId === config.billingClient.id)
+  ) {
+    const name = 'get_workspace_income_report';
+    const descriptor = {
+      title: 'Get workspace income report',
+      description:
+        'Use for an explicit ESL income infographic request. Read one workspace-local month of cash receipts by currency and a separate credit-coverage projection, limited to active assigned learners. Excludes archived and unassigned records. Use the returned standalone HTML and preserve its scope and forecast notes.',
+      inputSchema: incomeReportInput,
+      outputSchema: incomeReportOutput,
+      annotations,
+      _meta: { securitySchemes: incomeReportSchemes },
+    };
+    server.registerTool(name, descriptor, async (input) => {
+      if (!grant?.canReadIncomeReport) {
+        const metadata = new URL(getProtectedResourceMetadataUrl(config.resource));
+        metadata.searchParams.set('scope', MCP_INCOME_REPORT_READ_SCOPE);
+        return {
+          isError: true,
+          content: [
+            { type: 'text', text: 'Separate workspace income report authorization is required.' },
+          ],
+          _meta: {
+            'mcp/www_authenticate': [
+              `Bearer resource_metadata="${metadata.href}", scope="${MCP_TEACHING_AND_INCOME_REPORT_SCOPE}", error="${grant ? 'insufficient_scope' : 'invalid_token'}"`,
+            ],
+          },
+        };
+      }
+      try {
+        const report = await readMcpIncomeReport(grant, input);
+        if (report) {
+          return {
+            structuredContent: report,
+            content: [
+              { type: 'text', text: 'Income report for active assigned learners retrieved.' },
+            ],
+          };
+        }
+      } catch {
+        // Keep report data and internal errors out of denied responses.
+      }
+      return {
+        isError: true,
+        content: [{ type: 'text', text: 'Workspace income report unavailable.' }],
+      };
+    });
+    tools.push({
+      ...descriptor,
+      name,
+      inputSchema: z.toJSONSchema(incomeReportInput),
+      outputSchema: z.toJSONSchema(incomeReportOutput),
+      securitySchemes: incomeReportSchemes,
     } as unknown as Tool);
   }
   if (config.billingClient && (!grant || grant.clientId === config.billingClient.id)) {

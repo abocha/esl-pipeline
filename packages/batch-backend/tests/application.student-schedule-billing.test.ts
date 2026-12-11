@@ -23,9 +23,11 @@ import {
   updateStudentLessonPlan,
 } from '../src/application/student-schedule-billing.js';
 import {
+  getBusinessCashFlowReport,
   getBusinessScheduleSurface,
   getBusinessSettings,
   getBusinessStatsSurface,
+  getTutorIncomeInfographic,
   updateBusinessSettings,
 } from '../src/application/teacher-business-dashboard.js';
 import { resolvePrimaryWorkspaceIdForUser } from '../src/application/workspace-context.js';
@@ -2746,13 +2748,93 @@ describeIfPg('application/student-schedule-billing', () => {
     ]);
   });
 
+  it('reports credit coverage separately from cash and taught value in the workspace timezone', async () => {
+    vi.setSystemTime(new Date('2026-04-30T20:00:00Z'));
+    const { studentId } = await seedStudent();
+    const deficitId = await seedAdditionalStudent('Credit deficit');
+    await updateBusinessSettings(DEFAULT_WORKSPACE_ID, {
+      timezone: 'Asia/Ho_Chi_Minh',
+      defaultCurrency: 'USD',
+      defaultLessonRateMinor: 3000,
+    });
+    await insertBusinessCreditEvent(studentId, 2);
+    await insertBusinessCreditEvent(deficitId, -2);
+    await insertBusinessLesson({
+      studentId,
+      startsAt: '2026-04-30T18:30:00Z',
+      status: 'completed',
+      consumesCredit: true,
+    });
+    for (const day of ['01', '02', '03']) {
+      await insertBusinessLesson({
+        studentId,
+        startsAt: `2026-05-${day}T20:00:00Z`,
+        consumesCredit: false,
+        plannedCharge: true,
+      });
+    }
+
+    const report = await getBusinessCashFlowReport(DEFAULT_WORKSPACE_ID);
+    expect(report).toMatchObject({
+      month: '2026-05',
+      timezone: 'Asia/Ho_Chi_Minh',
+      period: { fromDate: '2026-05-01', toExclusiveDate: '2026-06-01' },
+      cashReceived: [{ currency: 'USD', amountMinor: 0 }],
+      taughtValue: { currency: 'USD', amountMinor: 3000, completedChargeableLessons: 1 },
+      estimatedTopUp: { amountMinor: null, receiptDate: null },
+      creditProjection: {
+        students: expect.arrayContaining([
+          expect.objectContaining({
+            studentId,
+            remainingCredits: 2,
+            coveredLessons: 2,
+            uncoveredLessons: 1,
+            existingDeficitCredits: 0,
+            firstUncoveredLesson: expect.objectContaining({
+              startsAt: '2026-05-03T20:00:00.000Z',
+              localDate: '2026-05-04',
+            }),
+          }),
+          expect.objectContaining({
+            studentId: deficitId,
+            remainingCredits: -2,
+            existingDeficitCredits: 2,
+            uncoveredLessons: 0,
+            firstUncoveredLesson: null,
+          }),
+        ]),
+      },
+    });
+    const infographic = await getTutorIncomeInfographic(DEFAULT_WORKSPACE_ID);
+    expect(infographic).toContain('30,00 USD по ставке рабочего пространства.');
+    expect(infographic).toContain('<dt>Покрыто кредитами</dt><dd>2</dd>');
+    expect(infographic).toContain('Сумма и дата возможного пополнения неизвестны.');
+    expect(infographic).not.toContain(studentId);
+    expect(infographic).not.toContain(deficitId);
+
+    const past = await getBusinessCashFlowReport(DEFAULT_WORKSPACE_ID, { month: '2026-03' });
+    expect(past).toMatchObject({
+      period: { fromDate: '2026-03-01', toExclusiveDate: '2026-04-01' },
+      cashReceived: [{ currency: 'USD', amountMinor: 0 }],
+      dailyCashReceived: [],
+      estimatedTopUp: { amountMinor: null, receiptDate: null },
+    });
+    expect(past.creditProjection).toEqual(report.creditProjection);
+
+    await updateBusinessSettings(DEFAULT_WORKSPACE_ID, { defaultLessonRateMinor: 0 });
+    const withoutRate = await getBusinessCashFlowReport(DEFAULT_WORKSPACE_ID);
+    expect(withoutRate.taughtValue).toMatchObject({ amountMinor: null, rateMinor: null });
+  });
+
   it('keeps monthly payment history through archive and restore without mixing currencies or workspaces', async () => {
     const { studentId } = await seedStudent();
     const foreign = await seedWorkspaceTutor('foreign');
     const foreignStudentId = await seedStudentInWorkspace(foreign.workspaceId, 'Foreign');
     await updateBusinessSettings(DEFAULT_WORKSPACE_ID, { defaultCurrency: 'USD' });
     for (const payment of [
-      { amountMinor: 12000, currency: 'USD', receivedAt: '2026-05-01' },
+      { amountMinor: 7000, currency: 'USD', receivedAt: '2026-05-01' },
+      { amountMinor: 2000, currency: 'USD', receivedAt: '2026-05-01' },
+      { amountMinor: 3000, currency: 'USD', receivedAt: '2026-05-31' },
       { amountMinor: 5000, currency: 'EUR', receivedAt: '2026-05-31' },
       { amountMinor: 900, currency: 'USD', receivedAt: '2026-04-30' },
       { amountMinor: 900, currency: 'EUR', receivedAt: '2026-06-01' },
@@ -2776,6 +2858,22 @@ describeIfPg('application/student-schedule-billing', () => {
       expect(stats.excludedCurrencies).toEqual([
         { currency: 'EUR', amountMinor: 5000, paymentCount: 1 },
       ]);
+      const report = await getBusinessCashFlowReport(DEFAULT_WORKSPACE_ID, { month: '2026-05' });
+      expect(report.cashReceived).toEqual([
+        { currency: 'USD', amountMinor: 12000 },
+        { currency: 'EUR', amountMinor: 5000 },
+      ]);
+      expect(report.dailyCashReceived).toEqual([
+        { date: '2026-05-01', currency: 'USD', amountMinor: 9000, paymentCount: 2 },
+        { date: '2026-05-31', currency: 'EUR', amountMinor: 5000, paymentCount: 1 },
+        { date: '2026-05-31', currency: 'USD', amountMinor: 3000, paymentCount: 1 },
+      ]);
+      for (const monthly of report.cashReceived) {
+        const monthlyFromDaily = report.dailyCashReceived
+          .filter((day) => day.currency === monthly.currency)
+          .reduce((total, day) => total + day.amountMinor, 0);
+        expect(monthlyFromDaily).toBe(monthly.amountMinor);
+      }
     };
     await expectPaymentHistory();
     expect(
