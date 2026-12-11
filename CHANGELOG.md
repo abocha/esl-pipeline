@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.10.4] - 2026-12-11
+
+### Changed
+
+- Automated release from PR #532: Refresh ESL dependencies and container security patches (https://github.com/abocha/esl-pipeline/pull/532)
+
 ## [25.10.3] - 2026-12-11
 
 ### Changed
