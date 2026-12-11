@@ -20,11 +20,18 @@ import type {
 
 import { ACTIVE_ASSIGNMENT_SESSION_SQL } from '../domain/assignment-session-repository.js';
 import {
+  type BoundOAuthGrant,
+  MCP_INCOME_REPORT_WORKSPACE_ID,
+  MCP_TEACHING_AND_INCOME_REPORT_SCOPE,
+} from '../domain/mcp-oauth-grants.js';
+import {
   normalizeWorkspaceTimezone,
   postgresWorkspaceTimezone,
 } from '../domain/workspace-timezone.js';
 import { withPgClient } from '../infrastructure/db.js';
+import { projectLessonCreditCoverage } from './project-lesson-credit-coverage.js';
 import { applyPublishedLessonTitles } from './published-lesson-titles.js';
+import { renderTutorIncomeInfographic } from './tutor-income-infographic.js';
 
 const DEFAULT_WORKSPACE_ID = '00000000-0000-4000-8000-000000000001';
 const DEFAULT_CURRENCY = 'USD';
@@ -347,26 +354,11 @@ export async function getBusinessStatsSurface(
     const monthRange = parseMonth(month);
     const planningFrom = new Date();
     const planningTo = addDays(planningFrom, settings.forecastHorizonDays);
-    const collected = await getCollectedForMonth(
+    const { collected, excludedCurrencies, lessonStats } = await readMonthlyBusinessActuals(
       client,
-      monthRange.fromDate,
-      monthRange.toExclusiveDate,
-      settings.defaultCurrency,
       workspaceId,
-    );
-    const excludedCurrencies = await getExcludedCurrenciesForMonth(
-      client,
-      monthRange.fromDate,
-      monthRange.toExclusiveDate,
-      settings.defaultCurrency,
-      workspaceId,
-    );
-    const lessonStats = await getLessonStatsForMonth(
-      client,
-      monthRange.fromDate,
-      monthRange.toExclusiveDate,
-      settings.timezone,
-      workspaceId,
+      settings,
+      monthRange,
     );
     const planningLessons = await listPlanningLessons(
       client,
@@ -418,6 +410,182 @@ export async function getBusinessStatsSurface(
   });
 }
 
+// Internal Business read for an already-authorized workspace.
+export async function getBusinessCashFlowReport(
+  workspaceId: string,
+  params: { month?: string } = {},
+) {
+  return withReportSnapshot((client) => readBusinessCashFlowReport(client, workspaceId, params));
+}
+
+export async function readMcpIncomeReport(grant: BoundOAuthGrant, params: { month?: string }) {
+  if (
+    grant.scope !== MCP_TEACHING_AND_INCOME_REPORT_SCOPE ||
+    grant.workspaceId !== MCP_INCOME_REPORT_WORKSPACE_ID
+  )
+    return null;
+  return withReportSnapshot(async (client) => {
+    const { rowCount } = await client.query(
+      `SELECT 1 FROM mcp_oauth_grants g
+       JOIN users u ON u.id = g.user_id AND u.is_active
+       JOIN workspace_memberships m ON m.user_id = g.user_id AND m.workspace_id = g.workspace_id
+       WHERE g.id = $1 AND g.user_id = $2 AND g.workspace_id = $3 AND g.client_id = $4
+         AND g.resource = $5 AND g.scope = $6 AND g.revoked_at IS NULL AND g.expires_at > NOW()
+         AND m.role = 'owner'`,
+      [grant.id, grant.userId, grant.workspaceId, grant.clientId, grant.resource, grant.scope],
+    );
+    if (!rowCount) return null;
+    const report = await readBusinessCashFlowReport(client, grant.workspaceId, params, null);
+    return {
+      scope: 'active_assigned_learners' as const,
+      month: report.month,
+      timezone: report.timezone,
+      infographicHtml: renderTutorIncomeInfographic(report),
+    };
+  });
+}
+
+async function withReportSnapshot<T>(read: (client: PoolClient) => Promise<T>): Promise<T> {
+  return withPgClient(async (client) => {
+    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    try {
+      const report = await read(client);
+      await client.query('COMMIT');
+      return report;
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    }
+  });
+}
+
+// Internal Tutor presentation for an already-authorized Business workspace.
+export async function getTutorIncomeInfographic(
+  workspaceId: string,
+  params: { month?: string } = {},
+) {
+  return renderTutorIncomeInfographic(await getBusinessCashFlowReport(workspaceId, params));
+}
+
+async function readBusinessCashFlowReport(
+  client: PoolClient,
+  workspaceId: string,
+  params: { month?: string },
+  legacyWorkspaceId: string | null = DEFAULT_WORKSPACE_ID,
+) {
+  const settings = await readBusinessSettingsForWorkspace(client, workspaceId);
+  const now = new Date();
+  const month = params.month ?? toDateInputInTimeZone(now, settings.timezone).slice(0, 7);
+  const period = parseMonth(month);
+  const toExclusive = addDays(now, settings.forecastHorizonDays);
+  const { collected, excludedCurrencies, dailyCashReceived, lessonStats } =
+    await readMonthlyBusinessActuals(client, workspaceId, settings, period, legacyWorkspaceId);
+  const lessons = await listPlanningLessons(
+    client,
+    now,
+    toExclusive,
+    workspaceId,
+    legacyWorkspaceId,
+  );
+  const creditStates = await listStudentCreditStates(
+    client,
+    now,
+    toExclusive,
+    settings.topUpThreshold,
+    workspaceId,
+    legacyWorkspaceId,
+  );
+
+  const lessonsByStudent = new Map<string, BusinessLessonDto[]>();
+  for (const lesson of lessons) {
+    const studentLessons = lessonsByStudent.get(lesson.studentId);
+    if (studentLessons) studentLessons.push(lesson);
+    else lessonsByStudent.set(lesson.studentId, [lesson]);
+  }
+
+  const rateMinor = settings.defaultLessonRateMinor || null;
+  const students = creditStates.flatMap((state) => {
+    const remainingCredits = Number(state.remaining ?? 0);
+    const coverage = projectLessonCreditCoverage(
+      remainingCredits,
+      lessonsByStudent.get(state.student_id) ?? [],
+      { from: now, toExclusive },
+    );
+    if (
+      !coverage.coveredLessons &&
+      !coverage.uncoveredLessons &&
+      !coverage.existingDeficitCredits &&
+      !coverage.unknownChargeLessons
+    )
+      return [];
+
+    const firstUncovered = coverage.firstUncoveredLesson;
+    return [
+      {
+        studentId: state.student_id,
+        remainingCredits,
+        ...coverage,
+        firstUncoveredLesson: firstUncovered && {
+          ...firstUncovered,
+          localDate: toDateInputInTimeZone(new Date(firstUncovered.startsAt), settings.timezone),
+        },
+      },
+    ];
+  });
+  return {
+    workspaceId,
+    month,
+    scope:
+      legacyWorkspaceId === null ? ('active_assigned_learners' as const) : ('business' as const),
+    timezone: settings.timezone,
+    period,
+    cashReceived: [
+      { currency: settings.defaultCurrency, amountMinor: collected },
+      ...excludedCurrencies.map(({ currency, amountMinor }) => ({ currency, amountMinor })),
+    ],
+    dailyCashReceived,
+    taughtValue: {
+      currency: settings.defaultCurrency,
+      rateMinor,
+      completedChargeableLessons: lessonStats.completedChargeableLessons,
+      amountMinor: rateMinor === null ? null : lessonStats.completedChargeableLessons * rateMinor,
+    },
+    creditProjection: {
+      from: now.toISOString(),
+      toExclusive: toExclusive.toISOString(),
+      scheduleCoverage: 'available_scheduled_lessons' as const,
+      students,
+    },
+    estimatedTopUp: { amountMinor: null, receiptDate: null },
+  };
+}
+
+async function readMonthlyBusinessActuals(
+  client: PoolClient,
+  workspaceId: string,
+  settings: BusinessSettingsDto,
+  { fromDate, toExclusiveDate }: ReturnType<typeof parseMonth>,
+  legacyWorkspaceId: string | null = DEFAULT_WORKSPACE_ID,
+) {
+  const cash = await readCashForMonth(
+    client,
+    fromDate,
+    toExclusiveDate,
+    settings.defaultCurrency,
+    workspaceId,
+    legacyWorkspaceId,
+  );
+  const lessonStats = await getLessonStatsForMonth(
+    client,
+    fromDate,
+    toExclusiveDate,
+    settings.timezone,
+    workspaceId,
+    legacyWorkspaceId,
+  );
+  return { ...cash, lessonStats };
+}
+
 async function getBusinessSettingsForWorkspace(
   client: PoolClient,
   workspaceId: string,
@@ -433,6 +601,13 @@ async function getBusinessSettingsForWorkspace(
     `,
     [workspaceId],
   );
+  return readBusinessSettingsForWorkspace(client, workspaceId);
+}
+
+async function readBusinessSettingsForWorkspace(
+  client: PoolClient,
+  workspaceId: string,
+): Promise<BusinessSettingsDto> {
   const result = await client.query<BusinessSettingsRow>(
     `
     SELECT *
@@ -493,6 +668,7 @@ async function listPlanningLessons(
   from: Date,
   toExclusive: Date,
   workspaceId: string,
+  legacyWorkspaceId: string | null = DEFAULT_WORKSPACE_ID,
 ): Promise<BusinessLessonDto[]> {
   const result = await client.query<BusinessLessonRow>(
     `
@@ -511,7 +687,7 @@ async function listPlanningLessons(
       AND student_lessons.starts_at < $2
     ORDER BY student_lessons.starts_at ASC, student_lessons.id ASC
     `,
-    [from.toISOString(), toExclusive.toISOString(), workspaceId, DEFAULT_WORKSPACE_ID],
+    [from.toISOString(), toExclusive.toISOString(), workspaceId, legacyWorkspaceId],
   );
   return result.rows.map(mapBusinessLesson);
 }
@@ -550,6 +726,7 @@ async function listStudentCreditStates(
   toExclusive: Date,
   topUpThreshold: number,
   workspaceId: string,
+  legacyWorkspaceId: string | null = DEFAULT_WORKSPACE_ID,
 ): Promise<StudentCreditStateRow[]> {
   const result = await client.query<StudentCreditStateRow>(
     `
@@ -597,13 +774,7 @@ async function listStudentCreditStates(
       AND students.archived_at IS NULL
     ORDER BY students.student ASC, students.id ASC
     `,
-    [
-      from.toISOString(),
-      toExclusive.toISOString(),
-      workspaceId,
-      topUpThreshold,
-      DEFAULT_WORKSPACE_ID,
-    ],
+    [from.toISOString(), toExclusive.toISOString(), workspaceId, topUpThreshold, legacyWorkspaceId],
   );
   return result.rows;
 }
@@ -720,65 +891,60 @@ async function getBusinessLessonRow(
   return result.rows[0] ?? null;
 }
 
-async function getCollectedForMonth(
+async function readCashForMonth(
   client: PoolClient,
   fromDate: string,
   toExclusiveDate: string,
   currency: string,
   workspaceId: string,
-): Promise<number> {
-  const result = await client.query<{ total: string | number | null }>(
-    `
-    SELECT COALESCE(SUM(student_payment_records.amount_minor), 0) AS total
-    FROM student_payment_records
-    JOIN students ON students.id = student_payment_records.student_id
-    WHERE ${workspacePredicate('student_payment_records.workspace_id', '$4', '$5')}
-      AND ${workspacePredicate('students.workspace_id', '$4', '$5')}
-      AND student_payment_records.voided_at IS NULL
-      AND student_payment_records.currency = $3
-      AND student_payment_records.received_at >= $1::date
-      AND student_payment_records.received_at < $2::date
-    `,
-    [fromDate, toExclusiveDate, currency, workspaceId, DEFAULT_WORKSPACE_ID],
-  );
-  return Number(result.rows[0]?.total ?? 0);
-}
-
-async function getExcludedCurrenciesForMonth(
-  client: PoolClient,
-  fromDate: string,
-  toExclusiveDate: string,
-  currency: string,
-  workspaceId: string,
-): Promise<BusinessStatsCurrencyExclusionDto[]> {
-  const result = await client.query<{
+  legacyWorkspaceId: string | null = DEFAULT_WORKSPACE_ID,
+) {
+  const { rows } = await client.query<{
+    received_date: string;
     currency: string;
-    amount_minor: string | number | null;
-    payment_count: string | number | null;
+    amount_minor: string;
+    payment_count: string;
   }>(
     `
     SELECT
+      to_char(student_payment_records.received_at, 'YYYY-MM-DD') AS received_date,
       student_payment_records.currency,
-      COALESCE(SUM(student_payment_records.amount_minor), 0) AS amount_minor,
+      SUM(student_payment_records.amount_minor) AS amount_minor,
       COUNT(*) AS payment_count
     FROM student_payment_records
     JOIN students ON students.id = student_payment_records.student_id
-    WHERE ${workspacePredicate('student_payment_records.workspace_id', '$4', '$5')}
-      AND ${workspacePredicate('students.workspace_id', '$4', '$5')}
+    WHERE ${workspacePredicate('student_payment_records.workspace_id', '$3', '$4')}
+      AND ${workspacePredicate('students.workspace_id', '$3', '$4')}
       AND student_payment_records.voided_at IS NULL
-      AND student_payment_records.currency <> $3
+      AND ($4::uuid IS NOT NULL OR students.archived_at IS NULL)
       AND student_payment_records.received_at >= $1::date
       AND student_payment_records.received_at < $2::date
-    GROUP BY student_payment_records.currency
-    ORDER BY student_payment_records.currency ASC
+    GROUP BY student_payment_records.received_at, student_payment_records.currency
+    ORDER BY student_payment_records.received_at, student_payment_records.currency
     `,
-    [fromDate, toExclusiveDate, currency, workspaceId, DEFAULT_WORKSPACE_ID],
+    [fromDate, toExclusiveDate, workspaceId, legacyWorkspaceId],
   );
-  return result.rows.map((row) => ({
-    currency: row.currency,
-    amountMinor: Number(row.amount_minor ?? 0),
-    paymentCount: Number(row.payment_count ?? 0),
-  }));
+
+  const totals = new Map<string, BusinessStatsCurrencyExclusionDto>();
+  const dailyCashReceived = rows.map((row) => {
+    const amountMinor = Number(row.amount_minor);
+    const paymentCount = Number(row.payment_count);
+    const total = totals.get(row.currency);
+    if (total) {
+      total.amountMinor += amountMinor;
+      total.paymentCount += paymentCount;
+    } else {
+      totals.set(row.currency, { currency: row.currency, amountMinor, paymentCount });
+    }
+    return { date: row.received_date, currency: row.currency, amountMinor, paymentCount };
+  });
+  return {
+    collected: totals.get(currency)?.amountMinor ?? 0,
+    excludedCurrencies: [...totals.values()]
+      .filter((total) => total.currency !== currency)
+      .sort((left, right) => left.currency.localeCompare(right.currency)),
+    dailyCashReceived,
+  };
 }
 
 async function getLessonStatsForMonth(
@@ -787,6 +953,7 @@ async function getLessonStatsForMonth(
   toExclusiveDate: string,
   timezone: string,
   workspaceId: string,
+  legacyWorkspaceId: string | null = DEFAULT_WORKSPACE_ID,
 ): Promise<{
   completedLessons: number;
   completedChargeableLessons: number;
@@ -824,7 +991,7 @@ async function getLessonStatsForMonth(
       toExclusiveDate,
       postgresWorkspaceTimezone(timezone),
       workspaceId,
-      DEFAULT_WORKSPACE_ID,
+      legacyWorkspaceId,
     ],
   );
   const row = result.rows[0];
