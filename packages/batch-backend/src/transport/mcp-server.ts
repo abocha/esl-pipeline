@@ -49,6 +49,7 @@ import {
   MCP_ALL_READ_SCOPES,
   MCP_BILLING_READ_SCOPE,
   MCP_INCOME_REPORT_READ_SCOPE,
+  MCP_INCOME_REPORT_WORKSPACE_ID,
   MCP_READ_SCOPE,
   MCP_TEACHING_AND_BILLING_SCOPE,
   MCP_TEACHING_AND_INCOME_REPORT_SCOPE,
@@ -391,7 +392,8 @@ function createServer(config: McpOAuthConfig, grant: McpOAuthCredential | null):
   if (
     config.incomeReportEnabled &&
     config.billingClient &&
-    (!grant || grant.clientId === config.billingClient.id)
+    grant?.clientId === config.billingClient.id &&
+    grant.workspaceId === MCP_INCOME_REPORT_WORKSPACE_ID
   ) {
     const name = 'get_workspace_income_report';
     const descriptor = {

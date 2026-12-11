@@ -21,7 +21,7 @@ Open the file locally. The fixture has USD 120 and EUR 50 in received payments, 
 
 ## Discovery and permissions
 
-The private pilot tool is `get_workspace_income_report`. Its only input is an optional month in `YYYY-MM` format. The OAuth grant selects the workspace. The tool requires fresh `teaching_context.read income_report.read` consent from an active owner of the canonical Default workspace. It excludes archived learners, unassigned learners or records, and records belonging to another workspace. Business totals can differ because Business includes archived receipts and legacy default-workspace records. Do not reconstruct a workspace report by enumerating students or reading individual billing histories.
+The private pilot tool is `get_workspace_income_report`. Its only input is an optional month in `YYYY-MM` format. Discovery requires an authenticated private v3 connection bound to the Default workspace. The OAuth grant selects the workspace. The tool requires fresh `teaching_context.read income_report.read` consent from an active owner of the canonical Default workspace. It excludes archived learners, unassigned learners or records, and records belonging to another workspace. Business totals can differ because Business includes archived receipts and legacy default-workspace records. Do not reconstruct a workspace report by enumerating students or reading individual billing histories.
 
 ## Review and owner opt-in
 
