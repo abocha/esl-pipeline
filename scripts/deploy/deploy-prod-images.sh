@@ -9,7 +9,11 @@ COMPOSE_FILE="${COMPOSE_FILE:-${APP_DIR}/docker-compose.prod.yml}"
 PROJECT_NAME="${PROJECT_NAME:-esl-pipeline-prod}"
 export ESL_PRODUCTION_ENV_FILE="${ESL_PRODUCTION_ENV_FILE:-/etc/esl-pipeline/production.env}"
 DEPLOY_STATE_DIR="${DEPLOY_STATE_DIR:-/var/lib/esl-pipeline/deploy}"
-ESL_IMAGE_PREFIX="${ESL_IMAGE_PREFIX:-ghcr.io/abocha/esl-pipeline}"
+IMAGE_PREFIX_OVERRIDE="${ESL_IMAGE_PREFIX:-}"
+ESL_IMAGE_PREFIX="${IMAGE_PREFIX_OVERRIDE:-ghcr.io/abocha/esl-pipeline}"
+ESL_ECR_REGISTRY="${ESL_ECR_REGISTRY:-}"
+ECR_CREDENTIALS_FILE="${ESL_ECR_CREDENTIALS_FILE:-/etc/esl-pipeline/ecr-credentials}"
+ECR_BUNDLE_READY=false
 DEPLOY_MIN_FREE_MB="${DEPLOY_MIN_FREE_MB:-2048}"
 DEPLOY_INCLUDE_EDGE="${DEPLOY_INCLUDE_EDGE:-true}"
 DEPLOY_INCLUDE_OPS_BOT="${DEPLOY_INCLUDE_OPS_BOT:-false}"
@@ -43,12 +47,14 @@ Usage:
 Environment:
   COMPOSE_FILE            Defaults to $APP_DIR/docker-compose.prod.yml.
   DEPLOY_STATE_DIR        Defaults to /var/lib/esl-pipeline/deploy.
-  ESL_IMAGE_PREFIX        Defaults to ghcr.io/abocha/esl-pipeline.
+  ESL_IMAGE_PREFIX        Explicit registry prefix, bypasses automatic ECR selection.
+  ESL_ECR_REGISTRY        Optional override of /etc/esl-pipeline/ecr-registry (Singapore).
+  ESL_ECR_CREDENTIALS_FILE  Defaults to /etc/esl-pipeline/ecr-credentials (profile esl-ecr).
   DEPLOY_MIN_FREE_MB      Defaults to 2048.
   DEPLOY_INCLUDE_EDGE     Defaults to true.
   DEPLOY_INCLUDE_OPS_BOT  Defaults to false. Also enabled by COMPOSE_PROFILES=ops-bot.
 
-The script deploys a complete CI-published GHCR release bundle tagged with the supplied Git SHA.
+The script deploys a complete CI-published release bundle tagged with the supplied Git SHA.
 Unchanged image digests are aliased locally; database and restart work follows the computed plan.
 Application rollback and database restore are separate operations.
 --plan resolves images and reads schema state, but does not back up, migrate, or stop/recreate services.
@@ -348,6 +354,30 @@ remote_image_digest() {
   printf '%s@%s' "$repository" "$digest"
 }
 
+# Try the entire enabled bundle before choosing ECR. Temporary Docker auth lives
+# in this subshell; GHCR auth and an in-progress deployment are never modified.
+try_ecr_bundle() (
+  umask 077
+  if [[ ! -r "$ECR_CREDENTIALS_FILE" ]] || ! command -v aws >/dev/null; then
+    exit 1
+  fi
+  local auth repo
+  auth="$(mktemp -d)" || exit 1
+  trap 'rm -f -- "$auth/config.json"; rmdir -- "$auth"' EXIT
+  export DOCKER_CONFIG="$auth"
+  export AWS_SHARED_CREDENTIALS_FILE="$ECR_CREDENTIALS_FILE"
+  if ! timeout 15s aws --profile esl-ecr ecr get-login-password --region ap-southeast-1 \
+      | timeout 15s docker login --username AWS --password-stdin "$ESL_ECR_REGISTRY" >/dev/null 2>&1; then
+    exit 1
+  fi
+  for repo in batch-backend batch-frontend telegram-ops-bot; do
+    if [[ "$repo" == telegram-ops-bot && -z "${1:-}" ]] && ! ops_bot_enabled; then
+      continue
+    fi
+    timeout 60s docker pull --quiet "${ESL_ECR_REGISTRY}/esl-pipeline/$repo:$SHA" || exit 1
+  done
+)
+
 PREPARED_IMAGE_DIGEST=""
 prepare_image() {
   local requested_image="$1"
@@ -356,6 +386,14 @@ prepare_image() {
   local requested_digest image_name="${requested_image%:*}"
   image_name="${image_name##*/}"
 
+  if [[ "$ECR_BUNDLE_READY" == true ]]; then
+    # The immutable SHA ref was fetched and verified by Docker during selection.
+    requested_digest="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$requested_image" \
+      | grep -F "${requested_image%:*}@sha256:" | head -n1)"
+    [[ "$requested_digest" =~ @sha256:[0-9a-f]{64}$ ]] || die "ECR image digest not found: $requested_image"
+    PREPARED_IMAGE_DIGEST="$requested_digest"
+    return 0
+  fi
   requested_digest="$(remote_image_digest "$requested_image" || true)"
   if [[ -n "$requested_digest" \
     && "$requested_digest" == "$current_digest" \
@@ -827,6 +865,23 @@ main() {
   local backend_image frontend_image bot_image backend_digest frontend_digest bot_digest caddy_digest application_digest
   local current_backend_image current_frontend_image current_bot_image
   local current_backend_digest current_frontend_digest current_bot_digest current_caddy_digest current_application_digest
+  if [[ -z "$IMAGE_PREFIX_OVERRIDE" && -z "$ESL_ECR_REGISTRY" && -e /etc/esl-pipeline/ecr-registry ]]; then
+    [[ -O /etc/esl-pipeline/ecr-registry && ! -L /etc/esl-pipeline/ecr-registry ]] \
+      || die "unsafe ECR registry configuration file"
+    ESL_ECR_REGISTRY="$(cat /etc/esl-pipeline/ecr-registry)"
+  fi
+  if [[ -z "$IMAGE_PREFIX_OVERRIDE" && -n "$ESL_ECR_REGISTRY" ]]; then
+    [[ "$ESL_ECR_REGISTRY" =~ ^[0-9]{12}\.dkr\.ecr\.ap-southeast-1\.amazonaws\.com$ ]] \
+      || die "ESL_ECR_REGISTRY must be an ECR registry in ap-southeast-1"
+    phase "Registry selection"
+    if try_ecr_bundle "$live_bot"; then
+      ESL_IMAGE_PREFIX="${ESL_ECR_REGISTRY}/esl-pipeline"
+      ECR_BUNDLE_READY=true
+      info "Using the verified ECR bundle for ${SHORT_SHA}"
+    else
+      warn "ECR authentication or image pull failed; using the complete GHCR bundle for ${SHORT_SHA}"
+    fi
+  fi
   backend_image="$(image_ref batch-backend)"
   frontend_image="$(image_ref batch-frontend)"
   bot_image="$(image_ref telegram-ops-bot)"

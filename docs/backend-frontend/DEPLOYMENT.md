@@ -540,6 +540,32 @@ Merge` revalidates the release decision, creates the release commit and `vX.Y.Z`
    It prints a command using `/var/lib/esl-pipeline/deploy/previous-images.env` only when that
    backend runtime supports the planned schema. An incompatible boundary blocks that command.
 
+### Singapore ECR with GHCR fallback
+
+`publish-images` can push a single build to both GHCR and private Singapore ECR. Configure
+`ESL_ECR_REGISTRY` and `ESL_ECR_PUBLISH_ROLE_ARN` together in GitHub Actions. The `ecr-release`
+environment permits only protected `main`; the AWS OIDC role trusts its exact repository and
+environment and is scoped to the three ESL repositories. ECR tags are immutable. The workflow
+verifies that the release SHA and version tags resolve to the same digest in both registries.
+A partial publication is not a successful release; do not deploy it.
+
+On the Lightsail host, the `esl-ecr` AWS profile is isolated in
+`/etc/esl-pipeline/ecr-credentials` (root-owned) (mode 0600, pull-only and restricted to the VPS static IPv4).
+Do not use this identity to push. Set `/etc/esl-pipeline/ecr-registry` to the Singapore registry host
+(root-owned, one line); the usual deployment then selects ECR automatically. To test explicitly:
+
+```bash
+ESL_ECR_REGISTRY=<account>.dkr.ecr.ap-southeast-1.amazonaws.com \
+  bash scripts/deploy/deploy-prod-images.sh <40-char-release-sha> --plan
+```
+
+Omit `--plan` only for an authorized deploy. The script tries the whole enabled image bundle from
+ECR with bounded timeouts. On failure, it uses GHCR for the _entire_ bundle before any database or
+service changes. To force GHCR, set `ESL_IMAGE_PREFIX=ghcr.io/abocha/esl-pipeline` for that run.
+A registry change alone does not restart services or run migrations when the digests are identical.
+Rollback still uses the retained image refs and the usual schema checks. Do not expire the current
+and previous production image digests; verify they are retained before changing ECR lifecycle rules.
+
 ### Schema compatibility and recovery
 
 For a canonical origin change, follow [the domain migration runbook](../operations/canonical-domain-migration.md).

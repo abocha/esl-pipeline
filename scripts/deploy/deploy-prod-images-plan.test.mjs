@@ -139,3 +139,20 @@ test('missing application state triggers a one-time runtime refresh', () => {
   assert.equal(result.database, 'false');
   assert.equal(result.services.includes('telegram-ops-bot'), false);
 });
+
+test('a registry-only move with the same manifest does not restart or migrate', () => {
+  const a = 'a'.repeat(64);
+  const b = 'b'.repeat(64);
+  const ghcr = 'ghcr.io/example/esl/batch-backend';
+  const ecr = '123456789012.dkr.ecr.ap-southeast-1.amazonaws.com/esl/batch-backend';
+  const result = plan({
+    currentBackend: `${ghcr}@sha256:${a}`,
+    requestedBackend: `${ecr}@sha256:${a}`,
+    currentFrontend: `${ghcr}@sha256:${a}`,
+    requestedFrontend: `${ecr}@sha256:${b}`,
+  });
+  assert.equal(result.database, 'false');
+  assert.equal(result.backend, 'false');
+  assert.equal(result.frontend, 'true');
+  assert.equal(result.services, 'batch-frontend');
+});

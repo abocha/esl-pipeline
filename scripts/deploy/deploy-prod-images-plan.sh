@@ -11,6 +11,15 @@ deployment_plan_changed() {
   [[ -z "$1" || "$1" != "$2" ]]
 }
 
+deployment_plan_image_changed() {
+  local digest_pattern='^([^@]+@)?sha256:[0-9a-f]{64}$'
+  if [[ "$1" =~ $digest_pattern && "$2" =~ $digest_pattern ]]; then
+    [[ "${1##*@}" != "${2##*@}" ]]
+  else
+    deployment_plan_changed "$1" "$2"
+  fi
+}
+
 build_deployment_plan() {
   local current_backend="$1"
   local current_frontend="$2"
@@ -43,7 +52,7 @@ build_deployment_plan() {
     APPLICATION_CONFIG_CHANGED=true
   fi
 
-  if deployment_plan_changed "$current_backend" "$requested_backend"; then
+  if deployment_plan_image_changed "$current_backend" "$requested_backend"; then
     BACKEND_CHANGED=true
     DATABASE_WORK_REQUIRED=true
   fi
@@ -57,7 +66,7 @@ build_deployment_plan() {
     )
   fi
 
-  if deployment_plan_changed "$current_frontend" "$requested_frontend"; then
+  if deployment_plan_image_changed "$current_frontend" "$requested_frontend"; then
     FRONTEND_CHANGED=true
     if [[ "$BACKEND_CHANGED" != "true" && "$APPLICATION_CONFIG_CHANGED" != "true" ]]; then
       DEPLOYMENT_SERVICES+=(batch-frontend)
@@ -65,7 +74,7 @@ build_deployment_plan() {
   fi
 
   if deployment_plan_bool "$include_ops_bot"; then
-    if deployment_plan_changed "$current_bot" "$requested_bot"; then
+    if deployment_plan_image_changed "$current_bot" "$requested_bot"; then
       BOT_CHANGED=true
     fi
     if [[ "$BOT_CHANGED" == "true" || "$APPLICATION_CONFIG_CHANGED" == "true" ]]; then

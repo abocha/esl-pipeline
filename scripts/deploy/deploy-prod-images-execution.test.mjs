@@ -56,6 +56,7 @@ if (scenario.healthFail || (scenario.healthRetry && attempts === 1)) {
     if (scenario.healthFail || scenario.healthRetry)
       writeFileSync(join(directory, 'bin/sleep'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
     writeFileSync(join(directory, 'bin/aws'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    writeFileSync(join(directory, 'ecr-credentials'), '', { mode: 0o600 });
     // cpSync preserves the executable fixture's mode.
     const applicationEnv = scenario.edge
       ? 'CADDY_PUBLIC_HOSTNAME=app.eslpipeline.com\nCADDY_ACME_EMAIL=ops@example.com\nCADDY_TRANSITION_HOSTNAME=esl-pipeline.run.place\nCADDY_TRANSITION_MODE=serve\n'
@@ -160,6 +161,9 @@ echo schema > "\${prefix}_schema.sql"
           ...process.env,
           PATH: `${directory}/bin:${process.env.PATH}`,
           DEPLOY_TEST_DIR: directory,
+          ESL_IMAGE_PREFIX: '',
+          ESL_ECR_REGISTRY: scenario.ecr ? '123456789012.dkr.ecr.ap-southeast-1.amazonaws.com' : '',
+          ESL_ECR_CREDENTIALS_FILE: join(directory, 'ecr-credentials'),
           DEPLOY_STATE_DIR: join(directory, 'state'),
           ESL_PRODUCTION_ENV_FILE: join(directory, '.env'),
           DEPLOY_MIN_FREE_MB: '0',
@@ -500,4 +504,24 @@ test('health checks hide recoverable failures and bound each request; exhaustion
   for (const request of requests) {
     assert.deepEqual(request.slice(1, 5), ['--connect-timeout', '3', '--max-time', '5']);
   }
+});
+
+test('registry-only ECR cutover uses the complete tested bundle without runtime changes', () => {
+  const result = deploy({ ecr: true, aliasOnly: true });
+  assert.equal(result.status, 0, result.output);
+  assert.match(result.state, /BATCH_BACKEND_IMAGE=123456789012\.dkr\.ecr\./u);
+  assert.equal(result.events.filter((e) => e[0] === 'pull').length, 2);
+  assert.ok(result.events.filter((e) => e[0] === 'pull').every((e) => e.at(-1).includes('.ecr.')));
+  assert.equal(result.events.some(migration), false);
+  assert.equal(result.events.some(recreate), false);
+});
+
+test('partial ECR download falls back to one complete GHCR bundle before deploy', () => {
+  const result = deploy({ ecr: true, ecrPullFail: true, aliasOnly: true });
+  assert.equal(result.status, 0, result.output);
+  assert.match(result.output, /using the complete GHCR bundle/u);
+  assert.match(result.state, /BATCH_BACKEND_IMAGE=ghcr\.io\//u);
+  assert.match(result.state, /BATCH_FRONTEND_IMAGE=ghcr\.io\//u);
+  assert.equal(result.events.some(migration), false);
+  assert.equal(result.events.some(recreate), false);
 });
