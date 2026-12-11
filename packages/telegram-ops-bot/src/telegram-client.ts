@@ -5,7 +5,6 @@ import type {
   ForumTopic,
   Message,
   Update,
-  UserFromGetMe,
 } from '@grammyjs/types';
 
 import type { TelegramInlineKeyboardMarkup } from './types.js';
@@ -72,7 +71,7 @@ export class TelegramClient {
     return this.call('getUpdates', args);
   }
 
-  getMe(): Promise<UserFromGetMe> {
+  getMe(): Promise<MethodResult<'getMe'>> {
     return this.call('getMe');
   }
 

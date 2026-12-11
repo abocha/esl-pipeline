@@ -86,10 +86,14 @@ test('smoke Compose isolates project, volumes, and ports while using the reviewe
   assert.match(smoke, /127\.0\.0\.1:55432:5432/u);
   assert.match(smoke, /127\.0\.0\.1:56379:6379/u);
   assert.doesNotMatch(smoke, /external:|container_name:|\bname:.*_data/u);
-  for (const file of ['docker-compose.yml', 'docker-compose.smoke.yml', 'docker-compose.prod.yml']) {
+  for (const file of [
+    'docker-compose.yml',
+    'docker-compose.smoke.yml',
+    'docker-compose.prod.yml',
+  ]) {
     const compose = readFileSync(path.join(root, file), 'utf8');
     assert.match(compose, /image: postgres:18\.7-alpine3\.24/u);
-    assert.match(compose, /image: redis:8\.10\.3-alpine3\.23/u);
+    assert.match(compose, /image: redis:8\.10\.5-alpine3\.23/u);
   }
 });
 

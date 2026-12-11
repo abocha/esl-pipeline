@@ -139,15 +139,15 @@
   "devDependencies": {
     "@biomejs/biome": "2.5.15",
     "@types/node": "^24.19.2",
-    "@vitest/coverage-v8": "^5.0.5",
+    "@vitest/coverage-v8": "^5.1.2",
     "dclint": "3.1.0",
-    "knip": "^6.41.0",
+    "knip": "^6.55.0",
     "prettier": "^3.9.10",
     "tsx": "^4.23.15",
-    "turbo": "^2.11.11",
+    "turbo": "^2.11.14",
     "typescript": "^7.0.2",
-    "vitest": "^5.0.5",
-    "ws": "8.22.2"
+    "vitest": "^5.1.2",
+    "ws": "8.23.2"
   },
   "packageManager": "pnpm@11.28.12+sha512.94833387e35d503e8ad1010417cdeb82c120e7e69bafdf0a9db0690515beae7159274571e692b96abc2a085d3566fec54381afd978f65f64a85362dfd7e108f7",
   "engines": {

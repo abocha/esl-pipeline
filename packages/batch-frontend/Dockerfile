@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 
-FROM node:24.22.3-trixie-slim@sha256:af02d57b57719b9657a45199a79264a9437940cd55b3c7b3fc99615654f124a0 AS build
+FROM node:24.24.0-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b80577e25f9cbf303aa6f7 AS build
 
 ENV CI=true
 
@@ -23,7 +23,10 @@ RUN --mount=type=cache,id=pnpm-store,target=/app/.pnpm-store/v11 \
     pnpm --filter @esl-pipeline/batch-frontend... install --offline --frozen-lockfile
 RUN pnpm -r --workspace-concurrency=1 --filter @esl-pipeline/batch-frontend... run build
 
-FROM nginx:1.31.8-alpine3.24-slim@sha256:4c734d33ee731135dc9f2349914a34551c920f4451fca8bb05bf5880eb9079e8 AS runtime
+FROM nginx:1.31.11-alpine3.24-slim@sha256:4914b6d4001f5e5b0543ff428395c5ed68f636cd0316559d5f510bc2ec07f8ca AS runtime
+
+# The pinned nginx base still ships zlib 1.3.2-r1. Alpine 3.24 fixes CVE-2026-4738 in 1.4-r0.
+RUN apk add --no-cache 'zlib>=1.4-r0'
 
 RUN mkdir -p /tmp/nginx \
     && chown -R nginx:nginx /tmp/nginx /var/cache/nginx /usr/share/nginx/html

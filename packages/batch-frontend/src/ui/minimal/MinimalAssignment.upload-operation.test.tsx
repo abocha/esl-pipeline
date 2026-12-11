@@ -317,7 +317,7 @@ describe('MinimalAssignment upload operation ownership', () => {
         '33333333-3333-4333-8333-333333333333',
       ),
     );
-    expect(screen.getAllByText('Preparing transcript')).not.toHaveLength(0);
+    await screen.findAllByText('Preparing transcript');
   });
 
   it('discards a completed reconciliation after a new assignment, student, and pending operation replace its owner', async () => {

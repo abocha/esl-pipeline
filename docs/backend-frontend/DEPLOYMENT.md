@@ -27,7 +27,7 @@
 - Node `24.15.0+`
 - Docker + Docker Compose
 - Postgres 18+
-- Redis 8.10.3
+- Redis 8.10.5
 - ffmpeg available in backend runtime
 
 ## Fresh Ubuntu Production Host Bootstrap
@@ -299,14 +299,15 @@ or pull explicit image refs first, export the image variables above, then run `p
 ### Production image bases
 
 The backend, frontend builder, and Telegram bot Node stages use digest-pinned
-`node:24.22.3-trixie-slim`. Build and runtime stages share Debian/glibc so native dependencies
+`node:24.24.0-trixie-slim`. Build and runtime stages share Debian/glibc so native dependencies
 compile against the runtime's C library. The frontend runtime remains rootless nginx on the controlled
 Alpine-slim line; Caddy, PostgreSQL, and Redis remain on controlled official Alpine variants. See
 the three production Dockerfiles and [`docker-compose.prod.yml`](../../docker-compose.prod.yml) for
 the current lines.
 
-The frontend runtime uses `nginx:1.31.8-alpine3.24-slim`. See the
-[Nginx advisories](https://nginx.org/en/security_advisories.html).
+The frontend runtime uses `nginx:1.31.11-alpine3.24-slim` and requires Alpine's fixed `zlib` version
+`1.4-r0` or later. See the [nginx advisories](https://nginx.org/en/security_advisories.html) and
+[Alpine security tracker](https://security.alpinelinux.org/vuln/CVE-2026-4738).
 The current Nginx configuration terminates no TLS/HTTP/3 and enables no AIO, alias, slice or SSI;
 version-based CVE matches alone do not establish exploitability. Keep patch selection current
 without treating this dated selection as a permanent security guarantee.
@@ -891,7 +892,7 @@ and use the preserved previous image and verified backup to recover.
 ## Redis Queue Runtime
 
 Compose-managed Redis is used as durable queue/event infrastructure for BullMQ, not as a disposable
-cache. Production uses the exact official `redis:8.10.3-alpine3.23` image in standalone mode, with
+cache. Production uses the exact official `redis:8.10.5-alpine3.23` image in standalone mode, with
 the named `redis_data` volume mounted at `/data` and the host port published only on
 `127.0.0.1:6379`. Keep `maxmemory-policy noeviction` so Redis returns backpressure errors under
 memory pressure instead of evicting queue state. Production Compose enables AOF with
@@ -914,7 +915,7 @@ Treat a production Redis version change as a quiet stateful cutover. Before recr
 4. Pull the reviewed exact Redis image, recreate only the intended services, and never run the old
    and new Redis servers against the same volume concurrently.
 
-After recreation, require `redis_version:8.10.3`, a healthy Compose service, successful AOF load and
+After recreation, require `redis_version:8.10.5`, a healthy Compose service, successful AOF load and
 rewrite status, and the same effective persistence, eviction, and latency settings. Inspect Redis
 and worker logs for AOF/load, protocol, connection, and stalled-job errors. Resume consumers in a
 controlled order, verify all workers reconnect, and prove an ordinary queued job completes with its
