@@ -19,14 +19,20 @@ const commands = {
 };
 
 if (args[0] === 'info') output(args.includes('--format') ? directory : 'docker healthy');
-else if (args[0] === 'pull') {
+else if (args[0] === 'login') {
+  if (scenario.ecrLoginFail) fail();
+} else if (args[0] === 'pull') {
   output('fixture layer: Pull complete');
-  if (scenario.pullFail) {
+  if (scenario.pullFail || (scenario.ecrPullFail && args.at(-1).includes('.ecr.') && args.at(-1).includes('/batch-frontend:'))) {
     console.error('fixture registry unavailable');
     process.exit(17);
   }
-} else if (args[0] === 'image') process.exit(0);
-else if (args[0] === 'buildx') output(JSON.stringify({ digest: `sha256:${'b'.repeat(64)}` }));
+} else if (args[0] === 'image') {
+  if (args[2] === '--format' && args[3].includes('range .RepoDigests')) {
+    output(`${args.at(-1).replace(/:[^:]+$/u, '')}@sha256:${'b'.repeat(64)}`);
+  }
+  process.exit(0);
+} else if (args[0] === 'buildx') output(JSON.stringify({ digest: `sha256:${'b'.repeat(64)}` }));
 else if (args[0] === 'run') {
   output(
     readFileSync(

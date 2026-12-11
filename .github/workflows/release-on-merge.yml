@@ -190,8 +190,15 @@ jobs:
     if: github.event.pull_request.merged == true
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    environment: ecr-release
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
     env:
       IMAGE_PREFIX: ghcr.io/${{ github.repository }}
+      ECR_ROLE_ARN: ${{ vars.ESL_ECR_PUBLISH_ROLE_ARN }}
+      ECR_REGISTRY: ${{ vars.ESL_ECR_REGISTRY }}
       RELEASE_SHA: ${{ needs.release.outputs.release_sha }}
       RELEASE_TAG: ${{ needs.release.outputs.release_tag }}
       PREVIOUS_TAG: ${{ needs.release.outputs.previous_tag }}
@@ -240,6 +247,41 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
 
+      - name: Prepare registry tags
+        id: tags
+        run: |
+          set -euo pipefail
+          if [[ -n "$ECR_ROLE_ARN" || -n "$ECR_REGISTRY" ]]; then
+            [[ "$ECR_REGISTRY" =~ ^[0-9]{12}\.dkr\.ecr\.ap-southeast-1\.amazonaws\.com$ ]]
+            account="${ECR_REGISTRY%%.*}"
+            [[ "$ECR_ROLE_ARN" == "arn:aws:iam::${account}:role/esl-pipeline-ecr-github-publish" ]]
+            echo "mirror=true" >> "$GITHUB_OUTPUT"
+            echo "account=$account" >> "$GITHUB_OUTPUT"
+          fi
+          for image in batch-backend batch-frontend telegram-ops-bot; do
+            {
+              echo "$image<<TAGS"
+              printf '%s/%s:%s\n' "$IMAGE_PREFIX" "$image" "$RELEASE_SHA" "$IMAGE_PREFIX" "$image" "$RELEASE_TAG"
+              if [[ -n "$ECR_REGISTRY" ]]; then
+                printf '%s/esl-pipeline/%s:%s\n' "$ECR_REGISTRY" "$image" "$RELEASE_SHA" "$ECR_REGISTRY" "$image" "$RELEASE_TAG"
+              fi
+              echo TAGS
+            } >> "$GITHUB_OUTPUT"
+          done
+
+      - name: Obtain temporary AWS release credentials
+        if: steps.tags.outputs.mirror == 'true'
+        uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5.1.1
+        with:
+          aws-region: ap-southeast-1
+          role-to-assume: ${{ env.ECR_ROLE_ARN }}
+          allowed-account-ids: ${{ steps.tags.outputs.account }}
+          role-session-name: esl-release-${{ github.run_id }}
+
+      - name: Login to ECR
+        if: steps.tags.outputs.mirror == 'true'
+        run: aws ecr get-login-password --region ap-southeast-1 | docker login --username AWS --password-stdin "$ECR_REGISTRY"
+
       - name: Build and publish backend
         uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a
         with:
@@ -250,9 +292,7 @@ jobs:
           push: true
           provenance: false
           sbom: false
-          tags: |
-            ${{ env.IMAGE_PREFIX }}/batch-backend:${{ env.RELEASE_SHA }}
-            ${{ env.IMAGE_PREFIX }}/batch-backend:${{ env.RELEASE_TAG }}
+          tags: ${{ steps.tags.outputs.batch-backend }}
           labels: |
             org.opencontainers.image.revision=${{ env.RELEASE_SHA }}
             org.opencontainers.image.version=${{ env.RELEASE_TAG }}
@@ -263,6 +303,9 @@ jobs:
         run: |
           set -euo pipefail
           backend_image="${IMAGE_PREFIX}/batch-backend:${RELEASE_SHA}"
+          if [[ -n "$ECR_REGISTRY" ]]; then
+            backend_image="${ECR_REGISTRY}/esl-pipeline/batch-backend:${RELEASE_SHA}"
+          fi
           docker pull "$backend_image"
           node scripts/check/verify-backend-image-version.mjs "$backend_image" "${RELEASE_TAG#v}"
 
@@ -277,9 +320,7 @@ jobs:
           push: true
           provenance: false
           sbom: false
-          tags: |
-            ${{ env.IMAGE_PREFIX }}/batch-frontend:${{ env.RELEASE_SHA }}
-            ${{ env.IMAGE_PREFIX }}/batch-frontend:${{ env.RELEASE_TAG }}
+          tags: ${{ steps.tags.outputs.batch-frontend }}
           labels: |
             org.opencontainers.image.revision=${{ env.RELEASE_SHA }}
             org.opencontainers.image.version=${{ env.RELEASE_TAG }}
@@ -297,9 +338,7 @@ jobs:
           push: true
           provenance: false
           sbom: false
-          tags: |
-            ${{ env.IMAGE_PREFIX }}/telegram-ops-bot:${{ env.RELEASE_SHA }}
-            ${{ env.IMAGE_PREFIX }}/telegram-ops-bot:${{ env.RELEASE_TAG }}
+          tags: ${{ steps.tags.outputs.telegram-ops-bot }}
           labels: |
             org.opencontainers.image.revision=${{ env.RELEASE_SHA }}
             org.opencontainers.image.version=${{ env.RELEASE_TAG }}
@@ -325,6 +364,39 @@ jobs:
           [[ "$BUILD_FRONTEND" == "true" ]] || reuse_image batch-frontend
           [[ "$BUILD_BOT" == "true" ]] || reuse_image telegram-ops-bot
 
+      - name: Mirror reused images and verify identical release digests
+        if: steps.tags.outputs.mirror == 'true'
+        env:
+          BUILD_FRONTEND: ${{ needs.release-decision.outputs.build_frontend }}
+          BUILD_BOT: ${{ needs.release-decision.outputs.build_bot }}
+        run: |
+          set -euo pipefail
+          crane_dir="$(mktemp -d "$RUNNER_TEMP/esl-crane.XXXXXXXX")"
+          curl --fail --silent --show-error --location --max-time 60 \
+            https://github.com/google/go-containerregistry/releases/download/v0.20.6/go-containerregistry_Linux_x86_64.tar.gz \
+            --output "$crane_dir/tool.tgz"
+          echo "c1d593d01551f2c9a3df5ca0a0be4385a839bd9b86d4a76e18d7b17d16559127  $crane_dir/tool.tgz" | sha256sum --check
+          tar -xf "$crane_dir/tool.tgz" -C "$crane_dir" crane
+          crane="$crane_dir/crane"
+          for image in batch-backend batch-frontend telegram-ops-bot; do
+            source="${IMAGE_PREFIX}/${image}"
+            target="${ECR_REGISTRY}/esl-pipeline/${image}"
+            digest="$("$crane" digest "${source}:${RELEASE_SHA}")"
+            [[ "$("$crane" digest "${source}:${RELEASE_TAG}")" == "$digest" ]]
+            if [[ "$image" == batch-frontend && "$BUILD_FRONTEND" != true || "$image" == telegram-ops-bot && "$BUILD_BOT" != true ]]; then
+              # Reuse the ECR object if present; GHCR is needed only for the first mirror of that digest.
+              if "$crane" manifest "${target}@${digest}" > /dev/null 2>&1; then
+                "$crane" tag "${target}@${digest}" "$RELEASE_SHA"
+              else
+                "$crane" copy "${source}@${digest}" "${target}:${RELEASE_SHA}"
+              fi
+              "$crane" tag "${target}@${digest}" "$RELEASE_TAG"
+            fi
+            for tag in "$RELEASE_SHA" "$RELEASE_TAG"; do
+              [[ "$("$crane" digest "${target}:${tag}")" == "$digest" ]]
+            done
+          done
+
       - name: Record published release images
         run: |
           {
@@ -332,5 +404,8 @@ jobs:
             printf 'Release: %s\n\nPublished release SHA: %s\n\n' "$RELEASE_TAG" "$RELEASE_SHA"
             for image in batch-backend batch-frontend telegram-ops-bot; do
               printf -- '- %s/%s:%s\n' "$IMAGE_PREFIX" "$image" "$RELEASE_SHA"
+              if [[ -n "$ECR_REGISTRY" ]]; then
+                printf -- '- %s/esl-pipeline/%s:%s\n' "$ECR_REGISTRY" "$image" "$RELEASE_SHA"
+              fi
             done
           } >> "$GITHUB_STEP_SUMMARY"
