@@ -506,18 +506,18 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
     const disabled = await makeApp({ ...oauthConfig, billingClient });
     const teaching = 'teaching_context.read';
     const income = `${teaching} income_report.read`;
-    const connect = (scope: string, approve = true) =>
+    const connect = (scope: string, approve = true, selectedWorkspace = workspaceId) =>
       authorize(
         new Browser(pilot.app, owner.refreshCookie),
-        workspaceId,
+        selectedWorkspace,
         issuer,
         resource,
         { ...billingOAuthParams, scope },
         true,
         approve,
       );
-    const tokenFor = async (scope: string) => {
-      const { callback } = await connect(scope);
+    const tokenFor = async (scope: string, selectedWorkspace = workspaceId) => {
+      const { callback } = await connect(scope, true, selectedWorkspace);
       expect(callback?.statusCode).toBe(303);
       const code = new URL(callback!.headers.location!).searchParams.get('code')!;
       const response = await exchange(
@@ -616,6 +616,21 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
         'get_workspace_income_report',
       );
       expect((await rpc(teachingToken, 'tools/list')).body).toContain(
+        'get_workspace_income_report',
+      );
+      const anonymous = await pilot.app.inject({
+        method: 'POST',
+        url: '/mcp',
+        headers: {
+          accept: 'application/json, text/event-stream',
+          'content-type': 'application/json',
+        },
+        payload: { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+      });
+      expect(anonymous.statusCode).toBe(200);
+      expect(anonymous.body).not.toContain('get_workspace_income_report');
+      const foreignToken = (await tokenFor(teaching, otherWorkspaceId)).access_token;
+      expect((await rpc(foreignToken, 'tools/list')).body).not.toContain(
         'get_workspace_income_report',
       );
 
