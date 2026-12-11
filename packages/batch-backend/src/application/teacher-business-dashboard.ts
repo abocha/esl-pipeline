@@ -21,8 +21,8 @@ import type {
 import { ACTIVE_ASSIGNMENT_SESSION_SQL } from '../domain/assignment-session-repository.js';
 import {
   type BoundOAuthGrant,
+  hasIncomeReportScope,
   MCP_INCOME_REPORT_WORKSPACE_ID,
-  MCP_TEACHING_AND_INCOME_REPORT_SCOPE,
 } from '../domain/mcp-oauth-grants.js';
 import {
   normalizeWorkspaceTimezone,
@@ -419,10 +419,7 @@ export async function getBusinessCashFlowReport(
 }
 
 export async function readMcpIncomeReport(grant: BoundOAuthGrant, params: { month?: string }) {
-  if (
-    grant.scope !== MCP_TEACHING_AND_INCOME_REPORT_SCOPE ||
-    grant.workspaceId !== MCP_INCOME_REPORT_WORKSPACE_ID
-  )
+  if (!hasIncomeReportScope(grant.scope) || grant.workspaceId !== MCP_INCOME_REPORT_WORKSPACE_ID)
     return null;
   return withReportSnapshot(async (client) => {
     const { rowCount } = await client.query(

@@ -15,9 +15,11 @@ export const MCP_TEACHING_AND_TRANSCRIPT_SCOPE = `${MCP_READ_SCOPE} ${MCP_TRANSC
 export const MCP_ALL_READ_SCOPES = `${MCP_TEACHING_AND_BILLING_SCOPE} ${MCP_TRANSCRIPT_READ_SCOPE}`;
 
 export const hasBillingScope = (scope: string): boolean =>
-  scope === MCP_TEACHING_AND_BILLING_SCOPE || scope === MCP_ALL_READ_SCOPES;
+  scope.split(' ').includes(MCP_BILLING_READ_SCOPE);
 export const hasTranscriptScope = (scope: string): boolean =>
-  scope === MCP_TEACHING_AND_TRANSCRIPT_SCOPE || scope === MCP_ALL_READ_SCOPES;
+  scope.split(' ').includes(MCP_TRANSCRIPT_READ_SCOPE);
+export const hasIncomeReportScope = (scope: string): boolean =>
+  scope.split(' ').includes(MCP_INCOME_REPORT_READ_SCOPE);
 
 export interface OAuthWorkspace {
   id: string;
@@ -71,7 +73,7 @@ export async function bindOAuthGrant(
        JOIN workspaces w ON w.id = m.workspace_id
        WHERE u.id = $2 AND u.is_active = TRUE AND w.id = $3
          AND ($6 = $8 OR m.role IN ('owner', 'admin'))
-         AND ($6 <> $9 OR (w.id = $10 AND m.role = 'owner'))
+         AND (NOT $9::boolean OR (w.id = $10 AND m.role = 'owner'))
        ON CONFLICT (id) DO NOTHING
        RETURNING user_id, workspace_id
        ), provisioned_profile AS (
@@ -89,7 +91,7 @@ export async function bindOAuthGrant(
         input.scope,
         lifetimeSeconds,
         MCP_READ_SCOPE,
-        MCP_TEACHING_AND_INCOME_REPORT_SCOPE,
+        hasIncomeReportScope(input.scope),
         MCP_INCOME_REPORT_WORKSPACE_ID,
       ],
     );
@@ -135,13 +137,9 @@ export async function findValidOAuthGrant(grantId: string): Promise<BoundOAuthGr
        JOIN workspace_memberships m ON m.user_id = g.user_id AND m.workspace_id = w.id
        WHERE g.id = $1 AND g.revoked_at IS NULL AND g.expires_at > NOW()
          AND (g.scope = $2 OR m.role IN ('owner', 'admin'))
-         AND (g.scope <> $3 OR (g.workspace_id = $4 AND m.role = 'owner'))`,
-      [
-        grantId,
-        MCP_READ_SCOPE,
-        MCP_TEACHING_AND_INCOME_REPORT_SCOPE,
-        MCP_INCOME_REPORT_WORKSPACE_ID,
-      ],
+         AND (NOT ($3 = ANY(string_to_array(g.scope, ' ')))
+           OR (g.workspace_id = $4 AND m.role = 'owner'))`,
+      [grantId, MCP_READ_SCOPE, MCP_INCOME_REPORT_READ_SCOPE, MCP_INCOME_REPORT_WORKSPACE_ID],
     );
     const row = result.rows[0];
     return row
