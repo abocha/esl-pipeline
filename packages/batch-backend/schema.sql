@@ -1600,7 +1600,32 @@ CREATE TABLE public.mcp_oauth_grants (
     expires_at timestamp with time zone NOT NULL,
     revoked_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT mcp_oauth_grants_scope_check CHECK ((scope = ANY (ARRAY['teaching_context.read'::text, 'teaching_context.read billing.read'::text, 'teaching_context.read lesson_transcript.read'::text, 'teaching_context.read billing.read lesson_transcript.read'::text, 'teaching_context.read income_report.read'::text, 'teaching_context.read billing.read income_report.read'::text, 'teaching_context.read lesson_transcript.read income_report.read'::text, 'teaching_context.read billing.read lesson_transcript.read income_report.read'::text])))
+    CONSTRAINT mcp_oauth_grants_scope_check CHECK ((scope ~ '^teaching_context[.]read( billing[.]read)?( lesson_transcript[.]read)?( income_report[.]read)?( payment[.]write)?$'::text))
+);
+
+CREATE TABLE public.mcp_payment_previews (
+    id uuid NOT NULL,
+    grant_id text NOT NULL,
+    request_id uuid NOT NULL,
+    actor_id uuid NOT NULL,
+    workspace_id uuid NOT NULL,
+    student_id uuid NOT NULL,
+    workspace_name text NOT NULL,
+    learner_name text NOT NULL,
+    amount_minor integer NOT NULL,
+    currency character(3) NOT NULL,
+    received_on date NOT NULL,
+    timezone text NOT NULL,
+    credits integer,
+    expires_at timestamp with time zone NOT NULL,
+    confirmed_at timestamp with time zone,
+    payment_id uuid,
+    credit_event_id uuid,
+    remaining_credits bigint,
+    CONSTRAINT mcp_payment_previews_amount_minor_check CHECK ((amount_minor > 0)),
+    CONSTRAINT mcp_payment_previews_check CHECK ((((confirmed_at IS NULL) AND (payment_id IS NULL) AND (credit_event_id IS NULL) AND (remaining_credits IS NULL)) OR ((confirmed_at IS NOT NULL) AND (payment_id IS NOT NULL) AND (remaining_credits IS NOT NULL) AND ((credit_event_id IS NULL) = (credits IS NULL))))),
+    CONSTRAINT mcp_payment_previews_credits_check CHECK (((credits >= 1) AND (credits <= 500))),
+    CONSTRAINT mcp_payment_previews_currency_check CHECK ((currency ~ '^[A-Z]{3}$'::text))
 );
 
 CREATE TABLE public.mcp_profile_identities (
@@ -2421,6 +2446,12 @@ ALTER TABLE ONLY public.mcp_oauth_artifacts
 ALTER TABLE ONLY public.mcp_oauth_grants
     ADD CONSTRAINT mcp_oauth_grants_pkey PRIMARY KEY (id);
 
+ALTER TABLE ONLY public.mcp_payment_previews
+    ADD CONSTRAINT mcp_payment_previews_grant_id_request_id_key UNIQUE (grant_id, request_id);
+
+ALTER TABLE ONLY public.mcp_payment_previews
+    ADD CONSTRAINT mcp_payment_previews_pkey PRIMARY KEY (id);
+
 ALTER TABLE ONLY public.mcp_profile_identities
     ADD CONSTRAINT mcp_profile_identities_pkey PRIMARY KEY (id);
 
@@ -3185,6 +3216,18 @@ ALTER TABLE ONLY public.mcp_oauth_grants
 ALTER TABLE ONLY public.mcp_oauth_grants
     ADD CONSTRAINT mcp_oauth_grants_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
 
+ALTER TABLE ONLY public.mcp_payment_previews
+    ADD CONSTRAINT mcp_payment_previews_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.mcp_payment_previews
+    ADD CONSTRAINT mcp_payment_previews_grant_id_fkey FOREIGN KEY (grant_id) REFERENCES public.mcp_oauth_grants(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.mcp_payment_previews
+    ADD CONSTRAINT mcp_payment_previews_student_id_fkey FOREIGN KEY (student_id) REFERENCES public.students(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.mcp_payment_previews
+    ADD CONSTRAINT mcp_payment_previews_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
+
 ALTER TABLE ONLY public.mcp_profile_identities
     ADD CONSTRAINT mcp_profile_identities_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
 
@@ -3664,5 +3707,6 @@ VALUES
   ('0080_mcp_billing_read_grants', '738418826fe202e1dc21bbc6b4a66649b6c73e21489f2f3862f2dddbf8ce4b37', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0081_mcp_lesson_transcript_read_grants', 'cede1a7e66ed5e573d1a8f8966f0c5087b9e7af598322031ee96ee0c2e5823d7', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0082_mcp_income_report_read_grants', '92143259f5d4fba763ad23285796dba76edff6d44a5aeba56f5666a203d122d3', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
-  ('0083_mcp_income_report_reconnect_scopes', '051e378ed8134c8640ab99c1ab0b1664aacf91a19b1b796bdf6ff1ffb27b73db', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
+  ('0083_mcp_income_report_reconnect_scopes', '051e378ed8134c8640ab99c1ab0b1664aacf91a19b1b796bdf6ff1ffb27b73db', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
+  ('0084_mcp_payment_write', 'f121a9f3999c3982e81d06a31754f8d839fde83150cfe99aeaae7c448e3e46f3', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
 ON CONFLICT (id) DO NOTHING;

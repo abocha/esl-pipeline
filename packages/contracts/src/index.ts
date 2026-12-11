@@ -13,6 +13,7 @@ import type { ContractVersionRegistry } from './contract-versions.js';
 export * from './mcp-lesson-history.js';
 export * from './mcp-lesson-transcript.js';
 export { type McpProfileDto, mcpProfileSchema } from './mcp-profile.js';
+export * from './mcp-student-payment.js';
 export {
   type FindStudentResultDto,
   type GetStudentTeachingContextResultDto,
@@ -24,6 +25,7 @@ export {
   type StudentMemoryAvailability,
   studentMemoryAvailabilitySchema,
 } from './student-memory-availability.js';
+export * from './student-payment.js';
 
 export type JobState = 'queued' | 'running' | 'awaiting_approval' | 'succeeded' | 'failed';
 

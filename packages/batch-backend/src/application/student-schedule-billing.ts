@@ -802,20 +802,22 @@ export async function addStudentPackage(
       params.payment ? billingPaymentIdentity(params.payment) : null,
     ]);
     if (!shouldRecord) return getSurfaceForContext(client, context);
-    let paymentId: string | null = null;
     if (params.payment) {
-      paymentId = randomUUID();
-      await insertPayment(client, context, paymentId, params.payment, actorUserId ?? null);
+      await insertReceivedStudentPayment(client, context, params.payment, actorUserId ?? null, {
+        lessons: params.lessons,
+        note: params.note ?? null,
+      });
+    } else {
+      await insertCreditEvent(client, {
+        context,
+        eventType: 'credit_added',
+        quantityDelta: params.lessons,
+        sourceLessonId: null,
+        sourcePaymentId: null,
+        note: params.note ?? null,
+        actorUserId: actorUserId ?? null,
+      });
     }
-    await insertCreditEvent(client, {
-      context,
-      eventType: 'credit_added',
-      quantityDelta: params.lessons,
-      sourceLessonId: null,
-      sourcePaymentId: paymentId,
-      note: params.note ?? null,
-      actorUserId: actorUserId ?? null,
-    });
     return getSurfaceForContext(client, context);
   });
 }
@@ -856,7 +858,7 @@ export async function recordStudentPayment(
       billingPaymentIdentity(params),
     ]);
     if (shouldRecord)
-      await insertPayment(client, context, randomUUID(), params, actorUserId ?? null);
+      await insertReceivedStudentPayment(client, context, params, actorUserId ?? null, null);
     return getSurfaceForContext(client, context);
   });
 }
@@ -1312,6 +1314,60 @@ async function insertCreditEvent(
   return id;
 }
 
+/** Write the receipt and any linked package within the caller's transaction. */
+export async function insertReceivedStudentPayment(
+  client: PoolClient,
+  context: StudentContext,
+  payment: RecordStudentPaymentRequest,
+  actorUserId: string | null,
+  creditPackage: { lessons: number; note: string | null } | null,
+): Promise<{ paymentId: string; creditEventId: string | null }> {
+  const paymentId = randomUUID();
+  await insertPayment(client, context, paymentId, payment, actorUserId);
+  const creditEventId = creditPackage
+    ? await insertCreditEvent(client, {
+        context,
+        eventType: 'credit_added',
+        quantityDelta: creditPackage.lessons,
+        sourceLessonId: null,
+        sourcePaymentId: paymentId,
+        note: creditPackage.note,
+        actorUserId,
+      })
+    : null;
+  return { paymentId, creditEventId };
+}
+
+export async function getRemainingStudentCredits(
+  client: PoolClient,
+  context: StudentContext,
+): Promise<number> {
+  const summary = await getCreditSummary(client, context, DEFAULT_LOW_BALANCE_THRESHOLD);
+  return summary.remaining;
+}
+
+export async function hasMatchingStudentReceipt(
+  client: PoolClient,
+  context: StudentContext,
+  payment: Pick<RecordStudentPaymentRequest, 'amountMinor' | 'currency'> & { receivedAt: string },
+): Promise<boolean> {
+  const match = await client.query(
+    `SELECT 1 FROM student_payment_records
+     WHERE student_id = $1 AND ${workspacePredicate('workspace_id', '$2', '$3')}
+       AND amount_minor = $4 AND currency = $5 AND received_at = $6
+       AND voided_at IS NULL LIMIT 1`,
+    [
+      context.id,
+      context.workspaceId,
+      DEFAULT_WORKSPACE_ID,
+      payment.amountMinor,
+      payment.currency,
+      payment.receivedAt,
+    ],
+  );
+  return match.rowCount === 1;
+}
+
 async function insertPayment(
   client: PoolClient,
   context: StudentContext,
@@ -1518,7 +1574,9 @@ async function ensureDefaultWorkspace(client: PoolClient): Promise<void> {
   );
 }
 
-async function withPgTransaction<T>(operation: (client: PoolClient) => Promise<T>): Promise<T> {
+export async function withPgTransaction<T>(
+  operation: (client: PoolClient) => Promise<T>,
+): Promise<T> {
   return withPgClient(async (client) => {
     await client.query('BEGIN');
     try {

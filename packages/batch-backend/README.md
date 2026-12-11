@@ -542,6 +542,9 @@ session: session expiry, logout, or later authorization does not revoke another 
 Explicit grant/token revocation, replay detection, token/grant expiry, and current user/workspace
 authorization still apply. Previously issued session-bound credentials retain their stored binding;
 affected connections need one reauthorization after this correction is deployed.
+Tutor payment recording uses separate `payment.write` consent and an ESL Pipeline browser form
+for each immutable preview. The private pilot is off by default and admits one configured
+workspace. See the [payment recording pilot](../../docs/operations/tutor-payment-recording.md).
 Consent submits the exact displayed workspace and rechecks its membership on confirmation. Provider
 artifact writes and family revocation serialize on the Pipeline grant row, so replay or revocation
 cannot leave an overlapping token valid. OAuth cookies use the external `/api/oauth` path and stay

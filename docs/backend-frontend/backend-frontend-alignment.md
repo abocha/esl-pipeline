@@ -100,7 +100,7 @@ revision content/history are preserved.
   uncharged student lesson after exact successful bind-provenance verification. Refresh can recover
   an existing association with no lesson; repeated observations retain the same lesson identity.
   Completion remains explicit, and series/unassociated history is not automatically backfilled.
-- The read-only ChatGPT MCP resource is implemented behind disabled-by-default `MCP_OAUTH_ENABLED`.
+- The ChatGPT MCP resource is implemented behind disabled-by-default `MCP_OAUTH_ENABLED`.
   It exposes learner name lookup, canonical teaching context, and the authenticated connection's
   read-only profile. Production OAuth diagnostics are active. New credentials follow their explicit
   Pipeline grant rather than the provider browser session. Migration `0067` backfills stable
@@ -111,6 +111,9 @@ revision content/history are preserved.
   resumed by copying the URL to another browser profile. The authorization marker now follows
   saved consent and includes the confirmation request ID. Production rollout and reconnect checks
   for both ChatGPT integrations remain separate acceptance steps.
+- Tutor payment recording has a separate default-off private pilot. MCP prepares the receipt,
+  and an authorized tutor confirms it on the ESL Pipeline website.
+  See the [payment recording pilot](../operations/tutor-payment-recording.md).
 - Tutor's MCP lesson history supports a topic search scoped to one selected learner. It searches
   available lesson titles, saved analyses and published-homework metadata using the established
   lesson ownership rules. Pre-cutover analysis requires explicit opt-in. See

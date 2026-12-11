@@ -1,6 +1,12 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 
+import {
+  studentCreditPackageSizeSchema,
+  studentPaymentAmountMinorSchema,
+  studentPaymentCurrencySchema,
+} from '@esl-pipeline/contracts';
+
 import { HistoricalAssignmentReadOnlyError } from '../../application/historical-assignment.js';
 import {
   InitializeStudentProfileDraftError,
@@ -157,13 +163,9 @@ export function registerStudentRoutes(app: FastifyInstance, context: ExtendedRou
   });
   const lessonStatusSchema = z.enum(['completed', 'no_show']);
   const optionalTextSchema = z.string().trim().max(2000).nullable().optional();
-  const currencySchema = z
-    .string()
-    .trim()
-    .regex(/^[A-Z]{3}$/);
   const paymentSchema = z.object({
-    amountMinor: z.number().int().positive(),
-    currency: currencySchema,
+    amountMinor: studentPaymentAmountMinorSchema,
+    currency: studentPaymentCurrencySchema,
     method: z.string().trim().max(100).nullable().optional(),
     receivedAt: z
       .string()
@@ -204,7 +206,7 @@ export function registerStudentRoutes(app: FastifyInstance, context: ExtendedRou
     );
   const packageBodySchema = z.object({
     requestId: z.uuid().optional(),
-    lessons: z.number().int().positive().max(500),
+    lessons: studentCreditPackageSizeSchema,
     note: optionalTextSchema,
     payment: paymentSchema.nullable().optional(),
   });

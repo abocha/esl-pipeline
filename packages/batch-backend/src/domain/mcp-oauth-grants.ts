@@ -8,6 +8,7 @@ export const MCP_INCOME_REPORT_READ_SCOPE = 'income_report.read';
 export const MCP_TEACHING_AND_INCOME_REPORT_SCOPE = `${MCP_READ_SCOPE} ${MCP_INCOME_REPORT_READ_SCOPE}`;
 
 export const MCP_BILLING_READ_SCOPE = 'billing.read';
+export const MCP_PAYMENT_WRITE_SCOPE = 'payment.write';
 export const MCP_TEACHING_AND_BILLING_SCOPE = `${MCP_READ_SCOPE} ${MCP_BILLING_READ_SCOPE}`;
 
 export const MCP_TRANSCRIPT_READ_SCOPE = 'lesson_transcript.read';
@@ -20,6 +21,8 @@ export const hasTranscriptScope = (scope: string): boolean =>
   scope.split(' ').includes(MCP_TRANSCRIPT_READ_SCOPE);
 export const hasIncomeReportScope = (scope: string): boolean =>
   scope.split(' ').includes(MCP_INCOME_REPORT_READ_SCOPE);
+export const hasPaymentWriteScope = (scope: string): boolean =>
+  scope.split(' ').includes(MCP_PAYMENT_WRITE_SCOPE);
 
 export interface OAuthWorkspace {
   id: string;
@@ -39,6 +42,7 @@ export async function listOAuthWorkspaces(
   userId: string,
   ownerOrAdminOnly = false,
   incomeReport = false,
+  paymentWorkspaceId: string | null = null,
 ): Promise<OAuthWorkspace[]> {
   return withPgClient(async (client) => {
     const result = await client.query<OAuthWorkspace>(
@@ -48,8 +52,9 @@ export async function listOAuthWorkspaces(
        WHERE m.user_id = $1 AND u.is_active = TRUE
          AND (NOT $2::boolean OR m.role IN ('owner', 'admin'))
          AND (NOT $3::boolean OR (w.id = $4 AND m.role = 'owner'))
+         AND ($5::uuid IS NULL OR w.id = $5)
        ORDER BY w.name, w.id`,
-      [userId, ownerOrAdminOnly, incomeReport, MCP_INCOME_REPORT_WORKSPACE_ID],
+      [userId, ownerOrAdminOnly, incomeReport, MCP_INCOME_REPORT_WORKSPACE_ID, paymentWorkspaceId],
     );
     return result.rows;
   });
