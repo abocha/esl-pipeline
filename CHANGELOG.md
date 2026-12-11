@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.10.0] - 2026-12-11
+
+### Changed
+
+- Automated release from PR #528: feat(mcp): add private Tutor income reporting pilot (https://github.com/abocha/esl-pipeline/pull/528)
+
 ## [25.9.0] - 2026-12-10
 
 ### Changed
