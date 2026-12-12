@@ -106,6 +106,7 @@ export interface CommitCanonicalReadyHomeworkMemoryResult {
 export interface EnsurePendingHomeworkMemoryEntryParams
   extends Omit<InsertHomeworkMemoryParams, 'status'> {
   automaticPublication?: boolean;
+  requirePublicationHandoff?: boolean;
   bypassReadyReuse?: boolean;
   replayKey?: string;
 }
@@ -643,6 +644,17 @@ export async function ensurePendingHomeworkMemoryEntry(
         source.assignmentLineageKey !== params.assignmentLineageKey
       ) {
         throw new Error('Homework-memory pending source provenance no longer matches');
+      }
+
+      // A concurrent recovery or the publisher may already have resolved this exact
+      // publication (including ready reuse). Roll back the tentative Batch fence too.
+      const handoff = await client.query(
+        'DELETE FROM homework_memory_handoffs WHERE assignment_lineage_key = $1 AND job_id = $2 AND student_id = $3',
+        [params.assignmentLineageKey, params.jobId, params.studentId],
+      );
+      if (params.requirePublicationHandoff && !handoff.rowCount) {
+        await client.query('ROLLBACK');
+        return null;
       }
 
       if (!params.bypassReadyReuse) {
@@ -1227,6 +1239,21 @@ export async function isHomeworkMemoryDispatchCurrent(
 ): Promise<boolean> {
   if (!isAutomaticPublication(entry.generationNotes)) return true;
   return withPgClient((client) => isCurrentHomeworkPublication(client, entry));
+}
+
+// Publication already holds the root lock. A rerun must never displace a missed
+// handoff, even if it received a higher publication sequence.
+export async function recordHomeworkMemoryHandoff(
+  client: PoolClient,
+  params: Pick<InsertHomeworkMemoryParams, 'assignmentLineageKey' | 'studentId' | 'jobId'>,
+) {
+  if (!(await isCurrentHomeworkPublication(client, params))) return;
+  await client.query(
+    `INSERT INTO homework_memory_handoffs (assignment_lineage_key, job_id, student_id)
+     VALUES ($1, $2, $3) ON CONFLICT (assignment_lineage_key) DO UPDATE
+     SET job_id = EXCLUDED.job_id, student_id = EXCLUDED.student_id, retry_at = EXCLUDED.retry_at`,
+    [params.assignmentLineageKey, params.jobId, params.studentId],
+  );
 }
 
 // Admission and commit lock the same root job as reservePublishedJobSequence first.

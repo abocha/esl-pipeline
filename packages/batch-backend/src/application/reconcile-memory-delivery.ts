@@ -1,5 +1,6 @@
 import { type BatchBackendConfig, loadConfig } from '../config/env.js';
 import {
+  claimHomeworkMemoryHandoffs,
   deliverCanonicalPendingLessonMemory,
   listReadyLessonMemoryMissingSnapshotObligations,
   listRecoverableMemoryDeliveries,
@@ -8,10 +9,12 @@ import {
 import { supersedeStudentMemoryOpenAiBatchClaimsForOnlineWork } from '../domain/student-memory-openai-batch-repository.js';
 import { logger } from '../infrastructure/logger.js';
 import { createStudentMemoryQueue } from '../infrastructure/student-memory-queue.js';
+import { requestHomeworkMemoryGeneration } from './request-homework-memory-generation.js';
 import { requestStudentMemorySnapshotRefresh } from './request-student-memory-snapshot-refresh.js';
 
 export async function reconcileMemoryDelivery(overrides?: {
   list?: typeof listRecoverableMemoryDeliveries;
+  claimHomework?: typeof claimHomeworkMemoryHandoffs;
   markChecked?: typeof markMemoryDeliveryChecked;
   queue?: Pick<ReturnType<typeof createStudentMemoryQueue>, 'reconcile'>;
   supersedeBatchClaims?: typeof supersedeStudentMemoryOpenAiBatchClaimsForOnlineWork;
@@ -79,6 +82,20 @@ export async function reconcileMemoryDelivery(overrides?: {
     } catch (error) {
       logger.warn('Ready lesson-memory snapshot handoff recovery failed', {
         lessonMemoryEntryId: source.sourceEntryId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+  for (const publication of await (overrides?.claimHomework ?? claimHomeworkMemoryHandoffs)()) {
+    try {
+      await requestHomeworkMemoryGeneration({
+        config: overrides?.config ?? loadConfig(),
+        params: { ...publication, requirePublicationHandoff: true },
+        overrides: { queue },
+      });
+    } catch (error) {
+      logger.warn('Homework-memory publication handoff recovery failed', {
+        jobId: publication.jobId,
         error: error instanceof Error ? error.message : String(error),
       });
     }

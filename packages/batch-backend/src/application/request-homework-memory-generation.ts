@@ -34,6 +34,7 @@ export async function requestHomeworkMemoryGeneration(args: {
     forceRegenerate?: boolean;
     replayKey?: string;
     publishKind?: 'initial' | 'correction';
+    requirePublicationHandoff?: boolean;
   };
   overrides?: Partial<RequestHomeworkMemoryGenerationDependencies>;
 }): Promise<EnsurePendingHomeworkMemoryEntryResult | null> {
@@ -80,6 +81,7 @@ export async function requestHomeworkMemoryGeneration(args: {
   const requestedAt = now();
   const pending = await homeworkMemory.ensurePending({
     automaticPublication: !args.params.replayKey?.trim(),
+    requirePublicationHandoff: args.params.requirePublicationHandoff,
     replayKey: args.params.replayKey?.trim(),
     studentId: sourceBundle.studentId,
     jobId: sourceBundle.jobId,

@@ -442,6 +442,16 @@ The assignment builder separates automatic recovery from tutor-owned confirmatio
   extraction and retires older pending work, even when a correction restores an earlier version.
   Only a newly committed extraction needs a snapshot refresh. Automatic retries leave terminal
   intents closed. Memory failure leaves the published handout and URL intact.
+- Migration 0085 adds `homework_memory_handoffs`. The publication transaction records the
+  eligible job and student under the lineage root, replacing any older undelivered publication.
+  The immediate callback and the student-memory worker use the same admission path. Admission
+  consumes the exact handoff with the pending intent or verified ready reuse. A late callback
+  rolls back its Batch fence if another delivery already consumed the handoff.
+  Startup and periodic reconciliation claim up to 50 due lineages before reading frozen artifacts.
+  A failed or interrupted attempt becomes eligible again after 30 seconds. Once admitted, the
+  existing pending-entry delivery path owns queue recovery. Migration 0085 is additive and compatible
+  with older writers, which do not create handoffs. There is no retrospective scan of old jobs
+  because a correction can reuse ready content without leaving a memory row of its own.
 - Online homework admission supersedes active Batch claims in the same PostgreSQL transaction
   that records the intent or reuses ready content. Rejected requests roll back that change.
   Queue reconciliation can redeliver committed work without superseding later Batch claims.

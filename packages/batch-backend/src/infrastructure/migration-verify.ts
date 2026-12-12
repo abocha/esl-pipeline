@@ -11,6 +11,7 @@ const REQUIRED_TABLES = [
   'schema_migrations',
   'users',
   'jobs',
+  'homework_memory_handoffs',
   'recordings',
   'transcripts',
   'prompt_packages',
@@ -51,6 +52,9 @@ const REQUIRED_CONSTRAINTS = [
   'users_role_check',
   'users_email_check',
   'jobs_state_check',
+  'homework_memory_handoffs_pkey',
+  'homework_memory_handoffs_job_id_fkey',
+  'homework_memory_handoffs_assignment_lineage_key_fkey',
   'jobs_mode_check',
   'jobs_user_id_fkey',
   'jobs_source_job_id_fkey',
@@ -121,6 +125,7 @@ const REQUIRED_CONSTRAINTS = [
 ];
 
 const REQUIRED_INDEXES = [
+  'idx_homework_memory_handoffs_retry',
   'idx_jobs_state_created_at',
   'idx_jobs_source_job_id',
   'idx_jobs_user_id',
@@ -164,6 +169,8 @@ const OPTIONAL_PG_TRGM_INDEXES = [
   'idx_recordings_id_trgm',
 ];
 const REQUIRED_COLUMNS: { table: string; column: string }[] = [
+  { table: 'homework_memory_handoffs', column: 'student_id' },
+  { table: 'homework_memory_handoffs', column: 'retry_at' },
   { table: 'jobs', column: 'student_id' },
   { table: 'student_profile_revisions', column: 'structured_content' },
   { table: 'student_profile_revisions', column: 'student_id' },

@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { serializeAssignmentV1 } from '@esl-pipeline/contracts';
 
 import { assignmentHash } from '../src/application/assignment-artifact.js';
-import { withPgClientSessionContext } from '../src/infrastructure/db.js';
+import { closePgPool, withPgClientSessionContext } from '../src/infrastructure/db.js';
 import { assignmentFixture, promptPackageFixture } from './assignment-v1.test-harness.js';
 import { requirePgTestEnv } from './support/test-env.js';
 
@@ -18,7 +18,9 @@ requirePgTestEnv();
 
 async function resetTables() {
   await withPgClientSessionContext({ rlsBypass: true }, async (client) => {
-    await client.query('TRUNCATE TABLE assignment_sessions RESTART IDENTITY CASCADE');
+    await client.query(
+      'TRUNCATE TABLE assignment_sessions, homework_memory_handoffs RESTART IDENTITY CASCADE',
+    );
   });
 }
 
@@ -3116,9 +3118,9 @@ describe('domain/assignment-session-repository persistence contract', () => {
       await client.query(
         `INSERT INTO jobs
            (id, state, md_storage_uri, recording_id, transcript_id, prompt_package_id, draft_id,
-            student_id, user_id, preset, with_tts, upload, publish_target, html_url, manifest_path, assignment_artifact, assignment_renderer_version, publication_sequence, published_content_hash, finished_at)
-         VALUES ($1, 'succeeded', $2, $3, $4, $5, $6, $7, $8, 'b1-default', true,
-                 's3', 'html', 'https://example.test/parent', 's3://manifests/parent.json', $9::jsonb, 3, 1, $10, $11)`,
+            student_id, user_id, preset, with_tts, upload, publish_target, assignment_artifact, assignment_renderer_version)
+         VALUES ($1, 'running', $2, $3, $4, $5, $6, $7, $8, 'b1-default', true,
+                 's3', 'html', $9::jsonb, 3)`,
         [
           parentId,
           draftUri,
@@ -3129,8 +3131,6 @@ describe('domain/assignment-session-repository persistence contract', () => {
           studentId,
           userId,
           JSON.stringify(artifact),
-          draftHash,
-          publishedAt,
         ],
       );
       await client.query(
@@ -3174,6 +3174,16 @@ describe('domain/assignment-session-repository persistence contract', () => {
           parentId,
         ],
       );
+    });
+    const { updateJobStateAndResult } = await import('../src/domain/job-repository.js');
+    await updateJobStateAndResult({
+      id: parentId,
+      expectedState: 'running',
+      nextState: 'succeeded',
+      htmlUrl: 'https://example.test/parent',
+      manifestPath: 's3://manifests/parent.json',
+      publishedContentHash: draftHash,
+      finishedAt: publishedAt,
     });
     return { userId, studentId, parentId, draftId, artifact, draftHash };
   }
@@ -3293,8 +3303,167 @@ describe('domain/assignment-session-repository persistence contract', () => {
     }
     const entries = () =>
       listHomeworkMemoryEntries({ assignmentLineageKey: parentId, limit: 20, offset: 0 });
-    return { parentId, studentId, correct, request, run, entries, queue, refresh, extract };
+    async function recover() {
+      const { reconcileMemoryDelivery } = await import(
+        '../src/application/reconcile-memory-delivery.js'
+      );
+      await reconcileMemoryDelivery({ config, queue: { reconcile: queue } });
+    }
+    return {
+      parentId,
+      studentId,
+      correct,
+      request,
+      run,
+      entries,
+      queue,
+      refresh,
+      extract,
+      recover,
+    };
   }
+
+  it.each(['initial', 'correction'] as const)(
+    'recovers the committed %s publication after restart before memory admission',
+    async (publishKind) => {
+      const f = await homeworkPublicationFixture();
+      const jobId =
+        publishKind === 'initial' ? f.parentId : await f.correct(f.parentId, 'Correction B');
+      const publications = () =>
+        withPgClientSessionContext({ rlsBypass: true }, async (client) => {
+          const result = await client.query(
+            `SELECT id, state, html_url, manifest_path, publication_sequence, published_content_hash, updated_at
+             FROM jobs WHERE student_id = $1 ORDER BY publication_sequence`,
+            [f.studentId],
+          );
+          return result.rows;
+        });
+      const before = await publications();
+      expect(before.at(-1)).toMatchObject({
+        id: jobId,
+        state: 'succeeded',
+        publication_sequence: publishKind === 'initial' ? '1' : '2',
+        html_url: 'https://example.test/' + (publishKind === 'initial' ? 'parent' : jobId),
+      });
+      expect(await f.entries()).toEqual([]);
+      // Stop at the publication commit. No request callback, queue job or in-memory
+      // job ID is passed from the publisher to the startup reconciler.
+      await closePgPool();
+      await f.recover();
+      const [pending] = await f.entries();
+      expect(pending).toMatchObject({ status: 'pending', jobId, generationNotes: { publishKind } });
+      const handoffs = await withPgClientSessionContext({ rlsBypass: true }, (client) =>
+        client.query('SELECT 1 FROM homework_memory_handoffs WHERE assignment_lineage_key = $1', [
+          f.parentId,
+        ]),
+      );
+      expect(handoffs.rowCount).toBe(0);
+      await f.recover();
+      expect(f.queue).toHaveBeenCalledTimes(2);
+      for (const [payload, options] of f.queue.mock.calls) {
+        expect(payload).toMatchObject({
+          jobId,
+          pendingEntryId: pending!.id,
+          studentId: f.studentId,
+        });
+        expect(options.jobId).toBe('homework-memory:' + pending!.id);
+      }
+      await f.run(0);
+      await f.run(1);
+      expect(f.extract).toHaveBeenCalledTimes(1);
+      expect((await f.entries()).map((entry) => entry.status).sort()).toEqual([
+        'ready',
+        'superseded',
+      ]);
+      expect(await publications()).toEqual(before);
+    },
+  );
+
+  it('rotates a failed handoff past a bounded page and retries it after restart', async () => {
+    const { claimHomeworkMemoryHandoffs } = await import('../src/domain/memory-replay-delivery.js');
+    const { reconcileMemoryDelivery } = await import(
+      '../src/application/reconcile-memory-delivery.js'
+    );
+    const blocked = await homeworkPublicationFixture();
+    const missing = await blocked.correct(blocked.parentId, 'Unavailable artifact');
+    const originalStorage = process.env.FILESYSTEM_UPLOAD_DIR;
+    // The second fixture has its own storage directory without the correction.
+    const next = await homeworkPublicationFixture();
+    const recoverOne = () =>
+      reconcileMemoryDelivery({
+        claimHomework: () => claimHomeworkMemoryHandoffs(1),
+        list: async () => [],
+        listReadyLessons: async () => [],
+        queue: { reconcile: next.queue },
+      });
+    await recoverOne();
+    expect(next.queue).not.toHaveBeenCalled();
+    await closePgPool();
+    await recoverOne();
+    expect(next.queue.mock.calls[0]![0].jobId).toBe(next.parentId);
+    vi.stubEnv('FILESYSTEM_UPLOAD_DIR', originalStorage);
+    await withPgClientSessionContext({ rlsBypass: true }, (client) =>
+      client.query('UPDATE homework_memory_handoffs SET retry_at = now() WHERE job_id = $1', [
+        missing,
+      ]),
+    );
+    await recoverOne();
+    expect(next.queue.mock.calls[1]![0].jobId).toBe(missing);
+  });
+
+  it('leaves a cancelled publication closed through repeated recovery', async () => {
+    const f = await homeworkPublicationFixture();
+    const { cancelMemoryReplayIntent } = await import('../src/domain/memory-replay-delivery.js');
+    await f.recover();
+    const pendingEntryId = f.queue.mock.calls[0]![0].pendingEntryId;
+    expect(
+      await cancelMemoryReplayIntent({
+        family: 'homework',
+        studentId: f.studentId,
+        pendingEntryId,
+        reason: 'Operator decision',
+      }),
+    ).toBe(true);
+    await f.recover();
+    await f.recover();
+    expect(f.queue).toHaveBeenCalledTimes(1);
+    expect(await f.entries()).toMatchObject([{ id: pendingEntryId, status: 'superseded' }]);
+  });
+
+  async function changeJobStudent(jobId: string) {
+    const other = randomUUID();
+    await insertUserAndStudent(randomUUID(), other);
+    await withPgClientSessionContext({ rlsBypass: true }, (client) =>
+      client.query('UPDATE jobs SET student_id = $2 WHERE id = $1', [jobId, other]),
+    );
+  }
+
+  it('does not transfer a missed publication to a different student', async () => {
+    const f = await homeworkPublicationFixture();
+    await changeJobStudent(f.parentId);
+    await f.recover();
+    expect(await f.entries()).toEqual([]);
+    expect(f.queue).not.toHaveBeenCalled();
+  });
+
+  it('recovers ready reuse and retires the intervening pending correction without extracting again', async () => {
+    const f = await homeworkPublicationFixture();
+    await f.request(f.parentId);
+    await f.run(0);
+    const b = await f.correct(f.parentId, 'Correction B');
+    await f.request(b);
+    await f.correct(b);
+    await closePgPool();
+    await f.recover();
+    await f.recover();
+    await f.run(1);
+    const rows = await f.entries();
+    expect(rows.filter((entry) => entry.status === 'ready')).toMatchObject([{ jobId: f.parentId }]);
+    expect(rows.filter((entry) => entry.jobId === b)).toMatchObject([{ status: 'superseded' }]);
+    expect(rows.filter((entry) => entry.status === 'pending')).toEqual([]);
+    expect(f.extract).toHaveBeenCalledTimes(1);
+    expect(f.refresh).toHaveBeenCalledTimes(1);
+  });
 
   it('keeps ready A on A → B → A even when B completes late and is retried', async () => {
     const f = await homeworkPublicationFixture();
@@ -3352,16 +3521,14 @@ describe('domain/assignment-session-repository persistence contract', () => {
     let c = '';
     await f.run(0, async () => {
       c = await f.correct(b, 'Correction C');
-      await f.request(c);
       const rerun = randomUUID();
       await withPgClientSessionContext({ rlsBypass: true }, async (client) => {
         await client.query(
           `INSERT INTO jobs (id, source_job_id, student_id, user_id, prompt_package_id, draft_id,
              recording_id, transcript_id, assignment_artifact, assignment_renderer_version, state,
-             publish_target, publication_sequence, html_url, published_content_hash, finished_at)
+             publish_target)
            SELECT $1, id, student_id, user_id, prompt_package_id, draft_id, recording_id, transcript_id,
-             assignment_artifact, assignment_renderer_version, 'succeeded', 'html', 4,
-             'https://example.test/extra', published_content_hash, NOW() FROM jobs WHERE id = $2`,
+             assignment_artifact, assignment_renderer_version, 'running', 'html' FROM jobs WHERE id = $2`,
           [rerun, f.parentId],
         );
         await client.query(
@@ -3372,7 +3539,27 @@ describe('domain/assignment-session-repository persistence contract', () => {
           [rerun],
         );
       });
+      const { updateJobStateAndResult, getJobById } = await import(
+        '../src/domain/job-repository.js'
+      );
+      await updateJobStateAndResult({
+        id: rerun,
+        expectedState: 'running',
+        nextState: 'succeeded',
+        publishedContentHash: (await getJobById(f.parentId))!.assignmentArtifact!.contentHash,
+        htmlUrl: 'https://example.test/extra',
+        finishedAt: publishedAt,
+      });
       expect(await f.request(rerun)).toBeNull();
+      const { reconcileMemoryDelivery } = await import(
+        '../src/application/reconcile-memory-delivery.js'
+      );
+      await reconcileMemoryDelivery({
+        list: async () => [],
+        listReadyLessons: async () => [],
+        queue: { reconcile: f.queue },
+      });
+      expect(f.queue.mock.calls[1]![0].jobId).toBe(c);
       await f.run(1);
     });
     expect((await f.entries()).filter((row) => row.status === 'ready')).toMatchObject([
@@ -3404,15 +3591,12 @@ describe('domain/assignment-session-repository persistence contract', () => {
       ),
     );
     expect(await f.request(b)).toBeNull();
+    await f.recover();
+    expect(f.queue).not.toHaveBeenCalled();
     const c = await f.correct(b, 'Correction C');
-    await withPgClientSessionContext({ rlsBypass: true }, (client) =>
-      client.query(
-        `WITH other AS (INSERT INTO students(id, student) VALUES(uuid_generate_v4(), 'Other') RETURNING id)
-       UPDATE jobs SET student_id = other.id FROM other WHERE jobs.id = $1`,
-        [b],
-      ),
-    );
+    await changeJobStudent(b);
     expect(await f.request(c)).toBeNull();
+    await f.recover();
     expect(await f.entries()).toEqual([]);
     expect(f.queue).not.toHaveBeenCalled();
   });
@@ -3514,7 +3698,7 @@ describe('domain/assignment-session-repository persistence contract', () => {
     const { reconcileMemoryDelivery } = await import(
       '../src/application/reconcile-memory-delivery.js'
     );
-    const { listRecoverableMemoryDeliveries } = await import(
+    const { listRecoverableMemoryDeliveries, claimHomeworkMemoryHandoffs } = await import(
       '../src/domain/memory-replay-delivery.js'
     );
     const {
@@ -3589,8 +3773,19 @@ describe('domain/assignment-session-repository persistence contract', () => {
     const restored = await f.correct(f.parentId);
     expect(await f.request(f.parentId)).toBeNull();
     expect((await later()).claimState).toBe('active');
+    const claimed = await claimHomeworkMemoryHandoffs();
+    expect(claimed).toMatchObject([{ jobId: restored }]);
     expect(await f.request(restored)).toMatchObject({ outcome: 'ready_exists' });
     expect((await later()).claimState).toBe('superseded_by_online');
+    const afterReuse = await claim();
+    // A delayed reconciler must not commit a second Batch fence after ready reuse.
+    await reconcileMemoryDelivery({
+      list: async () => [],
+      listReadyLessons: async () => [],
+      claimHomework: async () => claimed,
+      queue: { reconcile: f.queue },
+    });
+    expect((await afterReuse()).claimState).toBe('active');
     expect(f.extract).toHaveBeenCalledTimes(1);
   });
 
@@ -3603,6 +3798,8 @@ describe('domain/assignment-session-repository persistence contract', () => {
         throw new Error('Extraction failed');
       }),
     ).rejects.toThrow('Extraction failed');
+    await f.recover();
+    await f.recover();
     await f.request(b);
     await f.run(0);
     expect(await f.entries()).toMatchObject([{ jobId: b, status: 'failed' }]);
