@@ -21,6 +21,8 @@ import {
   type HomeworkMemoryTeacherFollowUpCue,
   type HomeworkMemoryVocabularyTarget,
 } from './homework-memory-model.js';
+import { CORRECTION_RESERVATION_MESSAGE } from './job-action-history-model.js';
+import { supersedeStudentMemoryOpenAiBatchClaimsForOnlineWork } from './student-memory-openai-batch-repository.js';
 
 interface HomeworkMemoryRow {
   id: string;
@@ -103,6 +105,7 @@ export interface CommitCanonicalReadyHomeworkMemoryResult {
 }
 export interface EnsurePendingHomeworkMemoryEntryParams
   extends Omit<InsertHomeworkMemoryParams, 'status'> {
+  automaticPublication?: boolean;
   bypassReadyReuse?: boolean;
   replayKey?: string;
 }
@@ -327,11 +330,17 @@ export async function commitCanonicalReadyHomeworkMemoryEntry(
           [params.pendingEntryId],
         );
         const pending = pendingResult.rows[0];
-        if (pending?.student_id === params.studentId && pending.superseded_by_id) {
+        if (
+          pending?.status === 'superseded' &&
+          pending.job_id === params.jobId &&
+          pending.student_id === params.studentId &&
+          pending.assignment_lineage_key === params.assignmentLineageKey &&
+          pending.superseded_by_id
+        ) {
           const completed = (
             await client.query<HomeworkMemoryRow>(
               `SELECT * FROM homework_memory_entries WHERE id = $1 AND student_id = $2
-             AND generation_notes ->> 'pendingEntryId' = $3`,
+             AND status = 'ready' AND generation_notes ->> 'pendingEntryId' = $3`,
               [pending.superseded_by_id, params.studentId, pending.id],
             )
           ).rows[0];
@@ -353,6 +362,18 @@ export async function commitCanonicalReadyHomeworkMemoryEntry(
           pending.provider !== params.provider ||
           pending.model !== params.model
         ) {
+          if (!options?.client) await client.query('COMMIT');
+          return { outcome: 'stale_discarded' as const, entry: null };
+        }
+        if (
+          isAutomaticPublication(pending.generation_notes) &&
+          !(await isCurrentHomeworkPublication(client, params))
+        ) {
+          await client.query(
+            `UPDATE homework_memory_entries SET status = 'superseded', superseded_at = NOW()
+             WHERE id = $1 AND status = 'pending'`,
+            [pending.id],
+          );
           if (!options?.client) await client.query('COMMIT');
           return { outcome: 'stale_discarded' as const, entry: null };
         }
@@ -547,18 +568,35 @@ export async function insertCanonicalReadyHomeworkMemoryEntryWithinTransaction(
   return insertCanonicalReadyHomeworkMemoryEntry(params, { client });
 }
 
+export function ensurePendingHomeworkMemoryEntry(
+  params: EnsurePendingHomeworkMemoryEntryParams & { automaticPublication?: false },
+): Promise<EnsurePendingHomeworkMemoryEntryResult>;
+export function ensurePendingHomeworkMemoryEntry(
+  params: EnsurePendingHomeworkMemoryEntryParams,
+): Promise<EnsurePendingHomeworkMemoryEntryResult | null>;
 export async function ensurePendingHomeworkMemoryEntry(
   params: EnsurePendingHomeworkMemoryEntryParams,
-): Promise<EnsurePendingHomeworkMemoryEntryResult> {
+): Promise<EnsurePendingHomeworkMemoryEntryResult | null> {
   const id = params.id ?? randomUUID();
   const generatedAt = params.generatedAt ?? new Date();
 
   return withPgClient(async (client: PoolClient) => {
     await client.query('BEGIN');
     try {
+      // Match Batch import's item/claim -> lineage lock order. Recovery can only see
+      // committed intents, so even a lost enqueue leaves no active predecessor claim.
+      await supersedeStudentMemoryOpenAiBatchClaimsForOnlineWork(
+        { workload: 'homework_memory', canonicalScopeKey: params.assignmentLineageKey },
+        { client },
+      );
       await client.query('SELECT id FROM jobs WHERE id = $1 FOR UPDATE', [
         params.assignmentLineageKey,
       ]);
+
+      if (params.automaticPublication && !(await isCurrentHomeworkPublication(client, params))) {
+        await client.query('ROLLBACK');
+        return null;
+      }
 
       if (params.replayKey) {
         const existing = (
@@ -577,7 +615,7 @@ export async function ensurePendingHomeworkMemoryEntry(
             );
             existing.status = 'pending';
           }
-          await client.query('COMMIT');
+          await client.query(existing.status === 'pending' ? 'COMMIT' : 'ROLLBACK');
           return {
             outcome: existing.status === 'pending' ? 'pending_exists' : 'ready_exists',
             entry: mapRowToHomeworkMemory(existing),
@@ -616,14 +654,25 @@ export async function ensurePendingHomeworkMemoryEntry(
           WHERE assignment_lineage_key = $1
             AND status = 'ready'
             AND content_hash IS NOT DISTINCT FROM $2
+            AND student_id = $3
+            AND ${buildVerifiedHomeworkMemoryEvidenceSqlPredicate('homework_memory_entries')}
           ORDER BY generated_at DESC, created_at DESC, id DESC
           LIMIT 1
           `,
-          [params.assignmentLineageKey, params.contentHash ?? null],
+          [params.assignmentLineageKey, params.contentHash ?? null, params.studentId],
         );
 
         const latestReady = readyResult.rows[0];
         if (latestReady) {
+          if (params.automaticPublication) {
+            await supersedeOlderPending(
+              client,
+              params,
+              source.publicationSequence,
+              latestReady.id,
+              generatedAt,
+            );
+          }
           await client.query('COMMIT');
           return {
             outcome: 'ready_exists',
@@ -654,7 +703,7 @@ export async function ensurePendingHomeworkMemoryEntry(
       );
       const newerReady = newerReadyResult.rows[0];
       if (newerReady) {
-        await client.query('COMMIT');
+        await client.query('ROLLBACK');
         return {
           outcome: 'stale_discarded',
           entry: mapRowToHomeworkMemory(newerReady),
@@ -683,7 +732,7 @@ export async function ensurePendingHomeworkMemoryEntry(
       );
       const newerPending = newerPendingResult.rows[0];
       if (newerPending) {
-        await client.query('COMMIT');
+        await client.query('ROLLBACK');
         return {
           outcome: 'stale_discarded',
           entry: mapRowToHomeworkMemory(newerPending),
@@ -696,16 +745,28 @@ export async function ensurePendingHomeworkMemoryEntry(
           ${HOMEWORK_MEMORY_COLUMNS}
         FROM homework_memory_entries
         WHERE assignment_lineage_key = $1
-          AND status = 'pending'
+          AND student_id = $4
+          AND (status = 'pending' OR ($3::uuid IS NOT NULL AND status IN ('failed', 'superseded')))
           AND content_hash IS NOT DISTINCT FROM $2
-        ORDER BY generated_at DESC, created_at DESC, id DESC
+          AND ($3::uuid IS NULL OR job_id = $3)
+        ORDER BY (status = 'pending') DESC, generated_at DESC, created_at DESC, id DESC
         LIMIT 1
+        FOR UPDATE
         `,
-        [params.assignmentLineageKey, params.contentHash ?? null],
+        [
+          params.assignmentLineageKey,
+          params.contentHash ?? null,
+          params.automaticPublication ? params.jobId : null,
+          params.studentId,
+        ],
       );
 
       const latestPending = pendingResult.rows[0];
       if (latestPending) {
+        if (latestPending.status !== 'pending') {
+          await client.query('ROLLBACK');
+          return null;
+        }
         // An operator can resume already-durable online work without changing its target.
         if (params.replayKey && !latestPending.generation_notes?.replayKey) {
           const adopted = await client.query<HomeworkMemoryRow>(
@@ -802,36 +863,7 @@ export async function ensurePendingHomeworkMemoryEntry(
         throw new Error('Failed to insert pending homework memory entry');
       }
 
-      await client.query(
-        `
-          UPDATE homework_memory_entries
-          SET
-            status = 'superseded',
-            superseded_by_id = $1,
-            superseded_at = $2,
-            updated_at = NOW()
-          FROM jobs source_job
-          WHERE homework_memory_entries.job_id = source_job.id
-            AND homework_memory_entries.assignment_lineage_key = $3
-            AND homework_memory_entries.status = 'pending'
-            AND homework_memory_entries.id <> $1
-            AND (
-              source_job.publication_sequence < $4::bigint
-              OR (
-                source_job.publication_sequence = 0
-                AND $4::bigint = 0
-                AND homework_memory_entries.published_at < $5
-              )
-            )
-        `,
-        [
-          id,
-          generatedAt,
-          params.assignmentLineageKey,
-          source.publicationSequence,
-          params.publishedAt,
-        ],
-      );
+      await supersedeOlderPending(client, params, source.publicationSequence, id, generatedAt);
 
       await client.query('COMMIT');
       const inserted = mapRowToHomeworkMemory(insertedRow);
@@ -1091,36 +1123,22 @@ export async function supersedeReadyHomeworkMemoryEntriesForAssignmentLineage(pa
   return rows.map((row) => mapRowToHomeworkMemory(row));
 }
 
-export async function supersedePendingHomeworkMemoryEntriesForAssignmentLineage(params: {
-  assignmentLineageKey: string;
-  supersededById: string;
-  supersededAt?: Date;
-  maxGeneratedAt?: Date;
-}): Promise<HomeworkMemoryRecord[]> {
-  const supersededAt = params.supersededAt ?? new Date();
-  const maxGeneratedAt = params.maxGeneratedAt ?? supersededAt;
-
-  const rows = await withPgClient(async (client: PoolClient) => {
+export async function reuseVerifiedReadyHomeworkMemory(pendingEntryId: string): Promise<boolean> {
+  return withPgClient(async (client) => {
     const result = await client.query(
-      `
-      UPDATE homework_memory_entries
-      SET
-        status = 'superseded',
-        superseded_by_id = $1,
-        superseded_at = $2,
-        updated_at = NOW()
-      WHERE assignment_lineage_key = $3
-        AND status = 'pending'
-        AND generated_at <= $4
-      RETURNING
-        ${HOMEWORK_MEMORY_COLUMNS}
-      `,
-      [params.supersededById, supersededAt, params.assignmentLineageKey, maxGeneratedAt],
+      `UPDATE homework_memory_entries pending
+       SET status = 'superseded', superseded_by_id = ready.id, superseded_at = NOW()
+       FROM homework_memory_entries ready
+       WHERE pending.id = $1 AND pending.status = 'pending'
+         AND ready.status = 'ready'
+         AND ready.student_id = pending.student_id
+         AND ready.assignment_lineage_key = pending.assignment_lineage_key
+         AND ready.content_hash = pending.content_hash
+         AND ${buildVerifiedHomeworkMemoryEvidenceSqlPredicate('ready')}`,
+      [pendingEntryId],
     );
-    return result.rows;
+    return result.rowCount === 1;
   });
-
-  return rows.map((row) => mapRowToHomeworkMemory(row));
 }
 
 export async function markHomeworkMemoryEntryFailed(params: {
@@ -1159,6 +1177,106 @@ export async function markHomeworkMemoryEntryFailed(params: {
   return row ? mapRowToHomeworkMemory(row) : null;
 }
 
+async function supersedeOlderPending(
+  client: PoolClient,
+  params: EnsurePendingHomeworkMemoryEntryParams,
+  publicationSequence: string,
+  id: string,
+  generatedAt: Date,
+) {
+  await client.query(
+    `
+      UPDATE homework_memory_entries
+      SET
+        status = 'superseded',
+        superseded_by_id = $1,
+        superseded_at = $2,
+        updated_at = NOW()
+      FROM jobs source_job
+      WHERE homework_memory_entries.job_id = source_job.id
+        AND homework_memory_entries.assignment_lineage_key = $3
+        AND homework_memory_entries.status = 'pending'
+        AND homework_memory_entries.id <> $1
+        AND homework_memory_entries.student_id = $6
+        AND (
+          source_job.publication_sequence < $4::bigint
+          OR (
+            source_job.publication_sequence = 0
+            AND $4::bigint = 0
+            AND homework_memory_entries.published_at < $5
+          )
+        )
+    `,
+    [
+      id,
+      generatedAt,
+      params.assignmentLineageKey,
+      publicationSequence,
+      params.publishedAt,
+      params.studentId,
+    ],
+  );
+}
+
+function isAutomaticPublication(notes: HomeworkMemoryGenerationNotes | null | undefined) {
+  return Boolean(notes?.publishKind && !notes.replayKey);
+}
+
+export async function isHomeworkMemoryDispatchCurrent(
+  entry: HomeworkMemoryRecord,
+): Promise<boolean> {
+  if (!isAutomaticPublication(entry.generationNotes)) return true;
+  return withPgClient((client) => isCurrentHomeworkPublication(client, entry));
+}
+
+// Admission and commit lock the same root job as reservePublishedJobSequence first.
+// A publication may have no memory row yet, or reuse one from a much earlier publication.
+async function isCurrentHomeworkPublication(
+  client: PoolClient,
+  params: Pick<InsertHomeworkMemoryParams, 'assignmentLineageKey' | 'studentId' | 'jobId'>,
+): Promise<boolean> {
+  const result = await client.query<{ id: string }>(
+    `WITH RECURSIVE lineage AS (
+       SELECT id, source_job_id, user_id, draft_id, prompt_package_id, recording_id,
+              transcript_id, lesson_id, publication_sequence, assignment_artifact, published_content_hash, md
+       FROM jobs
+       WHERE id = $1 AND source_job_id IS NULL AND student_id = $2
+         AND state = 'succeeded' AND publish_target = 'html' AND assignment_artifact IS NOT NULL
+       UNION ALL
+       SELECT j.id, j.source_job_id, j.user_id, j.draft_id, j.prompt_package_id, j.recording_id,
+              j.transcript_id, j.lesson_id, j.publication_sequence, j.assignment_artifact, j.published_content_hash, j.md
+       FROM jobs j JOIN lineage p ON j.source_job_id = p.id
+       WHERE j.student_id = $2 AND j.user_id = p.user_id
+         AND j.draft_id = p.draft_id AND j.prompt_package_id = p.prompt_package_id
+         AND j.recording_id IS NOT DISTINCT FROM p.recording_id
+         AND j.transcript_id IS NOT DISTINCT FROM p.transcript_id
+         AND j.lesson_id IS NOT DISTINCT FROM p.lesson_id
+         AND j.state = 'succeeded' AND j.publish_target = 'html' AND j.assignment_artifact IS NOT NULL
+     )
+     SELECT j.id FROM lineage j
+     WHERE j.publication_sequence > 0
+       AND j.published_content_hash = j.assignment_artifact ->> 'contentHash'
+       -- Rerun history retains request metadata. Only the correction reservation writes
+       -- the dedicated audit message and creates a child without a rerun manifest path.
+       AND (j.source_job_id IS NULL OR (j.md IS NULL AND (
+         SELECT count(*) = 1 AND bool_and(
+           h.job_id = j.source_job_id AND h.requested_by = j.user_id
+           AND h.action_type = 'rerun' AND h.outcome = 'succeeded'
+           AND h.message = $3 AND h.error_code IS NULL
+           AND h.payload_json = jsonb_build_object(
+             'operation', 'publish_correction', 'publishedJobId', j.source_job_id,
+             'draftId', j.draft_id, 'draftHash', j.assignment_artifact -> 'contentHash',
+             'draftWorkingVersion', j.assignment_artifact -> 'workingVersion'
+           )
+         )
+         FROM job_action_history h WHERE h.created_job_id = j.id
+       )))
+     ORDER BY j.publication_sequence DESC FETCH FIRST 1 ROW WITH TIES`,
+    [params.assignmentLineageKey, params.studentId, CORRECTION_RESERVATION_MESSAGE],
+  );
+  return result.rows.length === 1 && result.rows[0]?.id === params.jobId;
+}
+
 async function loadHomeworkMemoryPublicationProvenance(
   client: PoolClient,
   jobId: string,
@@ -1175,7 +1293,7 @@ async function loadHomeworkMemoryPublicationProvenance(
       FROM jobs
       WHERE id = $1
 
-      UNION ALL
+      UNION
 
       SELECT parent.id, parent.source_job_id
       FROM jobs parent

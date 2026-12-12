@@ -3062,7 +3062,8 @@ describe('domain/assignment-session-repository persistence contract', () => {
     }
   });
 
-  it('creates one queued correction child from a terminal Share snapshot and rejects mismatched replays', async () => {
+  const publishedAt = new Date('2026-10-04T10:00:00Z');
+  async function publishedAssignment() {
     const userId = randomUUID();
     const studentId = randomUUID();
     const recordingId = randomUUID();
@@ -3070,7 +3071,6 @@ describe('domain/assignment-session-repository persistence contract', () => {
     const promptPackageId = randomUUID();
     const draftId = randomUUID();
     const parentId = randomUUID();
-    const requestId = randomUUID();
     const artifact = await storedAssignment(3);
     const draftHash = artifact.contentHash;
     const draftUri = artifact.storageUri;
@@ -3116,9 +3116,9 @@ describe('domain/assignment-session-repository persistence contract', () => {
       await client.query(
         `INSERT INTO jobs
            (id, state, md_storage_uri, recording_id, transcript_id, prompt_package_id, draft_id,
-            student_id, user_id, preset, with_tts, upload, publish_target, html_url, manifest_path, assignment_artifact, assignment_renderer_version)
+            student_id, user_id, preset, with_tts, upload, publish_target, html_url, manifest_path, assignment_artifact, assignment_renderer_version, publication_sequence, published_content_hash, finished_at)
          VALUES ($1, 'succeeded', $2, $3, $4, $5, $6, $7, $8, 'b1-default', true,
-                 's3', 'html', 'https://example.test/parent', 's3://manifests/parent.json', $9::jsonb, 2)`,
+                 's3', 'html', 'https://example.test/parent', 's3://manifests/parent.json', $9::jsonb, 3, 1, $10, $11)`,
         [
           parentId,
           draftUri,
@@ -3129,6 +3129,8 @@ describe('domain/assignment-session-repository persistence contract', () => {
           studentId,
           userId,
           JSON.stringify(artifact),
+          draftHash,
+          publishedAt,
         ],
       );
       await client.query(
@@ -3173,6 +3175,450 @@ describe('domain/assignment-session-repository persistence contract', () => {
         ],
       );
     });
+    return { userId, studentId, parentId, draftId, artifact, draftHash };
+  }
+
+  async function homeworkPublicationFixture() {
+    const { parentId, studentId, userId, draftId } = await publishedAssignment();
+    const { publishAssignmentCorrectionJob } = await import(
+      '../src/domain/assignment-session-repository.js'
+    );
+    const { updateDraftWorkingContent } = await import('../src/domain/draft-repository.js');
+    const { updateJobStateAndResult } = await import('../src/domain/job-repository.js');
+    const { createTranscriptionStorage } = await import(
+      '../src/infrastructure/transcription-storage.js'
+    );
+    const { requestHomeworkMemoryGeneration } = await import(
+      '../src/application/request-homework-memory-generation.js'
+    );
+    const { processHomeworkMemoryJob } = await import(
+      '../src/application/process-homework-memory-job.js'
+    );
+    const { generateHomeworkMemoryFromSource } = await import(
+      '../src/application/homework-memory-generation.js'
+    );
+    const { listHomeworkMemoryEntries } = await import(
+      '../src/domain/homework-memory-repository.js'
+    );
+    const { loadConfig } = await import('../src/config/env.js');
+    const config = loadConfig();
+    const queue = vi.fn();
+    const refresh = vi.fn();
+    const extract = vi.fn();
+    let version = 3;
+
+    async function correct(publishedJobId: string, title?: string) {
+      const assignment = assignmentFixture();
+      assignment.metadata.student = 'Alpha Tester';
+      if (title) assignment.metadata.title = title;
+      const stored = await createTranscriptionStorage().putDraft({
+        draftId,
+        text: serializeAssignmentV1(assignment),
+        format: 'assignment_v1',
+      });
+      const draft = await updateDraftWorkingContent({
+        id: draftId,
+        expectedWorkingVersion: version,
+        storageUri: stored.uri,
+        contentHash: stored.sha256,
+      });
+      version = draft.workingVersion!;
+      const { draftArtifact } = await import('../src/application/assignment-artifact.js');
+      const { job } = await publishAssignmentCorrectionJob({
+        userId,
+        publishedJobId,
+        request: {
+          requestId: randomUUID(),
+          draftId,
+          draftHash: stored.sha256,
+          draftWorkingVersion: version,
+          artifact: draftArtifact(draft),
+        },
+      });
+      await updateJobStateAndResult({ id: job.id, expectedState: 'queued', nextState: 'running' });
+      await updateJobStateAndResult({
+        id: job.id,
+        expectedState: 'running',
+        nextState: 'succeeded',
+        finishedAt: publishedAt,
+        publishedContentHash: stored.sha256,
+        htmlUrl: 'https://example.test/' + job.id,
+      });
+      return job.id;
+    }
+
+    function request(jobId: string) {
+      return requestHomeworkMemoryGeneration({
+        config,
+        params: { jobId, studentId, publishKind: jobId === parentId ? 'initial' : 'correction' },
+        overrides: { queue: { reconcile: queue } },
+      });
+    }
+    function run(index: number, inFlight?: () => Promise<void>) {
+      return processHomeworkMemoryJob({
+        config,
+        payload: queue.mock.calls[index]![0],
+        overrides: {
+          snapshots: { requestRefresh: refresh },
+          pacer: { run: ({ execute }) => execute() },
+          generator: (args) =>
+            generateHomeworkMemoryFromSource({
+              ...args,
+              overrides: {
+                extractor: async () => {
+                  extract(args.request.source.jobId);
+                  await inFlight?.();
+                  return {
+                    rawText: '',
+                    rawOutput: {},
+                    content: {
+                      homeworkSummary: 'Demo',
+                      topic: 'Demos',
+                      grammarTargets: [],
+                      vocabularyTargets: [],
+                      reviewTargets: [],
+                      taskList: [],
+                      pronunciationFocus: [],
+                      teacherFollowUpCues: [],
+                      inputType: 'generate',
+                      studyTextType: 'monologue',
+                      communicativeOutcome: 'Explain a product',
+                    },
+                  };
+                },
+              },
+            }),
+        },
+      });
+    }
+    const entries = () =>
+      listHomeworkMemoryEntries({ assignmentLineageKey: parentId, limit: 20, offset: 0 });
+    return { parentId, studentId, correct, request, run, entries, queue, refresh, extract };
+  }
+
+  it('keeps ready A on A → B → A even when B completes late and is retried', async () => {
+    const f = await homeworkPublicationFixture();
+    await f.request(f.parentId);
+    await f.run(0);
+    const [a] = await f.entries().then((rows) => rows.filter((row) => row.status === 'ready'));
+    const b = await f.correct(f.parentId, 'Correction B');
+    await f.request(b);
+    await f.run(1, async () => {
+      const reverted = await f.correct(b);
+      expect(await f.request(reverted)).toMatchObject({
+        outcome: 'ready_exists',
+        entry: { id: a!.id },
+      });
+    });
+    await f.run(1);
+    await f.request(b);
+    const rows = await f.entries();
+    expect(rows.filter((row) => row.status === 'ready')).toEqual([a]);
+    expect(rows.filter((row) => row.status === 'pending')).toEqual([]);
+    expect(f.queue).toHaveBeenCalledTimes(2);
+    expect(f.extract).toHaveBeenCalledTimes(2);
+    expect(f.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects B before C requests memory, even with identical publication times', async () => {
+    const f = await homeworkPublicationFixture();
+    const b = await f.correct(f.parentId, 'Correction B');
+    await f.request(b);
+    let c = '';
+    await f.run(0, async () => {
+      c = await f.correct(b, 'Correction C');
+    });
+    expect(f.refresh).not.toHaveBeenCalled();
+    await f.request(b);
+    await f.request(f.parentId);
+    expect(f.queue).toHaveBeenCalledTimes(1);
+    const admitted = await f.request(c);
+    expect(await f.request(c)).toMatchObject({
+      outcome: 'pending_exists',
+      entry: { id: admitted!.entry.id },
+    });
+    await f.run(1);
+    await f.run(0);
+    expect((await f.entries()).filter((row) => row.status === 'ready')).toMatchObject([
+      { jobId: c },
+    ]);
+    expect(f.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps C canonical when it finishes before B and a later media rerun republishes A', async () => {
+    const f = await homeworkPublicationFixture();
+    const b = await f.correct(f.parentId, 'Correction B');
+    await f.request(b);
+    let c = '';
+    await f.run(0, async () => {
+      c = await f.correct(b, 'Correction C');
+      await f.request(c);
+      const rerun = randomUUID();
+      await withPgClientSessionContext({ rlsBypass: true }, async (client) => {
+        await client.query(
+          `INSERT INTO jobs (id, source_job_id, student_id, user_id, prompt_package_id, draft_id,
+             recording_id, transcript_id, assignment_artifact, assignment_renderer_version, state,
+             publish_target, publication_sequence, html_url, published_content_hash, finished_at)
+           SELECT $1, id, student_id, user_id, prompt_package_id, draft_id, recording_id, transcript_id,
+             assignment_artifact, assignment_renderer_version, 'succeeded', 'html', 4,
+             'https://example.test/extra', published_content_hash, NOW() FROM jobs WHERE id = $2`,
+          [rerun, f.parentId],
+        );
+        await client.query(
+          `INSERT INTO job_action_history (id, job_id, created_job_id, requested_by, action_type,
+            requested_at, outcome, message, payload_json)
+           SELECT uuid_generate_v4(), source_job_id, id, user_id, 'rerun', NOW(), 'succeeded',
+             'Republish', '{"republishOnly":true}' FROM jobs WHERE id = $1`,
+          [rerun],
+        );
+      });
+      expect(await f.request(rerun)).toBeNull();
+      await f.run(1);
+    });
+    expect((await f.entries()).filter((row) => row.status === 'ready')).toMatchObject([
+      { jobId: c },
+    ]);
+    expect(f.refresh).toHaveBeenCalledTimes(1);
+    expect(f.queue).toHaveBeenCalledTimes(2);
+  });
+
+  it('rejects conflicting or mismatched correction evidence and a foreign intermediate owner', async () => {
+    const f = await homeworkPublicationFixture();
+    const b = await f.correct(f.parentId, 'Correction B');
+    await withPgClientSessionContext({ rlsBypass: true }, (client) =>
+      client.query(
+        `UPDATE job_action_history SET payload_json = payload_json || '{"draftWorkingVersion":99}'
+       WHERE created_job_id = $1`,
+        [b],
+      ),
+    );
+    expect(await f.request(b)).toBeNull();
+    await withPgClientSessionContext({ rlsBypass: true }, (client) =>
+      client.query(
+        `INSERT INTO job_action_history (id, job_id, created_job_id, requested_by, action_type,
+        requested_at, outcome, message, payload_json)
+       SELECT uuid_generate_v4(), job_id, created_job_id, requested_by, action_type, requested_at,
+         outcome, message, payload_json || '{"draftWorkingVersion":4}'
+       FROM job_action_history WHERE created_job_id = $1`,
+        [b],
+      ),
+    );
+    expect(await f.request(b)).toBeNull();
+    const c = await f.correct(b, 'Correction C');
+    await withPgClientSessionContext({ rlsBypass: true }, (client) =>
+      client.query(
+        `WITH other AS (INSERT INTO students(id, student) VALUES(uuid_generate_v4(), 'Other') RETURNING id)
+       UPDATE jobs SET student_id = other.id FROM other WHERE jobs.id = $1`,
+        [b],
+      ),
+    );
+    expect(await f.request(c)).toBeNull();
+    expect(await f.entries()).toEqual([]);
+    expect(f.queue).not.toHaveBeenCalled();
+  });
+
+  it('skips queued B after A is republished even before its memory request', async () => {
+    const f = await homeworkPublicationFixture();
+    await f.request(f.parentId);
+    await f.run(0);
+    const b = await f.correct(f.parentId, 'Correction B');
+    await f.request(b);
+    const reverted = await f.correct(b);
+    await f.run(1);
+    expect(await f.request(reverted)).toMatchObject({ outcome: 'ready_exists' });
+    expect(f.extract).toHaveBeenCalledTimes(1);
+    expect(f.refresh).toHaveBeenCalledTimes(1);
+    expect((await f.entries()).filter((row) => row.jobId === b)).toMatchObject([
+      { status: 'superseded' },
+    ]);
+  });
+
+  it('requires the backend correction reservation even when the recorded draft fields match', async () => {
+    const f = await homeworkPublicationFixture();
+    const b = await f.correct(f.parentId, 'Correction B');
+    await withPgClientSessionContext({ rlsBypass: true }, (client) =>
+      client.query(
+        "UPDATE job_action_history SET message = 'Republish queued' WHERE created_job_id = $1",
+        [b],
+      ),
+    );
+    expect(await f.request(b)).toBeNull();
+    expect(await f.request(f.parentId)).toMatchObject({ outcome: 'created' });
+    expect(f.queue).toHaveBeenCalledTimes(1);
+  });
+
+  it('extracts when a same-hash ready observation lacks verified lineage evidence', async () => {
+    const f = await homeworkPublicationFixture();
+    const { insertHomeworkMemoryEntry } = await import(
+      '../src/domain/homework-memory-repository.js'
+    );
+    const { resolveHomeworkMemorySourceFromSucceededJob } = await import(
+      '../src/application/homework-memory-source.js'
+    );
+    const source = await resolveHomeworkMemorySourceFromSucceededJob(f.parentId);
+    const unrelated = randomUUID();
+    await withPgClientSessionContext({ rlsBypass: true }, (client) =>
+      client.query(
+        `INSERT INTO jobs (id, state, student_id, assignment_artifact, assignment_renderer_version, prompt_package_id, draft_id)
+       SELECT $1, 'succeeded', student_id, assignment_artifact, assignment_renderer_version, prompt_package_id, draft_id
+       FROM jobs WHERE id = $2`,
+        [unrelated, f.parentId],
+      ),
+    );
+    await insertHomeworkMemoryEntry({
+      ...source,
+      jobId: unrelated,
+      status: 'ready',
+      schemaVersion: 'homework-memory.v1',
+      provider: 'openai',
+      model: 'fixture',
+    });
+    expect(await f.request(f.parentId)).toMatchObject({ outcome: 'created' });
+    await f.run(0);
+    expect(f.extract).toHaveBeenCalledTimes(1);
+    expect(f.refresh).toHaveBeenCalledTimes(1);
+    expect((await f.entries()).filter((row) => row.status === 'ready')).toMatchObject([
+      { jobId: f.parentId },
+    ]);
+  });
+
+  it('reuses verified content only while the exact homework intent is pending', async () => {
+    const f = await homeworkPublicationFixture();
+    const pending = await f.request(f.parentId);
+    const { insertHomeworkMemoryEntry, reuseVerifiedReadyHomeworkMemory } = await import(
+      '../src/domain/homework-memory-repository.js'
+    );
+    const { resolveHomeworkMemorySourceFromSucceededJob } = await import(
+      '../src/application/homework-memory-source.js'
+    );
+    const ready = await insertHomeworkMemoryEntry({
+      ...(await resolveHomeworkMemorySourceFromSucceededJob(f.parentId)),
+      status: 'ready',
+      schemaVersion: 'homework-memory.v1',
+      provider: 'openai',
+      model: 'fixture',
+    });
+    await f.run(0);
+    expect((await f.entries()).find((row) => row.id === pending!.entry.id)).toMatchObject({
+      status: 'superseded',
+      supersededById: ready.id,
+    });
+    expect(await reuseVerifiedReadyHomeworkMemory(pending!.entry.id)).toBe(false);
+    expect(f.extract).not.toHaveBeenCalled();
+    expect(f.refresh).not.toHaveBeenCalled();
+  });
+
+  it('commits homework Batch supersession with intent before delivery and preserves it through reconciliation', async () => {
+    const f = await homeworkPublicationFixture();
+    const batch = await import('../src/domain/student-memory-openai-batch-repository.js');
+    const { reconcileMemoryDelivery } = await import(
+      '../src/application/reconcile-memory-delivery.js'
+    );
+    const { listRecoverableMemoryDeliveries } = await import(
+      '../src/domain/memory-replay-delivery.js'
+    );
+    const {
+      importValidatedStudentMemoryOpenAiBatchResult,
+      StudentMemoryOpenAiBatchIneligibleClaimError,
+    } = await import('../src/application/student-memory-openai-batch-importer.js');
+    const { resolveHomeworkMemorySourceFromSucceededJob } = await import(
+      '../src/application/homework-memory-source.js'
+    );
+    const { contentHash } = await resolveHomeworkMemorySourceFromSucceededJob(f.parentId);
+    async function claim() {
+      const run = await batch.createStudentMemoryOpenAiBatchRun({
+        workload: 'homework_memory',
+        model: 'gpt-5.2',
+        inputJsonlSha256: 'a'.repeat(64),
+        inputBytes: 123,
+        items: [
+          {
+            studentId: f.studentId,
+            customId: randomUUID(),
+            canonicalScopeKey: f.parentId,
+            sourceVersionHash: contentHash,
+            requestEnvelope: { sourceSelectionHash: contentHash },
+            responseSchemaFingerprint: 'homework-schema',
+            requestBody: {},
+            sourceRefs: {
+              sourceFormat: 'assignment_v1',
+              jobId: f.parentId,
+              assignmentLineageKey: f.parentId,
+              contentHash,
+              sourceSelectionHash: contentHash,
+            },
+          },
+        ],
+      });
+      return async () => (await batch.listStudentMemoryOpenAiBatchItems({ runId: run.id }))[0]!;
+    }
+    const readClaim = await claim();
+    const item = await readClaim();
+    expect(item.claimState).toBe('active');
+    const failure = vi
+      .spyOn(batch, 'supersedeStudentMemoryOpenAiBatchClaimsForOnlineWork')
+      .mockRejectedValueOnce(new Error('Batch unavailable'));
+    try {
+      await expect(f.request(f.parentId)).rejects.toThrow('Batch unavailable');
+    } finally {
+      failure.mockRestore();
+    }
+    expect(await f.entries()).toEqual([]);
+    expect(f.queue).not.toHaveBeenCalled();
+    f.queue.mockRejectedValueOnce(new Error('Queue unavailable'));
+    await expect(f.request(f.parentId)).rejects.toThrow('Queue unavailable');
+    expect((await readClaim()).claimState).toBe('superseded_by_online');
+    const payloads = (await listRecoverableMemoryDeliveries()).filter(
+      (p) => p.kind === 'homework-memory-generate' && p.studentId === f.studentId,
+    );
+    expect(payloads).toHaveLength(1);
+    const recover = () =>
+      reconcileMemoryDelivery({
+        list: async () => payloads,
+        listReadyLessons: async () => [],
+        queue: { reconcile: f.queue },
+      });
+    await recover();
+    await f.run(1);
+    await expect(
+      importValidatedStudentMemoryOpenAiBatchResult({ item, content: {} }),
+    ).rejects.toBeInstanceOf(StudentMemoryOpenAiBatchIneligibleClaimError);
+    const later = await claim();
+    await recover();
+    expect((await later()).claimState).toBe('active');
+    const restored = await f.correct(f.parentId);
+    expect(await f.request(f.parentId)).toBeNull();
+    expect((await later()).claimState).toBe('active');
+    expect(await f.request(restored)).toMatchObject({ outcome: 'ready_exists' });
+    expect((await later()).claimState).toBe('superseded_by_online');
+    expect(f.extract).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a failed automatic intent terminal and leaves the published correction intact', async () => {
+    const f = await homeworkPublicationFixture();
+    const b = await f.correct(f.parentId, 'Correction B');
+    await f.request(b);
+    await expect(
+      f.run(0, async () => {
+        throw new Error('Extraction failed');
+      }),
+    ).rejects.toThrow('Extraction failed');
+    await f.request(b);
+    await f.run(0);
+    expect(await f.entries()).toMatchObject([{ jobId: b, status: 'failed' }]);
+    expect(f.extract).toHaveBeenCalledTimes(1);
+    expect(f.queue).toHaveBeenCalledTimes(1);
+    expect(f.refresh).not.toHaveBeenCalled();
+    const { getJobById } = await import('../src/domain/job-repository.js');
+    expect(await getJobById(b)).toMatchObject({
+      state: 'succeeded',
+      htmlUrl: 'https://example.test/' + b,
+    });
+  });
+
+  it('creates one queued correction child from a terminal Share snapshot and rejects mismatched replays', async () => {
+    const { userId, parentId, draftId, artifact, draftHash } = await publishedAssignment();
+    const requestId = randomUUID();
     const { publishAssignmentCorrectionJob } = await import(
       '../src/domain/assignment-session-repository.js'
     );

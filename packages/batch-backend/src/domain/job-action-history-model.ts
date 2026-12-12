@@ -1,5 +1,8 @@
 import type { JobActionType } from '@esl-pipeline/contracts';
 
+// Persisted by the correction reservation transaction, independent of request payloads.
+export const CORRECTION_RESERVATION_MESSAGE = 'Correction child reserved';
+
 export type JobActionOutcome = 'succeeded' | 'failed';
 
 export interface JobActionHistoryRecord {

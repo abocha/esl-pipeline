@@ -5,7 +5,6 @@ import {
   type EnsurePendingHomeworkMemoryEntryResult,
   ensurePendingHomeworkMemoryEntry,
 } from '../domain/homework-memory-repository.js';
-import { supersedeStudentMemoryOpenAiBatchClaimsForOnlineWork } from '../domain/student-memory-openai-batch-repository.js';
 import { logger } from '../infrastructure/logger.js';
 import { createStudentMemoryQueue } from '../infrastructure/student-memory-queue.js';
 import { resolveGenerationTarget } from './generation-policy.js';
@@ -18,9 +17,6 @@ export interface RequestHomeworkMemoryGenerationDependencies {
   };
   homeworkMemory: {
     ensurePending: typeof ensurePendingHomeworkMemoryEntry;
-  };
-  batchClaims: {
-    supersedeForOnlineWork: typeof supersedeStudentMemoryOpenAiBatchClaimsForOnlineWork;
   };
   queue: {
     reconcile: ReturnType<typeof createStudentMemoryQueue>['reconcile'];
@@ -53,9 +49,6 @@ export async function requestHomeworkMemoryGeneration(args: {
   const homeworkMemory = args.overrides?.homeworkMemory ?? {
     ensurePending: ensurePendingHomeworkMemoryEntry,
   };
-  const batchClaims = args.overrides?.batchClaims ?? {
-    supersedeForOnlineWork: supersedeStudentMemoryOpenAiBatchClaimsForOnlineWork,
-  };
   const queue = args.overrides?.queue ?? createStudentMemoryQueue();
   const now = args.overrides?.now ?? (() => new Date());
 
@@ -67,6 +60,12 @@ export async function requestHomeworkMemoryGeneration(args: {
   });
 
   const sourceBundle = await source.resolveFromSucceededJob(args.params.jobId);
+  if (
+    sourceBundle.studentId !== args.params.studentId ||
+    sourceBundle.jobId !== args.params.jobId
+  ) {
+    return null;
+  }
   const publishKind = args.params.publishKind ?? 'initial';
   if (sourceBundle.assignmentLineageKey !== args.params.jobId && publishKind !== 'correction') {
     logger.info('Homework-memory generation rejected for non-correction descendant job', {
@@ -78,13 +77,9 @@ export async function requestHomeworkMemoryGeneration(args: {
     return null;
   }
 
-  await batchClaims.supersedeForOnlineWork({
-    workload: 'homework_memory',
-    canonicalScopeKey: sourceBundle.assignmentLineageKey,
-  });
-
   const requestedAt = now();
   const pending = await homeworkMemory.ensurePending({
+    automaticPublication: !args.params.replayKey?.trim(),
     replayKey: args.params.replayKey?.trim(),
     studentId: sourceBundle.studentId,
     jobId: sourceBundle.jobId,
@@ -113,6 +108,7 @@ export async function requestHomeworkMemoryGeneration(args: {
     publishTargets: sourceBundle.publishTargets,
   });
 
+  if (!pending) return null;
   if (pending.outcome === 'created' || pending.outcome === 'pending_exists') {
     await queue.reconcile(
       {

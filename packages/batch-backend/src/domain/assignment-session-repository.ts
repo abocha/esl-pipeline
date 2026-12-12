@@ -39,6 +39,7 @@ import {
 } from './assignment-session-model.js';
 import type { DraftRecord } from './draft-model.js';
 import { getDraftByIdForUpdate } from './draft-repository.js';
+import { CORRECTION_RESERVATION_MESSAGE } from './job-action-history-model.js';
 import { insertJobActionHistory } from './job-action-history-repository.js';
 import { JobActionType } from './job-actions.js';
 import type { JobRecord } from './job-model.js';
@@ -2092,7 +2093,7 @@ export async function publishAssignmentCorrectionJob(
           requestedAt: new Date(),
           requestedBy: params.userId,
           outcome: 'succeeded',
-          message: 'Correction child reserved',
+          message: CORRECTION_RESERVATION_MESSAGE,
           createdJobId: job.id,
         },
         { client },
