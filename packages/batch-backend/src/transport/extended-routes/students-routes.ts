@@ -1,6 +1,14 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 
+import {
+  type StudentScheduleBillingSurfaceResponse,
+  studentCreditPackageSizeSchema,
+  studentPaymentAmountMinorSchema,
+  studentPaymentCurrencySchema,
+  studentPaymentReferenceSchema,
+} from '@esl-pipeline/contracts';
+
 import { HistoricalAssignmentReadOnlyError } from '../../application/historical-assignment.js';
 import {
   InitializeStudentProfileDraftError,
@@ -102,8 +110,15 @@ function workspaceContextErrorResponse(reply: FastifyReply, error: unknown) {
   });
 }
 
-export function registerStudentRoutes(app: FastifyInstance, context: ExtendedRoutesContext): void {
-  const { authenticate } = context;
+export function registerStudentRoutes(
+  app: FastifyInstance,
+  context: Pick<ExtendedRoutesContext, 'authenticate' | 'config' | 'paymentWriteWorkspaceId'>,
+): void {
+  const { authenticate, paymentWriteWorkspaceId } = context;
+  const withPaymentPolicy = (surface: StudentScheduleBillingSurfaceResponse) =>
+    surface.workspaceId === paymentWriteWorkspaceId
+      ? { ...surface, paymentReferenceRequired: true }
+      : surface;
   // Student-owned handlers below may use unscoped internal helpers only after this
   // boundary proves ownership in SQL. Keep this after authenticate and before
   // any profile revision, memory, candidate, draft, or timeline access.
@@ -157,13 +172,10 @@ export function registerStudentRoutes(app: FastifyInstance, context: ExtendedRou
   });
   const lessonStatusSchema = z.enum(['completed', 'no_show']);
   const optionalTextSchema = z.string().trim().max(2000).nullable().optional();
-  const currencySchema = z
-    .string()
-    .trim()
-    .regex(/^[A-Z]{3}$/);
   const paymentSchema = z.object({
-    amountMinor: z.number().int().positive(),
-    currency: currencySchema,
+    amountMinor: studentPaymentAmountMinorSchema,
+    currency: studentPaymentCurrencySchema,
+    receiptReference: studentPaymentReferenceSchema.optional(),
     method: z.string().trim().max(100).nullable().optional(),
     receivedAt: z
       .string()
@@ -204,7 +216,7 @@ export function registerStudentRoutes(app: FastifyInstance, context: ExtendedRou
     );
   const packageBodySchema = z.object({
     requestId: z.uuid().optional(),
-    lessons: z.number().int().positive().max(500),
+    lessons: studentCreditPackageSizeSchema,
     note: optionalTextSchema,
     payment: paymentSchema.nullable().optional(),
   });
@@ -303,7 +315,7 @@ export function registerStudentRoutes(app: FastifyInstance, context: ExtendedRou
           memory,
           pendingCandidates,
           recentTimeline,
-          scheduleBilling,
+          scheduleBilling: withPaymentPolicy(scheduleBilling),
         });
       } catch (error: unknown) {
         if (error instanceof HistoricalAssignmentReadOnlyError)
@@ -522,7 +534,7 @@ export function registerStudentRoutes(app: FastifyInstance, context: ExtendedRou
           studentId: params.id,
         });
 
-        return reply.send(surface);
+        return reply.send(withPaymentPolicy(surface));
       } catch (error: unknown) {
         if (error instanceof HistoricalAssignmentReadOnlyError)
           return reply
@@ -602,11 +614,13 @@ export function registerStudentRoutes(app: FastifyInstance, context: ExtendedRou
         const authenticatedUser = getAuthenticatedUser(request);
         const workspaceId = await resolveWorkspaceIdForRequest(request);
         return reply.send(
-          await updateStudentLessonPlan(
-            workspaceId,
-            params.id,
-            body,
-            authenticatedUser?.id ?? null,
+          withPaymentPolicy(
+            await updateStudentLessonPlan(
+              workspaceId,
+              params.id,
+              body,
+              authenticatedUser?.id ?? null,
+            ),
           ),
         );
       } catch (error: unknown) {
@@ -637,12 +651,14 @@ export function registerStudentRoutes(app: FastifyInstance, context: ExtendedRou
         const authenticatedUser = getAuthenticatedUser(request);
         const workspaceId = await resolveWorkspaceIdForRequest(request);
         return reply.send(
-          await updateStudentLesson(
-            workspaceId,
-            params.id,
-            params.lessonId,
-            body,
-            authenticatedUser?.id ?? null,
+          withPaymentPolicy(
+            await updateStudentLesson(
+              workspaceId,
+              params.id,
+              params.lessonId,
+              body,
+              authenticatedUser?.id ?? null,
+            ),
           ),
         );
       } catch (error: unknown) {
@@ -675,11 +691,13 @@ export function registerStudentRoutes(app: FastifyInstance, context: ExtendedRou
         const authenticatedUser = getAuthenticatedUser(request);
         const workspaceId = await resolveWorkspaceIdForRequest(request);
         return reply.send(
-          await hideStudentLessonFollowupReminder(
-            workspaceId,
-            params.id,
-            params.lessonId,
-            authenticatedUser?.id ?? null,
+          withPaymentPolicy(
+            await hideStudentLessonFollowupReminder(
+              workspaceId,
+              params.id,
+              params.lessonId,
+              authenticatedUser?.id ?? null,
+            ),
           ),
         );
       } catch (error: unknown) {
@@ -709,10 +727,12 @@ export function registerStudentRoutes(app: FastifyInstance, context: ExtendedRou
         const authenticatedUser = getAuthenticatedUser(request);
         const workspaceId = await resolveWorkspaceIdForRequest(request);
         return reply.send(
-          await undoLatestHiddenStudentReminder(
-            workspaceId,
-            params.id,
-            authenticatedUser?.id ?? null,
+          withPaymentPolicy(
+            await undoLatestHiddenStudentReminder(
+              workspaceId,
+              params.id,
+              authenticatedUser?.id ?? null,
+            ),
           ),
         );
       } catch (error: unknown) {
@@ -742,7 +762,15 @@ export function registerStudentRoutes(app: FastifyInstance, context: ExtendedRou
         return reply
           .code(201)
           .send(
-            await addStudentPackage(workspaceId, params.id, body, authenticatedUser?.id ?? null),
+            withPaymentPolicy(
+              await addStudentPackage(
+                workspaceId,
+                params.id,
+                body,
+                authenticatedUser?.id ?? null,
+                workspaceId === paymentWriteWorkspaceId,
+              ),
+            ),
           );
       } catch (error: unknown) {
         if (error instanceof HistoricalAssignmentReadOnlyError)
@@ -771,7 +799,14 @@ export function registerStudentRoutes(app: FastifyInstance, context: ExtendedRou
         return reply
           .code(201)
           .send(
-            await adjustStudentCredits(workspaceId, params.id, body, authenticatedUser?.id ?? null),
+            withPaymentPolicy(
+              await adjustStudentCredits(
+                workspaceId,
+                params.id,
+                body,
+                authenticatedUser?.id ?? null,
+              ),
+            ),
           );
       } catch (error: unknown) {
         if (error instanceof HistoricalAssignmentReadOnlyError)
@@ -802,7 +837,15 @@ export function registerStudentRoutes(app: FastifyInstance, context: ExtendedRou
         return reply
           .code(201)
           .send(
-            await recordStudentPayment(workspaceId, params.id, body, authenticatedUser?.id ?? null),
+            withPaymentPolicy(
+              await recordStudentPayment(
+                workspaceId,
+                params.id,
+                body,
+                authenticatedUser?.id ?? null,
+                workspaceId === paymentWriteWorkspaceId,
+              ),
+            ),
           );
       } catch (error: unknown) {
         if (error instanceof HistoricalAssignmentReadOnlyError)

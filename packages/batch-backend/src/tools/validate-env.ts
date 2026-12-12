@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { parseEnv } from 'node:util';
 
 import { loadConfig } from '../config/env.js';
-import { loadMcpOAuthConfig } from '../transport/mcp-oauth.js';
+import { loadMcpOAuthConfig } from '../config/mcp-oauth.js';
 
 type EnvProfile = 'development' | 'production';
 

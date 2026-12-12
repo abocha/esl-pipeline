@@ -1,3 +1,5 @@
+import type { PoolClient } from 'pg';
+
 import type { McpProfileDto } from '@esl-pipeline/contracts';
 
 import { withPgClient } from '../infrastructure/db.js';
@@ -8,6 +10,7 @@ export const MCP_INCOME_REPORT_READ_SCOPE = 'income_report.read';
 export const MCP_TEACHING_AND_INCOME_REPORT_SCOPE = `${MCP_READ_SCOPE} ${MCP_INCOME_REPORT_READ_SCOPE}`;
 
 export const MCP_BILLING_READ_SCOPE = 'billing.read';
+export const MCP_PAYMENT_WRITE_SCOPE = 'payment.write';
 export const MCP_TEACHING_AND_BILLING_SCOPE = `${MCP_READ_SCOPE} ${MCP_BILLING_READ_SCOPE}`;
 
 export const MCP_TRANSCRIPT_READ_SCOPE = 'lesson_transcript.read';
@@ -20,6 +23,8 @@ export const hasTranscriptScope = (scope: string): boolean =>
   scope.split(' ').includes(MCP_TRANSCRIPT_READ_SCOPE);
 export const hasIncomeReportScope = (scope: string): boolean =>
   scope.split(' ').includes(MCP_INCOME_REPORT_READ_SCOPE);
+export const hasPaymentWriteScope = (scope: string): boolean =>
+  scope.split(' ').includes(MCP_PAYMENT_WRITE_SCOPE);
 
 export interface OAuthWorkspace {
   id: string;
@@ -35,10 +40,43 @@ export interface BoundOAuthGrant {
   scope: string;
 }
 
+export interface McpGrantPolicy {
+  resource: string;
+  billingClient?: { id: string };
+  incomeReportEnabled?: boolean;
+  paymentWriteWorkspaceId?: string;
+}
+
+export function advertisedPrivateScopes(policy: McpGrantPolicy): string {
+  return [
+    MCP_ALL_READ_SCOPES,
+    ...(policy.incomeReportEnabled ? [MCP_INCOME_REPORT_READ_SCOPE] : []),
+    ...(policy.paymentWriteWorkspaceId ? [MCP_PAYMENT_WRITE_SCOPE] : []),
+  ].join(' ');
+}
+
+export function requestedScope(
+  policy: McpGrantPolicy,
+  scope: unknown,
+  clientId: unknown,
+): string | null {
+  if (scope === MCP_READ_SCOPE) return MCP_READ_SCOPE;
+  if (typeof scope !== 'string' || !policy.billingClient || clientId !== policy.billingClient.id)
+    return null;
+  const requested = scope.split(' ');
+  const scopes = new Set(requested);
+  if (!scopes.has(MCP_READ_SCOPE) || scopes.size !== requested.length) return null;
+  const canonical = advertisedPrivateScopes(policy)
+    .split(' ')
+    .filter((candidate) => scopes.has(candidate));
+  return canonical.length === scopes.size ? canonical.join(' ') : null;
+}
+
 export async function listOAuthWorkspaces(
   userId: string,
   ownerOrAdminOnly = false,
   incomeReport = false,
+  paymentWorkspaceId: string | null = null,
 ): Promise<OAuthWorkspace[]> {
   return withPgClient(async (client) => {
     const result = await client.query<OAuthWorkspace>(
@@ -48,8 +86,9 @@ export async function listOAuthWorkspaces(
        WHERE m.user_id = $1 AND u.is_active = TRUE
          AND (NOT $2::boolean OR m.role IN ('owner', 'admin'))
          AND (NOT $3::boolean OR (w.id = $4 AND m.role = 'owner'))
+         AND ($5::uuid IS NULL OR w.id = $5)
        ORDER BY w.name, w.id`,
-      [userId, ownerOrAdminOnly, incomeReport, MCP_INCOME_REPORT_WORKSPACE_ID],
+      [userId, ownerOrAdminOnly, incomeReport, MCP_INCOME_REPORT_WORKSPACE_ID, paymentWorkspaceId],
     );
     return result.rows;
   });
@@ -120,39 +159,57 @@ export async function getMcpProfile(grant: BoundOAuthGrant): Promise<McpProfileD
   });
 }
 
-export async function findValidOAuthGrant(grantId: string): Promise<BoundOAuthGrant | null> {
-  return withPgClient(async (client) => {
-    const result = await client.query<{
-      id: string;
-      user_id: string;
-      workspace_id: string;
-      client_id: string;
-      resource: string;
-      scope: string;
-    }>(
-      `SELECT g.id, g.user_id, g.workspace_id, g.client_id, g.resource, g.scope
+export async function readEligibleOAuthGrant(
+  client: PoolClient,
+  grantId: string,
+  policy: McpGrantPolicy,
+  lock = false,
+): Promise<(BoundOAuthGrant & { workspaceName: string }) | null> {
+  const result = await client.query<{
+    id: string;
+    user_id: string;
+    workspace_id: string;
+    client_id: string;
+    resource: string;
+    scope: string;
+    workspace_name: string;
+  }>(
+    `SELECT g.id, g.user_id, g.workspace_id, g.client_id, g.resource, g.scope, w.name AS workspace_name
        FROM mcp_oauth_grants g
        JOIN users u ON u.id = g.user_id AND u.is_active = TRUE
        JOIN workspaces w ON w.id = g.workspace_id
        JOIN workspace_memberships m ON m.user_id = g.user_id AND m.workspace_id = w.id
-       WHERE g.id = $1 AND g.revoked_at IS NULL AND g.expires_at > NOW()
+       WHERE g.id = $1 AND g.revoked_at IS NULL AND g.expires_at > clock_timestamp()
          AND (g.scope = $2 OR m.role IN ('owner', 'admin'))
          AND (NOT ($3 = ANY(string_to_array(g.scope, ' ')))
-           OR (g.workspace_id = $4 AND m.role = 'owner'))`,
-      [grantId, MCP_READ_SCOPE, MCP_INCOME_REPORT_READ_SCOPE, MCP_INCOME_REPORT_WORKSPACE_ID],
-    );
-    const row = result.rows[0];
-    return row
-      ? {
-          id: row.id,
-          userId: row.user_id,
-          workspaceId: row.workspace_id,
-          clientId: row.client_id,
-          resource: row.resource,
-          scope: row.scope,
-        }
-      : null;
-  });
+           OR (g.workspace_id = $4 AND m.role = 'owner'))
+       ${lock ? 'FOR SHARE OF g, u, w, m' : ''}`,
+    [grantId, MCP_READ_SCOPE, MCP_INCOME_REPORT_READ_SCOPE, MCP_INCOME_REPORT_WORKSPACE_ID],
+  );
+  const row = result.rows[0];
+  if (
+    !row ||
+    row.resource !== policy.resource ||
+    requestedScope(policy, row.scope, row.client_id) !== row.scope ||
+    (hasPaymentWriteScope(row.scope) && row.workspace_id !== policy.paymentWriteWorkspaceId)
+  )
+    return null;
+  return {
+    id: row.id,
+    userId: row.user_id,
+    workspaceId: row.workspace_id,
+    clientId: row.client_id,
+    resource: row.resource,
+    scope: row.scope,
+    workspaceName: row.workspace_name,
+  };
+}
+
+export async function findValidOAuthGrant(
+  grantId: string,
+  policy: McpGrantPolicy,
+): Promise<BoundOAuthGrant | null> {
+  return withPgClient((client) => readEligibleOAuthGrant(client, grantId, policy));
 }
 
 export async function revokeOAuthGrant(grantId: string, userId: string): Promise<boolean> {

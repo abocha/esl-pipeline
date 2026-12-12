@@ -360,6 +360,47 @@ describe('StudentScheduleBillingPage', () => {
     );
   });
 
+  it('requires the pilot receipt reference and displays the exact VND amount in Business', async () => {
+    const receiptReference = 'bank:fixture-001';
+    const payment = {
+      ...makeSurface().payments[0],
+      amountMinor: 1200000,
+      currency: 'VND',
+      receiptReference,
+    };
+    apiMocks.getStudentScheduleBillingSurface.mockResolvedValueOnce(
+      makeSurface({ paymentReferenceRequired: true }),
+    );
+    apiMocks.recordStudentPayment.mockResolvedValueOnce(
+      makeSurface({ payments: [payment], paymentReferenceRequired: true }),
+    );
+    renderSplitPage('billing/');
+    fireEvent.click(await screen.findByRole('button', { name: 'Add billing entry' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Add billing entry' }));
+    fireEvent.click(dialog.getByRole('radio', { name: 'Payment only' }));
+    const amount = dialog.getByLabelText('Amount received');
+    const save = dialog.getByRole('button', { name: 'Save entry' }) as HTMLButtonElement;
+    fireEvent.change(dialog.getByLabelText('Currency'), { target: { value: 'VND' } });
+    fireEvent.change(amount, { target: { value: '12000' } });
+    expect(save.disabled).toBe(true);
+    fireEvent.change(dialog.getByLabelText(/^Receipt reference/), {
+      target: { value: receiptReference },
+    });
+    fireEvent.change(amount, { target: { value: '12000.01' } });
+    expect(save.disabled).toBe(true);
+    fireEvent.change(amount, { target: { value: '12000' } });
+    expect(save.disabled).toBe(false);
+    fireEvent.click(save);
+    expect(apiMocks.recordStudentPayment).toHaveBeenCalledWith(
+      'student-alex',
+      expect.objectContaining({ amountMinor: 1200000, currency: 'VND', receiptReference }),
+    );
+    const table = screen.getByRole('table', { name: 'Billing activity' });
+    const paymentRow = (await within(table).findByText('VND 12,000.00')).closest('tr')!;
+    fireEvent.click(within(paymentRow).getByRole('button', { name: /View.*details/ }));
+    expect(screen.getByText(`Receipt ${receiptReference}`)).toBeTruthy();
+  });
+
   it('records a real payment date, currency, method and note without adding lesson credits', async () => {
     const payment = {
       ...makeSurface().payments[0],
@@ -378,6 +419,7 @@ describe('StudentScheduleBillingPage', () => {
     fireEvent.click(paymentTrigger);
     const dialog = screen.getByRole('dialog', { name: 'Add billing entry' });
     fireEvent.click(within(dialog).getByRole('radio', { name: 'Payment only' }));
+    expect(within(dialog).queryByLabelText(/^Receipt reference/)).toBeNull();
     const form = within(dialog).getByRole('button', { name: 'Save entry' }).closest('form')!;
     fireEvent.change(within(form).getByLabelText('Amount received'), {
       target: { value: '97.50' },

@@ -1356,6 +1356,7 @@ describeHttpServerIntegrationSuite(
         studentId,
         { lessons: 4 },
         'test-user-id',
+        false,
       );
 
       expect(
@@ -1388,6 +1389,7 @@ describeHttpServerIntegrationSuite(
         studentId,
         { amountMinor: 9000, currency: 'USD' },
         'test-user-id',
+        false,
       );
 
       expect(mockResolvePrimaryWorkspaceIdForUser).toHaveBeenCalledWith('test-user-id');

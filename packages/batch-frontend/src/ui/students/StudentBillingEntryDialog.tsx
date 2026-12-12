@@ -1,8 +1,12 @@
 import { useRef, useState } from 'react';
 
-import type {
-  AddStudentPackageRequest,
-  RecordStudentPaymentRequest,
+import {
+  type AddStudentPackageRequest,
+  isRepresentableStudentPayment,
+  parseStudentPaymentAmount,
+  type RecordStudentPaymentRequest,
+  STUDENT_PAYMENT_AMOUNT_LIMIT,
+  studentPaymentReferenceSchema,
 } from '@esl-pipeline/contracts';
 
 import { dateInputInTimezone } from '../../utils/scheduling-time';
@@ -15,7 +19,6 @@ const modes: { value: EntryMode; label: string }[] = [
   { value: 'payment', label: 'Payment only' },
   { value: 'credits', label: 'Credits only' },
 ];
-const maxAmountMinor = 2_147_483_647;
 const maxLessons = 500;
 
 export type StudentBillingEntry =
@@ -30,22 +33,23 @@ function emptyDraft(currency: string) {
     currency,
     receivedAt: null as string | null,
     method: '',
+    receiptReference: '',
     note: '',
   };
 }
 
-function parseAmountMinor(value: string): number | null {
+function parseBusinessAmount(value: string): number | null {
   const decimal = value.trim();
-  if (!/^(?:\d+(?:[.,]\d{0,2})?|[.,]\d{1,2})$/.test(decimal)) return null;
-  const [whole, fraction = ''] = decimal.split(/[.,]/);
-  const amount = Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
-  return amount > 0 && amount <= maxAmountMinor ? amount : null;
+  return /^(?:\d+(?:[.,]\d{0,2})?|[.,]\d{1,2})$/.test(decimal)
+    ? parseStudentPaymentAmount(decimal)
+    : null;
 }
 
 export function StudentBillingEntryDialog({
   open,
   initialCurrency,
   timezone,
+  paymentReferenceRequired = false,
   saving,
   error,
   onClose,
@@ -55,6 +59,7 @@ export function StudentBillingEntryDialog({
   open: boolean;
   initialCurrency: string;
   timezone: string;
+  paymentReferenceRequired?: boolean;
   saving: boolean;
   error: string | null;
   onClose: () => void;
@@ -76,14 +81,21 @@ export function StudentBillingEntryDialog({
   const lessonCount = Number(draft.lessons);
   const validLessons =
     Number.isInteger(lessonCount) && lessonCount >= 1 && lessonCount <= maxLessons;
-  const amount = parseAmountMinor(draft.amount);
-  const rate = parseAmountMinor(draft.rate);
+  const parseAmount = paymentReferenceRequired ? parseStudentPaymentAmount : parseBusinessAmount;
+  const amount = parseAmount(draft.amount);
+  const rate = parseAmount(draft.rate);
   const currency = draft.currency.trim().toUpperCase();
   const receivedAt = draft.receivedAt ?? dateInputInTimezone(new Date(), timezone);
   const validCurrency = /^[A-Z]{3}$/.test(currency);
+  const reference = paymentReferenceRequired ? draft.receiptReference.trim() : '';
+  const validAmount =
+    amount !== null &&
+    (!paymentReferenceRequired || isRepresentableStudentPayment(amount, currency));
+  const validReference =
+    !paymentReferenceRequired || studentPaymentReferenceSchema.safeParse(reference).success;
   const money = (minor: number) => `${currency} ${(minor / 100).toFixed(2)}`;
   const canSave =
-    (!recordsPayment || (amount !== null && validCurrency && Boolean(receivedAt))) &&
+    (!recordsPayment || (validAmount && validReference && validCurrency && Boolean(receivedAt))) &&
     (!addsCredits || validLessons);
 
   let calculation: { message: string; apply?: () => void; label?: string } | null = null;
@@ -111,7 +123,7 @@ export function StudentBillingEntryDialog({
     } else if (validLessons) {
       const total = lessonCount * rate;
       calculation = { message: `${lessonCount} × ${money(rate)} = ${money(total)}` };
-      if (total <= maxAmountMinor && total !== amount) {
+      if (total <= STUDENT_PAYMENT_AMOUNT_LIMIT && total !== amount) {
         calculation.label = 'Use amount';
         calculation.apply = () => {
           setDraft((current) => ({ ...current, amount: (total / 100).toFixed(2) }));
@@ -149,6 +161,7 @@ export function StudentBillingEntryDialog({
             currency,
             receivedAt,
             method: draft.method.trim() || null,
+            ...(reference ? { receiptReference: reference } : {}),
             note,
           }
         : null;
@@ -237,14 +250,18 @@ export function StudentBillingEntryDialog({
                 required
                 disabled={saving}
                 value={draft.amount}
-                aria-invalid={Boolean(draft.amount && amount === null)}
+                aria-invalid={Boolean(draft.amount && !validAmount)}
                 onChange={(event) => {
                   setBasis('payment');
                   setDraft({ ...draft, amount: event.target.value });
                 }}
               />
-              {draft.amount && amount === null && (
-                <small>Enter a positive amount with up to two decimal places.</small>
+              {draft.amount && !validAmount && (
+                <small>
+                  {paymentReferenceRequired
+                    ? 'Enter an exact amount for this currency with up to two decimal places.'
+                    : 'Enter a positive amount with up to two decimal places.'}
+                </small>
               )}
             </label>
             <label>
@@ -289,6 +306,20 @@ export function StudentBillingEntryDialog({
                 onChange={(event) => setDraft({ ...draft, receivedAt: event.target.value })}
               />
             </label>
+            {paymentReferenceRequired && (
+              <label>
+                Receipt reference
+                <input
+                  maxLength={80}
+                  disabled={saving}
+                  required
+                  value={draft.receiptReference}
+                  aria-invalid={Boolean(reference && !validReference)}
+                  onChange={(event) => setDraft({ ...draft, receiptReference: event.target.value })}
+                />
+                <small>Use the same reference if this payment was entered through Tutor.</small>
+              </label>
+            )}
             <label>
               Method (optional)
               <input
@@ -317,7 +348,7 @@ export function StudentBillingEntryDialog({
         )}
         <div className="student-billing-entry__footer student-schedule-billing-wide">
           <p className="student-billing-entry__summary">
-            {recordsPayment && amount !== null && validCurrency && (
+            {recordsPayment && amount !== null && validAmount && validCurrency && (
               <span>{money(amount)} received</span>
             )}
             {addsCredits && validLessons && (

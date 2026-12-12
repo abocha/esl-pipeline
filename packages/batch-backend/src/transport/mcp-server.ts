@@ -6,6 +6,7 @@ import { z } from 'zod';
 
 import {
   type FindStudentResultDto,
+  formatStudentPaymentAmount,
   type GetStudentTeachingContextResultDto,
   mcpLessonDetailInputSchema,
   mcpLessonDetailSchema,
@@ -15,6 +16,8 @@ import {
   mcpLessonSearchSchema,
   mcpLessonTranscriptInputSchema,
   mcpLessonTranscriptSchema,
+  mcpPaymentPreviewInputSchema,
+  mcpPaymentPreviewSchema,
   mcpProfileSchema,
   mcpStudentInputSchema,
   mcpTeachingSnapshotSchema,
@@ -38,18 +41,22 @@ import {
   mcpBillingResultSchema,
   readMcpStudentBilling,
 } from '../application/mcp-student-billing.js';
+import { createPaymentPreview, PaymentPreviewError } from '../application/mcp-student-payment.js';
 import {
   mcpTeachingContextSchema,
   projectMcpTeachingContext,
 } from '../application/mcp-teaching-context.js';
 import { getStudentTeachingContext } from '../application/student-teaching-context.js';
 import { readMcpIncomeReport } from '../application/teacher-business-dashboard.js';
+import type { McpOAuthConfig } from '../config/mcp-oauth.js';
 import {
   getMcpProfile,
+  hasPaymentWriteScope,
   MCP_ALL_READ_SCOPES,
   MCP_BILLING_READ_SCOPE,
   MCP_INCOME_REPORT_READ_SCOPE,
   MCP_INCOME_REPORT_WORKSPACE_ID,
+  MCP_PAYMENT_WRITE_SCOPE,
   MCP_READ_SCOPE,
   MCP_TEACHING_AND_BILLING_SCOPE,
   MCP_TEACHING_AND_INCOME_REPORT_SCOPE,
@@ -59,14 +66,17 @@ import {
 import { withSanitizedPgLogging } from '../infrastructure/db.js';
 import {
   getProtectedResourceMetadataUrl,
-  type McpOAuthConfig,
   type McpOAuthCredential,
   verifyMcpOAuthCredential,
 } from './mcp-oauth.js';
+import { paymentConfirmationPath } from './mcp-payment-confirmation.js';
 
 const authSchemes = [{ type: 'oauth2', scopes: [MCP_READ_SCOPE] }] as const;
 const billingSchemes = [
   { type: 'oauth2', scopes: [MCP_READ_SCOPE, MCP_BILLING_READ_SCOPE] },
+] as const;
+const paymentWriteSchemes = [
+  { type: 'oauth2', scopes: [MCP_READ_SCOPE, MCP_PAYMENT_WRITE_SCOPE] },
 ] as const;
 const incomeReportSchemes = [
   { type: 'oauth2', scopes: [MCP_READ_SCOPE, MCP_INCOME_REPORT_READ_SCOPE] },
@@ -502,6 +512,90 @@ function createServer(config: McpOAuthConfig, grant: McpOAuthCredential | null):
       inputSchema: z.toJSONSchema(mcpLessonTranscriptInputSchema),
       outputSchema: z.toJSONSchema(mcpLessonTranscriptSchema),
       securitySchemes: transcriptSchemes,
+    } as unknown as Tool);
+  }
+  if (
+    config.paymentWriteWorkspaceId &&
+    grant?.workspaceId === config.paymentWriteWorkspaceId &&
+    grant.clientId === config.billingClient?.id
+  ) {
+    const name = 'prepare_student_payment';
+    const descriptor = {
+      title: 'Prepare a received payment',
+      description:
+        'Prepare a record for money already received. Resolve the learner with find_student and ask the tutor to identify the exact ESL learner if several match. Get the exact amount, currency, workspace-local receipt date, credit count, and original receipt reference from the tutor. Reuse that reference across Tutor and Business. Use null credits only for a cash-only receipt. Show amountDisplay in the preview and use the ESL Pipeline link for confirmation and the recorded IDs and balance.',
+      inputSchema: mcpPaymentPreviewInputSchema,
+      outputSchema: mcpPaymentPreviewSchema,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+      _meta: { securitySchemes: paymentWriteSchemes },
+    };
+    server.registerTool(name, descriptor, async (input) => {
+      if (!grant.canPreparePayment) {
+        const scope = hasPaymentWriteScope(grant.scope)
+          ? grant.scope
+          : `${grant.scope} ${MCP_PAYMENT_WRITE_SCOPE}`;
+        const metadata = new URL(getProtectedResourceMetadataUrl(config.resource));
+        metadata.searchParams.set('scope', scope);
+        return {
+          isError: true,
+          content: [{ type: 'text', text: 'Separate payment authorization is required.' }],
+          _meta: {
+            'mcp/www_authenticate': [
+              `Bearer resource_metadata="${metadata.href}", scope="${scope}", error="insufficient_scope"`,
+            ],
+          },
+        };
+      }
+      try {
+        const preview = await createPaymentPreview(grant, input, config);
+        return {
+          structuredContent: {
+            workspace: preview.workspace_name,
+            studentId: preview.student_id,
+            learner: preview.learner_name,
+            amountMinor: preview.amount_minor,
+            amountDisplay: formatStudentPaymentAmount(preview.amount_minor, preview.currency),
+            currency: preview.currency,
+            receiptReference: preview.receipt_reference,
+            receivedOn: preview.received_date,
+            timezone: preview.timezone,
+            credits: preview.credits,
+            expiresAt: preview.expires_at.toISOString(),
+            confirmationUrl: new URL(paymentConfirmationPath(preview.id), config.resource).href,
+          },
+          content: [
+            {
+              type: 'text',
+              text: 'Open the ESL Pipeline link to review the payment and its status.',
+            },
+          ],
+        };
+      } catch (error) {
+        return {
+          isError: true,
+          content: [
+            {
+              type: 'text',
+              text:
+                error instanceof PaymentPreviewError
+                  ? error.message
+                  : 'Payment preview unavailable.',
+            },
+          ],
+        };
+      }
+    });
+    tools.push({
+      ...descriptor,
+      name,
+      inputSchema: z.toJSONSchema(mcpPaymentPreviewInputSchema),
+      outputSchema: z.toJSONSchema(mcpPaymentPreviewSchema),
+      securitySchemes: paymentWriteSchemes,
     } as unknown as Tool);
   }
   server.server.setRequestHandler('tools/list', () => ({ tools }));

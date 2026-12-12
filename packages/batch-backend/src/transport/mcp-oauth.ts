@@ -2,19 +2,24 @@ import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import Provider, { type Configuration, errors, interactionPolicy } from 'oidc-provider';
 
+import { type McpOAuthConfig, validateMcpOAuthConfig } from '../config/mcp-oauth.js';
 import {
+  advertisedPrivateScopes,
   type BoundOAuthGrant,
   bindOAuthGrant,
   findValidOAuthGrant,
   hasBillingScope,
   hasIncomeReportScope,
+  hasPaymentWriteScope,
   hasTranscriptScope,
   listOAuthWorkspaces,
   MCP_ALL_READ_SCOPES,
   MCP_BILLING_READ_SCOPE,
   MCP_INCOME_REPORT_READ_SCOPE,
+  MCP_PAYMENT_WRITE_SCOPE,
   MCP_READ_SCOPE,
   MCP_TRANSCRIPT_READ_SCOPE,
+  requestedScope,
   revokeOAuthGrant,
 } from '../domain/mcp-oauth-grants.js';
 import { getUserById } from '../domain/user-repository.js';
@@ -27,6 +32,7 @@ import {
   oauthGrantReference,
 } from '../infrastructure/mcp-oauth-diagnostics.js';
 import { authenticate, getAuthenticatedUser } from './auth-middleware.js';
+import { registerMcpPaymentConfirmation } from './mcp-payment-confirmation.js';
 
 const GRANT_TTL_SECONDS = 14 * 24 * 60 * 60;
 const CHATGPT_CLIENT = 'https://chatgpt.com/oauth/client.json';
@@ -40,159 +46,17 @@ const CHATGPT_CODEX_METADATA_REDIRECTS = new Set([
   'http://localhost/callback',
 ]);
 
-export interface McpOAuthConfig {
-  issuer: string;
-  resource: string;
-  refreshCookieName: string;
-  cookieKeys: string[];
-  jwks: { keys: Array<Record<string, unknown>> };
-  billingClient?: { id: string; secret: string; redirectUri: string };
-  incomeReportEnabled?: boolean;
-  allowHttpForTests?: boolean;
-  clients?: Configuration['clients'];
-  fetch?: Configuration['fetch'];
-}
-
 export interface McpOAuthCredential extends BoundOAuthGrant {
   canReadBilling: boolean;
   canReadIncomeReport: boolean;
   canReadTranscript: boolean;
+  canPreparePayment: boolean;
 }
 
 export function getProtectedResourceMetadataUrl(resource: string): string {
   const resourceUrl = new URL(resource);
   const resourcePath = resourceUrl.pathname === '/' ? '' : resourceUrl.pathname;
   return new URL(`${PROTECTED_RESOURCE_METADATA_PATH}${resourcePath}`, resourceUrl.origin).href;
-}
-
-export function loadMcpOAuthConfig(refreshCookieName: string): McpOAuthConfig | null {
-  if (process.env.MCP_OAUTH_ENABLED !== 'true') return null;
-  const issuer = process.env.MCP_OAUTH_ISSUER;
-  const resource = process.env.MCP_OAUTH_RESOURCE;
-  const cookieKeysText = process.env.MCP_OAUTH_COOKIE_KEYS;
-  const jwksText = process.env.MCP_OAUTH_JWKS;
-  if (!issuer || !resource || !cookieKeysText || !jwksText) {
-    throw new Error(
-      'MCP OAuth is enabled but its issuer, resource, cookie keys, or JWKS is missing',
-    );
-  }
-  let cookieKeys: string[];
-  let jwks: McpOAuthConfig['jwks'];
-  try {
-    cookieKeys = JSON.parse(cookieKeysText);
-    jwks = JSON.parse(jwksText);
-  } catch {
-    throw new Error('MCP OAuth key configuration is invalid JSON');
-  }
-  const id = process.env.MCP_OAUTH_BILLING_CLIENT_ID;
-  const secret = process.env.MCP_OAUTH_BILLING_CLIENT_SECRET;
-  const redirectUri = process.env.MCP_OAUTH_BILLING_CLIENT_REDIRECT_URI;
-  let billingClient: McpOAuthConfig['billingClient'];
-  if ([id, secret, redirectUri].some((value) => value !== undefined)) {
-    if (!id || !secret || !redirectUri) {
-      throw new Error(
-        'MCP billing client ID, secret, and redirect URI must be configured together',
-      );
-    }
-    billingClient = { id, secret, redirectUri };
-  }
-  const incomeReportEnabled = process.env.MCP_OAUTH_INCOME_REPORT_ENABLED === 'true';
-  if (
-    incomeReportEnabled &&
-    (!billingClient || process.env.MCP_OAUTH_INCOME_REPORT_CLIENT_ID !== billingClient.id)
-  ) {
-    throw new Error('The income report pilot requires the explicitly identified private v3 client');
-  }
-  return validateMcpOAuthConfig({
-    issuer,
-    resource,
-    refreshCookieName,
-    cookieKeys,
-    jwks,
-    billingClient,
-    incomeReportEnabled,
-  });
-}
-
-export function validateMcpOAuthConfig(config: McpOAuthConfig): McpOAuthConfig {
-  const issuer = new URL(config.issuer);
-  const resource = new URL(config.resource);
-  const scheme = config.allowHttpForTests ? 'http:' : 'https:';
-  if (
-    (issuer.protocol !== 'https:' && issuer.protocol !== scheme) ||
-    issuer.origin !== resource.origin ||
-    resource.protocol !== issuer.protocol ||
-    issuer.pathname !== '/api/oauth' ||
-    resource.pathname !== '/api/mcp' ||
-    issuer.search ||
-    issuer.hash ||
-    resource.search ||
-    resource.hash ||
-    config.issuer !== issuer.href.replace(/\/$/, '') ||
-    config.resource !== resource.href.replace(/\/$/, '')
-  ) {
-    throw new Error(
-      'MCP OAuth issuer and resource must be canonical same-origin /api/oauth and /api/mcp URLs',
-    );
-  }
-  if (
-    !Array.isArray(config.cookieKeys) ||
-    config.cookieKeys.length === 0 ||
-    config.cookieKeys.some((key) => typeof key !== 'string' || key.length < 32)
-  ) {
-    throw new Error('MCP OAuth cookie signing keys must each contain at least 32 characters');
-  }
-  if (
-    !Array.isArray(config.jwks?.keys) ||
-    config.jwks.keys.length === 0 ||
-    config.jwks.keys.some((key) => !key || typeof key !== 'object' || !('d' in key))
-  ) {
-    throw new Error('MCP OAuth requires a private signing JWKS');
-  }
-  if (config.billingClient) {
-    const { id, secret, redirectUri } = config.billingClient;
-    // Static billing client IDs cannot overlap the supported URL-based CIMD clients.
-    if (
-      !/^[A-Za-z0-9._~-]+$/.test(id) ||
-      config.clients?.some((client) => client.client_id === id)
-    ) {
-      throw new Error('MCP billing requires a distinct, non-URL OAuth client ID');
-    }
-    if (secret.length < 32 || secret.trim() !== secret) {
-      throw new Error('MCP billing requires a client secret of at least 32 characters');
-    }
-    const redirect = URL.parse(redirectUri);
-    if (
-      !redirect ||
-      redirect.origin !== 'https://chatgpt.com' ||
-      redirect.username ||
-      redirect.password ||
-      redirect.href !== redirectUri ||
-      /[?#*]/.test(redirectUri)
-    ) {
-      throw new Error('MCP billing requires one exact HTTPS ChatGPT redirect URI');
-    }
-  }
-  return config;
-}
-
-function advertisedPrivateScopes(config: McpOAuthConfig): string {
-  return config.incomeReportEnabled
-    ? `${MCP_ALL_READ_SCOPES} ${MCP_INCOME_REPORT_READ_SCOPE}`
-    : MCP_ALL_READ_SCOPES;
-}
-
-function requestedScope(config: McpOAuthConfig, scope: unknown, clientId: unknown): string | null {
-  if (scope === MCP_READ_SCOPE) return MCP_READ_SCOPE;
-  if (typeof scope !== 'string' || !config.billingClient || clientId !== config.billingClient.id)
-    return null;
-  const requested = scope.split(' ');
-  const scopes = new Set(requested);
-  if (!scopes.has(MCP_READ_SCOPE) || scopes.size !== requested.length) return null;
-  const canonical = advertisedPrivateScopes(config)
-    .split(' ')
-    .filter((candidate) => scopes.has(candidate));
-  return canonical.length === scopes.size ? canonical.join(' ') : null;
 }
 
 function expectedRedirect(clientId: string): string | null {
@@ -369,7 +233,7 @@ export function createMcpOAuthProvider(config: McpOAuthConfig, authService: Auth
   const { billingClient } = config;
   const billingClientScopes = advertisedPrivateScopes(config);
   const provider = new Provider(config.issuer, {
-    adapter: (name) => new McpOAuthAdapter(name),
+    adapter: (name) => new McpOAuthAdapter(name, config),
     clients: billingClient
       ? [
           ...(config.clients ?? []),
@@ -475,25 +339,11 @@ export function createMcpOAuthProvider(config: McpOAuthConfig, authService: Auth
       Interaction: 600,
       Session: 3600,
     },
-    async extraTokenClaims(_ctx, token) {
-      if (token.kind !== 'AccessToken') return undefined;
-      const grant = await findValidOAuthGrant(token.grantId);
-      if (
-        !grant ||
-        grant.userId !== token.accountId ||
-        grant.clientId !== token.clientId ||
-        grant.resource !== config.resource ||
-        requestedScope(config, grant.scope, grant.clientId) !== grant.scope
-      ) {
-        throw new errors.AccessDenied('Pipeline grant is no longer valid');
-      }
-      return undefined;
-    },
   });
   installOAuthDiagnostics(provider, config.resource, config.cookieKeys[0]!);
   // oidc-provider always includes its built-in `openid` claim scope in
   // discovery. This OAuth-only integration does not offer an OIDC identity
-  // scope; consent accepts only the resource's read scope.
+  // scope. Publish only the resource's supported scopes.
   provider.use(async (ctx, next) => {
     await next();
     if (ctx.oidc?.route === 'discovery' && ctx.body && typeof ctx.body === 'object') {
@@ -526,14 +376,8 @@ export async function verifyMcpOAuthCredential(
       !token.scopes.has(MCP_READ_SCOPE)
     )
       return null;
-    const grant = await findValidOAuthGrant(token.grantId);
-    if (
-      !grant ||
-      grant.userId !== token.accountId ||
-      grant.clientId !== token.clientId ||
-      grant.resource !== config.resource ||
-      requestedScope(config, grant.scope, grant.clientId) !== grant.scope
-    )
+    const grant = await findValidOAuthGrant(token.grantId, config);
+    if (!grant || grant.userId !== token.accountId || grant.clientId !== token.clientId)
       return null;
     return {
       ...grant,
@@ -544,6 +388,8 @@ export async function verifyMcpOAuthCredential(
       canReadBilling: hasBillingScope(grant.scope) && token.scopes.has(MCP_BILLING_READ_SCOPE),
       canReadTranscript:
         hasTranscriptScope(grant.scope) && token.scopes.has(MCP_TRANSCRIPT_READ_SCOPE),
+      canPreparePayment:
+        hasPaymentWriteScope(grant.scope) && token.scopes.has(MCP_PAYMENT_WRITE_SCOPE),
     };
   } catch {
     return null;
@@ -627,15 +473,19 @@ export function registerMcpOAuthRoutes(
     // The unqualified metadata stays teaching-only. An optional tool challenge
     // points to the scoped discovery variant for the permissions being requested.
     const scope = (request.query as { scope?: string } | undefined)?.scope;
-    const scopedDiscovery = config.billingClient
-      ? scope === MCP_ALL_READ_SCOPES
-        ? MCP_ALL_READ_SCOPES.split(' ')
-        : scope === MCP_TRANSCRIPT_READ_SCOPE ||
-            scope === MCP_BILLING_READ_SCOPE ||
-            (config.incomeReportEnabled && scope === MCP_INCOME_REPORT_READ_SCOPE)
-          ? [MCP_READ_SCOPE, scope]
-          : [MCP_READ_SCOPE]
-      : [MCP_READ_SCOPE];
+    const writeScopes = requestedScope(config, scope, config.billingClient?.id);
+    const scopedDiscovery =
+      writeScopes && hasPaymentWriteScope(writeScopes)
+        ? writeScopes.split(' ')
+        : config.billingClient
+          ? scope === MCP_ALL_READ_SCOPES
+            ? MCP_ALL_READ_SCOPES.split(' ')
+            : scope === MCP_TRANSCRIPT_READ_SCOPE ||
+                scope === MCP_BILLING_READ_SCOPE ||
+                (config.incomeReportEnabled && scope === MCP_INCOME_REPORT_READ_SCOPE)
+              ? [MCP_READ_SCOPE, scope]
+              : [MCP_READ_SCOPE]
+          : [MCP_READ_SCOPE];
     return reply.header('cache-control', 'public, max-age=300').send({
       resource: config.resource,
       authorization_servers: [config.issuer],
@@ -655,6 +505,19 @@ export function registerMcpOAuthRoutes(
     const id = await pipelineUserFromCookie(refreshToken, authService);
     return id && refreshToken ? { id, refreshToken } : null;
   };
+  if (config.paymentWriteWorkspaceId && config.billingClient) {
+    registerMcpPaymentConfirmation(app, {
+      grantPolicy: config,
+      origin: new URL(config.resource).origin,
+      workspaceId: config.paymentWriteWorkspaceId,
+      clientId: config.billingClient.id,
+      requirePipelineUser,
+      escapeHtml,
+      csrfMatches,
+      csrf: (id, user) =>
+        consentCsrf(config.cookieKeys[0]!, `payment:${id}`, user.refreshToken, user.id, ''),
+    });
+  }
 
   const interactionOptions = {
     errorHandler(error: Error, request: FastifyRequest, reply: FastifyReply) {
@@ -703,10 +566,12 @@ export function registerMcpOAuthRoutes(
       const billing = hasBillingScope(scope);
       const transcript = hasTranscriptScope(scope);
       const incomeReport = hasIncomeReportScope(scope);
+      const paymentWrite = hasPaymentWriteScope(scope);
       const workspaces = await listOAuthWorkspaces(
         user.id,
-        billing || transcript || incomeReport,
+        billing || transcript || incomeReport || paymentWrite,
         incomeReport,
+        paymentWrite ? config.paymentWriteWorkspaceId : null,
       );
       if (workspaces.length === 0) return reply.code(403).send({ error: 'workspace_required' });
       const offeredWorkspaceIds = workspaces.map((workspace) => workspace.id).join(',');
@@ -739,15 +604,16 @@ export function registerMcpOAuthRoutes(
         .send(
           `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Authorize ChatGPT</title>
        <style>body{font:16px system-ui;max-width:34rem;margin:8vh auto;padding:1rem;line-height:1.5}select,button{font:inherit;padding:.5rem;margin:.4rem 0}button{cursor:pointer}</style>
-       <h1>Connect ChatGPT</h1><p>ChatGPT will receive read access to teaching context${billing ? ' and recorded student payments and credit balances' : ''} in one ESL Pipeline workspace. It cannot make changes.</p>
+       <h1>Connect ChatGPT</h1><p>ChatGPT will receive read access to teaching context${billing ? ' and recorded student payments and credit balances' : ''} in one ESL Pipeline workspace.${paymentWrite ? '' : ' It cannot make changes.'}</p>
        <form method="post" action="/api/oauth/interaction/${encodeURIComponent(details.uid)}/confirm">
        <input type="hidden" name="csrf" value="${csrf}">
        <input type="hidden" name="offeredWorkspaceIds" value="${offeredWorkspaceIds}">
        ${choices}
-       ${incomeReport && billing ? '<p><label><input type="checkbox" name="approveBilling" value="yes" required> Keep read access to recorded student payments and credit balances.</label></p>' : ''}
+       ${(incomeReport || paymentWrite) && billing ? '<p><label><input type="checkbox" name="approveBilling" value="yes" required> Keep read access to recorded student payments and credit balances.</label></p>' : ''}
        ${transcript ? '<p><label><input type="checkbox" name="approveTranscript" value="yes" required> Allow ChatGPT to read the confirmed transcript of a selected lesson, including the full text when explicitly requested.</label></p>' : ''}
        ${incomeReport ? '<p><label><input type="checkbox" name="approveIncomeReport" value="yes" required> Allow ChatGPT to read monthly payment totals, completed lesson value and prepaid lesson coverage for active learners assigned to the Default workspace. Only a workspace owner can approve. Archived learners and unassigned records are excluded. Totals may differ from Business.</label></p>' : ''}
-       <p><button type="submit">Authorize read access</button></p></form></html>`,
+       ${paymentWrite ? '<p><label><input type="checkbox" name="approvePaymentWrite" value="yes" required> Let ChatGPT prepare records for student payments already received, with optional lesson credits. I will confirm each record in ESL Pipeline.</label></p>' : ''}
+       <p><button type="submit">${paymentWrite ? 'Authorize selected access' : 'Authorize read access'}</button></p></form></html>`,
         );
     },
   );
@@ -761,6 +627,7 @@ export function registerMcpOAuthRoutes(
       approveTranscript?: string;
       approveIncomeReport?: string;
       approveBilling?: string;
+      approvePaymentWrite?: string;
     };
   }>('/oauth/interaction/:uid/confirm', interactionOptions, async (request, reply) => {
     reply.header('cache-control', 'no-store');
@@ -794,16 +661,25 @@ export function registerMcpOAuthRoutes(
       return reply.code(403).send({ error: 'transcript_consent_required' });
     }
     const incomeReport = hasIncomeReportScope(scope);
-    if (incomeReport && hasBillingScope(scope) && request.body.approveBilling !== 'yes') {
+    const paymentWrite = hasPaymentWriteScope(scope);
+    if (
+      (incomeReport || paymentWrite) &&
+      hasBillingScope(scope) &&
+      request.body.approveBilling !== 'yes'
+    ) {
       return reply.code(403).send({ error: 'billing_consent_required' });
     }
     if (incomeReport && request.body.approveIncomeReport !== 'yes') {
       return reply.code(403).send({ error: 'income_report_consent_required' });
     }
+    if (paymentWrite && request.body.approvePaymentWrite !== 'yes') {
+      return reply.code(403).send({ error: 'payment_write_consent_required' });
+    }
     const workspaces = await listOAuthWorkspaces(
       user.id,
-      hasBillingScope(scope) || transcript || incomeReport,
+      hasBillingScope(scope) || transcript || incomeReport || paymentWrite,
       incomeReport,
+      paymentWrite ? config.paymentWriteWorkspaceId : null,
     );
     const selected = offeredWorkspaceIds.split(',').includes(request.body.workspaceId ?? '')
       ? workspaces.find((workspace) => workspace.id === request.body.workspaceId)

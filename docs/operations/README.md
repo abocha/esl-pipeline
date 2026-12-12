@@ -26,6 +26,9 @@ and does not run the transcription worker or call paid providers by default.
 For the local ESL Tutor income infographic and its synthetic preview, see
 [tutor-income-reporting.md](tutor-income-reporting.md).
 
+For the isolated Connector v3 payment recording pilot, use
+[tutor-payment-recording.md](tutor-payment-recording.md).
+
 For a fresh supported Ubuntu host, start with
 [production host bootstrap](../backend-frontend/DEPLOYMENT.md#fresh-ubuntu-production-host-bootstrap).
 For host loss, use the [replacement-host recovery inventory and disposable rehearsal](replacement-host-recovery.md).

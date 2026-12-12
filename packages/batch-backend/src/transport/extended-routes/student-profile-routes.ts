@@ -31,7 +31,7 @@ import type { ExtendedRoutesContext } from './context.js';
 
 export function registerStudentProfileRoutes(
   app: FastifyInstance,
-  context: ExtendedRoutesContext,
+  context: Pick<ExtendedRoutesContext, 'authenticate'>,
   authorizeStudent: (request: FastifyRequest, reply: FastifyReply) => Promise<void>,
 ): void {
   const { authenticate } = context;
