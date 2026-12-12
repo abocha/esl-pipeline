@@ -416,6 +416,9 @@ behavior only, not backend persistence or live provider success.
   Focus, recovery and mutation responses cannot replace a newer revision of the same session.
   If a reservation blocks settings persistence, Share checks the session and resumes only its
   own request. After completion, checking publication status only reads the linked job.
+  Job status can advance without a session revision change. A delayed response for the same
+  job cannot undo success or remove the handout link. A failed job can still be retried, and
+  corrections and reruns select their own jobs.
   Each preview belongs to one render request and saved draft. Invalidated responses cannot
   restore earlier HTML. Share rechecks the previewed prompt, draft, version, hash and storage URI
   against confirmed Create after saving settings, including after a session revision rebase.

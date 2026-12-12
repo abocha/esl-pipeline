@@ -235,6 +235,8 @@ revision content/history are preserved.
   The frontend ignores older session revisions across reads and mutations. Settings writes can
   fail before a revision check when Share has already reserved the job. Recovery checks the
   session for that reservation and reads completed job status without another submission.
+  Job events, polling and mutation responses preserve observed success and the published link
+  for the displayed job independently of session revision. Failure permits a same-ID retry.
   The backend owns confirmation prerequisites, lineage validation,
   invalidation, stable Share reservation/retry, and the canonical active/completed predicate.
 - Routine tutor Save/Refresh responsibility is absent. Stable data refreshes only on load, focus, or

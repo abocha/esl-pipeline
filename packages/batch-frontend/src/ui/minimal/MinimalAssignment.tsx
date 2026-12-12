@@ -106,7 +106,6 @@ import {
   INITIAL_FALLBACK_POLL_MS,
   isActivelyProcessingJobState,
   isFallbackPollingPaused,
-  isTerminalJobState,
   SSE_STALE_TIMEOUT_MS,
 } from './MinimalAssignment.polling';
 import {
@@ -355,7 +354,22 @@ export const MinimalAssignment: React.FC = () => {
   materialRef.current = material;
   const teacherNotesRef = useRef(teacherNotes);
   teacherNotesRef.current = teacherNotes;
-  const [jobStatus, setJobStatusState] = useState<JobStatus | null>(null);
+  const [jobStatus, renderJobStatus] = useState<JobStatus | null>(null);
+  const jobStatusRef = useRef<JobStatus | null>(null);
+  const setJobStatusState = useCallback((next: JobStatus | null) => {
+    const current = jobStatusRef.current;
+    // Job progress is independent of the session revision. A failed job can retry
+    // under the same ID, but a successful publication cannot go back into the queue.
+    if (
+      current?.state === 'succeeded' &&
+      current.jobId === next?.jobId &&
+      (next.state !== 'succeeded' || (current.htmlUrl?.trim() && !next.htmlUrl?.trim()))
+    )
+      return false;
+    jobStatusRef.current = next;
+    renderJobStatus(next);
+    return true;
+  }, []);
   const [publicationParentJob, setPublicationParentJob] = useState<JobStatus | null>(null);
   const [jobOptions, setJobOptions] = useState<JobOptionsResponse | null>(null);
   const [jobOptionsError, setJobOptionsError] = useState<string | null>(null);
@@ -553,7 +567,7 @@ export const MinimalAssignment: React.FC = () => {
     setMaterialAttempted(false);
     setJobStatusState(null);
     setRerunTargetPronunciationMode(null);
-  }, []);
+  }, [setJobStatusState]);
 
   const source = useMinimalAssignmentSourceController({
     configuredSttProviders: jobOptions?.sttProviders,
@@ -831,12 +845,22 @@ export const MinimalAssignment: React.FC = () => {
       applyContextHydration,
       applySourceHydration,
       scheduleFollowupContext.lessonId,
+      setJobStatusState,
     ],
   );
 
-  const applyCurrentJobStatus = useCallback((job: JobStatus | null) => {
-    setJobStatusState(job);
-  }, []);
+  const applyCurrentJobStatus = useCallback(
+    (job: JobStatus, replaceJobId?: string) => {
+      const session = activeAssignmentSessionRef.current;
+      if (session && job.assignmentSessionId && job.assignmentSessionId !== session.id)
+        return false;
+      // Only an intentional correction or rerun can switch away from the displayed job.
+      const displayedId = jobStatusRef.current?.jobId ?? session?.shareJobId;
+      if (displayedId !== (replaceJobId ?? job.jobId)) return false;
+      return setJobStatusState(job);
+    },
+    [setJobStatusState],
+  );
 
   const handleInitialHydrationResolved = useCallback((result: ResumeOpenSuccess) => {
     setEntrySummary({
@@ -1206,6 +1230,7 @@ export const MinimalAssignment: React.FC = () => {
       refreshTranscriptPreservingLocal,
       resetAuthoring,
       setActiveAssignmentSession,
+      setJobStatusState,
     ],
   );
 
@@ -1682,7 +1707,6 @@ export const MinimalAssignment: React.FC = () => {
     refreshResumeJobs: resume.loadResumeJobs,
   });
   const resumeLoadResumeJobs = resume.loadResumeJobs;
-  const resumeSelectedResumeJobId = resume.selectedResumeJobId;
   const resumeSetSelectedResumeJobId = resume.setSelectedResumeJobId;
   useEffect(() => {
     return () => {
@@ -1764,7 +1788,8 @@ export const MinimalAssignment: React.FC = () => {
     };
 
     const applyStatusTransition = (refreshed: JobStatus) => {
-      setJobStatusState(refreshed);
+      if (refreshed.jobId !== jobId) return false;
+      if (!applyCurrentJobStatus(refreshed)) return false;
       const decision = getJobPollingDecision(refreshed.state);
       if (!decision.shouldContinuePolling) {
         if (decision.shouldRefreshResumeJobs) {
@@ -1835,31 +1860,22 @@ export const MinimalAssignment: React.FC = () => {
       if (event.jobId !== jobId) return;
       if (!active) return;
       armSseStaleTimeout();
-      setJobStatusState((current) => {
-        if (!current || current.jobId !== event.jobId) return current;
-        return {
-          ...current,
-          state: event.state,
-          error: event.payload?.error ?? current.error,
-          finishedAt: event.payload?.finishedAt ?? current.finishedAt,
-          htmlUrl: event.payload?.htmlUrl ?? current.htmlUrl,
-          manifestPath: event.payload?.manifestPath ?? current.manifestPath,
-          md: event.payload?.md ?? current.md,
-          mdStorageUri: event.payload?.mdStorageUri ?? current.mdStorageUri,
-          publishTarget: event.payload?.publishTarget ?? current.publishTarget,
-          recordingId: event.payload?.recordingId ?? current.recordingId,
-          transcriptId: event.payload?.transcriptId ?? current.transcriptId,
-          ttsStrategy: event.payload?.ttsStrategy ?? current.ttsStrategy,
-        };
+      const current = jobStatusRef.current;
+      if (!current || current.jobId !== event.jobId) return;
+      applyStatusTransition({
+        ...current,
+        state: event.state,
+        error: event.payload?.error ?? current.error,
+        finishedAt: event.payload?.finishedAt ?? current.finishedAt,
+        htmlUrl: event.payload?.htmlUrl ?? current.htmlUrl,
+        manifestPath: event.payload?.manifestPath ?? current.manifestPath,
+        md: event.payload?.md ?? current.md,
+        mdStorageUri: event.payload?.mdStorageUri ?? current.mdStorageUri,
+        publishTarget: event.payload?.publishTarget ?? current.publishTarget,
+        recordingId: event.payload?.recordingId ?? current.recordingId,
+        transcriptId: event.payload?.transcriptId ?? current.transcriptId,
+        ttsStrategy: event.payload?.ttsStrategy ?? current.ttsStrategy,
       });
-
-      const decision = getJobPollingDecision(event.state);
-      if (!decision.shouldContinuePolling) {
-        if (decision.shouldRefreshResumeJobs) {
-          void resumeLoadResumeJobs();
-        }
-        stopMonitoring();
-      }
     };
 
     documentRef?.addEventListener('visibilitychange', handleVisibilityChange);
@@ -1879,16 +1895,20 @@ export const MinimalAssignment: React.FC = () => {
       stopMonitoring();
       documentRef?.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [jobStatus?.jobId, jobStatus?.state, resumeLoadResumeJobs, setAuthoringPublishError]);
+  }, [
+    applyCurrentJobStatus,
+    jobStatus?.jobId,
+    jobStatus?.state,
+    resumeLoadResumeJobs,
+    setAuthoringPublishError,
+  ]);
 
   useEffect(() => {
     if (!jobStatus) return;
     resumeSetSelectedResumeJobId((current) => current || jobStatus.jobId);
-    if (isTerminalJobState(jobStatus.state)) {
-      if (jobStatus.state === 'failed' && jobStatus.error) {
-        setAuthoringPublishError(describeJobFailureReason(jobStatus));
-      }
-    }
+    // The job failure message is derived from the displayed job, never copied into the editor.
+    setAuthoringPublishError(null);
+    if (jobStatus.state === 'succeeded') setAssignmentShareError(null);
   }, [jobStatus, resumeSetSelectedResumeJobId, setAuthoringPublishError]);
 
   const transcriptReady = source.transcriptReady;
@@ -2600,15 +2620,18 @@ export const MinimalAssignment: React.FC = () => {
       if (!jobId) return;
       const hydration = hydrationIdRef.current;
       const stillCurrent = () =>
-        hydration === hydrationIdRef.current && activeAssignmentSessionRef.current === session;
+        hydration === hydrationIdRef.current &&
+        activeAssignmentSessionRef.current?.id === session.id &&
+        activeAssignmentSessionRef.current.shareJobId === session.shareJobId &&
+        (jobStatusRef.current?.jobId ?? session.shareJobId) === jobId;
       setAssignmentSaveState('saved');
       setAssignmentRecoveryError(null);
       setAssignmentShareError(null);
       try {
         const job = await getJobStatusWithRecoveryRetry(jobId);
-        if (stillCurrent()) applyJobStatusTransition(job);
+        if (stillCurrent() && job.jobId === jobId) applyJobStatusTransition(job);
       } catch {
-        if (stillCurrent())
+        if (stillCurrent() && jobStatusRef.current?.state !== 'succeeded')
           setAssignmentShareError('Share was accepted. Publication status is unavailable.');
       }
     },
@@ -2904,21 +2927,24 @@ export const MinimalAssignment: React.FC = () => {
         : null;
       if (
         retryHydration !== hydrationIdRef.current ||
-        activeAssignmentSessionRef.current !== (latest ?? current)
+        activeAssignmentSessionRef.current?.id !== current.id ||
+        activeAssignmentSessionRef.current.shareJobId !== current.shareJobId
       )
         return;
-      if (latestJob) {
-        resume.applyJobStatusTransition(latestJob);
+      if (latestJob) resume.applyJobStatusTransition(latestJob);
+      // Recovery reads can trail a live success or an intentional switch to a child.
+      const displayed = jobStatusRef.current;
+      if (
+        displayed &&
+        (displayed.jobId !== current.shareJobId ||
+          displayed.state === 'succeeded' ||
+          isActivelyProcessingJobState(displayed.state))
+      ) {
+        setAssignmentSaveState('saved');
+        return;
       }
       setAssignmentShareError(
-        latestJob &&
-          (latestJob.state === 'queued' ||
-            latestJob.state === 'running' ||
-            isValidAssignmentPublicationParent(latest, latestJob))
-          ? null
-          : error instanceof Error
-            ? error.message
-            : 'Unable to retry publication.',
+        error instanceof Error ? error.message : 'Unable to retry publication.',
       );
       setAssignmentSaveState(latestJob ? 'saved' : 'ambiguous');
     } finally {
@@ -2978,8 +3004,7 @@ export const MinimalAssignment: React.FC = () => {
       }
 
       const response = await publishAssignmentCorrection(effectivePublicationParent.jobId, payload);
-      setJobStatusState(response.job);
-      resume.applyJobStatusTransition(response.job);
+      if (!resume.applyJobStatusTransition(response.job, jobStatus?.jobId)) return;
       setCorrectionMode(false);
       correctionModeRef.current = false;
       correctionPayloadRef.current = null;
@@ -3010,6 +3035,7 @@ export const MinimalAssignment: React.FC = () => {
     completedReferenceMode,
     correctionMode,
     effectivePublicationParent?.jobId,
+    jobStatus?.jobId,
     resume,
     validPublicationParent,
   ]);
@@ -3068,11 +3094,7 @@ export const MinimalAssignment: React.FC = () => {
             const latest = await fetchAssignmentSession(current.id);
             if (!isCurrentFocus() || !setActiveAssignmentSession(latest)) return;
             if (latest.confirmedStep === 'share' && latest.shareJobId) {
-              const historicalJobId =
-                current.confirmedStep !== 'share' ||
-                resumeSelectedResumeJobId.startsWith('session:')
-                  ? latest.shareJobId
-                  : resumeSelectedResumeJobId || latest.shareJobId;
+              const historicalJobId = jobStatusRef.current?.jobId ?? latest.shareJobId;
               await loadCompletedShareJob(latest, historicalJobId);
             } else {
               const localContextKey = JSON.stringify({
@@ -3164,7 +3186,6 @@ export const MinimalAssignment: React.FC = () => {
     refreshSelectedProfile,
     refreshTranscriptPreservingLocal,
     resumeLoadResumeJobs,
-    resumeSelectedResumeJobId,
     setActiveAssignmentSession,
     source.selectedStudentId,
     context.selectedProfileRevisionHash,

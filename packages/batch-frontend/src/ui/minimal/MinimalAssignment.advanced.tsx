@@ -87,7 +87,7 @@ interface UseAdvancedActionsControllerParams {
   ttsModelOptionsByProvider: TtsModelOptionsByProvider;
   elevenlabsStandardModelOptions: readonly string[];
   defaultPronunciationChunkProvider: UiPronunciationChunkTtsProvider;
-  applyJobStatusTransition: (job: JobStatus) => void;
+  applyJobStatusTransition: (job: JobStatus, replaceJobId?: string) => boolean;
   refreshResumeJobs: () => Promise<unknown>;
 }
 
@@ -388,7 +388,7 @@ export function useAdvancedActionsController({
         preserveAdvancedActionsOnNextJobSwitchRef.current =
           nextJobId !== currentJobId ? nextJobId : null;
         const refreshed = await getJobStatus(nextJobId);
-        applyJobStatusTransition(refreshed);
+        if (!applyJobStatusTransition(refreshed, currentJobId)) return;
         await loadJobProvenance(refreshed.jobId);
         await refreshResumeJobs();
       } catch (error) {
@@ -446,7 +446,7 @@ export function useAdvancedActionsController({
       const result = await cancelJob(jobStatus.jobId);
       setActionSuccess(result.message ?? 'Job cancellation requested.');
       const refreshed = await getJobStatus(jobStatus.jobId);
-      applyJobStatusTransition(refreshed);
+      if (!applyJobStatusTransition(refreshed)) return;
       await loadJobProvenance(jobStatus.jobId);
       await refreshResumeJobs();
     } catch (error) {

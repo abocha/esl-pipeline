@@ -90,14 +90,6 @@ function needsCanonicalSourceResolution(session: AssignmentSession): boolean {
   );
 }
 
-function describeJobFailureReason(job: Pick<JobStatus, 'publishTarget' | 'error'>): string {
-  const reason = job.error?.trim();
-  if (!reason) {
-    return 'Publishing failed. Check service availability and retry.';
-  }
-  return reason;
-}
-
 function normalizePresetSelection(
   availablePresets: readonly string[] | undefined,
   requestedPreset: string | null | undefined,
@@ -221,7 +213,7 @@ export type ResumeOpenResult = ResumeOpenSuccess | { ok: false };
 interface UseMinimalAssignmentResumeParams {
   setActiveAssignmentSession: (session: AssignmentSession | null, opening: true) => boolean;
   applyHydratedSnapshot: (snapshot: HydratedAssignmentSnapshot) => void;
-  applyCurrentJobStatus: (job: JobStatus | null) => void;
+  applyCurrentJobStatus: (job: JobStatus, replaceJobId?: string) => boolean;
   invalidateDraftGenerationRequests: () => void;
   beginHydration: (mode: HydrationMode) => HydrationContext;
   isCurrentHydration: (context: HydrationContext) => boolean;
@@ -272,10 +264,11 @@ export function useMinimalAssignmentResume({
   const initialHydrationResolvedRef = useRef(false);
 
   const applyJobStatusTransition = useCallback(
-    (job: JobStatus) => {
-      applyCurrentJobStatus(job);
+    (job: JobStatus, replaceJobId?: string) => {
+      if (!applyCurrentJobStatus(job, replaceJobId)) return false;
       setSelectedResumeJobId(job.jobId);
       writeResumeTargetToQuery({ jobId: job.jobId });
+      return true;
     },
     [applyCurrentJobStatus],
   );
@@ -550,8 +543,7 @@ export function useMinimalAssignmentResume({
             draft: null,
             draftText: '',
             draftError: null,
-            publishError:
-              status.state === 'failed' && status.error ? describeJobFailureReason(status) : null,
+            publishError: null,
             previewHtml: null,
             previewError: null,
             lastPreviewedDraftHash: null,

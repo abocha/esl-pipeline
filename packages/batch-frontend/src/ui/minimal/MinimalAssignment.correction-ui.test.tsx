@@ -183,6 +183,8 @@ describe('MinimalAssignment post-share correction UI', () => {
     const retry = await screen.findByRole('button', { name: /Retry publication/i });
     expect(screen.queryByRole('button', { name: /Correct published assignment/i })).toBeNull();
     await user.click(retry);
+    expect(screen.getByText(/Publishing assignment/i)).toBeTruthy();
+    expect(screen.queryByText('cancelled')).toBeNull();
     await waitFor(() => {
       expect(api.shareAssignmentSession).toHaveBeenCalledWith('session-completed', {
         expectedRevision: 1,
