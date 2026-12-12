@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.11.1] - 2026-12-12
+
+### Changed
+
+- Automated release from PR #536: fix(assignments): preserve homework edits and publication across delayed responses (https://github.com/abocha/esl-pipeline/pull/536)
+
 ## [25.11.0] - 2026-12-12
 
 ### Changed
