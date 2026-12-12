@@ -3293,7 +3293,7 @@ describe('domain/assignment-session-repository persistence contract', () => {
     }
     const entries = () =>
       listHomeworkMemoryEntries({ assignmentLineageKey: parentId, limit: 20, offset: 0 });
-    return { parentId, correct, request, run, entries, queue, refresh, extract };
+    return { parentId, studentId, correct, request, run, entries, queue, refresh, extract };
   }
 
   it('keeps ready A on A → B → A even when B completes late and is retried', async () => {
@@ -3431,6 +3431,167 @@ describe('domain/assignment-session-repository persistence contract', () => {
     expect((await f.entries()).filter((row) => row.jobId === b)).toMatchObject([
       { status: 'superseded' },
     ]);
+  });
+
+  it('requires the backend correction reservation even when the recorded draft fields match', async () => {
+    const f = await homeworkPublicationFixture();
+    const b = await f.correct(f.parentId, 'Correction B');
+    await withPgClientSessionContext({ rlsBypass: true }, (client) =>
+      client.query(
+        "UPDATE job_action_history SET message = 'Republish queued' WHERE created_job_id = $1",
+        [b],
+      ),
+    );
+    expect(await f.request(b)).toBeNull();
+    expect(await f.request(f.parentId)).toMatchObject({ outcome: 'created' });
+    expect(f.queue).toHaveBeenCalledTimes(1);
+  });
+
+  it('extracts when a same-hash ready observation lacks verified lineage evidence', async () => {
+    const f = await homeworkPublicationFixture();
+    const { insertHomeworkMemoryEntry } = await import(
+      '../src/domain/homework-memory-repository.js'
+    );
+    const { resolveHomeworkMemorySourceFromSucceededJob } = await import(
+      '../src/application/homework-memory-source.js'
+    );
+    const source = await resolveHomeworkMemorySourceFromSucceededJob(f.parentId);
+    const unrelated = randomUUID();
+    await withPgClientSessionContext({ rlsBypass: true }, (client) =>
+      client.query(
+        `INSERT INTO jobs (id, state, student_id, assignment_artifact, assignment_renderer_version, prompt_package_id, draft_id)
+       SELECT $1, 'succeeded', student_id, assignment_artifact, assignment_renderer_version, prompt_package_id, draft_id
+       FROM jobs WHERE id = $2`,
+        [unrelated, f.parentId],
+      ),
+    );
+    await insertHomeworkMemoryEntry({
+      ...source,
+      jobId: unrelated,
+      status: 'ready',
+      schemaVersion: 'homework-memory.v1',
+      provider: 'openai',
+      model: 'fixture',
+    });
+    expect(await f.request(f.parentId)).toMatchObject({ outcome: 'created' });
+    await f.run(0);
+    expect(f.extract).toHaveBeenCalledTimes(1);
+    expect(f.refresh).toHaveBeenCalledTimes(1);
+    expect((await f.entries()).filter((row) => row.status === 'ready')).toMatchObject([
+      { jobId: f.parentId },
+    ]);
+  });
+
+  it('reuses verified content only while the exact homework intent is pending', async () => {
+    const f = await homeworkPublicationFixture();
+    const pending = await f.request(f.parentId);
+    const { insertHomeworkMemoryEntry, reuseVerifiedReadyHomeworkMemory } = await import(
+      '../src/domain/homework-memory-repository.js'
+    );
+    const { resolveHomeworkMemorySourceFromSucceededJob } = await import(
+      '../src/application/homework-memory-source.js'
+    );
+    const ready = await insertHomeworkMemoryEntry({
+      ...(await resolveHomeworkMemorySourceFromSucceededJob(f.parentId)),
+      status: 'ready',
+      schemaVersion: 'homework-memory.v1',
+      provider: 'openai',
+      model: 'fixture',
+    });
+    await f.run(0);
+    expect((await f.entries()).find((row) => row.id === pending!.entry.id)).toMatchObject({
+      status: 'superseded',
+      supersededById: ready.id,
+    });
+    expect(await reuseVerifiedReadyHomeworkMemory(pending!.entry.id)).toBe(false);
+    expect(f.extract).not.toHaveBeenCalled();
+    expect(f.refresh).not.toHaveBeenCalled();
+  });
+
+  it('commits homework Batch supersession with intent before delivery and preserves it through reconciliation', async () => {
+    const f = await homeworkPublicationFixture();
+    const batch = await import('../src/domain/student-memory-openai-batch-repository.js');
+    const { reconcileMemoryDelivery } = await import(
+      '../src/application/reconcile-memory-delivery.js'
+    );
+    const { listRecoverableMemoryDeliveries } = await import(
+      '../src/domain/memory-replay-delivery.js'
+    );
+    const {
+      importValidatedStudentMemoryOpenAiBatchResult,
+      StudentMemoryOpenAiBatchIneligibleClaimError,
+    } = await import('../src/application/student-memory-openai-batch-importer.js');
+    const { resolveHomeworkMemorySourceFromSucceededJob } = await import(
+      '../src/application/homework-memory-source.js'
+    );
+    const { contentHash } = await resolveHomeworkMemorySourceFromSucceededJob(f.parentId);
+    async function claim() {
+      const run = await batch.createStudentMemoryOpenAiBatchRun({
+        workload: 'homework_memory',
+        model: 'gpt-5.2',
+        inputJsonlSha256: 'a'.repeat(64),
+        inputBytes: 123,
+        items: [
+          {
+            studentId: f.studentId,
+            customId: randomUUID(),
+            canonicalScopeKey: f.parentId,
+            sourceVersionHash: contentHash,
+            requestEnvelope: { sourceSelectionHash: contentHash },
+            responseSchemaFingerprint: 'homework-schema',
+            requestBody: {},
+            sourceRefs: {
+              sourceFormat: 'assignment_v1',
+              jobId: f.parentId,
+              assignmentLineageKey: f.parentId,
+              contentHash,
+              sourceSelectionHash: contentHash,
+            },
+          },
+        ],
+      });
+      return async () => (await batch.listStudentMemoryOpenAiBatchItems({ runId: run.id }))[0]!;
+    }
+    const readClaim = await claim();
+    const item = await readClaim();
+    expect(item.claimState).toBe('active');
+    const failure = vi
+      .spyOn(batch, 'supersedeStudentMemoryOpenAiBatchClaimsForOnlineWork')
+      .mockRejectedValueOnce(new Error('Batch unavailable'));
+    try {
+      await expect(f.request(f.parentId)).rejects.toThrow('Batch unavailable');
+    } finally {
+      failure.mockRestore();
+    }
+    expect(await f.entries()).toEqual([]);
+    expect(f.queue).not.toHaveBeenCalled();
+    f.queue.mockRejectedValueOnce(new Error('Queue unavailable'));
+    await expect(f.request(f.parentId)).rejects.toThrow('Queue unavailable');
+    expect((await readClaim()).claimState).toBe('superseded_by_online');
+    const payloads = (await listRecoverableMemoryDeliveries()).filter(
+      (p) => p.kind === 'homework-memory-generate' && p.studentId === f.studentId,
+    );
+    expect(payloads).toHaveLength(1);
+    const recover = () =>
+      reconcileMemoryDelivery({
+        list: async () => payloads,
+        listReadyLessons: async () => [],
+        queue: { reconcile: f.queue },
+      });
+    await recover();
+    await f.run(1);
+    await expect(
+      importValidatedStudentMemoryOpenAiBatchResult({ item, content: {} }),
+    ).rejects.toBeInstanceOf(StudentMemoryOpenAiBatchIneligibleClaimError);
+    const later = await claim();
+    await recover();
+    expect((await later()).claimState).toBe('active');
+    const restored = await f.correct(f.parentId);
+    expect(await f.request(f.parentId)).toBeNull();
+    expect((await later()).claimState).toBe('active');
+    expect(await f.request(restored)).toMatchObject({ outcome: 'ready_exists' });
+    expect((await later()).claimState).toBe('superseded_by_online');
+    expect(f.extract).toHaveBeenCalledTimes(1);
   });
 
   it('keeps a failed automatic intent terminal and leaves the published correction intact', async () => {

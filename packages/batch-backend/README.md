@@ -435,12 +435,16 @@ The assignment builder separates automatic recovery from tutor-owned confirmatio
   manifest/output identity. It does not read or merge the parent's generated audio or manifest.
 - Automatic homework memory follows the highest eligible HTML publication sequence in the
   assignment lineage. Admission and canonical commit lock the same root as publication. The worker
-  also checks before extraction. A typed correction requires a single successful `publish_correction`
-  action matching the parent, owner and frozen draft identity. Ordinary reruns and extra targets
-  remain memory-neutral. Matching ready content keeps its original extraction and retires older
-  pending work, including when a correction restores an earlier version. Only a newly committed
-  extraction needs a snapshot refresh. Automatic retries leave terminal intents closed. Memory
-  failure leaves the published handout and URL intact.
+  also checks before extraction. A typed correction requires one backend reservation with the
+  recorded `Correction child reserved` message, the same owner, no rerun manifest path on the child
+  and an exact `publish_correction` payload matching the parent and frozen draft identity. Ordinary
+  reruns and extra targets remain memory-neutral. Matching verified ready content keeps its original
+  extraction and retires older pending work, even when a correction restores an earlier version.
+  Only a newly committed extraction needs a snapshot refresh. Automatic retries leave terminal
+  intents closed. Memory failure leaves the published handout and URL intact.
+- Online homework admission supersedes active Batch claims in the same PostgreSQL transaction
+  that records the intent or reuses ready content. Rejected requests roll back that change.
+  Queue reconciliation can redeliver committed work without superseding later Batch claims.
 - `republishOnly` is a typed rerun mode. It requires an executable schema-6 manifest, reuses its
   selected audio artifacts, and rebuilds publication. It is distinct from the post-Share correction
   path. Historical Markdown manifests are read-only and cannot be republished.

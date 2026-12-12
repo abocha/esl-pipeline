@@ -21,6 +21,8 @@ import {
   type HomeworkMemoryTeacherFollowUpCue,
   type HomeworkMemoryVocabularyTarget,
 } from './homework-memory-model.js';
+import { CORRECTION_RESERVATION_MESSAGE } from './job-action-history-model.js';
+import { supersedeStudentMemoryOpenAiBatchClaimsForOnlineWork } from './student-memory-openai-batch-repository.js';
 
 interface HomeworkMemoryRow {
   id: string;
@@ -581,12 +583,18 @@ export async function ensurePendingHomeworkMemoryEntry(
   return withPgClient(async (client: PoolClient) => {
     await client.query('BEGIN');
     try {
+      // Match Batch import's item/claim -> lineage lock order. Recovery can only see
+      // committed intents, so even a lost enqueue leaves no active predecessor claim.
+      await supersedeStudentMemoryOpenAiBatchClaimsForOnlineWork(
+        { workload: 'homework_memory', canonicalScopeKey: params.assignmentLineageKey },
+        { client },
+      );
       await client.query('SELECT id FROM jobs WHERE id = $1 FOR UPDATE', [
         params.assignmentLineageKey,
       ]);
 
       if (params.automaticPublication && !(await isCurrentHomeworkPublication(client, params))) {
-        await client.query('COMMIT');
+        await client.query('ROLLBACK');
         return null;
       }
 
@@ -607,7 +615,7 @@ export async function ensurePendingHomeworkMemoryEntry(
             );
             existing.status = 'pending';
           }
-          await client.query('COMMIT');
+          await client.query(existing.status === 'pending' ? 'COMMIT' : 'ROLLBACK');
           return {
             outcome: existing.status === 'pending' ? 'pending_exists' : 'ready_exists',
             entry: mapRowToHomeworkMemory(existing),
@@ -695,7 +703,7 @@ export async function ensurePendingHomeworkMemoryEntry(
       );
       const newerReady = newerReadyResult.rows[0];
       if (newerReady) {
-        await client.query('COMMIT');
+        await client.query('ROLLBACK');
         return {
           outcome: 'stale_discarded',
           entry: mapRowToHomeworkMemory(newerReady),
@@ -724,7 +732,7 @@ export async function ensurePendingHomeworkMemoryEntry(
       );
       const newerPending = newerPendingResult.rows[0];
       if (newerPending) {
-        await client.query('COMMIT');
+        await client.query('ROLLBACK');
         return {
           outcome: 'stale_discarded',
           entry: mapRowToHomeworkMemory(newerPending),
@@ -756,7 +764,7 @@ export async function ensurePendingHomeworkMemoryEntry(
       const latestPending = pendingResult.rows[0];
       if (latestPending) {
         if (latestPending.status !== 'pending') {
-          await client.query('COMMIT');
+          await client.query('ROLLBACK');
           return null;
         }
         // An operator can resume already-durable online work without changing its target.
@@ -1115,22 +1123,21 @@ export async function supersedeReadyHomeworkMemoryEntriesForAssignmentLineage(pa
   return rows.map((row) => mapRowToHomeworkMemory(row));
 }
 
-export async function supersedePendingHomeworkMemoryEntry(params: {
-  pendingEntryId: string;
-  supersededById: string;
-}): Promise<void> {
-  await withPgClient(async (client) => {
-    await client.query(
+export async function reuseVerifiedReadyHomeworkMemory(pendingEntryId: string): Promise<boolean> {
+  return withPgClient(async (client) => {
+    const result = await client.query(
       `UPDATE homework_memory_entries pending
        SET status = 'superseded', superseded_by_id = ready.id, superseded_at = NOW()
        FROM homework_memory_entries ready
        WHERE pending.id = $1 AND pending.status = 'pending'
-         AND ready.id = $2 AND ready.status = 'ready'
+         AND ready.status = 'ready'
          AND ready.student_id = pending.student_id
          AND ready.assignment_lineage_key = pending.assignment_lineage_key
-         AND ready.content_hash = pending.content_hash`,
-      [params.pendingEntryId, params.supersededById],
+         AND ready.content_hash = pending.content_hash
+         AND ${buildVerifiedHomeworkMemoryEvidenceSqlPredicate('ready')}`,
+      [pendingEntryId],
     );
+    return result.rowCount === 1;
   });
 }
 
@@ -1231,13 +1238,13 @@ async function isCurrentHomeworkPublication(
   const result = await client.query<{ id: string }>(
     `WITH RECURSIVE lineage AS (
        SELECT id, source_job_id, user_id, draft_id, prompt_package_id, recording_id,
-              transcript_id, lesson_id, publication_sequence, assignment_artifact, published_content_hash
+              transcript_id, lesson_id, publication_sequence, assignment_artifact, published_content_hash, md
        FROM jobs
        WHERE id = $1 AND source_job_id IS NULL AND student_id = $2
          AND state = 'succeeded' AND publish_target = 'html' AND assignment_artifact IS NOT NULL
        UNION ALL
        SELECT j.id, j.source_job_id, j.user_id, j.draft_id, j.prompt_package_id, j.recording_id,
-              j.transcript_id, j.lesson_id, j.publication_sequence, j.assignment_artifact, j.published_content_hash
+              j.transcript_id, j.lesson_id, j.publication_sequence, j.assignment_artifact, j.published_content_hash, j.md
        FROM jobs j JOIN lineage p ON j.source_job_id = p.id
        WHERE j.student_id = $2 AND j.user_id = p.user_id
          AND j.draft_id = p.draft_id AND j.prompt_package_id = p.prompt_package_id
@@ -1249,20 +1256,23 @@ async function isCurrentHomeworkPublication(
      SELECT j.id FROM lineage j
      WHERE j.publication_sequence > 0
        AND j.published_content_hash = j.assignment_artifact ->> 'contentHash'
-       AND (j.source_job_id IS NULL OR (
+       -- Rerun history retains request metadata. Only the correction reservation writes
+       -- the dedicated audit message and creates a child without a rerun manifest path.
+       AND (j.source_job_id IS NULL OR (j.md IS NULL AND (
          SELECT count(*) = 1 AND bool_and(
            h.job_id = j.source_job_id AND h.requested_by = j.user_id
            AND h.action_type = 'rerun' AND h.outcome = 'succeeded'
-           AND h.payload_json @> jsonb_build_object(
+           AND h.message = $3 AND h.error_code IS NULL
+           AND h.payload_json = jsonb_build_object(
              'operation', 'publish_correction', 'publishedJobId', j.source_job_id,
              'draftId', j.draft_id, 'draftHash', j.assignment_artifact -> 'contentHash',
              'draftWorkingVersion', j.assignment_artifact -> 'workingVersion'
            )
          )
          FROM job_action_history h WHERE h.created_job_id = j.id
-       ))
+       )))
      ORDER BY j.publication_sequence DESC FETCH FIRST 1 ROW WITH TIES`,
-    [params.assignmentLineageKey, params.studentId],
+    [params.assignmentLineageKey, params.studentId, CORRECTION_RESERVATION_MESSAGE],
   );
   return result.rows.length === 1 && result.rows[0]?.id === params.jobId;
 }

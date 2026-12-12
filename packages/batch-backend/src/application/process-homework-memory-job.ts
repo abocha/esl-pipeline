@@ -3,10 +3,9 @@ import type { GenerationProvider } from '@esl-pipeline/contracts';
 import type { BatchBackendConfig } from '../config/env.js';
 import {
   getHomeworkMemoryEntryById,
-  getLatestReadyHomeworkMemoryByAssignmentLineageKey,
   isHomeworkMemoryDispatchCurrent,
   markHomeworkMemoryEntryFailed,
-  supersedePendingHomeworkMemoryEntry,
+  reuseVerifiedReadyHomeworkMemory,
 } from '../domain/homework-memory-repository.js';
 import { obsoleteMemoryReplayIntent } from '../domain/memory-replay-delivery.js';
 import { flattenGenerationRequestEnvelope } from './generation-request-envelope.js';
@@ -38,9 +37,8 @@ export interface ProcessHomeworkMemoryJobDependencies {
   generator: typeof generateHomeworkMemoryFromSource;
   homeworkMemory: {
     getById: typeof getHomeworkMemoryEntryById;
-    getLatestReadyByAssignmentLineageKey: typeof getLatestReadyHomeworkMemoryByAssignmentLineageKey;
     markFailed: typeof markHomeworkMemoryEntryFailed;
-    supersedePending: typeof supersedePendingHomeworkMemoryEntry;
+    reuseVerifiedReady: typeof reuseVerifiedReadyHomeworkMemory;
     obsoleteIntent?: typeof obsoleteMemoryReplayIntent;
   };
   snapshots: {
@@ -61,9 +59,8 @@ export async function processHomeworkMemoryJob(args: {
   const generator = args.overrides?.generator ?? generateHomeworkMemoryFromSource;
   const homeworkMemory = args.overrides?.homeworkMemory ?? {
     getById: getHomeworkMemoryEntryById,
-    getLatestReadyByAssignmentLineageKey: getLatestReadyHomeworkMemoryByAssignmentLineageKey,
     markFailed: markHomeworkMemoryEntryFailed,
-    supersedePending: supersedePendingHomeworkMemoryEntry,
+    reuseVerifiedReady: reuseVerifiedReadyHomeworkMemory,
   };
   const snapshots = args.overrides?.snapshots ?? {
     requestRefresh: requestStudentMemorySnapshotRefresh,
@@ -121,18 +118,7 @@ export async function processHomeworkMemoryJob(args: {
       });
       return;
     }
-    const latestReady = await homeworkMemory.getLatestReadyByAssignmentLineageKey(
-      source.assignmentLineageKey,
-    );
-    if (
-      !forceRegenerate &&
-      latestReady &&
-      (latestReady.contentHash ?? null) === source.contentHash
-    ) {
-      await homeworkMemory.supersedePending({
-        pendingEntryId: pendingEntry.id,
-        supersededById: latestReady.id,
-      });
+    if (!forceRegenerate && (await homeworkMemory.reuseVerifiedReady(pendingEntry.id))) {
       return;
     }
 
