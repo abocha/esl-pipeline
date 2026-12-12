@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.11.2] - 2026-12-12
+
+### Changed
+
+- Automated release from PR #537: fix(memory): keep homework memory aligned with the latest publication (https://github.com/abocha/esl-pipeline/pull/537)
+
 ## [25.11.1] - 2026-12-12
 
 ### Changed
