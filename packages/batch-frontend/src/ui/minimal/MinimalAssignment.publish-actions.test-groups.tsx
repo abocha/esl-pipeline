@@ -1,6 +1,8 @@
 import { fireEvent } from '@testing-library/react';
 import { afterEach, beforeEach, describe, it } from 'vitest';
 
+import { emptyAssignmentMaterial } from '@esl-pipeline/contracts';
+
 import {
   testAct as act,
   testApi as api,
@@ -25,6 +27,7 @@ import {
   testWaitFor as waitFor,
   testWithin as within,
 } from './MinimalAssignment.test-harness';
+import { makeAssignmentText, typedDraftFields } from './MinimalAssignment.typed-test-fixtures';
 
 function getCustomRerunSettingsGroup(name: RegExp): HTMLElement {
   const heading = screen.getByText(name);
@@ -35,6 +38,21 @@ function getCustomRerunSettingsGroup(name: RegExp): HTMLElement {
 
 function openTechnicalRerunSettings(user: ReturnType<typeof createMinimalUser>) {
   return user.click(screen.getByRole('button', { name: /^Technical rerun settings$/i }));
+}
+
+async function competingDraftAfterAutosave() {
+  const local = await vi.mocked(api.updateDraft).mock.results[0]!.value;
+  const text = makeAssignmentText('# Competing edit');
+  const remote = {
+    ...local,
+    ...typedDraftFields(text),
+    text,
+    workingVersion: 3,
+    contentHash: 'e'.repeat(64),
+    storageUri: 'memory://drafts/draft-1/competing',
+  };
+  vi.mocked(api.fetchDraft).mockResolvedValue(remote);
+  return { local, remote };
 }
 
 export function registerPublishValidationTests() {
@@ -111,6 +129,308 @@ export function registerPublishValidationTests() {
       expect(screen.getAllByText(/Ready/i).length).toBeGreaterThan(0);
     }, 30_000);
 
+    it('keeps the confirmed profile when focus refreshes learner context during Review', async () => {
+      const readContext = vi.mocked(api.fetchAssignmentLearnerContext).getMockImplementation()!;
+      let revisionId = 'initial';
+      vi.mocked(api.fetchAssignmentLearnerContext).mockImplementation(async (id) => ({
+        ...(await readContext(id)),
+        profile: {
+          studentId: 'student-alex',
+          revisionId,
+          revisionHash: (revisionId === 'initial' ? 'c' : 'd').repeat(64),
+          content: 'Practice questions.',
+          structuredContent: null,
+          updatedAt: new Date().toISOString(),
+        },
+      }));
+      const { user } = await renderPromptReadyAssignment();
+      const title = screen.getByRole('textbox', { name: /^Assignment title$/i });
+      title.textContent = 'Ready to share';
+      fireEvent.input(title);
+      await previewCurrentDraft(user);
+      const saved = await vi.mocked(api.updateDraft).mock.results.at(-1)!.value;
+      vi.mocked(api.fetchDraft).mockResolvedValueOnce(saved);
+      expect(api.confirmAssignmentSessionStep).toHaveBeenCalledWith(
+        'session-1',
+        expect.objectContaining({ step: 'context', profileRevisionId: 'initial' }),
+      );
+      revisionId = 'updated';
+      vi.mocked(api.fetchAssignmentLearnerContext).mockClear();
+      vi.mocked(api.updateAssignmentSessionRecovery).mockClear();
+      await act(async () => {
+        globalThis.dispatchEvent(new Event('focus'));
+      });
+      await user.click(screen.getByRole('button', { name: /Share assignment/i }));
+      expect(api.fetchAssignmentLearnerContext).toHaveBeenCalledWith('session-1');
+      expect(api.updateAssignmentSessionRecovery).not.toHaveBeenCalledWith(
+        'session-1',
+        expect.objectContaining({
+          patch: expect.objectContaining({ selectedProfileRevisionId: 'updated' }),
+        }),
+      );
+      expect(api.shareAssignmentSession).toHaveBeenCalledTimes(1);
+      expect(api.generateDraft).toHaveBeenCalledTimes(1);
+    });
+
+    it('resumes empty guidance without copying composed prompt notes into recovery', async () => {
+      const session = makeAssignmentSession({
+        id: 'session-resume-empty',
+        studentId: 'student-alex',
+        recordingId: 'rec-1',
+        transcriptId: 'tx-1',
+        promptPackageId: 'pkg-1',
+        draftId: 'draft-1',
+        confirmedStep: 'context',
+        material: emptyAssignmentMaterial(),
+        teacherNotes: null,
+      });
+      vi.mocked(api.listAssignmentSessions).mockResolvedValue({
+        sessions: [session],
+        total: 1,
+        limit: 20,
+      });
+      const readPrompt = vi.mocked(api.fetchPromptPackage).getMockImplementation()!;
+      vi.mocked(api.fetchPromptPackage).mockImplementationOnce(async (id) => ({
+        ...(await readPrompt(id)),
+        notes: 'Input Type: generate\n\nLesson guidance:\n',
+      }));
+      globalThis.history.replaceState(null, '', '/?sessionId=session-resume-empty');
+      const user = createMinimalUser();
+      renderMinimalAssignment();
+      const title = await screen.findByRole('textbox', { name: /^Assignment title$/i });
+      title.textContent = 'Edited after resume';
+      fireEvent.input(title);
+      await previewCurrentDraft(user);
+      await user.click(screen.getByRole('button', { name: /Share assignment/i }));
+      for (const [, { patch }] of vi.mocked(api.updateAssignmentSessionRecovery).mock.calls) {
+        expect(patch.teacherNotes ?? null).toBeNull();
+      }
+      expect(api.shareAssignmentSession).toHaveBeenCalledTimes(1);
+      expect(api.generateDraft).not.toHaveBeenCalled();
+    });
+
+    it.each(['conflict only', 'focus first', 'conflict first'] as const)(
+      'retains the autosaved edit across competing Create and focus reads (%s)',
+      async (order) => {
+        const { user } = await renderPromptReadyAssignment();
+        const title = screen.getByRole('textbox', { name: /^Assignment title$/i });
+        title.textContent = 'My valid edit';
+        vi.useFakeTimers();
+        fireEvent.input(title);
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(5500);
+        });
+        vi.useRealTimers();
+        expect(api.updateDraft).toHaveBeenCalledTimes(1);
+        const { local, remote } = await competingDraftAfterAutosave();
+        let finishConflict!: () => void;
+        let finishFocus!: () => void;
+        if (order !== 'conflict only') {
+          vi.mocked(api.fetchDraft)
+            .mockImplementationOnce(
+              () =>
+                new Promise((resolve) => {
+                  finishConflict = () => resolve(remote);
+                }),
+            )
+            .mockImplementationOnce(
+              () =>
+                new Promise((resolve) => {
+                  finishFocus = () => resolve(remote);
+                }),
+            );
+        }
+        vi.mocked(api.confirmAssignmentSessionStep).mockRejectedValueOnce(
+          new api.ArtifactWorkingConflictApiError({
+            workingVersion: remote.workingVersion,
+            contentHash: remote.contentHash,
+          }),
+        );
+        await user.click(screen.getByRole('button', { name: /Confirm and continue/i }));
+        expect(api.fetchDraft).toHaveBeenCalledTimes(1);
+        if (order !== 'conflict only') {
+          await act(async () => {
+            globalThis.dispatchEvent(new Event('focus'));
+          });
+          await act(async () => (order === 'focus first' ? finishFocus() : finishConflict()));
+          await act(async () => (order === 'focus first' ? finishConflict() : finishFocus()));
+        }
+        expect(api.fetchDraft).toHaveBeenCalledTimes(order === 'conflict only' ? 1 : 2);
+        expect(title.textContent).toBe('My valid edit');
+        expect(screen.getByRole('button', { name: /Confirm and continue/i })).toHaveProperty(
+          'disabled',
+          true,
+        );
+        expect(api.shareAssignmentSession).not.toHaveBeenCalled();
+        expect(api.updateDraft).toHaveBeenCalledTimes(1);
+        vi.mocked(api.updateDraft).mockResolvedValueOnce({ ...local, workingVersion: 4 });
+        await user.click(screen.getByRole('button', { name: /Save my local version/i }));
+        expect(api.updateDraft).toHaveBeenLastCalledWith('draft-1', local.text, 3);
+        await previewCurrentDraft(user);
+        expect(
+          vi.mocked(api.renderHtmlPreview).mock.calls.at(-1)?.[0].assignment?.metadata.title,
+        ).toBe('My valid edit');
+        expect(api.confirmAssignmentSessionStep).toHaveBeenLastCalledWith(
+          'session-1',
+          expect.objectContaining({ step: 'create', draftWorkingVersion: 4 }),
+        );
+        await user.click(screen.getByRole('button', { name: /Share assignment/i }));
+        expect(api.shareAssignmentSession).toHaveBeenCalledTimes(1);
+        expect(api.generateDraft).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it.each(['local', 'saved'] as const)(
+      'refreshes a competing save after preview and publishes the %s choice with one Share identity',
+      async (choice) => {
+        const { user } = await renderPromptReadyAssignment();
+        const title = screen.getByRole('textbox', { name: /^Assignment title$/i });
+        title.textContent = 'My reviewed edit';
+        fireEvent.input(title);
+        await previewCurrentDraft(user);
+        const { local, remote } = await competingDraftAfterAutosave();
+        vi.mocked(api.shareAssignmentSession).mockRejectedValueOnce(
+          new Error('HTTP 409: assignment_share_dirty_recovery'),
+        );
+        await user.click(screen.getByRole('button', { name: /Share assignment/i }));
+        expect(api.fetchDraft).toHaveBeenCalledWith('draft-1');
+        expect(screen.getByRole('textbox', { name: /^Assignment title$/i }).textContent).toBe(
+          'My reviewed edit',
+        );
+        expect(api.shareAssignmentSession).toHaveBeenCalledTimes(1);
+        expect(api.updateDraft).toHaveBeenCalledTimes(1);
+        expect(screen.getByRole('button', { name: /Confirm and continue/i })).toHaveProperty(
+          'disabled',
+          true,
+        );
+        if (choice === 'local') {
+          vi.mocked(api.updateDraft).mockResolvedValueOnce({ ...local, workingVersion: 4 });
+          await user.click(screen.getByRole('button', { name: /Save my local version/i }));
+        } else {
+          await user.click(screen.getByRole('button', { name: /Use saved version/i }));
+          // The harness normally confirms the local fixture's hash.
+          const confirm = vi.mocked(api.confirmAssignmentSessionStep).getMockImplementation()!;
+          vi.mocked(api.confirmAssignmentSessionStep).mockImplementationOnce(async (...args) => {
+            const result = await confirm(...args);
+            result.session.confirmed.create!.draftHash = remote.contentHash;
+            result.session.confirmed.create!.draftStorageUri = remote.storageUri;
+            return result;
+          });
+        }
+        expect(api.updateDraft).toHaveBeenLastCalledWith(
+          'draft-1',
+          local.text,
+          choice === 'local' ? 3 : 1,
+        );
+        await user.click(screen.getByRole('button', { name: /Confirm and continue/i }));
+        expect(api.confirmAssignmentSessionStep).toHaveBeenLastCalledWith(
+          'session-1',
+          expect.objectContaining({
+            step: 'create',
+            draftWorkingVersion: choice === 'local' ? 4 : 3,
+          }),
+        );
+        expect(screen.queryByTitle('Draft preview')).toBeNull();
+        expect(screen.getByRole('button', { name: /Share assignment/i })).toHaveProperty(
+          'disabled',
+          true,
+        );
+        await previewCurrentDraft(user);
+        expect(api.renderHtmlPreview).toHaveBeenCalledTimes(2);
+        expect(
+          vi.mocked(api.renderHtmlPreview).mock.calls.at(-1)?.[0].assignment?.metadata.title,
+        ).toBe(choice === 'local' ? 'My reviewed edit' : 'Competing edit');
+        await user.click(screen.getByRole('button', { name: /Share assignment/i }));
+        await screen.findByText(/Publishing assignment/i);
+        const shares = vi.mocked(api.shareAssignmentSession).mock.calls;
+        expect(shares).toHaveLength(2);
+        const jobId = shares[0]![1].requestId;
+        expect(shares[1]![1].requestId).toBe(jobId);
+        const subscription = vi
+          .mocked(api.subscribeToJobEvents)
+          .mock.calls.find(([, options]) => options?.jobIds?.includes(jobId));
+        await act(async () => {
+          subscription![0]({
+            type: 'job_state_changed',
+            jobId,
+            state: 'succeeded',
+            payload: { htmlUrl: 'https://example.com/reconciled.html' },
+          });
+        });
+        expect(
+          screen.getByRole('link', { name: /Open shared assignment/i }).getAttribute('href'),
+        ).toBe('https://example.com/reconciled.html');
+        expect(api.updateDraft).toHaveBeenCalledTimes(choice === 'local' ? 2 : 1);
+        expect(api.generateDraft).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it('stops Share when settings recovery rebases onto a different confirmed draft', async () => {
+      const { user } = await renderPromptReadyAssignment();
+      const title = screen.getByRole('textbox', { name: /^Assignment title$/i });
+      title.textContent = 'Previewed v2';
+      fireEvent.input(title);
+      await previewCurrentDraft(user);
+      const { local, remote } = await competingDraftAfterAutosave();
+      const session = await api.fetchAssignmentSession('session-1');
+      expect(session.confirmed.create?.draftWorkingVersion).toBe(2);
+      const latest = structuredClone(session);
+      latest.revision += 1;
+      latest.confirmed.create = {
+        ...session.confirmed.create!,
+        draftWorkingVersion: remote.workingVersion,
+        draftHash: remote.contentHash,
+        draftStorageUri: remote.storageUri,
+        artifact: {
+          ...remote.artifact,
+          workingVersion: 3,
+          contentHash: remote.contentHash,
+          storageUri: remote.storageUri,
+        },
+      };
+      vi.mocked(api.updateAssignmentSessionRecovery)
+        .mockRejectedValueOnce(new api.AssignmentSessionConflictApiError(latest))
+        .mockResolvedValueOnce({ ...latest, revision: latest.revision + 1 });
+      await user.click(screen.getByRole('button', { name: /Share assignment/i }));
+      expect(api.shareAssignmentSession).not.toHaveBeenCalled();
+      expect(api.fetchDraft).toHaveBeenCalledWith('draft-1');
+      expect(screen.getByRole('textbox', { name: /^Assignment title$/i }).textContent).toBe(
+        'Previewed v2',
+      );
+      expect(api.updateDraft).toHaveBeenCalledTimes(1);
+      vi.mocked(api.updateDraft).mockResolvedValueOnce({ ...local, workingVersion: 4 });
+      await user.click(screen.getByRole('button', { name: /Save my local version/i }));
+      expect(api.updateDraft).toHaveBeenLastCalledWith('draft-1', local.text, 3);
+      await user.click(screen.getByRole('button', { name: /Confirm and continue/i }));
+      expect(screen.getByRole('button', { name: /Share assignment/i })).toHaveProperty(
+        'disabled',
+        true,
+      );
+      await previewCurrentDraft(user);
+      await user.click(screen.getByRole('button', { name: /Share assignment/i }));
+      expect(api.shareAssignmentSession).toHaveBeenCalledTimes(1);
+      expect(api.generateDraft).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not transfer preview approval to another draft with the same version and hash', async () => {
+      const { user } = await renderPreviewReadyAssignment();
+      const latest = structuredClone(await api.fetchAssignmentSession('session-resumed'));
+      latest.revision += 1;
+      latest.draftId = 'replacement';
+      latest.confirmed.create!.draftId = latest.draftId;
+      latest.confirmed.create!.draftStorageUri = 'memory://drafts/replacement';
+      vi.mocked(api.updateAssignmentSessionRecovery)
+        .mockRejectedValueOnce(new api.AssignmentSessionConflictApiError(latest))
+        .mockResolvedValueOnce({ ...latest, revision: latest.revision + 1 });
+      await user.click(screen.getByRole('button', { name: /Share assignment/i }));
+      expect(api.shareAssignmentSession).not.toHaveBeenCalled();
+      expect(screen.getByText(/Reopen the assignment to review it/i)).toBeTruthy();
+      expect(screen.getByRole('button', { name: /Share assignment/i })).toHaveProperty(
+        'disabled',
+        true,
+      );
+    });
+
     it('disables Share while its submission is in flight', async () => {
       const { user } = await renderPromptReadyAssignment();
       screen.getByRole('textbox', { name: /^Assignment title$/i }).textContent = 'Final draft';
@@ -132,9 +452,15 @@ export function registerPublishValidationTests() {
       await user.click(sharingButton);
       expect(api.shareAssignmentSession).toHaveBeenCalledTimes(1);
 
-      const requestId = vi.mocked(api.shareAssignmentSession).mock.calls[0]![1].requestId;
+      const [id, { requestId, expectedRevision }] = vi.mocked(api.shareAssignmentSession).mock
+        .calls[0]!;
       resolveShare({
-        session: makeAssignmentSession({ confirmedStep: 'share', shareJobId: requestId }),
+        session: makeAssignmentSession({
+          id,
+          revision: expectedRevision + 2,
+          confirmedStep: 'share',
+          shareJobId: requestId,
+        }),
         job: makeJobStatus({ jobId: requestId, state: 'queued' }),
       });
       await screen.findByText(/Publishing assignment/i);
@@ -146,26 +472,17 @@ export function registerPublishValidationTests() {
       fireEvent.input(screen.getByRole('textbox', { name: /^Assignment title$/i }));
       await previewCurrentDraft(user);
 
-      const dirtySession = makeAssignmentSession({
-        studentId: 'student-alex',
-        recordingId: 'rec-1',
-        transcriptId: 'tx-1',
-        promptPackageId: 'pkg-1',
-        draftId: 'draft-1',
-        confirmedStep: 'create',
-        selectedProfileId: null,
-        selectedProfileRevisionId: null,
-        selectedProfileRevisionHash: null,
-      });
+      const dirtySession = structuredClone(await api.fetchAssignmentSession('session-1'));
       dirtySession.confirmed.context = {
         teacherNotes: null,
         profileId: 'profiles/alex.md',
         profileRevisionId: 'revision-active',
         profileRevisionHash: 'hash-active',
       };
-      vi.mocked(api.shareAssignmentSession).mockRejectedValueOnce(
-        new Error('HTTP 409: assignment_share_dirty_recovery'),
-      );
+      vi.mocked(api.shareAssignmentSession).mockImplementationOnce(async (_, request) => {
+        dirtySession.revision = request.expectedRevision + 1;
+        throw new Error('HTTP 409: assignment_share_dirty_recovery');
+      });
       vi.mocked(api.fetchAssignmentSession).mockResolvedValueOnce(dirtySession);
 
       const shareButton = screen.getByRole('button', { name: /Share assignment/i });
@@ -186,18 +503,8 @@ export function registerPublishValidationTests() {
       fireEvent.input(screen.getByRole('textbox', { name: /^Assignment title$/i }));
       await previewCurrentDraft(user);
 
-      const dirtySession = makeAssignmentSession({
-        id: 'session-1',
-        studentId: 'student-alex',
-        recordingId: 'rec-1',
-        transcriptId: 'tx-1',
-        promptPackageId: 'pkg-1',
-        draftId: 'draft-1',
-        confirmedStep: 'create',
-        selectedProfileId: null,
-        selectedProfileRevisionId: null,
-        selectedProfileRevisionHash: null,
-      });
+      const dirtySession = structuredClone(await api.fetchAssignmentSession('session-1'));
+      dirtySession.revision += 1;
       dirtySession.confirmed.context = {
         teacherNotes: null,
         profileId: 'profiles/alex.md',

@@ -128,6 +128,31 @@ export function registerPromptEditorTests() {
       expect((await screen.findByRole('alert')).textContent).toContain(
         'Could not confirm this step: confirmation failed',
       );
+      expect(screen.getByText('Saving needs attention')).toBeTruthy();
+      expect(screen.getByText('Draft markdown')).toBeTruthy();
+
+      // The recovery lookup still returns the original session. Retry from the
+      // acknowledged notes save, not the older revision returned by that lookup.
+      const [sessionId, attempted] = vi.mocked(api.confirmAssignmentSessionStep).mock.calls[0]!;
+      const lookup = await vi.mocked(api.fetchAssignmentSession).mock.results.at(-1)!.value;
+      expect(attempted.expectedRevision).toBeGreaterThan(lookup.revision);
+      await user.click(screen.getByRole('button', { name: /Continue to Create/i }));
+      expect(api.updateAssignmentSessionRecovery).toHaveBeenLastCalledWith(
+        sessionId,
+        expect.objectContaining({
+          expectedRevision: attempted.expectedRevision,
+          patch: expect.objectContaining({ teacherNotes: 'Focus on articles.' }),
+        }),
+      );
+      expect(api.confirmAssignmentSessionStep).toHaveBeenLastCalledWith(sessionId, {
+        ...attempted,
+        expectedRevision: attempted.expectedRevision + 1,
+      });
+      expect(
+        screen.getByRole('button', { name: /^Step 4Create$/i }).getAttribute('aria-current'),
+      ).toBe('step');
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(api.generateDraft).not.toHaveBeenCalled();
     });
 
     it('preserves the existing draft when saving changed teacher notes fails', async () => {

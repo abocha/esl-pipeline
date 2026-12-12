@@ -222,9 +222,22 @@ revision content/history are preserved.
   limit; totals and ownership stay scoped to the authenticated user. Live offset pages do not
   establish a snapshot across concurrent session updates.
 - The frontend owns automatic debounce/retry/refresh mechanics and preserves local buffers on
-  conflict. The frontend enables Share only when confirmed recovery and current artifacts are clean;
-  before reservation it drains pending recovery and returns a dirty session to its earliest
-  reconfirmation boundary. The backend owns confirmation prerequisites, lineage validation,
+  conflict, including when a saved draft loses Create confirmation. A repeated AssignmentV1 save
+  can acknowledge the immediate successor of the requested version only if both canonical hash
+  and storage URI match. Resuming keeps blank guidance empty, and refreshing the active learner
+  profile alone does not change confirmed Context recovery.
+  The frontend enables Share only when confirmed recovery and current artifacts are clean.
+  It drains pending recovery before reservation. If Share fails without a reserved job, it checks
+  the working draft independently of the session revision and returns dirty work to its earliest
+  reconfirmation step. A competing draft requires a new preview after reconciliation. The UI
+  discards invalidated render responses and checks the previewed draft identity against confirmed
+  Create again after settings recovery. A different reserved job ID stops the local retry.
+  The frontend ignores older session revisions across reads and mutations. Settings writes can
+  fail before a revision check when Share has already reserved the job. Recovery checks the
+  session for that reservation and reads completed job status without another submission.
+  Job events, polling and mutation responses preserve observed success and the published link
+  for the displayed job independently of session revision. Failure permits a same-ID retry.
+  The backend owns confirmation prerequisites, lineage validation,
   invalidation, stable Share reservation/retry, and the canonical active/completed predicate.
 - Routine tutor Save/Refresh responsibility is absent. Stable data refreshes only on load, focus, or
   mutation completion; async recording/job and pending initial profile enrichment work poll. Navigation guards only unrecovered or

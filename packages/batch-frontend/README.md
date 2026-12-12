@@ -394,9 +394,16 @@ behavior only, not backend persistence or live provider success.
   return from Student Learning, and focus. Initial profile enrichment runs automatically after
   confirmed Source; the tutor can edit guidance while it prepares and confirm Context against the
   visible profile revision. The assignment has no profile draft or approval controls.
+  Once confirmed, a profile refresh alone leaves the assignment's saved selection unchanged.
+  Resume takes guidance from the session, including an empty value. Composed prompt notes stay
+  separate from the tutor's editable guidance.
 - Cross-tab session and artifact conflicts retain the tutor's local buffer, adopt the newest server
   revision only as a compare-and-swap base, and suppress automatic overwrite until the tutor
-  explicitly reconciles the visible value.
+  explicitly reconciles the visible value. This also protects an autosaved edit if a competing
+  save arrives before Create confirmation, even if a focus refresh overlaps the conflict read.
+  When Share fails before reservation, recovery checks the draft separately from the session.
+  A newer draft invalidates the preview. The tutor can choose the local or saved version, confirm
+  Create and preview again without regenerating the assignment.
 - Browser unload, router links, Back/Forward, and Logout are guarded only while local work is not
   durably recovered or a mutation outcome is ambiguous. Durable-but-unconfirmed recovery does not
   produce a data-loss warning. Pending debounced recovery is flushed and fully drained before SPA
@@ -405,7 +412,17 @@ behavior only, not backend persistence or live provider success.
   related mutation completion. Recording, job, and pending initial profile enrichment states poll
   only while asynchronous work remains and stop at terminal state.
 - Share uses one stable request/job ID across automatic retry, remount, focus reconciliation, and
-  lost responses. Share is enabled only when confirmed recovery and current artifacts are clean,
+  lost responses. A reservation owned by another request is reported without retrying it.
+  Focus, recovery and mutation responses cannot replace a newer revision of the same session.
+  If a reservation blocks settings persistence, Share checks the session and resumes only its
+  own request. After completion, checking publication status only reads the linked job.
+  Job status can advance without a session revision change. A delayed response for the same
+  job cannot undo success or remove the handout link. A failed job can still be retried, and
+  corrections and reruns select their own jobs.
+  Each preview belongs to one render request and saved draft. Invalidated responses cannot
+  restore earlier HTML. Share rechecks the previewed prompt, draft, version, hash and storage URI
+  against confirmed Create after saving settings, including after a session revision rebase.
+  Share is enabled only when confirmed recovery and current artifacts are clean,
   and it drains pending session recovery before reservation; if authoritative recovery is dirty,
   the tutor is returned to the earliest affected step with a concrete reconfirmation action. Once
   Share is confirmed, the session is immutable workflow history; changing the lesson starts a new

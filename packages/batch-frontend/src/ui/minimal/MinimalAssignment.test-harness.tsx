@@ -269,7 +269,7 @@ export function makeAssignmentSession(
               draftId,
               artifact: assignmentArtifact,
               draftWorkingVersion: 1,
-              draftStorageUri: 'memory://drafts/confirmed',
+              draftStorageUri: `memory://drafts/${draftId}`,
               draftHash: 'b'.repeat(64),
             }
           : null,
@@ -1201,7 +1201,7 @@ export function setupMinimalAssignmentTest() {
           draftId: request.draftId,
           artifact: { ...assignmentArtifact, workingVersion: request.draftWorkingVersion },
           draftWorkingVersion: request.draftWorkingVersion,
-          draftStorageUri: 'memory://drafts/confirmed',
+          draftStorageUri: `memory://drafts/${request.draftId}`,
           draftHash: 'b'.repeat(64),
         },
       },

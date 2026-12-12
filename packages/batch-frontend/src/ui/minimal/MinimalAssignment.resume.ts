@@ -90,14 +90,6 @@ function needsCanonicalSourceResolution(session: AssignmentSession): boolean {
   );
 }
 
-function describeJobFailureReason(job: Pick<JobStatus, 'publishTarget' | 'error'>): string {
-  const reason = job.error?.trim();
-  if (!reason) {
-    return 'Publishing failed. Check service availability and retry.';
-  }
-  return reason;
-}
-
 function normalizePresetSelection(
   availablePresets: readonly string[] | undefined,
   requestedPreset: string | null | undefined,
@@ -127,6 +119,7 @@ function isUiPublishTtsStrategy(value: string | null | undefined): value is UiPu
 }
 
 export interface HydratedAssignmentSnapshot {
+  reservedShareJobId?: string | null;
   jobStatus: JobStatus | null;
   recording: RecordingListItem | null;
   recordingStatus: RecordingStatus | null;
@@ -218,8 +211,9 @@ export interface ResumeOpenSuccess {
 export type ResumeOpenResult = ResumeOpenSuccess | { ok: false };
 
 interface UseMinimalAssignmentResumeParams {
+  setActiveAssignmentSession: (session: AssignmentSession | null, opening: true) => boolean;
   applyHydratedSnapshot: (snapshot: HydratedAssignmentSnapshot) => void;
-  applyCurrentJobStatus: (job: JobStatus | null) => void;
+  applyCurrentJobStatus: (job: JobStatus, replaceJobId?: string) => boolean;
   invalidateDraftGenerationRequests: () => void;
   beginHydration: (mode: HydrationMode) => HydrationContext;
   isCurrentHydration: (context: HydrationContext) => boolean;
@@ -236,6 +230,7 @@ interface UseMinimalAssignmentResumeParams {
 }
 
 export function useMinimalAssignmentResume({
+  setActiveAssignmentSession,
   applyHydratedSnapshot,
   applyCurrentJobStatus,
   invalidateDraftGenerationRequests,
@@ -254,9 +249,6 @@ export function useMinimalAssignmentResume({
 }: UseMinimalAssignmentResumeParams) {
   const [resumeJobs, setResumeJobs] = useState<JobStatus[]>([]);
   const [assignmentSessions, setAssignmentSessions] = useState<AssignmentSession[]>([]);
-  const [activeAssignmentSession, setActiveAssignmentSession] = useState<AssignmentSession | null>(
-    null,
-  );
   const [selectedResumeJobId, setSelectedResumeJobId] = useState('');
   const [initialResumePending, setInitialResumePending] = useState(() =>
     Boolean(readSessionIdFromQuery() || readJobIdFromQuery()),
@@ -272,10 +264,11 @@ export function useMinimalAssignmentResume({
   const initialHydrationResolvedRef = useRef(false);
 
   const applyJobStatusTransition = useCallback(
-    (job: JobStatus) => {
-      applyCurrentJobStatus(job);
+    (job: JobStatus, replaceJobId?: string) => {
+      if (!applyCurrentJobStatus(job, replaceJobId)) return false;
       setSelectedResumeJobId(job.jobId);
       writeResumeTargetToQuery({ jobId: job.jobId });
+      return true;
     },
     [applyCurrentJobStatus],
   );
@@ -393,6 +386,7 @@ export function useMinimalAssignmentResume({
           )
         : currentSelectedPreset;
       return {
+        reservedShareJobId: session.shareJobId,
         jobStatus: null,
         recording: null,
         recordingStatus: null,
@@ -402,6 +396,7 @@ export function useMinimalAssignmentResume({
         transcriptText: '',
         transcriptStatus: 'idle',
         transcriptError: null,
+        // Empty guidance stays empty. Prompt notes include composed material as well.
         teacherNotes: !session.material
           ? (adoptLegacyAssignmentMaterial(session.teacherNotes).teacherNotes ?? '')
           : (session.teacherNotes ?? ''),
@@ -548,8 +543,7 @@ export function useMinimalAssignmentResume({
             draft: null,
             draftText: '',
             draftError: null,
-            publishError:
-              status.state === 'failed' && status.error ? describeJobFailureReason(status) : null,
+            publishError: null,
             previewHtml: null,
             previewError: null,
             lastPreviewedDraftHash: null,
@@ -655,9 +649,9 @@ export function useMinimalAssignmentResume({
 
         if (!isCurrentHydration(hydration)) return { ok: false };
 
+        if (!setActiveAssignmentSession(completedSession, true)) return { ok: false };
         applyHydratedSnapshot(snapshot);
         setSelectedResumeJobId(status.jobId);
-        setActiveAssignmentSession(completedSession);
         writeResumeTargetToQuery({ jobId: status.jobId });
         const result: ResumeOpenSuccess = {
           ok: true,
@@ -698,6 +692,7 @@ export function useMinimalAssignmentResume({
       presetOptionIds,
       resumeJobs,
       onInitialHydrationResolved,
+      setActiveAssignmentSession,
     ],
   );
 
@@ -789,8 +784,6 @@ export function useMinimalAssignmentResume({
           try {
             const resumedPromptPackage = await fetchPromptPackage(session.promptPackageId);
             snapshot.authoring.promptPackage = resumedPromptPackage;
-            if (session.material)
-              snapshot.teacherNotes = session.teacherNotes ?? resumedPromptPackage.notes ?? '';
             snapshot.authoring.promptText = resumedPromptPackage.text ?? '';
             if (!resolvedStudentId && resumedPromptPackage.studentId) {
               resolvedStudentId = resumedPromptPackage.studentId;
@@ -826,8 +819,8 @@ export function useMinimalAssignmentResume({
 
         if (!isCurrentHydration(hydration)) return { ok: false };
 
+        if (!setActiveAssignmentSession(session, true)) return { ok: false };
         applyHydratedSnapshot(snapshot);
-        setActiveAssignmentSession(session);
         setSelectedResumeJobId(`session:${session.id}`);
         writeResumeTargetToQuery({ sessionId: session.id });
         const destination =
@@ -884,6 +877,7 @@ export function useMinimalAssignmentResume({
       invalidateDraftGenerationRequests,
       isCurrentHydration,
       onInitialHydrationResolved,
+      setActiveAssignmentSession,
     ],
   );
 
@@ -938,8 +932,6 @@ export function useMinimalAssignmentResume({
   return {
     resumeJobs,
     assignmentSessions,
-    activeAssignmentSession,
-    setActiveAssignmentSession,
     selectedResumeJobId,
     setSelectedResumeJobId,
     initialResumePending,

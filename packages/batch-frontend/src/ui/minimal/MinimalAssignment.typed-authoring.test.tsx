@@ -296,7 +296,7 @@ describe('AssignmentV1 authoring and historical access', () => {
       )
       .mockResolvedValue(draft(remote, 3));
     vi.mocked(api.updateDraft).mockRejectedValueOnce(conflict(3));
-    let refresh!: Promise<void>;
+    let refresh!: ReturnType<typeof result.current.refreshDraftPreservingLocal>;
     let reconcile!: Promise<void>;
     act(() => {
       refresh = result.current.refreshDraftPreservingLocal();
@@ -328,7 +328,7 @@ describe('AssignmentV1 authoring and historical access', () => {
           finish = resolve;
         }),
     );
-    let refresh!: Promise<void>;
+    let refresh!: ReturnType<typeof result.current.refreshDraftPreservingLocal>;
     act(() => {
       refresh = result.current.refreshDraftPreservingLocal();
     });
@@ -351,7 +351,7 @@ describe('AssignmentV1 authoring and historical access', () => {
           finish = resolve;
         }),
     );
-    let refresh!: Promise<void>;
+    let refresh!: ReturnType<typeof result.current.refreshDraftPreservingLocal>;
     act(() => {
       refresh = result.current.refreshDraftPreservingLocal();
     });
@@ -389,7 +389,7 @@ describe('AssignmentV1 authoring and historical access', () => {
           finish = resolve;
         }),
     );
-    let refresh!: Promise<void>;
+    let refresh!: ReturnType<typeof result.current.refreshDraftPreservingLocal>;
     act(() => {
       refresh = result.current.refreshDraftPreservingLocal();
     });
@@ -782,6 +782,49 @@ describe('AssignmentV1 authoring and historical access', () => {
     const reloaded = setup();
     expect(reloaded.result.current.draftText).toBe(draft().text);
   });
+
+  it.each(['local', 'saved'] as const)(
+    'discards a delayed preview after reconciling the %s version',
+    async (choice) => {
+      const { result } = setup(draft(assignment, 2));
+      let finish!: (value: { html: string }) => void;
+      vi.mocked(api.renderHtmlPreview).mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      );
+      let pending!: Promise<void>;
+      await act(async () => {
+        pending = result.current.previewDraft();
+      });
+      const remote = { ...assignment, metadata: { ...assignment.metadata, title: 'Competing v3' } };
+      vi.mocked(api.fetchDraft).mockResolvedValue(draft(remote, 3));
+      await act(async () => {
+        await result.current.refreshDraftPreservingLocal({ forcePreserveLocal: true });
+      });
+      expect(result.current.draftRecoveryConflict).toBe(true);
+      if (choice === 'local')
+        vi.mocked(api.updateDraft).mockResolvedValueOnce(draft(assignment, 4));
+      await act(async () => {
+        await result.current.reconcileDraft(choice);
+      });
+      expect(result.current.draft?.workingVersion).toBe(choice === 'local' ? 4 : 3);
+      await act(async () => {
+        finish({ html: '<p>Obsolete v2</p>' });
+        await pending;
+      });
+      expect(result.current.previewReadyForCurrentDraft).toBe(false);
+      expect(result.current.previewHtml).toBeNull();
+      expect(result.current.previewing).toBe(false);
+      vi.mocked(api.renderHtmlPreview).mockResolvedValueOnce({ html: '<p>Fresh</p>' });
+      await act(async () => {
+        await result.current.previewDraft();
+      });
+      expect(result.current.previewReadyForCurrentDraft).toBe(true);
+      expect(result.current.previewHtml).toBe('<p>Fresh</p>');
+    },
+  );
 
   it('ignores formatting changes for dirty/preview identity and previews the validated object', async () => {
     const { result } = setup();

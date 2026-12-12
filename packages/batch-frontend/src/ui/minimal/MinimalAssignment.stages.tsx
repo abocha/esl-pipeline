@@ -358,6 +358,7 @@ interface ReviewStageSectionProps {
   onCopyPublishedUrl?: (url: string) => void;
   onEnterCorrection?: () => void;
   onRetryPublication?: () => void;
+  onCheckPublication?: () => void;
   onExitCorrection?: () => void;
   onPublishCorrection?: () => void;
 }
@@ -1524,6 +1525,7 @@ export function ReviewStageSection({
   savedUnpublishedChanges = false,
   onEnterCorrection,
   onRetryPublication,
+  onCheckPublication,
   onExitCorrection,
   onPublishCorrection,
   onCopyPublishedUrl,
@@ -1548,6 +1550,11 @@ export function ReviewStageSection({
               disabled={!onEnterCorrection}
             >
               Correct published assignment
+            </button>
+          ) : null}
+          {onCheckPublication ? (
+            <button type="button" className="minimal-primary" onClick={onCheckPublication}>
+              Check publication status
             </button>
           ) : null}
           {completedReferenceMode && !correctionMode && publicationRecoveryAvailable ? (
