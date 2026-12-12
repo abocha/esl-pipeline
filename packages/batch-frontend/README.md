@@ -412,7 +412,11 @@ behavior only, not backend persistence or live provider success.
   related mutation completion. Recording, job, and pending initial profile enrichment states poll
   only while asynchronous work remains and stop at terminal state.
 - Share uses one stable request/job ID across automatic retry, remount, focus reconciliation, and
-  lost responses. Share is enabled only when confirmed recovery and current artifacts are clean,
+  lost responses. A reservation owned by another request is reported without retrying it.
+  Each preview belongs to one render request and saved draft. Invalidated responses cannot
+  restore earlier HTML. Share rechecks the previewed prompt, draft, version, hash and storage URI
+  against confirmed Create after saving settings, including after a session revision rebase.
+  Share is enabled only when confirmed recovery and current artifacts are clean,
   and it drains pending session recovery before reservation; if authoritative recovery is dirty,
   the tutor is returned to the earliest affected step with a concrete reconfirmation action. Once
   Share is confirmed, the session is immutable workflow history; changing the lesson starts a new

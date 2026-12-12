@@ -49,6 +49,7 @@ async function competingDraftAfterAutosave() {
     text,
     workingVersion: 3,
     contentHash: 'e'.repeat(64),
+    storageUri: 'memory://drafts/draft-1/competing',
   };
   vi.mocked(api.fetchDraft).mockResolvedValue(remote);
   return { local, remote };
@@ -312,6 +313,7 @@ export function registerPublishValidationTests() {
           vi.mocked(api.confirmAssignmentSessionStep).mockImplementationOnce(async (...args) => {
             const result = await confirm(...args);
             result.session.confirmed.create!.draftHash = remote.contentHash;
+            result.session.confirmed.create!.draftStorageUri = remote.storageUri;
             return result;
           });
         }
@@ -362,6 +364,72 @@ export function registerPublishValidationTests() {
         expect(api.generateDraft).toHaveBeenCalledTimes(1);
       },
     );
+
+    it('stops Share when settings recovery rebases onto a different confirmed draft', async () => {
+      const { user } = await renderPromptReadyAssignment();
+      const title = screen.getByRole('textbox', { name: /^Assignment title$/i });
+      title.textContent = 'Previewed v2';
+      fireEvent.input(title);
+      await previewCurrentDraft(user);
+      const { local, remote } = await competingDraftAfterAutosave();
+      const session = await api.fetchAssignmentSession('session-1');
+      expect(session.confirmed.create?.draftWorkingVersion).toBe(2);
+      const latest = structuredClone(session);
+      latest.revision += 1;
+      latest.confirmed.create = {
+        ...session.confirmed.create!,
+        draftWorkingVersion: remote.workingVersion,
+        draftHash: remote.contentHash,
+        draftStorageUri: remote.storageUri,
+        artifact: {
+          ...remote.artifact,
+          workingVersion: 3,
+          contentHash: remote.contentHash,
+          storageUri: remote.storageUri,
+        },
+      };
+      vi.mocked(api.updateAssignmentSessionRecovery)
+        .mockRejectedValueOnce(new api.AssignmentSessionConflictApiError(latest))
+        .mockResolvedValueOnce({ ...latest, revision: latest.revision + 1 });
+      await user.click(screen.getByRole('button', { name: /Share assignment/i }));
+      expect(api.shareAssignmentSession).not.toHaveBeenCalled();
+      expect(api.fetchDraft).toHaveBeenCalledWith('draft-1');
+      expect(screen.getByRole('textbox', { name: /^Assignment title$/i }).textContent).toBe(
+        'Previewed v2',
+      );
+      expect(api.updateDraft).toHaveBeenCalledTimes(1);
+      vi.mocked(api.updateDraft).mockResolvedValueOnce({ ...local, workingVersion: 4 });
+      await user.click(screen.getByRole('button', { name: /Save my local version/i }));
+      expect(api.updateDraft).toHaveBeenLastCalledWith('draft-1', local.text, 3);
+      await user.click(screen.getByRole('button', { name: /Confirm and continue/i }));
+      expect(screen.getByRole('button', { name: /Share assignment/i })).toHaveProperty(
+        'disabled',
+        true,
+      );
+      await previewCurrentDraft(user);
+      await user.click(screen.getByRole('button', { name: /Share assignment/i }));
+      expect(api.shareAssignmentSession).toHaveBeenCalledTimes(1);
+      expect(api.generateDraft).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not transfer preview approval to another draft with the same version and hash', async () => {
+      const { user } = await renderPreviewReadyAssignment();
+      const latest = structuredClone(await api.fetchAssignmentSession('session-1'));
+      latest.revision += 1;
+      latest.draftId = 'replacement';
+      latest.confirmed.create!.draftId = latest.draftId;
+      latest.confirmed.create!.draftStorageUri = 'memory://drafts/replacement';
+      vi.mocked(api.updateAssignmentSessionRecovery)
+        .mockRejectedValueOnce(new api.AssignmentSessionConflictApiError(latest))
+        .mockResolvedValueOnce({ ...latest, revision: latest.revision + 1 });
+      await user.click(screen.getByRole('button', { name: /Share assignment/i }));
+      expect(api.shareAssignmentSession).not.toHaveBeenCalled();
+      expect(screen.getByText(/Reopen the assignment to review it/i)).toBeTruthy();
+      expect(screen.getByRole('button', { name: /Share assignment/i })).toHaveProperty(
+        'disabled',
+        true,
+      );
+    });
 
     it('disables Share while its submission is in flight', async () => {
       const { user } = await renderPromptReadyAssignment();

@@ -9,6 +9,7 @@ import {
 
 import { useWorkspaceTimezone } from '../../context/WorkspaceTimezoneContext';
 import type {
+  AssignmentSession,
   AssignmentValidationResponse,
   DraftResponse,
   GenerateDraftRequest,
@@ -430,6 +431,7 @@ function authoringReducer(state: AuthoringState, action: AuthoringAction): Autho
     case 'preview_invalidated':
       return {
         ...state,
+        previewing: false,
         previewHtml: null,
         previewError: null,
         lastPreviewedDraftHash: null,
@@ -548,6 +550,7 @@ export interface AuthoringController extends AuthoringState {
   assignmentValidationError: string | null;
   isCurrentDraftValid: () => boolean;
   isCurrentDraftSaved: (draft: DraftResponse | null | undefined) => boolean;
+  isPreviewFor: (create: AssignmentSession['confirmed']['create']) => boolean;
   draftRecoveryConflict: boolean;
   draftPreviewGate: ReturnType<typeof getDraftPreviewGate>;
   previewReadyForCurrentDraft: boolean;
@@ -634,6 +637,7 @@ export function useMinimalAssignmentAuthoringController({
   const draftConflictTextRef = useRef<string | null>(null);
   const draftLocalEditRevisionRef = useRef(0);
   const acknowledgedDraftRef = useRef<DraftResponse | null>(null);
+  const previewRequestRef = useRef<{ draft: DraftResponse | null; ready: boolean } | null>(null);
   const draftReconciliationInFlightRef = useRef(false);
   const [editorSessionKey, resetEditorSession] = useReducer((value: number) => value + 1, 0);
   const [draftAutosaveRescheduleToken, requestDraftAutosaveReschedule] = useReducer(
@@ -793,7 +797,27 @@ export function useMinimalAssignmentAuthoringController({
   const previewReadyForCurrentDraft = draftPreviewGate.previewReady;
   const canPublish =
     draftValid && promptReady && state.draftText.trim().length > 0 && !state.publishing;
-  const canPublishWithPreview = canPublish && previewReadyForCurrentDraft;
+  const canPublishWithPreview =
+    canPublish && previewReadyForCurrentDraft && !draftDirty && !state.previewing;
+  const isPreviewFor = (create: AssignmentSession['confirmed']['create']) => {
+    const preview = previewRequestRef.current;
+    const draft = preview?.draft;
+    return Boolean(
+      preview?.ready &&
+        draft &&
+        create &&
+        draftConflictTextRef.current === null &&
+        draft.id === create.draftId &&
+        draft.promptPackageId === create.promptPackageId &&
+        draft.workingVersion === create.draftWorkingVersion &&
+        draft.contentHash === create.draftHash &&
+        draft.storageUri === create.draftStorageUri,
+    );
+  };
+  const invalidatePreview = useCallback(() => {
+    previewRequestRef.current = null;
+    dispatch({ type: 'preview_invalidated' });
+  }, []);
   const activeGenerationQuota =
     state.generationRuntimeQuotaSnapshot ?? generationOptions?.quota ?? null;
   const generationQuotaSourceLabel = activeGenerationQuota
@@ -855,6 +879,7 @@ export function useMinimalAssignmentAuthoringController({
 
   const invalidateDraftPersistence = useCallback(() => {
     resetEditorSession();
+    previewRequestRef.current = null;
     draftConflictTextRef.current = null;
     acknowledgedDraftRef.current = null;
     draftReconciliationInFlightRef.current = false;
@@ -1006,6 +1031,7 @@ export function useMinimalAssignmentAuthoringController({
       const persistenceVersion = authoringPersistenceVersionRef.current;
       if (draftConflictTextRef.current !== null)
         throw new Error('Resolve the saved draft conflict before saving.');
+      invalidatePreview();
       dispatch({ type: 'draft_save_started' });
       let response: DraftResponse;
       try {
@@ -1047,6 +1073,7 @@ export function useMinimalAssignmentAuthoringController({
       return response;
     },
     [
+      invalidatePreview,
       onDraftPronunciationModeDetected,
       structuredDraft,
       validationContext,
@@ -1192,7 +1219,7 @@ export function useMinimalAssignmentAuthoringController({
           localText !== durableText;
         const remoteText = (latest.text ?? '').trim();
         const overlapsRemote = preserveCurrentText && remoteChanged && localText !== remoteText;
-        if (remoteChanged) dispatch({ type: 'preview_invalidated' });
+        if (remoteChanged) invalidatePreview();
         if (overlapsRemote) {
           draftConflictTextRef.current = localText;
         }
@@ -1220,7 +1247,7 @@ export function useMinimalAssignmentAuthoringController({
         });
       }
     },
-    [state.draft],
+    [invalidatePreview, state.draft],
   );
 
   const draftRecoveryConflict = draftConflictTextRef.current !== null;
@@ -1494,9 +1521,13 @@ export function useMinimalAssignmentAuthoringController({
       });
       return;
     }
+    // The request object identifies this render even if reconciliation restores identical text.
+    const request = { draft: draftDirty ? null : state.draft, ready: false };
+    previewRequestRef.current = request;
     dispatch({ type: 'preview_started' });
     try {
       const validationResult = await runValidation();
+      if (previewRequestRef.current !== request) return;
       if (validationResult.errors && validationResult.errors.length > 0) {
         dispatch({
           type: 'preview_failed',
@@ -1515,6 +1546,8 @@ export function useMinimalAssignmentAuthoringController({
         title: validationResult.meta?.title?.trim() || undefined,
         learningPresetId: learningPresetCatalogEnabled ? validPreset : null,
       });
+      if (previewRequestRef.current !== request) return;
+      request.ready = true;
       dispatch({
         type: 'preview_succeeded',
         payload: {
@@ -1523,10 +1556,13 @@ export function useMinimalAssignmentAuthoringController({
         },
       });
     } catch (error) {
+      if (previewRequestRef.current !== request) return;
       const message = error instanceof Error ? error.message : 'Unable to render preview.';
       dispatch({ type: 'preview_failed', payload: { error: message } });
     }
   }, [
+    draftDirty,
+    state.draft,
     draftPreviewGate.draftHash,
     typedDraft.assignment,
     state.promptPackage?.id,
@@ -1908,6 +1944,7 @@ export function useMinimalAssignmentAuthoringController({
     structuredDraft,
     isCurrentDraftValid,
     isCurrentDraftSaved,
+    isPreviewFor,
     assignmentValidationError: typedDraft.error,
     generationProviders,
     generationModelsForProvider,

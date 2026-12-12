@@ -127,6 +127,7 @@ function isUiPublishTtsStrategy(value: string | null | undefined): value is UiPu
 }
 
 export interface HydratedAssignmentSnapshot {
+  reservedShareJobId?: string | null;
   jobStatus: JobStatus | null;
   recording: RecordingListItem | null;
   recordingStatus: RecordingStatus | null;
@@ -393,6 +394,7 @@ export function useMinimalAssignmentResume({
           )
         : currentSelectedPreset;
       return {
+        reservedShareJobId: session.shareJobId,
         jobStatus: null,
         recording: null,
         recordingStatus: null,

@@ -752,6 +752,9 @@ export const MinimalAssignment: React.FC = () => {
 
   const applyHydratedSnapshot = useCallback(
     (snapshot: HydratedAssignmentSnapshot) => {
+      // A reopened reservation is resumable. A later focus read cannot transfer ownership.
+      shareRequestRef.current = snapshot.reservedShareJobId ?? null;
+      autoResumedShareSessionRef.current = null;
       const snapshotLessonId = snapshot.lessonId ?? scheduleFollowupContext.lessonId;
       setLinkedLessonId(snapshotLessonId);
       assignmentSessionMilestoneRef.current = {
@@ -959,7 +962,7 @@ export const MinimalAssignment: React.FC = () => {
                 JSON.stringify(latest[key as keyof AssignmentSession]) !==
                 JSON.stringify(current[key as keyof AssignmentSession]),
             );
-            if (overlapsRemote) throw error;
+            if (overlapsRemote || latest.shareJobId) throw error;
             saved = await updateAssignmentSessionRecovery(latest.id, {
               expectedRevision: latest.revision,
               ...(reviewedLesson
@@ -2156,10 +2159,17 @@ export const MinimalAssignment: React.FC = () => {
     hasPublishedHandout,
     jobReady,
   ]);
-  const shareRecoveryReady = Boolean(
-    activeAssignmentSession?.shareJobId ||
-      (activeAssignmentSession &&
-        canShareAssignment(activeAssignmentSession, assignmentWorkingArtifacts).allowed),
+  const competingShare = Boolean(
+    activeAssignmentSession?.confirmedStep === 'create' &&
+      activeAssignmentSession.shareJobId &&
+      activeAssignmentSession.shareJobId !== shareRequestRef.current,
+  );
+  const canReservePreview = useCallback(
+    (session: AssignmentSession) =>
+      authoring.canPublishWithPreview &&
+      authoring.isPreviewFor(session.confirmed.create) &&
+      canShareAssignment(session, assignmentWorkingArtifacts).allowed,
+    [authoring, assignmentWorkingArtifacts],
   );
   const activeStepIndex = FOCUSED_STEP_ORDER.indexOf(activeStep);
   const authoringOperationBusy = authoring.promptLoading || authoring.generatingDraft;
@@ -2589,13 +2599,14 @@ export const MinimalAssignment: React.FC = () => {
     if (!authoring.draftValid) return;
     const initialSession = activeAssignmentSessionRef.current;
     if (!initialSession || initialSession.confirmedStep !== 'create') return;
+    if (initialSession.shareJobId && initialSession.shareJobId !== shareRequestRef.current) return;
+    const shareHydration = hydrationIdRef.current;
     if (shareReconciliationInFlightRef.current) return;
     shareReconciliationInFlightRef.current = true;
     setSharingAssignment(true);
     setAssignmentShareError(null);
     setAssignmentSaveState('saving');
-    const requestId =
-      initialSession.shareJobId ?? shareRequestRef.current ?? globalThis.crypto.randomUUID();
+    const requestId = shareRequestRef.current ?? globalThis.crypto.randomUUID();
     shareRequestRef.current = requestId;
     const returnToDirtyRecovery = (
       session: AssignmentSession,
@@ -2613,7 +2624,34 @@ export const MinimalAssignment: React.FC = () => {
       if (dirtyStep) setActiveStep(dirtyStep);
       return true;
     };
+    const recoverDraft = async (session: AssignmentSession): Promise<boolean> => {
+      // Draft saves are independent of session revisions. Check both the original
+      // preview and the working copy in case another editor also confirmed it.
+      const draft =
+        session.confirmedStep === 'create' && session.draftId === authoring.draft?.id
+          ? await authoring.refreshDraftPreservingLocal({ forcePreserveLocal: true })
+          : undefined;
+      if (
+        shareHydration !== hydrationIdRef.current ||
+        activeAssignmentSessionRef.current?.id !== session.id
+      )
+        return true;
+      if (
+        returnToDirtyRecovery(session) ||
+        (draft !== undefined && returnToDirtyRecovery(session, draft))
+      )
+        return true;
+      if (canReservePreview(session)) return false;
+      setAssignmentSaveState('saved');
+      setAssignmentShareError(
+        session.draftId === authoring.draft?.id
+          ? 'Preview the confirmed draft again before sharing.'
+          : 'The confirmed draft changed. Reopen the assignment to review it before sharing.',
+      );
+      return true;
+    };
     const presentSharedJob = async (job: JobStatus, session?: AssignmentSession) => {
+      if (shareHydration !== hydrationIdRef.current) return;
       activeAssignmentSessionRef.current = session ?? null;
       setActiveAssignmentSession(session ?? null);
       setJobStatusState(job);
@@ -2624,8 +2662,20 @@ export const MinimalAssignment: React.FC = () => {
     try {
       if (!initialSession.shareJobId && !(await flushPendingSessionRecovery())) return;
       const current = activeAssignmentSessionRef.current;
-      if (!current || current.confirmedStep !== 'create') return;
-      if (!current.shareJobId && returnToDirtyRecovery(current)) return;
+      if (
+        shareHydration !== hydrationIdRef.current ||
+        current?.id !== initialSession.id ||
+        current.confirmedStep !== 'create'
+      )
+        return;
+      if (current.shareJobId && current.shareJobId !== requestId) {
+        setAssignmentSaveState('saved');
+        return;
+      }
+      if (!current.shareJobId && !canReservePreview(current)) {
+        await recoverDraft(current);
+        return;
+      }
       const recovered = current.shareJobId
         ? current
         : await saveAssignmentSessionProgress({
@@ -2635,7 +2685,14 @@ export const MinimalAssignment: React.FC = () => {
             selectedTtsModel: authoring.selectedTtsModel || null,
             selectedPreset: authoring.selectedPreset || null,
           });
-      if (!recovered) return;
+      if (recovered?.id !== initialSession.id || shareHydration !== hydrationIdRef.current) return;
+      // Settings can rebase on another confirmation. Reserve only the exact draft
+      // that produced the visible preview, using the revision from that same session.
+      if (recovered.shareJobId && recovered.shareJobId !== requestId) return;
+      if (!recovered.shareJobId && !canReservePreview(recovered)) {
+        await recoverDraft(recovered);
+        return;
+      }
       if (!authoring.isCurrentDraftSaved(authoring.draft)) return;
       const response = await shareAssignmentSession(recovered.id, {
         expectedRevision: recovered.revision,
@@ -2647,6 +2704,7 @@ export const MinimalAssignment: React.FC = () => {
         error instanceof AssignmentSessionConflictApiError
           ? error.latestSession
           : await fetchAssignmentSession(initialSession.id).catch(() => null);
+      if (shareHydration !== hydrationIdRef.current) return;
       if (latest) {
         activeAssignmentSessionRef.current = latest;
         setActiveAssignmentSession(latest);
@@ -2657,6 +2715,10 @@ export const MinimalAssignment: React.FC = () => {
           return;
         }
         if (latest?.shareJobId) {
+          if (latest.shareJobId !== requestId) {
+            setAssignmentSaveState('saved');
+            return;
+          }
           const resumed = await shareAssignmentSession(latest.id, {
             expectedRevision: latest.revision,
             requestId,
@@ -2664,16 +2726,7 @@ export const MinimalAssignment: React.FC = () => {
           await presentSharedJob(resumed.job, resumed.session);
           return;
         }
-        if (latest) {
-          // A draft save advances its own version without changing the session revision.
-          // Check the accepted read directly, before React renders the new working copy.
-          const draft =
-            latest.confirmedStep === 'create' && latest.draftId === authoring.draft?.id
-              ? await authoring.refreshDraftPreservingLocal({ forcePreserveLocal: true })
-              : undefined;
-          if (activeAssignmentSessionRef.current?.id !== latest.id) return;
-          if (returnToDirtyRecovery(latest, draft)) return;
-        }
+        if (latest && (await recoverDraft(latest))) return;
         const message = error instanceof Error ? error.message : 'Unable to share this assignment.';
         setAssignmentShareError(message);
         setAssignmentSaveState(
@@ -2698,6 +2751,7 @@ export const MinimalAssignment: React.FC = () => {
   }, [
     assignmentWorkingArtifacts,
     authoring,
+    canReservePreview,
     flushPendingSessionRecovery,
     resume,
     saveAssignmentSessionProgress,
@@ -2708,12 +2762,12 @@ export const MinimalAssignment: React.FC = () => {
     if (
       activeAssignmentSession?.confirmedStep !== 'create' ||
       !activeAssignmentSession.shareJobId ||
+      activeAssignmentSession.shareJobId !== shareRequestRef.current ||
       autoResumedShareSessionRef.current === activeAssignmentSession.id
     ) {
       return;
     }
     autoResumedShareSessionRef.current = activeAssignmentSession.id;
-    shareRequestRef.current = activeAssignmentSession.shareJobId;
     void handleShareAssignment();
   }, [
     activeAssignmentSession?.confirmedStep,
@@ -3033,8 +3087,11 @@ export const MinimalAssignment: React.FC = () => {
                 finishAttemptRef.current = null;
                 setActiveStep(isTranscriptOnlyCompleted(latest) ? 'review' : 'source');
               }
-              if (latest.confirmedStep === 'create' && latest.shareJobId) {
-                shareRequestRef.current = latest.shareJobId;
+              if (
+                latest.confirmedStep === 'create' &&
+                latest.shareJobId &&
+                latest.shareJobId === shareRequestRef.current
+              ) {
                 autoResumedShareSessionRef.current = latest.id;
                 void handleShareAssignment();
               }
@@ -3657,7 +3714,11 @@ export const MinimalAssignment: React.FC = () => {
                   !historicalReadOnly && activeAssignmentSession?.confirmedStep === 'create'
                 }
                 onCancelJob={() => void advancedActions.handleCancelJob()}
-                canPublishWithPreview={authoring.canPublishWithPreview && shareRecoveryReady}
+                canPublishWithPreview={Boolean(
+                  activeAssignmentSession &&
+                    !competingShare &&
+                    canReservePreview(activeAssignmentSession),
+                )}
                 cancelEnabled={advancedActions.cancelEnabled}
                 actionBusy={advancedActions.actionBusy}
                 publishing={authoring.publishing || sharingAssignment}
@@ -3667,7 +3728,11 @@ export const MinimalAssignment: React.FC = () => {
                 previewReadyForCurrentDraft={authoring.previewReadyForCurrentDraft}
                 previewError={authoring.previewError}
                 previewHtml={authoring.previewHtml}
-                publishError={assignmentShareError ?? authoring.publishError}
+                publishError={
+                  competingShare
+                    ? 'Another Share request is in progress. Return here to check its status.'
+                    : (assignmentShareError ?? authoring.publishError)
+                }
                 jobActionFeedback={!hasPublishedHandout ? advancedActions.actionSuccess : null}
                 currentJobStatus={jobStatus}
                 jobFailureReason={

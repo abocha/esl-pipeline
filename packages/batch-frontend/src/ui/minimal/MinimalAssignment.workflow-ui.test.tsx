@@ -640,14 +640,17 @@ describe('MinimalAssignment - staged workflow UI', () => {
       promptPackageId: 'pkg-1',
       draftId: 'draft-1',
       confirmedStep: 'create',
-      shareJobId: 'job-share',
       revision: 4,
     });
-    const completed = makeAssignmentSession({ ...reserved, confirmedStep: 'share', revision: 5 });
-    const linkedJob = makeJobStatus({ jobId: 'job-share', state: 'queued' });
     vi.mocked(api.shareAssignmentSession)
-      .mockRejectedValueOnce(new Error('response lost'))
-      .mockResolvedValueOnce({ session: completed, job: linkedJob });
+      .mockImplementationOnce(async (_, request) => {
+        reserved.shareJobId = request.requestId;
+        throw new Error('response lost');
+      })
+      .mockImplementationOnce(async () => ({
+        session: makeAssignmentSession({ ...reserved, confirmedStep: 'share', revision: 5 }),
+        job: makeJobStatus({ jobId: reserved.shareJobId!, state: 'queued' }),
+      }));
     vi.mocked(api.fetchAssignmentSession).mockResolvedValueOnce(reserved);
 
     await user.click(screen.getByRole('button', { name: /Share assignment/i }));
@@ -656,7 +659,38 @@ describe('MinimalAssignment - staged workflow UI', () => {
     const firstRequest = vi.mocked(api.shareAssignmentSession).mock.calls[0]?.[1];
     const secondRequest = vi.mocked(api.shareAssignmentSession).mock.calls[1]?.[1];
     expect(secondRequest?.requestId).toBe(firstRequest?.requestId);
-    expect(screen.getAllByText(/Job ID: job-share/i).length).toBeGreaterThan(0);
+    expect(secondRequest?.requestId).toBe(reserved.shareJobId);
+    expect(screen.getByText(/Publishing assignment/i)).toBeTruthy();
+  });
+
+  it('does not retry or adopt a competing Share reservation after rejection or focus', async () => {
+    const { user } = await renderPreviewReadyAssignment();
+    const reserved = makeAssignmentSession({
+      id: 'session-resumed',
+      studentId: 'student-alex',
+      recordingId: 'rec-1',
+      transcriptId: 'tx-1',
+      promptPackageId: 'pkg-1',
+      draftId: 'draft-1',
+      confirmedStep: 'create',
+      shareJobId: 'other-request',
+      revision: 4,
+    });
+    vi.mocked(api.shareAssignmentSession).mockRejectedValue(
+      new Error('HTTP 409: assignment_share_request_conflict'),
+    );
+    vi.mocked(api.fetchAssignmentSession).mockResolvedValue(reserved);
+    await user.click(screen.getByRole('button', { name: /Share assignment/i }));
+    expect(api.shareAssignmentSession).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      globalThis.dispatchEvent(new Event('focus'));
+    });
+    expect(api.shareAssignmentSession).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/Another Share request/i)).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Share assignment/i })).toHaveProperty(
+      'disabled',
+      true,
+    );
   });
 
   it('resumes an already reserved Share with its stable job ID after remount', async () => {

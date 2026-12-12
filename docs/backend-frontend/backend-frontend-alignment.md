@@ -229,7 +229,9 @@ revision content/history are preserved.
   The frontend enables Share only when confirmed recovery and current artifacts are clean.
   It drains pending recovery before reservation. If Share fails without a reserved job, it checks
   the working draft independently of the session revision and returns dirty work to its earliest
-  reconfirmation step. A competing draft requires a new preview after reconciliation.
+  reconfirmation step. A competing draft requires a new preview after reconciliation. The UI
+  discards invalidated render responses and checks the previewed draft identity against confirmed
+  Create again after settings recovery. A different reserved job ID stops the local retry.
   The backend owns confirmation prerequisites, lineage validation,
   invalidation, stable Share reservation/retry, and the canonical active/completed predicate.
 - Routine tutor Save/Refresh responsibility is absent. Stable data refreshes only on load, focus, or
