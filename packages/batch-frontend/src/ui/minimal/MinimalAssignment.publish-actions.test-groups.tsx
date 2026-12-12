@@ -1,6 +1,8 @@
 import { fireEvent } from '@testing-library/react';
 import { afterEach, beforeEach, describe, it } from 'vitest';
 
+import { emptyAssignmentMaterial } from '@esl-pipeline/contracts';
+
 import {
   testAct as act,
   testApi as api,
@@ -25,6 +27,7 @@ import {
   testWaitFor as waitFor,
   testWithin as within,
 } from './MinimalAssignment.test-harness';
+import { makeAssignmentText, typedDraftFields } from './MinimalAssignment.typed-test-fixtures';
 
 function getCustomRerunSettingsGroup(name: RegExp): HTMLElement {
   const heading = screen.getByText(name);
@@ -110,6 +113,133 @@ export function registerPublishValidationTests() {
       await screen.findAllByText(/Job ID:/i);
       expect(screen.getAllByText(/Ready/i).length).toBeGreaterThan(0);
     }, 30_000);
+
+    it('keeps the confirmed profile when focus refreshes learner context during Review', async () => {
+      const readContext = vi.mocked(api.fetchAssignmentLearnerContext).getMockImplementation()!;
+      let revisionId = 'initial';
+      vi.mocked(api.fetchAssignmentLearnerContext).mockImplementation(async (id) => ({
+        ...(await readContext(id)),
+        profile: {
+          studentId: 'student-alex',
+          revisionId,
+          revisionHash: (revisionId === 'initial' ? 'c' : 'd').repeat(64),
+          content: 'Practice questions.',
+          structuredContent: null,
+          updatedAt: new Date().toISOString(),
+        },
+      }));
+      const { user } = await renderPromptReadyAssignment();
+      const title = screen.getByRole('textbox', { name: /^Assignment title$/i });
+      title.textContent = 'Ready to share';
+      fireEvent.input(title);
+      await previewCurrentDraft(user);
+      const saved = await vi.mocked(api.updateDraft).mock.results.at(-1)!.value;
+      vi.mocked(api.fetchDraft).mockResolvedValueOnce(saved);
+      expect(api.confirmAssignmentSessionStep).toHaveBeenCalledWith(
+        'session-1',
+        expect.objectContaining({ step: 'context', profileRevisionId: 'initial' }),
+      );
+      revisionId = 'updated';
+      vi.mocked(api.fetchAssignmentLearnerContext).mockClear();
+      vi.mocked(api.updateAssignmentSessionRecovery).mockClear();
+      await act(async () => {
+        globalThis.dispatchEvent(new Event('focus'));
+      });
+      await user.click(screen.getByRole('button', { name: /Share assignment/i }));
+      expect(api.fetchAssignmentLearnerContext).toHaveBeenCalledWith('session-1');
+      expect(api.updateAssignmentSessionRecovery).not.toHaveBeenCalledWith(
+        'session-1',
+        expect.objectContaining({
+          patch: expect.objectContaining({ selectedProfileRevisionId: 'updated' }),
+        }),
+      );
+      expect(api.shareAssignmentSession).toHaveBeenCalledTimes(1);
+      expect(api.generateDraft).toHaveBeenCalledTimes(1);
+    });
+
+    it('resumes empty guidance without copying composed prompt notes into recovery', async () => {
+      const session = makeAssignmentSession({
+        id: 'session-resume-empty',
+        studentId: 'student-alex',
+        recordingId: 'rec-1',
+        transcriptId: 'tx-1',
+        promptPackageId: 'pkg-1',
+        draftId: 'draft-1',
+        confirmedStep: 'context',
+        material: emptyAssignmentMaterial(),
+        teacherNotes: null,
+      });
+      vi.mocked(api.listAssignmentSessions).mockResolvedValue({
+        sessions: [session],
+        total: 1,
+        limit: 20,
+      });
+      const readPrompt = vi.mocked(api.fetchPromptPackage).getMockImplementation()!;
+      vi.mocked(api.fetchPromptPackage).mockImplementationOnce(async (id) => ({
+        ...(await readPrompt(id)),
+        notes: 'Input Type: generate\n\nLesson guidance:\n',
+      }));
+      globalThis.history.replaceState(null, '', '/?sessionId=session-resume-empty');
+      const user = createMinimalUser();
+      renderMinimalAssignment();
+      const title = await screen.findByRole('textbox', { name: /^Assignment title$/i });
+      title.textContent = 'Edited after resume';
+      fireEvent.input(title);
+      await previewCurrentDraft(user);
+      await user.click(screen.getByRole('button', { name: /Share assignment/i }));
+      for (const [, { patch }] of vi.mocked(api.updateAssignmentSessionRecovery).mock.calls) {
+        expect(patch.teacherNotes ?? null).toBeNull();
+      }
+      expect(api.shareAssignmentSession).toHaveBeenCalledTimes(1);
+      expect(api.generateDraft).not.toHaveBeenCalled();
+    });
+
+    it('retains a saved edit that loses Create confirmation and shares only after reconciliation', async () => {
+      const { user } = await renderPromptReadyAssignment();
+      const title = screen.getByRole('textbox', { name: /^Assignment title$/i });
+      title.textContent = 'My valid edit';
+      vi.useFakeTimers();
+      fireEvent.input(title);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5500);
+      });
+      vi.useRealTimers();
+      expect(api.updateDraft).toHaveBeenCalledTimes(1);
+      const local = await vi.mocked(api.updateDraft).mock.results[0]!.value;
+      const remoteText = makeAssignmentText('# Competing edit');
+      const remote = {
+        ...local,
+        ...typedDraftFields(remoteText),
+        text: remoteText,
+        workingVersion: 3,
+        contentHash: 'e'.repeat(64),
+      };
+      vi.mocked(api.fetchDraft).mockResolvedValue(remote);
+      vi.mocked(api.confirmAssignmentSessionStep).mockRejectedValueOnce(
+        new api.ArtifactWorkingConflictApiError({
+          workingVersion: remote.workingVersion,
+          contentHash: remote.contentHash,
+        }),
+      );
+      await user.click(screen.getByRole('button', { name: /Confirm and continue/i }));
+      expect(title.textContent).toBe('My valid edit');
+      expect(api.shareAssignmentSession).not.toHaveBeenCalled();
+      expect(api.updateDraft).toHaveBeenCalledTimes(1);
+      vi.mocked(api.updateDraft).mockResolvedValueOnce({ ...local, workingVersion: 4 });
+      await user.click(screen.getByRole('button', { name: /Save my local version/i }));
+      expect(api.updateDraft).toHaveBeenLastCalledWith('draft-1', local.text, 3);
+      await previewCurrentDraft(user);
+      expect(
+        vi.mocked(api.renderHtmlPreview).mock.calls.at(-1)?.[0].assignment?.metadata.title,
+      ).toBe('My valid edit');
+      expect(api.confirmAssignmentSessionStep).toHaveBeenLastCalledWith(
+        'session-1',
+        expect.objectContaining({ step: 'create', draftWorkingVersion: 4 }),
+      );
+      await user.click(screen.getByRole('button', { name: /Share assignment/i }));
+      expect(api.shareAssignmentSession).toHaveBeenCalledTimes(1);
+      expect(api.generateDraft).toHaveBeenCalledTimes(1);
+    });
 
     it('disables Share while its submission is in flight', async () => {
       const { user } = await renderPromptReadyAssignment();

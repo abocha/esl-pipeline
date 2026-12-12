@@ -1128,7 +1128,7 @@ export const MinimalAssignment: React.FC = () => {
               if (request.step === 'source') {
                 await refreshTranscriptPreservingLocal();
               } else if (request.step === 'create') {
-                await refreshDraftPreservingLocal();
+                await refreshDraftPreservingLocal({ forcePreserveLocal: true });
               }
               throw error;
             }
@@ -1353,16 +1353,18 @@ export const MinimalAssignment: React.FC = () => {
       ...(learnerContext?.confirmationAvailable ? durableProfileLineage : {}),
     };
     const recoveryKey = JSON.stringify(recovery);
-    if (assignmentContextConflictKeyRef.current === recoveryKey) {
-      pendingContextRecoveryRef.current = null;
-      refreshDebouncedRecoveryPendingState();
-      return;
-    }
+    // Once Context is confirmed, a focus read of a newer active profile is
+    // informational. Only a tutor edit or explicit confirmation can select it.
+    const profileNeedsRecovery =
+      !session.confirmed.context &&
+      learnerContext?.confirmationAvailable &&
+      (session.selectedProfileRevisionId !== recovery.selectedProfileRevisionId ||
+        session.selectedProfileRevisionHash !== recovery.selectedProfileRevisionHash);
     if (
-      Object.entries(recovery).every(
-        ([key, value]) =>
-          JSON.stringify(session[key as keyof AssignmentSession]) === JSON.stringify(value),
-      )
+      assignmentContextConflictKeyRef.current === recoveryKey ||
+      (!profileNeedsRecovery &&
+        session.teacherNotes === recovery.teacherNotes &&
+        JSON.stringify(session.material ?? emptyAssignmentMaterial()) === JSON.stringify(material))
     ) {
       pendingContextRecoveryRef.current = null;
       refreshDebouncedRecoveryPendingState();

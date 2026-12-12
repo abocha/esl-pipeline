@@ -402,6 +402,7 @@ export function useMinimalAssignmentResume({
         transcriptText: '',
         transcriptStatus: 'idle',
         transcriptError: null,
+        // Empty guidance stays empty. Prompt notes include composed material as well.
         teacherNotes: !session.material
           ? (adoptLegacyAssignmentMaterial(session.teacherNotes).teacherNotes ?? '')
           : (session.teacherNotes ?? ''),
@@ -789,8 +790,6 @@ export function useMinimalAssignmentResume({
           try {
             const resumedPromptPackage = await fetchPromptPackage(session.promptPackageId);
             snapshot.authoring.promptPackage = resumedPromptPackage;
-            if (session.material)
-              snapshot.teacherNotes = session.teacherNotes ?? resumedPromptPackage.notes ?? '';
             snapshot.authoring.promptText = resumedPromptPackage.text ?? '';
             if (!resolvedStudentId && resumedPromptPackage.studentId) {
               resolvedStudentId = resumedPromptPackage.studentId;

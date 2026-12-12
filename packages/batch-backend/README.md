@@ -313,6 +313,9 @@ The assignment builder separates automatic recovery from tutor-owned confirmatio
   Transcript and draft autosaves use independent working-version compare-and-swap, server hashes,
   and content-addressed storage. Source/Create confirmation copy the exact immutable URI, hash, and
   working version into the session snapshot; there are no transcript/draft revision tables.
+  If an AssignmentV1 draft save loses its response, a retry can acknowledge the existing row
+  without another update only when its version is exactly one ahead of the request and both the
+  canonical hash and storage URI match. Intervening revisions still cause a conflict.
 - AssignmentV1 Slice 2 makes validated JSON the only editable authority for new structured
   prompts. Draft responses identify `format: assignment_v1`, the parsed `assignment`, pinned
   `validationContext`, and a frozen `artifact` reference (schema/serialization version 1, working

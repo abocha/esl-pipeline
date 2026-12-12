@@ -161,6 +161,16 @@ export async function updateDraftWorkingContent(params: UpdateDraftParams): Prom
   if (!row) {
     const latest = await getDraftById(params.id);
     if (!latest) throw new Error(`Draft not found: ${params.id}`);
+    // A transient failure can lose the acknowledgement after the CAS commits.
+    // Only acknowledge its exact successor, without writing or advancing the version again.
+    if (
+      latest.format === 'assignment_v1' &&
+      latest.workingVersion === params.expectedWorkingVersion + 1 &&
+      latest.contentHash === params.contentHash &&
+      latest.storageUri === params.storageUri
+    ) {
+      return latest;
+    }
     throw new ArtifactWorkingConflictError(latest);
   }
   logger.info('Draft updated', { draftId: params.id });

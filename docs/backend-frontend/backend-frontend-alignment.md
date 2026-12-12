@@ -222,7 +222,11 @@ revision content/history are preserved.
   limit; totals and ownership stay scoped to the authenticated user. Live offset pages do not
   establish a snapshot across concurrent session updates.
 - The frontend owns automatic debounce/retry/refresh mechanics and preserves local buffers on
-  conflict. The frontend enables Share only when confirmed recovery and current artifacts are clean;
+  conflict, including when a saved draft loses Create confirmation. A repeated AssignmentV1 save
+  can acknowledge the immediate successor of the requested version only if both canonical hash
+  and storage URI match. Resuming keeps blank guidance empty, and refreshing the active learner
+  profile alone does not change confirmed Context recovery.
+  The frontend enables Share only when confirmed recovery and current artifacts are clean;
   before reservation it drains pending recovery and returns a dirty session to its earliest
   reconfirmation boundary. The backend owns confirmation prerequisites, lineage validation,
   invalidation, stable Share reservation/retry, and the canonical active/completed predicate.
