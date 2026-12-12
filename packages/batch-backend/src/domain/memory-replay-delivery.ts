@@ -8,6 +8,37 @@ import type { StudentMemorySnapshotRefreshStrategy } from '../application/studen
 import { withPgClient } from '../infrastructure/db.js';
 import { buildLessonMemoryExecutionSqlPredicate } from './lesson-memory-repository.js';
 
+// Rotate before artifact I/O. A failed read or stopped worker must neither lose
+// the publication nor keep a full page of other lineages from making progress.
+export async function claimHomeworkMemoryHandoffs(limit = 50) {
+  return withPgClient(async (client) => {
+    const result = await client.query<{
+      job_id: string;
+      student_id: string;
+      publish_kind: 'initial' | 'correction';
+    }>(
+      `WITH due AS (
+         SELECT assignment_lineage_key FROM homework_memory_handoffs WHERE retry_at <= now()
+         ORDER BY retry_at, assignment_lineage_key LIMIT $1 FOR UPDATE SKIP LOCKED
+       ), claimed AS (
+         UPDATE homework_memory_handoffs h SET retry_at = clock_timestamp() + interval '30 seconds'
+         FROM due WHERE h.assignment_lineage_key = due.assignment_lineage_key
+         RETURNING h.*
+       )
+       SELECT h.job_id, h.student_id,
+         CASE WHEN h.job_id = h.assignment_lineage_key THEN 'initial' ELSE 'correction' END AS publish_kind
+       FROM claimed h JOIN jobs j ON j.id = h.job_id AND j.student_id = h.student_id
+       WHERE j.assignment_artifact IS NOT NULL AND j.state = 'succeeded' AND j.publish_target = 'html'`,
+      [limit],
+    );
+    return result.rows.map((row) => ({
+      jobId: row.job_id,
+      studentId: row.student_id,
+      publishKind: row.publish_kind,
+    }));
+  });
+}
+
 /** Serialize the delivery decision against source replacement and terminalization. */
 export async function deliverCanonicalPendingLessonMemory(
   payload: ProcessLessonMemoryJobPayload,

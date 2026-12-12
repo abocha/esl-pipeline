@@ -1431,6 +1431,13 @@ CREATE TABLE public.homework_memory_entries (
     CONSTRAINT homework_memory_entries_study_text_type_check CHECK (((study_text_type IS NULL) OR (study_text_type = ANY (ARRAY['monologue'::text, 'dialogue'::text]))))
 );
 
+CREATE TABLE public.homework_memory_handoffs (
+    assignment_lineage_key uuid NOT NULL,
+    job_id uuid NOT NULL,
+    student_id uuid NOT NULL,
+    retry_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL
+);
+
 CREATE TABLE public.job_action_history (
     id uuid NOT NULL,
     job_id uuid NOT NULL,
@@ -2435,6 +2442,9 @@ ALTER TABLE ONLY public.google_oauth_grants
 ALTER TABLE ONLY public.homework_memory_entries
     ADD CONSTRAINT homework_memory_entries_pkey PRIMARY KEY (id);
 
+ALTER TABLE ONLY public.homework_memory_handoffs
+    ADD CONSTRAINT homework_memory_handoffs_pkey PRIMARY KEY (assignment_lineage_key);
+
 ALTER TABLE ONLY public.job_action_history
     ADD CONSTRAINT job_action_history_pkey PRIMARY KEY (id);
 
@@ -2666,6 +2676,8 @@ CREATE INDEX idx_homework_memory_entries_status_generated_at ON public.homework_
 CREATE INDEX idx_homework_memory_entries_student_generated_at ON public.homework_memory_entries USING btree (student_id, generated_at DESC, id DESC);
 
 CREATE INDEX idx_homework_memory_entries_student_ready_generated_at ON public.homework_memory_entries USING btree (student_id, generated_at DESC, created_at DESC, id DESC) WHERE (status = 'ready'::text);
+
+CREATE INDEX idx_homework_memory_handoffs_retry ON public.homework_memory_handoffs USING btree (retry_at, assignment_lineage_key);
 
 CREATE INDEX idx_job_action_history_action_type ON public.job_action_history USING btree (action_type);
 
@@ -3182,6 +3194,12 @@ ALTER TABLE ONLY public.homework_memory_entries
 
 ALTER TABLE ONLY public.homework_memory_entries
     ADD CONSTRAINT homework_memory_entries_transcript_id_fkey FOREIGN KEY (transcript_id) REFERENCES public.transcripts(id) ON DELETE SET NULL;
+
+ALTER TABLE ONLY public.homework_memory_handoffs
+    ADD CONSTRAINT homework_memory_handoffs_assignment_lineage_key_fkey FOREIGN KEY (assignment_lineage_key) REFERENCES public.jobs(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.homework_memory_handoffs
+    ADD CONSTRAINT homework_memory_handoffs_job_id_fkey FOREIGN KEY (job_id) REFERENCES public.jobs(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.job_action_history
     ADD CONSTRAINT job_action_history_created_job_id_fkey FOREIGN KEY (created_job_id) REFERENCES public.jobs(id) ON DELETE SET NULL;
@@ -3714,5 +3732,6 @@ VALUES
   ('0081_mcp_lesson_transcript_read_grants', 'cede1a7e66ed5e573d1a8f8966f0c5087b9e7af598322031ee96ee0c2e5823d7', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0082_mcp_income_report_read_grants', '92143259f5d4fba763ad23285796dba76edff6d44a5aeba56f5666a203d122d3', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0083_mcp_income_report_reconnect_scopes', '051e378ed8134c8640ab99c1ab0b1664aacf91a19b1b796bdf6ff1ffb27b73db', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
-  ('0084_mcp_payment_write', 'd8ea7b9e16bf07ac75a89f2172083ca8912650b15ae3eb0861474f0ba13dd1b9', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
+  ('0084_mcp_payment_write', 'd8ea7b9e16bf07ac75a89f2172083ca8912650b15ae3eb0861474f0ba13dd1b9', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
+  ('0085_homework_memory_handoffs', 'cb02009a3107490e839e0ae6b236a79d1a291b66d67f49a58628951e5c376966', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
 ON CONFLICT (id) DO NOTHING;

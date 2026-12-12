@@ -15,6 +15,7 @@ import { requireTypedAssignment } from '../application/historical-assignment.js'
 import { buildLearningPresetProvenance } from '../application/learning-preset.js';
 import { createPgPool, withPgClient } from '../infrastructure/db.js';
 import { logger } from '../infrastructure/logger.js';
+import { recordHomeworkMemoryHandoff } from './homework-memory-repository.js';
 import { JobActionType } from './job-actions.js';
 import {
   assertTransition,
@@ -1030,7 +1031,7 @@ export async function updateJobStateAndResult(args: {
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
         jobStateCoordinationKey(id),
       ]);
-      const publicationSequence =
+      const publication =
         nextState === 'succeeded' ? await reservePublishedJobSequence(client, id) : null;
       const result = await client.query(
         `
@@ -1098,10 +1099,18 @@ export async function updateJobStateAndResult(args: {
           finishedAt,
           id,
           expectedState,
-          publicationSequence,
+          publication?.sequence ?? null,
           publishedContentHash,
         ],
       );
+      const published = result.rows[0];
+      if (publication && published?.student_id && published.assignment_artifact) {
+        await recordHomeworkMemoryHandoff(client, {
+          assignmentLineageKey: publication.rootId,
+          jobId: id,
+          studentId: published.student_id,
+        });
+      }
       await client.query('COMMIT');
       return result.rows[0];
     } catch (error) {
@@ -1126,7 +1135,7 @@ function jobStateCoordinationKey(jobId: string): string {
 async function reservePublishedJobSequence(
   client: PoolClient,
   jobId: string,
-): Promise<string | null> {
+): Promise<{ rootId: string; sequence: string } | null> {
   const rootResult = await client.query<{ root_id: string; publish_target: string | null }>(
     `
     WITH RECURSIVE upstream AS (
@@ -1176,7 +1185,7 @@ async function reservePublishedJobSequence(
     `,
     [root.root_id],
   );
-  return sequenceResult.rows[0]?.next_sequence ?? null;
+  return { rootId: root.root_id, sequence: sequenceResult.rows[0]!.next_sequence };
 }
 
 function assignmentShareJobIntegritySql(jobAlias: string, sessionAlias: string): string {

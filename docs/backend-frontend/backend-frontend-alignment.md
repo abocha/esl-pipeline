@@ -65,6 +65,9 @@ Automatic homework memory follows the latest eligible typed publication in backe
 Restoring the content of the current ready entry reuses it. A late extraction cannot replace it or
 request a snapshot. Media reruns and extra publish targets leave memory unchanged. Memory failure
 does not change the published handout or URL.
+The backend commits a memory handoff with each eligible publication. After a restart the
+student-memory worker resumes admission from the frozen assignment without reopening Share or
+republishing. A newer eligible correction replaces an undelivered handoff for the same lineage.
 
 Ordinary homework/snapshot replay stays operator-owned and CLI-only. Durable replay keys distinguish
 resumption from new regeneration; cancellation and changed canonical source/current snapshot state
