@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.11.3] - 2026-12-12
+
+### Changed
+
+- Automated release from PR #538: fix(memory): recover missed homework admission after publication (https://github.com/abocha/esl-pipeline/pull/538)
+
 ## [25.11.2] - 2026-12-12
 
 ### Changed
