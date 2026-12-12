@@ -433,13 +433,14 @@ The assignment builder separates automatic recovery from tutor-owned confirmatio
   artifact. Replay must match the recorded parent, draft, version, artifact and hash. The correction
   worker verifies that artifact and runs normal native new-assignment semantics with child-owned
   manifest/output identity. It does not read or merge the parent's generated audio or manifest.
-- Initial publication and a successful published correction both request homework-memory extraction.
-  The lineage root remains the conceptual assignment identity while the memory row records the job
-  that produced its typed assignment. A correction with changed content supersedes the lineage's
-  prior ready memory and triggers the normal snapshot refresh; ordinary reruns remain memory-neutral. The
-  canonical commit locks the lineage and accepts only current pending work and no older publication
-  than the current ready entry, so later publication wins even when extraction completes out of
-  order.
+- Automatic homework memory follows the highest eligible HTML publication sequence in the
+  assignment lineage. Admission and canonical commit lock the same root as publication. The worker
+  also checks before extraction. A typed correction requires a single successful `publish_correction`
+  action matching the parent, owner and frozen draft identity. Ordinary reruns and extra targets
+  remain memory-neutral. Matching ready content keeps its original extraction and retires older
+  pending work, including when a correction restores an earlier version. Only a newly committed
+  extraction needs a snapshot refresh. Automatic retries leave terminal intents closed. Memory
+  failure leaves the published handout and URL intact.
 - `republishOnly` is a typed rerun mode. It requires an executable schema-6 manifest, reuses its
   selected audio artifacts, and rebuilds publication. It is distinct from the post-Share correction
   path. Historical Markdown manifests are read-only and cannot be republished.

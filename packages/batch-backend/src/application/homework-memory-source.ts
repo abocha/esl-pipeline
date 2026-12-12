@@ -182,7 +182,7 @@ async function resolveAssignmentLineageKey(
         FROM jobs
         WHERE id = $1
 
-        UNION ALL
+        UNION
 
         SELECT j.id, j.source_job_id
         FROM jobs j
@@ -195,7 +195,8 @@ async function resolveAssignmentLineageKey(
       `,
       [jobId],
     );
-    return result.rows[0]?.id ?? jobId;
+    if (!result.rows[0]) throw new Error('Homework publication has no lineage root');
+    return result.rows[0].id;
   };
   return providedClient ? load(providedClient) : withPgClient(load);
 }
@@ -250,7 +251,7 @@ async function listSucceededLineageJobs(
           j.finished_at,
           j.updated_at
         FROM jobs j
-        INNER JOIN lineage l ON j.source_job_id = l.id
+        INNER JOIN lineage l ON j.source_job_id = l.id AND j.student_id = l.student_id
       )
       SELECT *
       FROM lineage

@@ -4,8 +4,9 @@ import type { BatchBackendConfig } from '../config/env.js';
 import {
   getHomeworkMemoryEntryById,
   getLatestReadyHomeworkMemoryByAssignmentLineageKey,
+  isHomeworkMemoryDispatchCurrent,
   markHomeworkMemoryEntryFailed,
-  supersedePendingHomeworkMemoryEntriesForAssignmentLineage,
+  supersedePendingHomeworkMemoryEntry,
 } from '../domain/homework-memory-repository.js';
 import { obsoleteMemoryReplayIntent } from '../domain/memory-replay-delivery.js';
 import { flattenGenerationRequestEnvelope } from './generation-request-envelope.js';
@@ -39,7 +40,7 @@ export interface ProcessHomeworkMemoryJobDependencies {
     getById: typeof getHomeworkMemoryEntryById;
     getLatestReadyByAssignmentLineageKey: typeof getLatestReadyHomeworkMemoryByAssignmentLineageKey;
     markFailed: typeof markHomeworkMemoryEntryFailed;
-    supersedePendingForAssignmentLineage: typeof supersedePendingHomeworkMemoryEntriesForAssignmentLineage;
+    supersedePending: typeof supersedePendingHomeworkMemoryEntry;
     obsoleteIntent?: typeof obsoleteMemoryReplayIntent;
   };
   snapshots: {
@@ -62,7 +63,7 @@ export async function processHomeworkMemoryJob(args: {
     getById: getHomeworkMemoryEntryById,
     getLatestReadyByAssignmentLineageKey: getLatestReadyHomeworkMemoryByAssignmentLineageKey,
     markFailed: markHomeworkMemoryEntryFailed,
-    supersedePendingForAssignmentLineage: supersedePendingHomeworkMemoryEntriesForAssignmentLineage,
+    supersedePending: supersedePendingHomeworkMemoryEntry,
   };
   const snapshots = args.overrides?.snapshots ?? {
     requestRefresh: requestStudentMemorySnapshotRefresh,
@@ -128,11 +129,9 @@ export async function processHomeworkMemoryJob(args: {
       latestReady &&
       (latestReady.contentHash ?? null) === source.contentHash
     ) {
-      await homeworkMemory.supersedePendingForAssignmentLineage({
-        assignmentLineageKey: source.assignmentLineageKey,
+      await homeworkMemory.supersedePending({
+        pendingEntryId: pendingEntry.id,
         supersededById: latestReady.id,
-        supersededAt: latestReady.generatedAt,
-        maxGeneratedAt: pendingEntry.generatedAt,
       });
       return;
     }
@@ -151,6 +150,15 @@ export async function processHomeworkMemoryJob(args: {
         const current = await homeworkMemory.getById(pendingEntry.id);
         if (current?.status !== 'pending')
           return { outcome: 'stale_discarded' as const, entry: null };
+        if (!(await isHomeworkMemoryDispatchCurrent(current))) {
+          await (homeworkMemory.obsoleteIntent ?? obsoleteMemoryReplayIntent)({
+            family: 'homework',
+            studentId: current.studentId,
+            pendingEntryId: current.id,
+            reason: 'publication_superseded',
+          });
+          return { outcome: 'stale_discarded' as const, entry: null };
+        }
         return generator({
           config: args.config.generation,
           request: {
@@ -170,12 +178,6 @@ export async function processHomeworkMemoryJob(args: {
       return;
     }
 
-    await homeworkMemory.supersedePendingForAssignmentLineage({
-      assignmentLineageKey: source.assignmentLineageKey,
-      supersededById: result.entry.id,
-      supersededAt: result.entry.generatedAt,
-      maxGeneratedAt: pendingEntry.generatedAt,
-    });
     await snapshots.requestRefresh({
       config: args.config,
       params: {

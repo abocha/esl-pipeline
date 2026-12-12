@@ -91,7 +91,7 @@ describe('historical assignment boundaries', () => {
           }),
           getLatestReadyByAssignmentLineageKey: vi.fn(),
           markFailed: vi.fn(),
-          supersedePendingForAssignmentLineage: vi.fn(),
+          supersedePending: vi.fn(),
         },
         snapshots: { requestRefresh: refresh },
       },

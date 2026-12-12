@@ -61,6 +61,11 @@ history cannot fall back to a recent-only bootstrap after genuine invalidation. 
 rebuild and coordinated API/worker/frontend rollout remain separately authorized operations; see
 [the continuity runbook](../operations/student-memory-replay-backfill.md#evidence-availability-and-continuity-esl-38).
 
+Automatic homework memory follows the latest eligible typed publication in backend sequence order.
+Restoring the content of the current ready entry reuses it. A late extraction cannot replace it or
+request a snapshot. Media reruns and extra publish targets leave memory unchanged. Memory failure
+does not change the published handout or URL.
+
 Ordinary homework/snapshot replay stays operator-owned and CLI-only. Durable replay keys distinguish
 resumption from new regeneration; cancellation and changed canonical source/current snapshot state
 fence late results. Snapshot completion links one canonical result atomically, and the existing

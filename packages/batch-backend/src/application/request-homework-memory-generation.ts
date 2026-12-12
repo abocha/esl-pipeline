@@ -67,6 +67,12 @@ export async function requestHomeworkMemoryGeneration(args: {
   });
 
   const sourceBundle = await source.resolveFromSucceededJob(args.params.jobId);
+  if (
+    sourceBundle.studentId !== args.params.studentId ||
+    sourceBundle.jobId !== args.params.jobId
+  ) {
+    return null;
+  }
   const publishKind = args.params.publishKind ?? 'initial';
   if (sourceBundle.assignmentLineageKey !== args.params.jobId && publishKind !== 'correction') {
     logger.info('Homework-memory generation rejected for non-correction descendant job', {
@@ -78,13 +84,9 @@ export async function requestHomeworkMemoryGeneration(args: {
     return null;
   }
 
-  await batchClaims.supersedeForOnlineWork({
-    workload: 'homework_memory',
-    canonicalScopeKey: sourceBundle.assignmentLineageKey,
-  });
-
   const requestedAt = now();
   const pending = await homeworkMemory.ensurePending({
+    automaticPublication: !args.params.replayKey?.trim(),
     replayKey: args.params.replayKey?.trim(),
     studentId: sourceBundle.studentId,
     jobId: sourceBundle.jobId,
@@ -113,7 +115,12 @@ export async function requestHomeworkMemoryGeneration(args: {
     publishTargets: sourceBundle.publishTargets,
   });
 
+  if (!pending) return null;
   if (pending.outcome === 'created' || pending.outcome === 'pending_exists') {
+    await batchClaims.supersedeForOnlineWork({
+      workload: 'homework_memory',
+      canonicalScopeKey: sourceBundle.assignmentLineageKey,
+    });
     await queue.reconcile(
       {
         kind: 'homework-memory-generate',

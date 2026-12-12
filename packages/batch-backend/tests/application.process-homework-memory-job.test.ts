@@ -43,7 +43,7 @@ describe('application/process-homework-memory-job', () => {
           }),
           getLatestReadyByAssignmentLineageKey: vi.fn(),
           markFailed: vi.fn(),
-          supersedePendingForAssignmentLineage: vi.fn(),
+          supersedePending: vi.fn(),
         },
         snapshots: {
           requestRefresh,
@@ -118,7 +118,7 @@ describe('application/process-homework-memory-job', () => {
           getById,
           getLatestReadyByAssignmentLineageKey: vi.fn().mockResolvedValue(null),
           markFailed: vi.fn(),
-          supersedePendingForAssignmentLineage: vi.fn(),
+          supersedePending: vi.fn(),
         },
         snapshots: { requestRefresh },
       },
@@ -174,7 +174,7 @@ describe('application/process-homework-memory-job', () => {
             }),
             getLatestReadyByAssignmentLineageKey: vi.fn().mockResolvedValue(null),
             markFailed,
-            supersedePendingForAssignmentLineage: vi.fn(),
+            supersedePending: vi.fn(),
           },
           snapshots: {
             requestRefresh: vi.fn(),
@@ -199,7 +199,7 @@ describe('application/process-homework-memory-job', () => {
       },
     });
     const requestRefresh = vi.fn().mockResolvedValue(null);
-    const supersedePendingForAssignmentLineage = vi.fn().mockResolvedValue([]);
+    const supersedePending = vi.fn();
 
     await processHomeworkMemoryJob({
       config: createTestConfig(),
@@ -252,7 +252,7 @@ describe('application/process-homework-memory-job', () => {
           }),
           getLatestReadyByAssignmentLineageKey: vi.fn().mockResolvedValue(null),
           markFailed: vi.fn(),
-          supersedePendingForAssignmentLineage,
+          supersedePending,
         },
         snapshots: {
           requestRefresh,
@@ -278,12 +278,7 @@ describe('application/process-homework-memory-job', () => {
         }),
       }),
     );
-    expect(supersedePendingForAssignmentLineage).toHaveBeenCalledWith({
-      assignmentLineageKey: 'lineage-1',
-      supersededById: 'homework-memory-1',
-      supersededAt: new Date('2026-03-20T00:00:00.000Z'),
-      maxGeneratedAt: new Date('2026-03-20T00:00:00.000Z'),
-    });
+    expect(supersedePending).not.toHaveBeenCalled();
     expect(requestRefresh).toHaveBeenCalledWith({
       config: expect.objectContaining({
         generation: expect.objectContaining({
@@ -313,7 +308,7 @@ describe('application/process-homework-memory-job', () => {
       assignment: assignmentFixture(),
     });
     const generator = vi.fn();
-    const supersedePendingForAssignmentLineage = vi.fn().mockResolvedValue([]);
+    const supersedePending = vi.fn();
     const requestRefresh = vi.fn();
 
     await processHomeworkMemoryJob({
@@ -347,7 +342,7 @@ describe('application/process-homework-memory-job', () => {
             generatedAt: new Date('2026-03-20T01:00:00.000Z'),
           }),
           markFailed: vi.fn(),
-          supersedePendingForAssignmentLineage,
+          supersedePending,
         },
         snapshots: {
           requestRefresh,
@@ -356,11 +351,9 @@ describe('application/process-homework-memory-job', () => {
     });
 
     expect(generator).not.toHaveBeenCalled();
-    expect(supersedePendingForAssignmentLineage).toHaveBeenCalledWith({
-      assignmentLineageKey: 'lineage-1',
+    expect(supersedePending).toHaveBeenCalledWith({
+      pendingEntryId: 'pending-1',
       supersededById: 'ready-1',
-      supersededAt: new Date('2026-03-20T01:00:00.000Z'),
-      maxGeneratedAt: new Date('2026-03-20T00:30:00.000Z'),
     });
     expect(requestRefresh).not.toHaveBeenCalled();
   });
@@ -371,7 +364,7 @@ describe('application/process-homework-memory-job', () => {
       entry: null,
     });
     const requestRefresh = vi.fn();
-    const supersedePendingForAssignmentLineage = vi.fn();
+    const supersedePending = vi.fn();
 
     await processHomeworkMemoryJob({
       config: createTestConfig(),
@@ -410,13 +403,13 @@ describe('application/process-homework-memory-job', () => {
           }),
           getLatestReadyByAssignmentLineageKey: vi.fn().mockResolvedValue(null),
           markFailed: vi.fn(),
-          supersedePendingForAssignmentLineage,
+          supersedePending,
         },
         snapshots: { requestRefresh },
       },
     });
 
-    expect(supersedePendingForAssignmentLineage).not.toHaveBeenCalled();
+    expect(supersedePending).not.toHaveBeenCalled();
     expect(requestRefresh).not.toHaveBeenCalled();
   });
 
@@ -429,7 +422,7 @@ describe('application/process-homework-memory-job', () => {
         generatedAt: new Date('2026-03-20T02:00:00.000Z'),
       },
     });
-    const supersedePendingForAssignmentLineage = vi.fn().mockResolvedValue([]);
+    const supersedePending = vi.fn();
     const requestRefresh = vi.fn().mockResolvedValue(null);
 
     await processHomeworkMemoryJob({
@@ -476,7 +469,7 @@ describe('application/process-homework-memory-job', () => {
             generatedAt: new Date('2026-03-20T01:00:00.000Z'),
           }),
           markFailed: vi.fn(),
-          supersedePendingForAssignmentLineage,
+          supersedePending,
         },
         snapshots: {
           requestRefresh,
@@ -485,12 +478,7 @@ describe('application/process-homework-memory-job', () => {
     });
 
     expect(generator).toHaveBeenCalled();
-    expect(supersedePendingForAssignmentLineage).toHaveBeenCalledWith({
-      assignmentLineageKey: 'lineage-1',
-      supersededById: 'homework-memory-replay-1',
-      supersededAt: new Date('2026-03-20T02:00:00.000Z'),
-      maxGeneratedAt: new Date('2026-03-20T01:30:00.000Z'),
-    });
+    expect(supersedePending).not.toHaveBeenCalled();
     expect(requestRefresh).toHaveBeenCalledWith({
       config: expect.objectContaining({
         generation: expect.objectContaining({
@@ -557,7 +545,7 @@ describe('application/process-homework-memory-job', () => {
             }),
             getLatestReadyByAssignmentLineageKey: vi.fn().mockResolvedValue(null),
             markFailed,
-            supersedePendingForAssignmentLineage: vi.fn(),
+            supersedePending: vi.fn(),
           },
           snapshots: { requestRefresh: vi.fn() },
           pacer: { run } as never,
