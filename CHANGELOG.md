@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.11.0] - 2026-12-12
+
+### Changed
+
+- Automated release from PR #533: feat(tutor): record confirmed student payments (https://github.com/abocha/esl-pipeline/pull/533)
+
 ## [25.10.4] - 2026-12-11
 
 ### Changed
