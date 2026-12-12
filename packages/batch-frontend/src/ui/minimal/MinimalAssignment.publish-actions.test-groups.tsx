@@ -40,6 +40,20 @@ function openTechnicalRerunSettings(user: ReturnType<typeof createMinimalUser>) 
   return user.click(screen.getByRole('button', { name: /^Technical rerun settings$/i }));
 }
 
+async function competingDraftAfterAutosave() {
+  const local = await vi.mocked(api.updateDraft).mock.results[0]!.value;
+  const text = makeAssignmentText('# Competing edit');
+  const remote = {
+    ...local,
+    ...typedDraftFields(text),
+    text,
+    workingVersion: 3,
+    contentHash: 'e'.repeat(64),
+  };
+  vi.mocked(api.fetchDraft).mockResolvedValue(remote);
+  return { local, remote };
+}
+
 export function registerPublishValidationTests() {
   describe('MinimalAssignment - publish validation', () => {
     beforeEach(() => {
@@ -194,52 +208,160 @@ export function registerPublishValidationTests() {
       expect(api.generateDraft).not.toHaveBeenCalled();
     });
 
-    it('retains a saved edit that loses Create confirmation and shares only after reconciliation', async () => {
-      const { user } = await renderPromptReadyAssignment();
-      const title = screen.getByRole('textbox', { name: /^Assignment title$/i });
-      title.textContent = 'My valid edit';
-      vi.useFakeTimers();
-      fireEvent.input(title);
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(5500);
-      });
-      vi.useRealTimers();
-      expect(api.updateDraft).toHaveBeenCalledTimes(1);
-      const local = await vi.mocked(api.updateDraft).mock.results[0]!.value;
-      const remoteText = makeAssignmentText('# Competing edit');
-      const remote = {
-        ...local,
-        ...typedDraftFields(remoteText),
-        text: remoteText,
-        workingVersion: 3,
-        contentHash: 'e'.repeat(64),
-      };
-      vi.mocked(api.fetchDraft).mockResolvedValue(remote);
-      vi.mocked(api.confirmAssignmentSessionStep).mockRejectedValueOnce(
-        new api.ArtifactWorkingConflictApiError({
-          workingVersion: remote.workingVersion,
-          contentHash: remote.contentHash,
-        }),
-      );
-      await user.click(screen.getByRole('button', { name: /Confirm and continue/i }));
-      expect(title.textContent).toBe('My valid edit');
-      expect(api.shareAssignmentSession).not.toHaveBeenCalled();
-      expect(api.updateDraft).toHaveBeenCalledTimes(1);
-      vi.mocked(api.updateDraft).mockResolvedValueOnce({ ...local, workingVersion: 4 });
-      await user.click(screen.getByRole('button', { name: /Save my local version/i }));
-      expect(api.updateDraft).toHaveBeenLastCalledWith('draft-1', local.text, 3);
-      await previewCurrentDraft(user);
-      expect(
-        vi.mocked(api.renderHtmlPreview).mock.calls.at(-1)?.[0].assignment?.metadata.title,
-      ).toBe('My valid edit');
-      expect(api.confirmAssignmentSessionStep).toHaveBeenLastCalledWith(
-        'session-1',
-        expect.objectContaining({ step: 'create', draftWorkingVersion: 4 }),
-      );
-      await user.click(screen.getByRole('button', { name: /Share assignment/i }));
-      expect(api.shareAssignmentSession).toHaveBeenCalledTimes(1);
-      expect(api.generateDraft).toHaveBeenCalledTimes(1);
-    });
+    it.each(['conflict only', 'focus first', 'conflict first'] as const)(
+      'retains the autosaved edit across competing Create and focus reads (%s)',
+      async (order) => {
+        const { user } = await renderPromptReadyAssignment();
+        const title = screen.getByRole('textbox', { name: /^Assignment title$/i });
+        title.textContent = 'My valid edit';
+        vi.useFakeTimers();
+        fireEvent.input(title);
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(5500);
+        });
+        vi.useRealTimers();
+        expect(api.updateDraft).toHaveBeenCalledTimes(1);
+        const { local, remote } = await competingDraftAfterAutosave();
+        let finishConflict!: () => void;
+        let finishFocus!: () => void;
+        if (order !== 'conflict only') {
+          vi.mocked(api.fetchDraft)
+            .mockImplementationOnce(
+              () =>
+                new Promise((resolve) => {
+                  finishConflict = () => resolve(remote);
+                }),
+            )
+            .mockImplementationOnce(
+              () =>
+                new Promise((resolve) => {
+                  finishFocus = () => resolve(remote);
+                }),
+            );
+        }
+        vi.mocked(api.confirmAssignmentSessionStep).mockRejectedValueOnce(
+          new api.ArtifactWorkingConflictApiError({
+            workingVersion: remote.workingVersion,
+            contentHash: remote.contentHash,
+          }),
+        );
+        await user.click(screen.getByRole('button', { name: /Confirm and continue/i }));
+        expect(api.fetchDraft).toHaveBeenCalledTimes(1);
+        if (order !== 'conflict only') {
+          await act(async () => {
+            globalThis.dispatchEvent(new Event('focus'));
+          });
+          await act(async () => (order === 'focus first' ? finishFocus() : finishConflict()));
+          await act(async () => (order === 'focus first' ? finishConflict() : finishFocus()));
+        }
+        expect(api.fetchDraft).toHaveBeenCalledTimes(order === 'conflict only' ? 1 : 2);
+        expect(title.textContent).toBe('My valid edit');
+        expect(screen.getByRole('button', { name: /Confirm and continue/i })).toHaveProperty(
+          'disabled',
+          true,
+        );
+        expect(api.shareAssignmentSession).not.toHaveBeenCalled();
+        expect(api.updateDraft).toHaveBeenCalledTimes(1);
+        vi.mocked(api.updateDraft).mockResolvedValueOnce({ ...local, workingVersion: 4 });
+        await user.click(screen.getByRole('button', { name: /Save my local version/i }));
+        expect(api.updateDraft).toHaveBeenLastCalledWith('draft-1', local.text, 3);
+        await previewCurrentDraft(user);
+        expect(
+          vi.mocked(api.renderHtmlPreview).mock.calls.at(-1)?.[0].assignment?.metadata.title,
+        ).toBe('My valid edit');
+        expect(api.confirmAssignmentSessionStep).toHaveBeenLastCalledWith(
+          'session-1',
+          expect.objectContaining({ step: 'create', draftWorkingVersion: 4 }),
+        );
+        await user.click(screen.getByRole('button', { name: /Share assignment/i }));
+        expect(api.shareAssignmentSession).toHaveBeenCalledTimes(1);
+        expect(api.generateDraft).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it.each(['local', 'saved'] as const)(
+      'refreshes a competing save after preview and publishes the %s choice with one Share identity',
+      async (choice) => {
+        const { user } = await renderPromptReadyAssignment();
+        const title = screen.getByRole('textbox', { name: /^Assignment title$/i });
+        title.textContent = 'My reviewed edit';
+        fireEvent.input(title);
+        await previewCurrentDraft(user);
+        const { local, remote } = await competingDraftAfterAutosave();
+        vi.mocked(api.shareAssignmentSession).mockRejectedValueOnce(
+          new Error('HTTP 409: assignment_share_dirty_recovery'),
+        );
+        await user.click(screen.getByRole('button', { name: /Share assignment/i }));
+        expect(api.fetchDraft).toHaveBeenCalledWith('draft-1');
+        expect(screen.getByRole('textbox', { name: /^Assignment title$/i }).textContent).toBe(
+          'My reviewed edit',
+        );
+        expect(api.shareAssignmentSession).toHaveBeenCalledTimes(1);
+        expect(api.updateDraft).toHaveBeenCalledTimes(1);
+        expect(screen.getByRole('button', { name: /Confirm and continue/i })).toHaveProperty(
+          'disabled',
+          true,
+        );
+        if (choice === 'local') {
+          vi.mocked(api.updateDraft).mockResolvedValueOnce({ ...local, workingVersion: 4 });
+          await user.click(screen.getByRole('button', { name: /Save my local version/i }));
+        } else {
+          await user.click(screen.getByRole('button', { name: /Use saved version/i }));
+          // The harness normally confirms the local fixture's hash.
+          const confirm = vi.mocked(api.confirmAssignmentSessionStep).getMockImplementation()!;
+          vi.mocked(api.confirmAssignmentSessionStep).mockImplementationOnce(async (...args) => {
+            const result = await confirm(...args);
+            result.session.confirmed.create!.draftHash = remote.contentHash;
+            return result;
+          });
+        }
+        expect(api.updateDraft).toHaveBeenLastCalledWith(
+          'draft-1',
+          local.text,
+          choice === 'local' ? 3 : 1,
+        );
+        await user.click(screen.getByRole('button', { name: /Confirm and continue/i }));
+        expect(api.confirmAssignmentSessionStep).toHaveBeenLastCalledWith(
+          'session-1',
+          expect.objectContaining({
+            step: 'create',
+            draftWorkingVersion: choice === 'local' ? 4 : 3,
+          }),
+        );
+        expect(screen.queryByTitle('Draft preview')).toBeNull();
+        expect(screen.getByRole('button', { name: /Share assignment/i })).toHaveProperty(
+          'disabled',
+          true,
+        );
+        await previewCurrentDraft(user);
+        expect(api.renderHtmlPreview).toHaveBeenCalledTimes(2);
+        expect(
+          vi.mocked(api.renderHtmlPreview).mock.calls.at(-1)?.[0].assignment?.metadata.title,
+        ).toBe(choice === 'local' ? 'My reviewed edit' : 'Competing edit');
+        await user.click(screen.getByRole('button', { name: /Share assignment/i }));
+        await screen.findByText(/Publishing assignment/i);
+        const shares = vi.mocked(api.shareAssignmentSession).mock.calls;
+        expect(shares).toHaveLength(2);
+        const jobId = shares[0]![1].requestId;
+        expect(shares[1]![1].requestId).toBe(jobId);
+        const subscription = vi
+          .mocked(api.subscribeToJobEvents)
+          .mock.calls.find(([, options]) => options?.jobIds?.includes(jobId));
+        await act(async () => {
+          subscription![0]({
+            type: 'job_state_changed',
+            jobId,
+            state: 'succeeded',
+            payload: { htmlUrl: 'https://example.com/reconciled.html' },
+          });
+        });
+        expect(
+          screen.getByRole('link', { name: /Open shared assignment/i }).getAttribute('href'),
+        ).toBe('https://example.com/reconciled.html');
+        expect(api.updateDraft).toHaveBeenCalledTimes(choice === 'local' ? 2 : 1);
+        expect(api.generateDraft).toHaveBeenCalledTimes(1);
+      },
+    );
 
     it('disables Share while its submission is in flight', async () => {
       const { user } = await renderPromptReadyAssignment();

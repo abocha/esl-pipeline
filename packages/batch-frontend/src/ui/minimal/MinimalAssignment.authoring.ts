@@ -584,7 +584,9 @@ export interface AuthoringController extends AuthoringState {
   runValidation: () => Promise<AssignmentValidationResponse>;
   saveDraft: () => Promise<DraftResponse | null>;
   flushDraftAutosave: () => Promise<DraftResponse | null>;
-  refreshDraftPreservingLocal: (options?: { forcePreserveLocal?: boolean }) => Promise<void>;
+  refreshDraftPreservingLocal: (options?: {
+    forcePreserveLocal?: boolean;
+  }) => Promise<DraftResponse | undefined>;
   previewDraft: () => Promise<void>;
   publishAssignment: (params: {
     onPublishedJob: (job: JobStatus) => void;
@@ -1176,17 +1178,21 @@ export function useMinimalAssignmentAuthoringController({
           latest.id === acknowledged.id &&
           (latest.workingVersion ?? 0) < (acknowledged.workingVersion ?? 0)
         )
-          return;
-        const localText = draftTextRef.current.trim();
-        const preserveCurrentText =
-          options?.forcePreserveLocal === true ||
-          draftLocalEditRevisionRef.current !== localEditRevision ||
-          localText !== durableText;
-        const remoteText = (latest.text ?? '').trim();
+          return acknowledged;
         const remoteChanged =
           latest.workingVersion !== acknowledged.workingVersion ||
           latest.contentHash !== acknowledged.contentHash;
+        // A second read of the same winner must not clear the conflict or replace the editor.
+        if (!remoteChanged && draftConflictTextRef.current !== null) return acknowledged;
+        const localText = draftTextRef.current.trim();
+        const preserveCurrentText =
+          options?.forcePreserveLocal === true ||
+          draftConflictTextRef.current !== null ||
+          draftLocalEditRevisionRef.current !== localEditRevision ||
+          localText !== durableText;
+        const remoteText = (latest.text ?? '').trim();
         const overlapsRemote = preserveCurrentText && remoteChanged && localText !== remoteText;
+        if (remoteChanged) dispatch({ type: 'preview_invalidated' });
         if (overlapsRemote) {
           draftConflictTextRef.current = localText;
         }
@@ -1203,6 +1209,7 @@ export function useMinimalAssignmentAuthoringController({
             },
           });
         }
+        return latest;
       } catch (error) {
         if (persistenceVersion !== authoringPersistenceVersionRef.current) return;
         dispatch({

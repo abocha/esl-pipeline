@@ -296,7 +296,7 @@ describe('AssignmentV1 authoring and historical access', () => {
       )
       .mockResolvedValue(draft(remote, 3));
     vi.mocked(api.updateDraft).mockRejectedValueOnce(conflict(3));
-    let refresh!: Promise<void>;
+    let refresh!: ReturnType<typeof result.current.refreshDraftPreservingLocal>;
     let reconcile!: Promise<void>;
     act(() => {
       refresh = result.current.refreshDraftPreservingLocal();
@@ -328,7 +328,7 @@ describe('AssignmentV1 authoring and historical access', () => {
           finish = resolve;
         }),
     );
-    let refresh!: Promise<void>;
+    let refresh!: ReturnType<typeof result.current.refreshDraftPreservingLocal>;
     act(() => {
       refresh = result.current.refreshDraftPreservingLocal();
     });
@@ -351,7 +351,7 @@ describe('AssignmentV1 authoring and historical access', () => {
           finish = resolve;
         }),
     );
-    let refresh!: Promise<void>;
+    let refresh!: ReturnType<typeof result.current.refreshDraftPreservingLocal>;
     act(() => {
       refresh = result.current.refreshDraftPreservingLocal();
     });
@@ -389,7 +389,7 @@ describe('AssignmentV1 authoring and historical access', () => {
           finish = resolve;
         }),
     );
-    let refresh!: Promise<void>;
+    let refresh!: ReturnType<typeof result.current.refreshDraftPreservingLocal>;
     act(() => {
       refresh = result.current.refreshDraftPreservingLocal();
     });

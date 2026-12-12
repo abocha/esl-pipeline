@@ -226,9 +226,11 @@ revision content/history are preserved.
   can acknowledge the immediate successor of the requested version only if both canonical hash
   and storage URI match. Resuming keeps blank guidance empty, and refreshing the active learner
   profile alone does not change confirmed Context recovery.
-  The frontend enables Share only when confirmed recovery and current artifacts are clean;
-  before reservation it drains pending recovery and returns a dirty session to its earliest
-  reconfirmation boundary. The backend owns confirmation prerequisites, lineage validation,
+  The frontend enables Share only when confirmed recovery and current artifacts are clean.
+  It drains pending recovery before reservation. If Share fails without a reserved job, it checks
+  the working draft independently of the session revision and returns dirty work to its earliest
+  reconfirmation step. A competing draft requires a new preview after reconciliation.
+  The backend owns confirmation prerequisites, lineage validation,
   invalidation, stable Share reservation/retry, and the canonical active/completed predicate.
 - Routine tutor Save/Refresh responsibility is absent. Stable data refreshes only on load, focus, or
   mutation completion; async recording/job and pending initial profile enrichment work poll. Navigation guards only unrecovered or

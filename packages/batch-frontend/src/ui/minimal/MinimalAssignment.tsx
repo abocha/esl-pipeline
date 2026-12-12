@@ -2413,6 +2413,7 @@ export const MinimalAssignment: React.FC = () => {
         };
       });
       if (!confirmed) return;
+      setAssignmentShareError(null);
       setActiveStep('review');
       return;
     }
@@ -2596,10 +2597,14 @@ export const MinimalAssignment: React.FC = () => {
     const requestId =
       initialSession.shareJobId ?? shareRequestRef.current ?? globalThis.crypto.randomUUID();
     shareRequestRef.current = requestId;
-    const returnToDirtyRecovery = (session: AssignmentSession): boolean => {
-      const decision = canShareAssignment(session, assignmentWorkingArtifacts);
+    const returnToDirtyRecovery = (
+      session: AssignmentSession,
+      draft = assignmentWorkingArtifacts.draft,
+    ): boolean => {
+      const artifacts = { ...assignmentWorkingArtifacts, draft };
+      const decision = canShareAssignment(session, artifacts);
       if (decision.allowed) return false;
-      const dirtyStep = findResumeStep(session, assignmentWorkingArtifacts);
+      const dirtyStep = findResumeStep(session, artifacts);
       setAssignmentShareError(`Sharing paused. ${decision.reason}`);
       setAssignmentRecoveryNotice(
         `Review and confirm ${dirtyStep === 'source' ? 'Lesson source' : dirtyStep === 'context' ? 'Teaching context' : 'Create'} before sharing.`,
@@ -2659,7 +2664,16 @@ export const MinimalAssignment: React.FC = () => {
           await presentSharedJob(resumed.job, resumed.session);
           return;
         }
-        if (latest && returnToDirtyRecovery(latest)) return;
+        if (latest) {
+          // A draft save advances its own version without changing the session revision.
+          // Check the accepted read directly, before React renders the new working copy.
+          const draft =
+            latest.confirmedStep === 'create' && latest.draftId === authoring.draft?.id
+              ? await authoring.refreshDraftPreservingLocal({ forcePreserveLocal: true })
+              : undefined;
+          if (activeAssignmentSessionRef.current?.id !== latest.id) return;
+          if (returnToDirtyRecovery(latest, draft)) return;
+        }
         const message = error instanceof Error ? error.message : 'Unable to share this assignment.';
         setAssignmentShareError(message);
         setAssignmentSaveState(
@@ -3030,7 +3044,15 @@ export const MinimalAssignment: React.FC = () => {
           }
         }
         if (!isCurrentFocus()) return;
-        await Promise.all([refreshTranscriptPreservingLocal(), refreshDraftPreservingLocal()]);
+        await Promise.all([
+          refreshTranscriptPreservingLocal(),
+          // The editor may already be autosaved when a competing Create or Share read arrives.
+          refreshDraftPreservingLocal({
+            forcePreserveLocal: Boolean(
+              current?.confirmed.context && !current.shareJobId && !current.historicalReadOnly,
+            ),
+          }),
+        ]);
         if (!isCurrentFocus()) return;
         if (!preserveContextLineage) {
           refreshSelectedProfile();

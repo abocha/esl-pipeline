@@ -400,8 +400,10 @@ behavior only, not backend persistence or live provider success.
 - Cross-tab session and artifact conflicts retain the tutor's local buffer, adopt the newest server
   revision only as a compare-and-swap base, and suppress automatic overwrite until the tutor
   explicitly reconciles the visible value. This also protects an autosaved edit if a competing
-  save arrives before Create confirmation. The tutor can reconcile, confirm and preview the
-  retained draft without generating it again.
+  save arrives before Create confirmation, even if a focus refresh overlaps the conflict read.
+  When Share fails before reservation, recovery checks the draft separately from the session.
+  A newer draft invalidates the preview. The tutor can choose the local or saved version, confirm
+  Create and preview again without regenerating the assignment.
 - Browser unload, router links, Back/Forward, and Logout are guarded only while local work is not
   durably recovered or a mutation outcome is ambiguous. Durable-but-unconfirmed recovery does not
   produce a data-loss warning. Pending debounced recovery is flushed and fully drained before SPA
