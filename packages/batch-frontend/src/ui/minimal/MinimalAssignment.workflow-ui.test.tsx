@@ -693,6 +693,165 @@ describe('MinimalAssignment - staged workflow UI', () => {
     );
   });
 
+  it.each(['lookup', 'settings', 'focus'] as const)(
+    'keeps completed Share when an older reservation arrives from %s',
+    async (delayed) => {
+      const { user } = await renderPreviewReadyAssignment();
+      const base = await api.fetchAssignmentSession('session-resumed');
+      const reserved = { ...base, revision: 9, shareJobId: 'other-request' };
+      const completed = makeAssignmentSession({
+        ...reserved,
+        confirmedStep: 'share',
+        revision: 10,
+      });
+      const job = makeJobStatus({ jobId: reserved.shareJobId, state: 'queued' });
+      vi.mocked(api.getJobStatus).mockResolvedValue(job);
+      let finish!: (session: typeof base) => void;
+      const pending = new Promise<typeof base>((resolve) => {
+        finish = resolve;
+      });
+      const fetch = vi.mocked(api.fetchAssignmentSession).mockClear();
+      if (delayed === 'settings') {
+        vi.mocked(api.updateAssignmentSessionRecovery).mockImplementationOnce(async () => {
+          throw new api.AssignmentSessionConflictApiError(await pending);
+        });
+      } else if (delayed === 'lookup') {
+        vi.mocked(api.shareAssignmentSession).mockImplementationOnce(async (_, request) => {
+          reserved.shareJobId = request.requestId;
+          completed.shareJobId = request.requestId;
+          job.jobId = request.requestId;
+          throw new Error('response lost');
+        });
+        fetch.mockReturnValueOnce(pending);
+      }
+      fetch.mockResolvedValue(completed);
+      if (delayed !== 'focus') {
+        await user.click(screen.getByRole('button', { name: /Share assignment/i }));
+      }
+      expect(fetch).toHaveBeenCalledTimes(delayed === 'lookup' ? 1 : 0);
+      await act(async () => {
+        globalThis.dispatchEvent(new Event('focus'));
+      });
+      expect(screen.getByText(/Publishing assignment/i)).toBeTruthy();
+      await act(async () => {
+        if (delayed === 'focus') {
+          fetch.mockResolvedValueOnce(reserved);
+          globalThis.dispatchEvent(new Event('focus'));
+        } else finish(reserved);
+      });
+      expect(api.shareAssignmentSession).toHaveBeenCalledTimes(delayed === 'lookup' ? 1 : 0);
+      expect(screen.queryByRole('button', { name: /Share assignment/i })).toBeNull();
+      expect(screen.queryByText(/Another Share request|Could not save this step/i)).toBeNull();
+      expect(screen.getByText(/Publishing assignment/i)).toBeTruthy();
+      await user.click(screen.getByRole('button', { name: /Step 4Create/i }));
+      expect(screen.getAllByText('Draft markdown').length).toBeGreaterThan(0);
+      expect(screen.queryByRole('textbox', { name: /^Assignment title$/i })).toBeNull();
+    },
+  );
+
+  it('uses the newer Share reservation from focus when the original lookup is stale', async () => {
+    const { user } = await renderPreviewReadyAssignment();
+    const base = await api.fetchAssignmentSession('session-resumed');
+    let resolveLookup!: (session: typeof base) => void;
+    const pending = new Promise<typeof base>((resolve) => {
+      resolveLookup = resolve;
+    });
+    const reserved = { ...base, revision: 9, shareJobId: '' };
+    vi.mocked(api.shareAssignmentSession)
+      .mockImplementationOnce(async (_, request) => {
+        reserved.shareJobId = request.requestId;
+        throw new Error('response lost');
+      })
+      .mockImplementationOnce(async () => ({
+        session: makeAssignmentSession({ ...reserved, confirmedStep: 'share', revision: 10 }),
+        job: makeJobStatus({ jobId: reserved.shareJobId, state: 'queued' }),
+      }));
+    vi.mocked(api.fetchAssignmentSession).mockReturnValueOnce(pending).mockResolvedValue(reserved);
+    await user.click(screen.getByRole('button', { name: /Share assignment/i }));
+    await act(async () => {
+      globalThis.dispatchEvent(new Event('focus'));
+    });
+    await act(async () => {
+      resolveLookup({ ...base, revision: 8 });
+    });
+    expect(api.shareAssignmentSession).toHaveBeenCalledTimes(2);
+    expect(api.shareAssignmentSession).toHaveBeenLastCalledWith(base.id, {
+      expectedRevision: 9,
+      requestId: reserved.shareJobId,
+    });
+    expect(screen.getByText(/Publishing assignment/i)).toBeTruthy();
+  });
+
+  it.each(['reserved', 'completed', 'replayed'] as const)(
+    'recovers a %s Share on ordinary retry after losing the response and first lookup',
+    async (outcome) => {
+      const { user } = await renderPreviewReadyAssignment();
+      const base = await api.fetchAssignmentSession('session-resumed');
+      const reserved = { ...base, revision: 9, shareJobId: '' };
+      const completed = makeAssignmentSession({
+        ...reserved,
+        confirmedStep: 'share',
+        revision: 10,
+      });
+      const job = makeJobStatus({ state: 'queued' });
+      vi.mocked(api.getJobStatus).mockResolvedValue(job);
+      vi.mocked(api.shareAssignmentSession)
+        .mockImplementationOnce(async (_, request) => {
+          reserved.shareJobId = request.requestId;
+          completed.shareJobId = request.requestId;
+          job.jobId = request.requestId;
+          throw new Error('response lost');
+        })
+        .mockImplementationOnce(async () => {
+          if (outcome === 'replayed') throw new Error('replay response lost');
+          return { session: completed, job };
+        });
+      vi.mocked(api.fetchAssignmentSession)
+        .mockRejectedValueOnce(new Error('offline'))
+        .mockResolvedValueOnce(outcome === 'completed' ? completed : reserved)
+        .mockResolvedValue(completed);
+      const share = screen.getByRole('button', { name: /Share assignment/i });
+      await user.click(share);
+      expect(api.shareAssignmentSession).toHaveBeenCalledTimes(1);
+      vi.mocked(api.updateAssignmentSessionRecovery).mockRejectedValue(
+        new Error('HTTP 409: assignment_session_share_in_progress'),
+      );
+      await user.click(share);
+      expect(screen.getByText(/Publishing assignment/i)).toBeTruthy();
+      const requests = vi
+        .mocked(api.shareAssignmentSession)
+        .mock.calls.map(([, request]) => request);
+      expect(requests).toEqual([
+        expect.objectContaining({ requestId: reserved.shareJobId }),
+        ...(outcome === 'completed'
+          ? []
+          : [{ expectedRevision: 9, requestId: reserved.shareJobId }]),
+      ]);
+      expect(screen.queryByRole('button', { name: /Share assignment/i })).toBeNull();
+      expect(api.generateDraft).not.toHaveBeenCalled();
+    },
+  );
+
+  it('recognizes another Share reservation before the settings write without a submission', async () => {
+    const { user } = await renderPreviewReadyAssignment();
+    const base = await api.fetchAssignmentSession('session-resumed');
+    vi.mocked(api.updateAssignmentSessionRecovery).mockRejectedValueOnce(
+      new Error('HTTP 409: assignment_session_share_in_progress'),
+    );
+    vi.mocked(api.fetchAssignmentSession).mockResolvedValue({
+      ...base,
+      revision: 9,
+      shareJobId: 'other-request',
+    });
+    await user.click(screen.getByRole('button', { name: /Share assignment/i }));
+    expect(screen.getByText(/Another Share request/i)).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Share assignment/i })).toHaveProperty(
+      'disabled',
+      true,
+    );
+    expect(api.shareAssignmentSession).not.toHaveBeenCalled();
+  });
+
   it('resumes an already reserved Share with its stable job ID after remount', async () => {
     const reserved = makeAssignmentSession({
       id: 'session-reserved',
@@ -793,6 +952,36 @@ describe('MinimalAssignment - staged workflow UI', () => {
     expect(api.shareAssignmentSession).toHaveBeenCalledTimes(1);
   });
 
+  it('checks status without submitting again after all completed Share job reads fail', async () => {
+    await renderPreviewReadyAssignment();
+    const base = await api.fetchAssignmentSession('session-resumed');
+    const completed = makeAssignmentSession({
+      ...base,
+      confirmedStep: 'share',
+      shareJobId: 'linked-job',
+      revision: 10,
+    });
+    vi.mocked(api.shareAssignmentSession).mockRejectedValueOnce(new Error('response lost'));
+    vi.mocked(api.fetchAssignmentSession).mockResolvedValueOnce(completed);
+    vi.mocked(api.getJobStatus).mockRejectedValue(new Error('offline'));
+    vi.useFakeTimers();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Share assignment/i }));
+      await vi.advanceTimersByTimeAsync(1_250);
+    });
+    expect(api.getJobStatus).toHaveBeenCalledTimes(3);
+    expect(screen.queryByRole('button', { name: /Share assignment/i })).toBeNull();
+    vi.mocked(api.getJobStatus).mockResolvedValue(
+      makeJobStatus({ jobId: 'linked-job', state: 'queued' }),
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Check publication status/i }));
+    });
+    expect(api.getJobStatus).toHaveBeenLastCalledWith('linked-job');
+    expect(screen.getByText(/Publishing assignment/i)).toBeTruthy();
+    expect(api.shareAssignmentSession).toHaveBeenCalledTimes(1);
+  });
+
   it('routes a direct completed-session URL to its linked historical job', async () => {
     const completed = makeAssignmentSession({
       id: 'session-completed',
@@ -850,7 +1039,7 @@ describe('MinimalAssignment - staged workflow UI', () => {
     const recoveryCalls = vi.mocked(api.updateAssignmentSessionRecovery).mock.calls.length;
     vi.mocked(api.fetchAssignmentSession).mockResolvedValueOnce(
       makeAssignmentSession({
-        id: 'session-1',
+        id: 'session-resumed',
         studentId: 'student-alex',
         recordingId: 'rec-1',
         transcriptId: 'tx-1',

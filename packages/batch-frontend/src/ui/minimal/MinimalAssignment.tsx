@@ -410,8 +410,23 @@ export const MinimalAssignment: React.FC = () => {
     Promise.resolve(null),
   );
   const assignmentSessionMutationSequenceRef = useRef(0);
-  const activeAssignmentSessionIdRef = useRef<string | null>(null);
   const activeAssignmentSessionRef = useRef<AssignmentSession | null>(null);
+  const [activeAssignmentSession, renderAssignmentSession] = useState<AssignmentSession | null>(
+    null,
+  );
+  // Reads and writes can settle between renders. Advance the ref and UI together,
+  // and let callers discard any side effects belonging to an obsolete response.
+  const setActiveAssignmentSession = useCallback(
+    (next: AssignmentSession | null, opening = false) => {
+      const current = activeAssignmentSessionRef.current;
+      if (next && current && (next.id === current.id ? next.revision < current.revision : !opening))
+        return false;
+      activeAssignmentSessionRef.current = next;
+      renderAssignmentSession(next);
+      return true;
+    },
+    [],
+  );
   const sourceAttachmentInFlightRef = useRef<{
     sessionId: string;
     hydrationId: number;
@@ -626,7 +641,10 @@ export const MinimalAssignment: React.FC = () => {
   const { reviewLinkedLessonCharge, requireFreshLessonChargeReview, chargeReview } =
     useLessonChargeReview(source.selectedStudentId);
   const { applyHydratedSnapshot: applyContextHydration } = context;
-  const getActiveAssignmentSessionId = useCallback(() => activeAssignmentSessionIdRef.current, []);
+  const getActiveAssignmentSessionId = useCallback(
+    () => activeAssignmentSessionRef.current?.id ?? null,
+    [],
+  );
 
   const authoring = useMinimalAssignmentAuthoringController({
     recordingId: source.recording?.recordingId ?? null,
@@ -831,6 +849,7 @@ export const MinimalAssignment: React.FC = () => {
   }, []);
 
   const resume = useMinimalAssignmentResume({
+    setActiveAssignmentSession,
     applyHydratedSnapshot,
     applyCurrentJobStatus,
     invalidateDraftGenerationRequests: invalidateAuthoringGeneration,
@@ -847,8 +866,6 @@ export const MinimalAssignment: React.FC = () => {
     currentSelectedProfileId: context.selectedProfileId,
     onInitialHydrationResolved: handleInitialHydrationResolved,
   });
-  const activeAssignmentSession = resume.activeAssignmentSession;
-  const setActiveAssignmentSession = resume.setActiveAssignmentSession;
   const openAssignmentSession = resume.openAssignmentSession;
   const currentLearnerProfile =
     learnerContext?.assignmentSessionId === activeAssignmentSession?.id &&
@@ -865,8 +882,6 @@ export const MinimalAssignment: React.FC = () => {
     }),
     [currentLearnerProfile?.revisionId, currentLearnerProfile?.revisionHash],
   );
-  activeAssignmentSessionIdRef.current = activeAssignmentSession?.id ?? null;
-  activeAssignmentSessionRef.current = activeAssignmentSession;
 
   useEffect(() => {
     const canonical = source.canonicalAssignmentResume;
@@ -891,6 +906,7 @@ export const MinimalAssignment: React.FC = () => {
   const assignmentSessionWritesAllowed = useCallback(() => {
     const session = activeAssignmentSessionRef.current;
     if (
+      session?.shareJobId ||
       isTranscriptOnlyCompleted(session) ||
       session?.historicalReadOnly ||
       (session?.confirmed.create && !session.confirmed.create.artifact) ||
@@ -912,9 +928,8 @@ export const MinimalAssignment: React.FC = () => {
       const cleaned = Object.fromEntries(
         Object.entries(patch).filter(([, value]) => value !== undefined),
       ) as UpdateAssignmentSessionRecoveryRequest['patch'];
-      if (Object.keys(cleaned).length === 0) {
-        return activeAssignmentSession;
-      }
+      if (Object.keys(cleaned).length === 0) return activeAssignmentSessionRef.current;
+      if (activeAssignmentSessionRef.current?.shareJobId) return null;
 
       const mutationSequence = assignmentSessionMutationSequenceRef.current + 1;
       const mutationHydrationId = hydrationIdRef.current;
@@ -922,12 +937,10 @@ export const MinimalAssignment: React.FC = () => {
       setAssignmentSaveState('saving');
       const run = assignmentSessionMutationQueueRef.current
         .catch(() => null)
-        .then(async (latest) => {
+        .then(async () => {
           if (hydrationIdRef.current !== mutationHydrationId) return null;
-          const current = latest ?? activeAssignmentSessionRef.current;
-          if (!current && jobStatus?.jobId) {
-            return null;
-          }
+          const current = activeAssignmentSessionRef.current;
+          if (current?.shareJobId) return null;
           if (!current) return null;
           const nextLessonId = cleaned.lessonId === undefined ? current.lessonId : cleaned.lessonId;
           const reviewedLesson = nextLessonId
@@ -955,8 +968,7 @@ export const MinimalAssignment: React.FC = () => {
             if (hydrationIdRef.current !== mutationHydrationId) return null;
             if (!(error instanceof AssignmentSessionConflictApiError)) throw error;
             const latest = error.latestSession;
-            activeAssignmentSessionRef.current = latest;
-            setActiveAssignmentSession(latest);
+            if (!setActiveAssignmentSession(latest)) return null;
             const overlapsRemote = Object.keys(cleaned).some(
               (key) =>
                 JSON.stringify(latest[key as keyof AssignmentSession]) !==
@@ -975,8 +987,7 @@ export const MinimalAssignment: React.FC = () => {
             });
           }
           if (hydrationIdRef.current !== mutationHydrationId) return null;
-          activeAssignmentSessionRef.current = saved;
-          setActiveAssignmentSession(saved);
+          if (!setActiveAssignmentSession(saved)) return null;
           return saved;
         });
       assignmentSessionMutationQueueRef.current = run;
@@ -989,12 +1000,16 @@ export const MinimalAssignment: React.FC = () => {
         }
         return saved;
       } catch (error) {
+        if (
+          hydrationIdRef.current !== mutationHydrationId ||
+          activeAssignmentSessionRef.current?.shareJobId
+        )
+          return null;
         if (error instanceof AssignmentLessonConflictApiError) {
+          if (!setActiveAssignmentSession(error.latestSession)) return null;
           assignmentSessionPersistenceSuppressedRef.current = true;
           assignmentSessionUserEditedRef.current = false;
           resetPendingSessionRecovery();
-          activeAssignmentSessionRef.current = error.latestSession;
-          setActiveAssignmentSession(error.latestSession);
           if (error.latestSession.lessonId)
             requireFreshLessonChargeReview(error.latestSession.lessonId);
           setAssignmentSaveState('conflict');
@@ -1034,8 +1049,6 @@ export const MinimalAssignment: React.FC = () => {
       }
     },
     [
-      activeAssignmentSession,
-      jobStatus?.jobId,
       openAssignmentSession,
       setActiveAssignmentSession,
       reviewLinkedLessonCharge,
@@ -1113,10 +1126,10 @@ export const MinimalAssignment: React.FC = () => {
       setAssignmentSaveState('saving');
       const run = assignmentSessionMutationQueueRef.current
         .catch(() => null)
-        .then(async (latest) => {
+        .then(async () => {
           if (!isCurrentMutation()) return null;
-          const current = latest ?? activeAssignmentSessionRef.current;
-          if (!current) return null;
+          const current = activeAssignmentSessionRef.current;
+          if (!current || current.shareJobId) return null;
           const request = buildRequest(current);
           let response;
           try {
@@ -1145,14 +1158,12 @@ export const MinimalAssignment: React.FC = () => {
                 'The confirmation response was lost and its outcome could not be checked.',
               );
             }
-            activeAssignmentSessionRef.current = serverSession;
-            setActiveAssignmentSession(serverSession);
+            if (!setActiveAssignmentSession(serverSession)) return null;
             if (!isAssignmentConfirmationApplied(serverSession, request)) throw error;
             response = { session: serverSession, invalidated: [] };
           }
           if (!isCurrentMutation()) return null;
-          activeAssignmentSessionRef.current = response.session;
-          setActiveAssignmentSession(response.session);
+          if (!setActiveAssignmentSession(response.session)) return null;
           if (response.invalidated.includes('prompt') || response.invalidated.includes('draft')) {
             invalidateAuthoringGeneration();
             resetAuthoring();
@@ -1289,8 +1300,7 @@ export const MinimalAssignment: React.FC = () => {
               }
             : {}),
         });
-        activeAssignmentSessionRef.current = created;
-        setActiveAssignmentSession(created);
+        if (!setActiveAssignmentSession(created)) return;
         clearAssignmentResumeQuery();
         setEntrySummary({ learnerName: learner.name, state: 'unfinished', origin: 'new' });
         setEntryView('summary');
@@ -1302,8 +1312,7 @@ export const MinimalAssignment: React.FC = () => {
           assignmentSessionPersistenceSuppressedRef.current = true;
           assignmentSessionUserEditedRef.current = false;
           resetPendingSessionRecovery();
-          activeAssignmentSessionRef.current = error.latestSession;
-          setActiveAssignmentSession(error.latestSession);
+          if (!setActiveAssignmentSession(error.latestSession)) return;
           if (error.latestSession.lessonId)
             requireFreshLessonChargeReview(error.latestSession.lessonId);
           setAssignmentRecoveryError(error.message);
@@ -1430,8 +1439,11 @@ export const MinimalAssignment: React.FC = () => {
             } catch (error) {
               if (!(error instanceof AssignmentSessionConflictApiError)) throw error;
               session = error.latestSession;
-              activeAssignmentSessionRef.current = session;
-              setActiveAssignmentSession(session);
+              if (
+                hydrationIdRef.current !== hydrationAtStart ||
+                !setActiveAssignmentSession(session)
+              )
+                return false;
               result = await attachAssignmentSource(session.id, {
                 expectedRevision: session.revision,
                 recordingId,
@@ -1454,8 +1466,7 @@ export const MinimalAssignment: React.FC = () => {
               setActiveStep(opened.destination);
               setAssignmentRecoveryNotice(null);
             } else {
-              activeAssignmentSessionRef.current = result.session;
-              setActiveAssignmentSession(result.session);
+              if (!setActiveAssignmentSession(result.session)) return false;
               assignmentSessionMilestoneRef.current.recordingId = recordingId;
               assignmentSessionMilestoneRef.current.transcriptId = transcriptId;
               setAssignmentRecoveryNotice(null);
@@ -1975,8 +1986,7 @@ export const MinimalAssignment: React.FC = () => {
             activeAssignmentSessionRef.current?.revision !== activeAssignmentSession.revision
           )
             return;
-          activeAssignmentSessionRef.current = latest;
-          setActiveAssignmentSession(latest);
+          if (!setActiveAssignmentSession(latest)) return;
           if (!isTranscriptOnlyCompleted(latest)) {
             setReviewedTranscript(null);
             finishAttemptRef.current = null;
@@ -2478,9 +2488,7 @@ export const MinimalAssignment: React.FC = () => {
       if (!(await flushPendingSessionRecovery())) return;
       await assignmentSessionMutationQueueRef.current.catch(() => null);
       const response = await finishTranscriptAssignmentSession(current.id, request);
-      activeAssignmentSessionRef.current = response.session;
-      setActiveAssignmentSession(response.session);
-      assignmentSessionMutationQueueRef.current = Promise.resolve(response.session);
+      if (!setActiveAssignmentSession(response.session)) return;
       setAssignmentSaveState('saved');
       setActiveStep('review');
       if (response.session.studentId) {
@@ -2497,10 +2505,8 @@ export const MinimalAssignment: React.FC = () => {
         error instanceof AssignmentSessionConflictApiError
           ? error.latestSession
           : await fetchAssignmentSession(current.id).catch(() => null);
+      if (latest && !setActiveAssignmentSession(latest)) return;
       if (latest && isTranscriptFinishApplied(latest, request)) {
-        activeAssignmentSessionRef.current = latest;
-        setActiveAssignmentSession(latest);
-        assignmentSessionMutationQueueRef.current = Promise.resolve(latest);
         setAssignmentSaveState('saved');
       } else if (
         latest &&
@@ -2519,9 +2525,6 @@ export const MinimalAssignment: React.FC = () => {
           `Could not finish this transcript: ${error instanceof Error ? error.message : 'Try again.'}`,
         );
       } else if (latest) {
-        activeAssignmentSessionRef.current = latest;
-        setActiveAssignmentSession(latest);
-        assignmentSessionMutationQueueRef.current = Promise.resolve(latest);
         setAssignmentSaveState('conflict');
         setAssignmentConfirmationError(
           'The lesson changed. Review the current transcript before finishing.',
@@ -2559,9 +2562,7 @@ export const MinimalAssignment: React.FC = () => {
     setAssignmentConfirmationError(null);
     try {
       const response = await startHomeworkAssignmentSession(current.id, request);
-      activeAssignmentSessionRef.current = response.session;
-      setActiveAssignmentSession(response.session);
-      assignmentSessionMutationQueueRef.current = Promise.resolve(response.session);
+      if (!setActiveAssignmentSession(response.session)) return;
       setReviewedTranscript(null);
       finishAttemptRef.current = null;
       setAssignmentSaveState('saved');
@@ -2572,9 +2573,7 @@ export const MinimalAssignment: React.FC = () => {
           ? error.latestSession
           : await fetchAssignmentSession(current.id).catch(() => null);
       if (latest) {
-        activeAssignmentSessionRef.current = latest;
-        setActiveAssignmentSession(latest);
-        assignmentSessionMutationQueueRef.current = Promise.resolve(latest);
+        if (!setActiveAssignmentSession(latest)) return;
         setAssignmentSaveState('saved');
         if (latest.homeworkIntent === 'create') {
           const reopened = await openAssignmentSession(latest.id);
@@ -2595,12 +2594,36 @@ export const MinimalAssignment: React.FC = () => {
     }
   }, [openAssignmentSession, setActiveAssignmentSession, transcriptWorkflowBusy]);
 
+  const applyJobStatusTransition = resume.applyJobStatusTransition;
+  const loadCompletedShareJob = useCallback(
+    async (session: AssignmentSession, jobId = session.shareJobId) => {
+      if (!jobId) return;
+      const hydration = hydrationIdRef.current;
+      const stillCurrent = () =>
+        hydration === hydrationIdRef.current && activeAssignmentSessionRef.current === session;
+      setAssignmentSaveState('saved');
+      setAssignmentRecoveryError(null);
+      setAssignmentShareError(null);
+      try {
+        const job = await getJobStatusWithRecoveryRetry(jobId);
+        if (stillCurrent()) applyJobStatusTransition(job);
+      } catch {
+        if (stillCurrent())
+          setAssignmentShareError('Share was accepted. Publication status is unavailable.');
+      }
+    },
+    [applyJobStatusTransition],
+  );
+
   const handleShareAssignment = useCallback(async () => {
     if (!authoring.draftValid) return;
     const initialSession = activeAssignmentSessionRef.current;
     if (!initialSession || initialSession.confirmedStep !== 'create') return;
     if (initialSession.shareJobId && initialSession.shareJobId !== shareRequestRef.current) return;
     const shareHydration = hydrationIdRef.current;
+    const isCurrentShare = () =>
+      shareHydration === hydrationIdRef.current &&
+      activeAssignmentSessionRef.current?.id === initialSession.id;
     if (shareReconciliationInFlightRef.current) return;
     shareReconciliationInFlightRef.current = true;
     setSharingAssignment(true);
@@ -2631,10 +2654,7 @@ export const MinimalAssignment: React.FC = () => {
         session.confirmedStep === 'create' && session.draftId === authoring.draft?.id
           ? await authoring.refreshDraftPreservingLocal({ forcePreserveLocal: true })
           : undefined;
-      if (
-        shareHydration !== hydrationIdRef.current ||
-        activeAssignmentSessionRef.current?.id !== session.id
-      )
+      if (!isCurrentShare() || activeAssignmentSessionRef.current?.revision !== session.revision)
         return true;
       if (
         returnToDirtyRecovery(session) ||
@@ -2650,24 +2670,87 @@ export const MinimalAssignment: React.FC = () => {
       );
       return true;
     };
-    const presentSharedJob = async (job: JobStatus, session?: AssignmentSession) => {
-      if (shareHydration !== hydrationIdRef.current) return;
-      activeAssignmentSessionRef.current = session ?? null;
-      setActiveAssignmentSession(session ?? null);
-      setJobStatusState(job);
-      resume.applyJobStatusTransition(job);
+    const submit = async (session: AssignmentSession) => {
+      const response = await shareAssignmentSession(session.id, {
+        expectedRevision: session.revision,
+        requestId,
+      });
+      if (!isCurrentShare() || !setActiveAssignmentSession(response.session)) return;
+      applyJobStatusTransition(response.job);
+      setAssignmentRecoveryError(null);
+      setAssignmentShareError(null);
       setAssignmentSaveState('saved');
-      await resume.loadResumeJobs();
+      await resumeLoadResumeJobs();
+    };
+    // A reservation freezes settings before the server even compares revisions.
+    // A failed settings drain and a lost Share response therefore need the same read.
+    const reconcileShare = async (error?: unknown) => {
+      if (!isCurrentShare()) return;
+      const current = activeAssignmentSessionRef.current;
+      const observed =
+        !error && current?.shareJobId
+          ? current
+          : error instanceof AssignmentSessionConflictApiError
+            ? error.latestSession
+            : await fetchAssignmentSession(initialSession.id).catch(() => null);
+      if (!isCurrentShare()) return;
+      if (observed) setActiveAssignmentSession(observed);
+      // Focus can see the reservation while this lookup is in flight. Its automatic
+      // resume is blocked by this operation, so finish from the winning snapshot.
+      const newest = activeAssignmentSessionRef.current;
+      if (newest !== observed && newest?.confirmedStep === 'share') return;
+      const latest = observed || newest?.shareJobId ? newest : null;
+      if (!latest?.shareJobId) {
+        if (!error) return; // Keep the settings error when no reservation explains it.
+        if (latest && (await recoverDraft(latest))) return;
+        const message = error instanceof Error ? error.message : 'Unable to share this assignment.';
+        setAssignmentShareError(message);
+        setAssignmentSaveState(
+          error instanceof AssignmentSessionConflictApiError
+            ? 'conflict'
+            : latest
+              ? 'error'
+              : 'ambiguous',
+        );
+        return;
+      }
+      setAssignmentRecoveryError(null);
+      if (latest.confirmedStep === 'share') {
+        await loadCompletedShareJob(latest);
+        if (isCurrentShare()) await resumeLoadResumeJobs();
+        return;
+      }
+      if (latest.shareJobId !== requestId) {
+        setAssignmentSaveState('saved');
+        return;
+      }
+      try {
+        await submit(latest);
+      } catch (replayError) {
+        // The replay itself may have completed. Check once without another POST.
+        const checked = await fetchAssignmentSession(latest.id).catch(() => null);
+        if (!isCurrentShare() || (checked && !setActiveAssignmentSession(checked))) return;
+        if (checked?.confirmedStep === 'share') {
+          await loadCompletedShareJob(checked);
+          if (isCurrentShare()) await resumeLoadResumeJobs();
+          return;
+        }
+        if (!checked && activeAssignmentSessionRef.current !== latest) return;
+        setAssignmentShareError(
+          replayError instanceof Error
+            ? replayError.message
+            : 'Unable to confirm whether sharing completed.',
+        );
+        setAssignmentSaveState('ambiguous');
+      }
     };
     try {
-      if (!initialSession.shareJobId && !(await flushPendingSessionRecovery())) return;
-      const current = activeAssignmentSessionRef.current;
-      if (
-        shareHydration !== hydrationIdRef.current ||
-        current?.id !== initialSession.id ||
-        current.confirmedStep !== 'create'
-      )
+      if (!initialSession.shareJobId && !(await flushPendingSessionRecovery())) {
+        await reconcileShare();
         return;
+      }
+      const current = activeAssignmentSessionRef.current;
+      if (!isCurrentShare() || current?.confirmedStep !== 'create') return;
       if (current.shareJobId && current.shareJobId !== requestId) {
         setAssignmentSaveState('saved');
         return;
@@ -2685,7 +2768,11 @@ export const MinimalAssignment: React.FC = () => {
             selectedTtsModel: authoring.selectedTtsModel || null,
             selectedPreset: authoring.selectedPreset || null,
           });
-      if (recovered?.id !== initialSession.id || shareHydration !== hydrationIdRef.current) return;
+      if (!isCurrentShare()) return;
+      if (!recovered || activeAssignmentSessionRef.current?.revision !== recovered.revision) {
+        await reconcileShare();
+        return;
+      }
       // Settings can rebase on another confirmation. Reserve only the exact draft
       // that produced the visible preview, using the revision from that same session.
       if (recovered.shareJobId && recovered.shareJobId !== requestId) return;
@@ -2694,56 +2781,9 @@ export const MinimalAssignment: React.FC = () => {
         return;
       }
       if (!authoring.isCurrentDraftSaved(authoring.draft)) return;
-      const response = await shareAssignmentSession(recovered.id, {
-        expectedRevision: recovered.revision,
-        requestId,
-      });
-      await presentSharedJob(response.job, response.session);
+      await submit(recovered);
     } catch (error) {
-      const latest =
-        error instanceof AssignmentSessionConflictApiError
-          ? error.latestSession
-          : await fetchAssignmentSession(initialSession.id).catch(() => null);
-      if (shareHydration !== hydrationIdRef.current) return;
-      if (latest) {
-        activeAssignmentSessionRef.current = latest;
-        setActiveAssignmentSession(latest);
-      }
-      try {
-        if (latest?.confirmedStep === 'share' && latest.shareJobId) {
-          await presentSharedJob(await getJobStatusWithRecoveryRetry(latest.shareJobId), latest);
-          return;
-        }
-        if (latest?.shareJobId) {
-          if (latest.shareJobId !== requestId) {
-            setAssignmentSaveState('saved');
-            return;
-          }
-          const resumed = await shareAssignmentSession(latest.id, {
-            expectedRevision: latest.revision,
-            requestId,
-          });
-          await presentSharedJob(resumed.job, resumed.session);
-          return;
-        }
-        if (latest && (await recoverDraft(latest))) return;
-        const message = error instanceof Error ? error.message : 'Unable to share this assignment.';
-        setAssignmentShareError(message);
-        setAssignmentSaveState(
-          error instanceof AssignmentSessionConflictApiError
-            ? 'conflict'
-            : latest
-              ? 'error'
-              : 'ambiguous',
-        );
-      } catch (reconciliationError) {
-        const message =
-          reconciliationError instanceof Error
-            ? reconciliationError.message
-            : 'Unable to confirm whether sharing completed.';
-        setAssignmentShareError(message);
-        setAssignmentSaveState('ambiguous');
-      }
+      await reconcileShare(error);
     } finally {
       shareReconciliationInFlightRef.current = false;
       setSharingAssignment(false);
@@ -2753,7 +2793,9 @@ export const MinimalAssignment: React.FC = () => {
     authoring,
     canReservePreview,
     flushPendingSessionRecovery,
-    resume,
+    applyJobStatusTransition,
+    loadCompletedShareJob,
+    resumeLoadResumeJobs,
     saveAssignmentSessionProgress,
     setActiveAssignmentSession,
   ]);
@@ -2812,7 +2854,6 @@ export const MinimalAssignment: React.FC = () => {
   const flushDraftAutosave = authoring.flushDraftAutosave;
   const savingDraft = authoring.savingDraft;
   const refreshSelectedProfile = context.refreshSelectedProfile;
-  const applyJobStatusTransition = resume.applyJobStatusTransition;
 
   const enterCorrectionMode = useCallback(() => {
     if (!completedReferenceMode || !validPublicationParent) return;
@@ -2824,6 +2865,7 @@ export const MinimalAssignment: React.FC = () => {
 
   const handleRetryPublication = useCallback(async () => {
     const current = activeAssignmentSessionRef.current;
+    const retryHydration = hydrationIdRef.current;
     if (
       !current ||
       historicalReadOnly ||
@@ -2842,23 +2884,30 @@ export const MinimalAssignment: React.FC = () => {
         expectedRevision: current.revision,
         requestId: current.shareJobId!,
       });
-      activeAssignmentSessionRef.current = response.session;
-      setActiveAssignmentSession(response.session);
-      setJobStatusState(response.job);
+      if (
+        retryHydration !== hydrationIdRef.current ||
+        !setActiveAssignmentSession(response.session)
+      )
+        return;
       resume.applyJobStatusTransition(response.job);
       setAssignmentSaveState('saved');
       await resume.loadResumeJobs();
     } catch (error) {
       const latest = await fetchAssignmentSession(current.id).catch(() => null);
+      if (
+        retryHydration !== hydrationIdRef.current ||
+        (latest && !setActiveAssignmentSession(latest))
+      )
+        return;
       const latestJob = latest?.shareJobId
         ? await getJobStatusWithRecoveryRetry(latest.shareJobId).catch(() => null)
         : null;
-      if (latest) {
-        activeAssignmentSessionRef.current = latest;
-        setActiveAssignmentSession(latest);
-      }
+      if (
+        retryHydration !== hydrationIdRef.current ||
+        activeAssignmentSessionRef.current !== (latest ?? current)
+      )
+        return;
       if (latestJob) {
-        setJobStatusState(latestJob);
         resume.applyJobStatusTransition(latestJob);
       }
       setAssignmentShareError(
@@ -2985,7 +3034,8 @@ export const MinimalAssignment: React.FC = () => {
     if ((draftDirty || savingDraft) && !(await flushDraftAutosave())) return false;
     const sessionQueueSettled = await assignmentSessionMutationQueueRef.current.then(
       () => true,
-      () => false,
+      // An authoritative reservation explains a rejected settings write.
+      () => Boolean(activeAssignmentSessionRef.current?.shareJobId),
     );
     if (!sessionQueueSettled) return false;
     return !isUnsafeAssignmentSaveState(assignmentSaveStateRef.current);
@@ -3016,25 +3066,14 @@ export const MinimalAssignment: React.FC = () => {
         if (current) {
           try {
             const latest = await fetchAssignmentSession(current.id);
-            if (
-              !isCurrentFocus() ||
-              activeAssignmentSessionRef.current?.revision !== current.revision
-            )
-              return;
+            if (!isCurrentFocus() || !setActiveAssignmentSession(latest)) return;
             if (latest.confirmedStep === 'share' && latest.shareJobId) {
-              const historicalJobId = resumeSelectedResumeJobId.startsWith('session:')
-                ? latest.shareJobId
-                : resumeSelectedResumeJobId || latest.shareJobId;
-              const linkedJob = await getJobStatusWithRecoveryRetry(historicalJobId);
-              if (
-                !isCurrentFocus() ||
-                activeAssignmentSessionRef.current?.revision !== current.revision
-              )
-                return;
-              activeAssignmentSessionRef.current = latest;
-              setActiveAssignmentSession(latest);
-              setJobStatusState(linkedJob);
-              applyJobStatusTransition(linkedJob);
+              const historicalJobId =
+                current.confirmedStep !== 'share' ||
+                resumeSelectedResumeJobId.startsWith('session:')
+                  ? latest.shareJobId
+                  : resumeSelectedResumeJobId || latest.shareJobId;
+              await loadCompletedShareJob(latest, historicalJobId);
             } else {
               const localContextKey = JSON.stringify({
                 teacherNotes: teacherNotesRef.current.trim() || null,
@@ -3077,8 +3116,6 @@ export const MinimalAssignment: React.FC = () => {
                 assignmentContextConflictKeyRef.current = localContextKey;
                 setAssignmentSaveState('conflict');
               }
-              activeAssignmentSessionRef.current = latest;
-              setActiveAssignmentSession(latest);
               if (
                 latest.homeworkIntent !== current.homeworkIntent ||
                 latest.transcriptCompletedAt !== current.transcriptCompletedAt
@@ -3120,7 +3157,7 @@ export const MinimalAssignment: React.FC = () => {
     return () => globalThis.removeEventListener('focus', handleFocus);
   }, [
     applyContextHydration,
-    applyJobStatusTransition,
+    loadCompletedShareJob,
     handleShareAssignment,
     loadStudentOptions,
     refreshDraftPreservingLocal,
@@ -3763,6 +3800,13 @@ export const MinimalAssignment: React.FC = () => {
                 savedUnpublishedChanges={savedUnpublishedChanges}
                 onEnterCorrection={enterCorrectionMode}
                 onRetryPublication={() => void handleRetryPublication()}
+                onCheckPublication={
+                  !jobStatus &&
+                  assignmentShareError &&
+                  activeAssignmentSession?.confirmedStep === 'share'
+                    ? () => void loadCompletedShareJob(activeAssignmentSession)
+                    : undefined
+                }
                 onExitCorrection={exitCorrectionMode}
                 onPublishCorrection={() => void handlePublishCorrection()}
               />

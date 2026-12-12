@@ -413,6 +413,9 @@ behavior only, not backend persistence or live provider success.
   only while asynchronous work remains and stop at terminal state.
 - Share uses one stable request/job ID across automatic retry, remount, focus reconciliation, and
   lost responses. A reservation owned by another request is reported without retrying it.
+  Focus, recovery and mutation responses cannot replace a newer revision of the same session.
+  If a reservation blocks settings persistence, Share checks the session and resumes only its
+  own request. After completion, checking publication status only reads the linked job.
   Each preview belongs to one render request and saved draft. Invalidated responses cannot
   restore earlier HTML. Share rechecks the previewed prompt, draft, version, hash and storage URI
   against confirmed Create after saving settings, including after a session revision rebase.

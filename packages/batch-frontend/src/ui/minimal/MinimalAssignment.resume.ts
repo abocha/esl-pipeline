@@ -219,6 +219,7 @@ export interface ResumeOpenSuccess {
 export type ResumeOpenResult = ResumeOpenSuccess | { ok: false };
 
 interface UseMinimalAssignmentResumeParams {
+  setActiveAssignmentSession: (session: AssignmentSession | null, opening: true) => boolean;
   applyHydratedSnapshot: (snapshot: HydratedAssignmentSnapshot) => void;
   applyCurrentJobStatus: (job: JobStatus | null) => void;
   invalidateDraftGenerationRequests: () => void;
@@ -237,6 +238,7 @@ interface UseMinimalAssignmentResumeParams {
 }
 
 export function useMinimalAssignmentResume({
+  setActiveAssignmentSession,
   applyHydratedSnapshot,
   applyCurrentJobStatus,
   invalidateDraftGenerationRequests,
@@ -255,9 +257,6 @@ export function useMinimalAssignmentResume({
 }: UseMinimalAssignmentResumeParams) {
   const [resumeJobs, setResumeJobs] = useState<JobStatus[]>([]);
   const [assignmentSessions, setAssignmentSessions] = useState<AssignmentSession[]>([]);
-  const [activeAssignmentSession, setActiveAssignmentSession] = useState<AssignmentSession | null>(
-    null,
-  );
   const [selectedResumeJobId, setSelectedResumeJobId] = useState('');
   const [initialResumePending, setInitialResumePending] = useState(() =>
     Boolean(readSessionIdFromQuery() || readJobIdFromQuery()),
@@ -658,9 +657,9 @@ export function useMinimalAssignmentResume({
 
         if (!isCurrentHydration(hydration)) return { ok: false };
 
+        if (!setActiveAssignmentSession(completedSession, true)) return { ok: false };
         applyHydratedSnapshot(snapshot);
         setSelectedResumeJobId(status.jobId);
-        setActiveAssignmentSession(completedSession);
         writeResumeTargetToQuery({ jobId: status.jobId });
         const result: ResumeOpenSuccess = {
           ok: true,
@@ -701,6 +700,7 @@ export function useMinimalAssignmentResume({
       presetOptionIds,
       resumeJobs,
       onInitialHydrationResolved,
+      setActiveAssignmentSession,
     ],
   );
 
@@ -827,8 +827,8 @@ export function useMinimalAssignmentResume({
 
         if (!isCurrentHydration(hydration)) return { ok: false };
 
+        if (!setActiveAssignmentSession(session, true)) return { ok: false };
         applyHydratedSnapshot(snapshot);
-        setActiveAssignmentSession(session);
         setSelectedResumeJobId(`session:${session.id}`);
         writeResumeTargetToQuery({ sessionId: session.id });
         const destination =
@@ -885,6 +885,7 @@ export function useMinimalAssignmentResume({
       invalidateDraftGenerationRequests,
       isCurrentHydration,
       onInitialHydrationResolved,
+      setActiveAssignmentSession,
     ],
   );
 
@@ -939,8 +940,6 @@ export function useMinimalAssignmentResume({
   return {
     resumeJobs,
     assignmentSessions,
-    activeAssignmentSession,
-    setActiveAssignmentSession,
     selectedResumeJobId,
     setSelectedResumeJobId,
     initialResumePending,

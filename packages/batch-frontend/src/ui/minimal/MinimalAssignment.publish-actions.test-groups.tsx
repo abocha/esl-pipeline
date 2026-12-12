@@ -414,7 +414,7 @@ export function registerPublishValidationTests() {
 
     it('does not transfer preview approval to another draft with the same version and hash', async () => {
       const { user } = await renderPreviewReadyAssignment();
-      const latest = structuredClone(await api.fetchAssignmentSession('session-1'));
+      const latest = structuredClone(await api.fetchAssignmentSession('session-resumed'));
       latest.revision += 1;
       latest.draftId = 'replacement';
       latest.confirmed.create!.draftId = latest.draftId;
@@ -452,9 +452,15 @@ export function registerPublishValidationTests() {
       await user.click(sharingButton);
       expect(api.shareAssignmentSession).toHaveBeenCalledTimes(1);
 
-      const requestId = vi.mocked(api.shareAssignmentSession).mock.calls[0]![1].requestId;
+      const [id, { requestId, expectedRevision }] = vi.mocked(api.shareAssignmentSession).mock
+        .calls[0]!;
       resolveShare({
-        session: makeAssignmentSession({ confirmedStep: 'share', shareJobId: requestId }),
+        session: makeAssignmentSession({
+          id,
+          revision: expectedRevision + 2,
+          confirmedStep: 'share',
+          shareJobId: requestId,
+        }),
         job: makeJobStatus({ jobId: requestId, state: 'queued' }),
       });
       await screen.findByText(/Publishing assignment/i);
@@ -466,26 +472,17 @@ export function registerPublishValidationTests() {
       fireEvent.input(screen.getByRole('textbox', { name: /^Assignment title$/i }));
       await previewCurrentDraft(user);
 
-      const dirtySession = makeAssignmentSession({
-        studentId: 'student-alex',
-        recordingId: 'rec-1',
-        transcriptId: 'tx-1',
-        promptPackageId: 'pkg-1',
-        draftId: 'draft-1',
-        confirmedStep: 'create',
-        selectedProfileId: null,
-        selectedProfileRevisionId: null,
-        selectedProfileRevisionHash: null,
-      });
+      const dirtySession = structuredClone(await api.fetchAssignmentSession('session-1'));
       dirtySession.confirmed.context = {
         teacherNotes: null,
         profileId: 'profiles/alex.md',
         profileRevisionId: 'revision-active',
         profileRevisionHash: 'hash-active',
       };
-      vi.mocked(api.shareAssignmentSession).mockRejectedValueOnce(
-        new Error('HTTP 409: assignment_share_dirty_recovery'),
-      );
+      vi.mocked(api.shareAssignmentSession).mockImplementationOnce(async (_, request) => {
+        dirtySession.revision = request.expectedRevision + 1;
+        throw new Error('HTTP 409: assignment_share_dirty_recovery');
+      });
       vi.mocked(api.fetchAssignmentSession).mockResolvedValueOnce(dirtySession);
 
       const shareButton = screen.getByRole('button', { name: /Share assignment/i });
@@ -506,18 +503,8 @@ export function registerPublishValidationTests() {
       fireEvent.input(screen.getByRole('textbox', { name: /^Assignment title$/i }));
       await previewCurrentDraft(user);
 
-      const dirtySession = makeAssignmentSession({
-        id: 'session-1',
-        studentId: 'student-alex',
-        recordingId: 'rec-1',
-        transcriptId: 'tx-1',
-        promptPackageId: 'pkg-1',
-        draftId: 'draft-1',
-        confirmedStep: 'create',
-        selectedProfileId: null,
-        selectedProfileRevisionId: null,
-        selectedProfileRevisionHash: null,
-      });
+      const dirtySession = structuredClone(await api.fetchAssignmentSession('session-1'));
+      dirtySession.revision += 1;
       dirtySession.confirmed.context = {
         teacherNotes: null,
         profileId: 'profiles/alex.md',

@@ -232,6 +232,9 @@ revision content/history are preserved.
   reconfirmation step. A competing draft requires a new preview after reconciliation. The UI
   discards invalidated render responses and checks the previewed draft identity against confirmed
   Create again after settings recovery. A different reserved job ID stops the local retry.
+  The frontend ignores older session revisions across reads and mutations. Settings writes can
+  fail before a revision check when Share has already reserved the job. Recovery checks the
+  session for that reservation and reads completed job status without another submission.
   The backend owns confirmation prerequisites, lineage validation,
   invalidation, stable Share reservation/retry, and the canonical active/completed predicate.
 - Routine tutor Save/Refresh responsibility is absent. Stable data refreshes only on load, focus, or
