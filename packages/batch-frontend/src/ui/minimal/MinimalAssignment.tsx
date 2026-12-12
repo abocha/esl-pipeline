@@ -1182,7 +1182,12 @@ export const MinimalAssignment: React.FC = () => {
                 'The confirmation response was lost and its outcome could not be checked.',
               );
             }
-            if (!setActiveAssignmentSession(serverSession)) return null;
+            if (!setActiveAssignmentSession(serverSession)) {
+              // A read older than the acknowledged save cannot settle this confirmation.
+              // Surface its failure unless a newer session already superseded the attempt.
+              if (activeAssignmentSessionRef.current?.revision !== current.revision) return null;
+              throw error;
+            }
             if (!isAssignmentConfirmationApplied(serverSession, request)) throw error;
             response = { session: serverSession, invalidated: [] };
           }
