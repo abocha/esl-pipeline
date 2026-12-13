@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.13.0] - 2026-12-13
+
+### Changed
+
+- Automated release from PR #544: feat(homework): publish private unlisted homework links (https://github.com/abocha/esl-pipeline/pull/544)
+
 ## [25.12.0] - 2026-12-13
 
 ### Changed
