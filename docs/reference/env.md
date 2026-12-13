@@ -199,6 +199,9 @@ Primary groups:
     `validate-env --runtime --profile production` checks the effective container environment;
     the default file mode continues to check `.env` syntax and duplicate keys locally.
   - `CADDY_TRANSITION_MODE` defaults to `disabled` with `CADDY_TRANSITION_HOSTNAME` absent.
+  - Optional homework links: set `CADDY_HOMEWORK_MODE=serve` and provide `ESL_HOMEWORK_SHARE_BUCKET`
+    to the backend and worker. Keep the latter distinct from the public bucket. See the
+    [homework link runbook](../operations/homework-share-links.md).
     `serve` temporarily exposes the same application/API on one distinct hostname while rejecting
     its OAuth/MCP/discovery routes with 410. `redirect` permits only query-free GET/HEAD browser
     paths to move to the canonical HTTPS origin with uncached 302 responses; APIs, writes and

@@ -57,6 +57,23 @@ test('rejects ambiguous, duplicate, multiple, or invalid temporary host configur
   }
 });
 
+test('allows the homework host only as a distinct opt-in edge site', () => {
+  const env = {
+    CADDY_PUBLIC_HOSTNAME: 'app.eslpipeline.com',
+    CADDY_ACME_EMAIL: 'ops@example.com',
+    CADDY_HOMEWORK_MODE: 'serve',
+  };
+  assert.doesNotThrow(() => validateEdgeEnv(env));
+  assert.throws(
+    () => validateEdgeEnv({ ...env, CADDY_HOMEWORK_MODE: 'bad' }),
+    /CADDY_HOMEWORK_MODE/,
+  );
+  assert.throws(
+    () => validateEdgeEnv({ ...env, CADDY_PUBLIC_HOSTNAME: 'homework.eslpipeline.com' }),
+    /distinct hostname/,
+  );
+});
+
 test('rejects missing, local-only, or Caddy site-address hostnames', () => {
   for (const hostname of [
     '',

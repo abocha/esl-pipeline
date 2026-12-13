@@ -56,6 +56,7 @@ import {
   resolveAudioArtifactsFromManifest,
   resolveStudentFacingAudioMetadata,
 } from './runtime/audio-artifacts.js';
+import { getHomeworkShareBucket, publishPrivateHomework } from './runtime/homework-share.js';
 import { synthesizePronunciationAudio } from './runtime/pronunciation-audio.js';
 import { resolveHeadingTheme } from './runtime/publish-utils.js';
 import { resolveSpeechPerformancePlan } from './runtime/speech-performance.js';
@@ -88,6 +89,12 @@ import type {
   RerunTargetStage,
 } from './types.js';
 
+export {
+  getHomeworkShareBucket,
+  HOMEWORK_SHARE_HOST,
+  HOMEWORK_SHARE_TOKEN,
+  homeworkSharePrefix,
+} from './runtime/homework-share.js';
 export type {
   AssignmentProgressCallbacks,
   AssignmentProgressEvent,
@@ -817,7 +824,8 @@ export async function newAssignment(
     ];
     const studentFacingAudioTitle = assignment.metadata.title;
     const uploadableArtifacts = artifactEntries.filter((entry) => entry.artifact?.path);
-    if (flags.upload === 's3' && uploadableArtifacts.length > 0) {
+    const shareBucket = publishTarget === 'html' ? getHomeworkShareBucket() : undefined;
+    if (!shareBucket && flags.upload === 's3' && uploadableArtifacts.length > 0) {
       if (flags.skipUpload) {
         recordSkip('upload', 'skip-upload flag set');
         steps.push('skip:upload');
@@ -881,7 +889,14 @@ export async function newAssignment(
         });
       }
     } else {
-      recordSkip('upload', flags.upload === 's3' ? 'no audio path available' : 'upload disabled');
+      recordSkip(
+        'upload',
+        shareBucket
+          ? 'handled by private publication'
+          : flags.upload === 's3'
+            ? 'no audio path available'
+            : 'upload disabled',
+      );
     }
 
     const studyTextAudioUrl = audioArtifacts.studyText?.url;
@@ -900,13 +915,20 @@ export async function newAssignment(
           );
         }
 
-        const publishResult = await renderAndPublishAssignmentToS3({
-          assignment,
-          headingTheme,
-          studyTextAudioUrl,
-          pronunciationAudioUrl,
-          pronunciationAudio: audioArtifacts.pronunciation,
-        });
+        const publishResult = shareBucket
+          ? await publishPrivateHomework(
+              shareBucket,
+              { assignment, headingTheme },
+              audioArtifacts,
+              flags.upload === 's3' && !('skipUpload' in flags && flags.skipUpload),
+            )
+          : await renderAndPublishAssignmentToS3({
+              assignment,
+              headingTheme,
+              studyTextAudioUrl,
+              pronunciationAudioUrl,
+              pronunciationAudio: audioArtifacts.pronunciation,
+            });
         throwIfCancelled(signal, 'add-audio');
         htmlUrl = publishResult.url;
         htmlHash = publishResult.renderHash;
@@ -916,9 +938,9 @@ export async function newAssignment(
         emitArtifactReuseMetric(metrics, 'html', undefined, publishResult.reused);
       }
       emitStage('add-audio', 'success', {
-        studyTextUrl: studyTextAudioUrl,
-        pronunciationUrl: pronunciationAudioUrl,
-        publishUrl: htmlUrl,
+        studyTextUrl: shareBucket ? undefined : studyTextAudioUrl,
+        pronunciationUrl: shareBucket ? undefined : pronunciationAudioUrl,
+        publishUrl: shareBucket ? undefined : htmlUrl,
         publishKey: htmlKey,
         publishHash: htmlHash,
         publishReused: htmlReused,
@@ -1549,7 +1571,8 @@ export async function rerunAssignment(
       emitStage('tts', 'skipped', { reason: skipReasonByStage.get('tts') ?? 'not requested' });
     }
 
-    if (stepsToRun.has('upload')) {
+    const shareBucket = stepsToRun.has('add-audio') ? getHomeworkShareBucket() : undefined;
+    if (!shareBucket && stepsToRun.has('upload')) {
       emitStage('upload', 'start');
       throwIfCancelled(signal, 'upload');
       const rerunArtifactEntries: {
@@ -1662,7 +1685,9 @@ export async function rerunAssignment(
       executed.push('upload');
     } else {
       emitStage('upload', 'skipped', {
-        reason: skipReasonByStage.get('upload') ?? 'not requested',
+        reason: shareBucket
+          ? 'handled by private publication'
+          : (skipReasonByStage.get('upload') ?? 'not requested'),
       });
     }
 
@@ -1677,13 +1702,20 @@ export async function rerunAssignment(
           headingTheme = await loadHeadingThemeForPreset(effectivePreset, DEFAULT_PRESETS_PATH);
         }
 
-        const publishResult = await renderAndPublishAssignmentToS3({
-          assignment,
-          headingTheme,
-          studyTextAudioUrl,
-          pronunciationAudioUrl,
-          pronunciationAudio: audioArtifacts.pronunciation,
-        });
+        const publishResult = shareBucket
+          ? await publishPrivateHomework(
+              shareBucket,
+              { assignment, headingTheme },
+              audioArtifacts,
+              flags.upload === 's3' && !('skipUpload' in flags && flags.skipUpload),
+            )
+          : await renderAndPublishAssignmentToS3({
+              assignment,
+              headingTheme,
+              studyTextAudioUrl,
+              pronunciationAudioUrl,
+              pronunciationAudio: audioArtifacts.pronunciation,
+            });
         throwIfCancelled(signal, 'add-audio');
         htmlUrl = publishResult.url;
         htmlHash = publishResult.renderHash;
@@ -1693,9 +1725,9 @@ export async function rerunAssignment(
         emitArtifactReuseMetric(metrics, 'html', undefined, publishResult.reused);
       }
       emitStage('add-audio', 'success', {
-        studyTextUrl: studyTextAudioUrl,
-        pronunciationUrl: pronunciationAudioUrl,
-        publishUrl: htmlUrl,
+        studyTextUrl: shareBucket ? undefined : studyTextAudioUrl,
+        pronunciationUrl: shareBucket ? undefined : pronunciationAudioUrl,
+        publishUrl: shareBucket ? undefined : htmlUrl,
         publishKey: htmlKey,
         publishHash: htmlHash,
         publishReused: htmlReused,

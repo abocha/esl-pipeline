@@ -29,6 +29,18 @@ export function validateEdgeEnv(env = process.env) {
     throw new Error('CADDY_TRANSITION_HOSTNAME must be a distinct plain public DNS hostname.');
   }
 
+  const homeworkMode = env.CADDY_HOMEWORK_MODE?.trim() || 'disabled';
+  if (!['disabled', 'serve'].includes(homeworkMode)) {
+    throw new Error('CADDY_HOMEWORK_MODE must be disabled or serve.');
+  }
+  if (
+    homeworkMode === 'serve' &&
+    [hostname, transitionHostname].some(
+      (value) => value.toLowerCase() === 'homework.eslpipeline.com',
+    )
+  ) {
+    throw new Error('CADDY_HOMEWORK_MODE requires a distinct hostname for the application.');
+  }
   return { hostname, email, transitionHostname, transitionMode };
 }
 

@@ -62,3 +62,30 @@ http:// {
 }
 
 import transition-{$CADDY_TRANSITION_MODE:disabled}
+
+# The homework host serves only unlisted publication documents and their media.
+(homework-disabled) {
+}
+
+(homework-serve) {
+	homework.eslpipeline.com {
+		@share {
+			method GET HEAD
+			path_regexp share ^/[A-Za-z0-9_-]{22}(/audio-(0|[1-9][0-9]{0,3})\.mp3)?$
+		}
+		header Cache-Control "private, no-store"
+		header Referrer-Policy no-referrer
+		handle @share {
+			rewrite * /_homework-share{path}
+			reverse_proxy batch-backend:8080 {
+				header_up -Cookie
+				header_up -Authorization
+			}
+		}
+		handle {
+			respond "Homework link not found" 404
+		}
+	}
+}
+
+import homework-{$CADDY_HOMEWORK_MODE:disabled}

@@ -10,7 +10,7 @@ import { FileSanitizationError } from '../infrastructure/file-sanitization-servi
 import { FileValidationError } from '../infrastructure/file-validation-service.js';
 import { logger } from '../infrastructure/logger.js';
 import { AuthenticationError, AuthorizationError } from './auth-middleware.js';
-import { isGoogleCalendarCallbackUrl } from './calendar-callback-logging.js';
+import { isGoogleCalendarCallbackUrl, safeHttpLogUrl } from './calendar-callback-logging.js';
 import { RateLimitError } from './rate-limit-middleware.js';
 
 export interface ErrorResponse {
@@ -261,7 +261,7 @@ function logError(error: unknown, request: FastifyRequest, errorType: ErrorType)
     event: 'http_error',
     errorType,
     method: request.method,
-    url: request.url,
+    url: safeHttpLogUrl(request.url),
     ip: request.ip,
     userAgent: request.headers['user-agent'],
     requestId: (request as { id?: string }).id,
@@ -323,7 +323,7 @@ export function errorHandler(error: unknown, request: FastifyRequest, reply: Fas
           : String(handlerError),
       requestId: (request as { id?: string }).id,
       method: request.method,
-      url: isGoogleCalendarCallbackUrl(request.url) ? 'google_calendar_callback' : request.url,
+      url: safeHttpLogUrl(request.url),
     });
 
     reply.code(500).send({
@@ -357,7 +357,7 @@ export function registerErrorHandler(app: import('fastify').FastifyInstance): vo
         .send({ error: 'not_found', message: 'Route not found' });
     }
     return reply.code(404).send({
-      message: `Route ${request.method}:${request.url} not found`,
+      message: `Route ${request.method}:${safeHttpLogUrl(request.url)} not found`,
       error: 'Not Found',
       statusCode: 404,
     });

@@ -21,6 +21,7 @@
 2. [`docs/backend-frontend/batch-backend-ssot.md`](batch-backend-ssot.md)
 3. [`docs/operations/docker-host-paths.md`](../operations/docker-host-paths.md)
 4. [`docs/operations/postgres-backup-s3.md`](../operations/postgres-backup-s3.md)
+5. [Unlisted homework link rollout](../operations/homework-share-links.md)
 
 ## Baseline Requirements
 

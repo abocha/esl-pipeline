@@ -9,6 +9,8 @@ import { fileURLToPath } from 'node:url';
 import cookie from '@fastify/cookie';
 import Fastify, { type FastifyInstance } from 'fastify';
 
+import { getHomeworkShareBucket } from '@esl-pipeline/orchestrator';
+
 import { resumePersistedOpsActionsOnStartup } from '../application/ops-control.js';
 import { validateTranscriptionConfig } from '../application/validate-transcription-config.js';
 import { loadBatchBackendEnv } from '../bootstrap/env.js';
@@ -38,6 +40,7 @@ import { authenticate, configureAuthMiddleware } from './auth-middleware.js';
 import { registerCoreRoutes } from './core-routes.js';
 import { registerErrorHandler } from './error-handler.js';
 import { registerExtendedRoutes } from './extended-routes.js';
+import { registerHomeworkShareRoutes } from './homework-share-routes.js';
 import { registerMcpOAuthRoutes } from './mcp-oauth.js';
 import { registerMcpServer } from './mcp-server.js';
 import {
@@ -109,6 +112,8 @@ export async function createHttpServer(): Promise<FastifyInstance> {
   await app.register(cookie);
   registerErrorHandler(app);
   registerSecurityHeaders(app);
+  const homeworkShareBucket = getHomeworkShareBucket();
+  if (homeworkShareBucket) registerHomeworkShareRoutes(app, homeworkShareBucket);
 
   const extendedApiEnabled = config.experimental.extendedApiEnabled;
   const jobRateLimiter = createJobSubmissionRateLimiter(config);
