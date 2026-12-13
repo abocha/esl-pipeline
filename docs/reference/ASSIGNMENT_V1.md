@@ -282,7 +282,7 @@ the emitted `out/learner-handout/grammar.html` was inspected at 1280 and 390 CSS
 wrapping, spacing and label/example/explanation scanability passed, with no horizontal overflow.
 No unrelated media matrix, live generation or template activation was performed.
 
-Assignment generation admits only the existing OpenAI `gpt-6.1-sol` target in this slice. Other
+Assignment generation admits OpenAI `gpt-6.3-astra` (default) and `gpt-6.1-sol`. Other
 assignment overrides fail before budget reservation or dispatch; their other workloads remain
 supported. Requests use Responses `text.format.json_schema` with `strict: true`, medium reasoning
 and medium verbosity, separate instructions/source input, existing timeout and output/budget limits.
@@ -457,7 +457,7 @@ Use the [prompt bootstrap runbook](../operations/prompt-gallery-bootstrap.md) an
    mistake a full bootstrap apply for a draft-only import. Review, explicitly activate the structured
    revision and verify selection/default through the prompt control plane. Old generation choices
    are excluded in the new source; historical SQL revisions/hashes remain retained.
-4. Recreate prompt packages, verify their pinned schema/revision and effective GPT-6.1 Sol settings.
+4. Recreate prompt packages, verify their pinned schema/revision and the effective global homework model and settings.
    A separately authorized synthetic paid smoke must verify the submitted provider schema and
    completion/refusal/truncation behavior. Inspect representative handout/audio previews, including
    each supported mode's existing audio capability, before claiming runtime activation.

@@ -1,5 +1,5 @@
 // Explicit DSI membership: never infer a group from a model-name prefix.
-// Source: OpenAI sharing-data FAQ, verified 2026-10-10. New models require review.
+// Source: OpenAI sharing-data FAQ + organization incentivized-tier usage for Astra 6.3. New models require review.
 export const OPENAI_MODEL_GROUPS = {
   efficient: [
     'gpt-5.6-luna',
@@ -26,6 +26,7 @@ export const OPENAI_MODEL_GROUPS = {
     'codex-mini-latest',
   ],
   larger: [
+    'gpt-6.3-astra',
     'gpt-6.1-sol',
     'gpt-6-astra',
     'gpt-6-sol',

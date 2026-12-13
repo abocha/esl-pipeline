@@ -302,6 +302,25 @@ Useful indexes:
   `migrations/*.sql` files. The shared DB contract version is a separate semantic compatibility signal.
 - Extended API and ops-control surfaces are additive and must be explicitly enabled.
 
+## Homework generation and administration
+
+Migration 0086 adds a singleton setting and per-run records. The migration is additive. Upgrade
+all API writers before relying on the global choice. An older binary still uses its own selection.
+The authenticated `POST /generation/drafts` checks workspace access, ignores legacy client model
+hints and snapshots the global setting before dispatch. It keeps the synchronous response and
+accepts an optional UUID `runId`. Parallel attempts for the same user and package return 409.
+A disconnected browser can read `GET /generation/drafts/:runId?promptPackageId=…` with the
+same user, current workspace access and canonical source. The server records a heartbeat every
+10 seconds. A 45-second gap makes status uncertain until the provider timeout plus a minute has
+passed. Only then can an abandoned run be replaced. Successful results are readable for one hour.
+The next generation clears expired result bodies. Deleting the package or user cascades to its runs.
+
+Active global admins can read `GET /admin/homework` (model and last 30 runs), change the model via
+`PUT /admin/homework/model`, and read `GET /admin/homework/quota`. History projects only metadata
+and distinguishes requested and returned models. The optional server-only `OPENAI_ADMIN_KEY` reads
+organization usage. Missing or incomplete usage does not disable generation or model changes.
+See [generation policy](../../docs/reference/GENERATION_PROVIDER_POLICY.md#quota-ux-mode).
+
 ## Assignment Confirmation Contract
 
 The assignment builder separates automatic recovery from tutor-owned confirmation:
@@ -483,8 +502,8 @@ High-signal env groups for this package:
 - auth/security/upload controls: `JWT_*`, `REFRESH_*`, `ENABLE_*`
 - optional ChatGPT OAuth foundation: `MCP_OAUTH_*` (see below)
 - optional ops control: `BATCH_BACKEND_OPS_CONTROL_*`
-- generation: assignments use `gpt-6.1-sol` at medium reasoning
-  (`GEN_ASSIGNMENT_MODEL`); memory/profile workloads use
+- Web homework defaults to `gpt-6.3-astra` at medium reasoning. Admins can switch all future runs to
+  `gpt-6.1-sol` or back in `/admins`. Memory/profile workloads use
   `gpt-5.6-luna` at medium or high reasoning according to the versioned request envelope
 
 Each generation workload resolves one provider/model target via `resolveGenerationTarget()`.
@@ -959,8 +978,7 @@ with exactly two labeled example/explanation alternatives. General examples, use
 their distinct roles; reads never convert legacy grammar. Old pinned schemas and old active template
 markers fail before generation/package creation and require recreation after an explicit template
 activation. This slice changes the repository template source only; it does not activate a revision.
-Only OpenAI GPT-6.1 Sol
-is admitted in this slice. Completed, non-refusal direct JSON is validated locally and returned
+Only OpenAI GPT-6.3 Astra and GPT-6.1 Sol are admitted for homework. Completed, non-refusal direct JSON is validated locally and returned
 as AssignmentV1 with a pretty-printed JSON text bridge. Native execution is downstream of validated
 typed authority. Old packages require recreation; historical Markdown workflows remain usable
 through explicit legacy reads. There is no model-driven

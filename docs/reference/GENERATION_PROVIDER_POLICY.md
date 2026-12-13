@@ -14,22 +14,22 @@
 
 `resolveGenerationTarget()` resolves one `{ provider, model }`. Failures never select a different
 model or provider. Assignment/profile generation makes one physical request and returns a normalized
-failure; existing durable queues own background retries. Assignment generation requires strict AssignmentV1 on OpenAI GPT-6.1 Sol, admits completed
+failure; existing durable queues own background retries. Assignment generation requires strict AssignmentV1 on GPT-6.3 Astra or GPT-6.1 Sol, admits completed
 non-refusal direct JSON, validates locally, and returns the typed object for native HTML publication.
 Unsupported assignment overrides fail before dispatch. There is no model-driven Markdown repair. See
 [AssignmentV1](ASSIGNMENT_V1.md) for prompt cutover and compatibility boundaries.
 
-| Workload                                                | Provider default | Model default  | Exact env target                                                            |
-| ------------------------------------------------------- | ---------------- | -------------- | --------------------------------------------------------------------------- |
-| Assignment draft                                        | `openai`         | `gpt-6.1-sol`  | `GEN_ASSIGNMENT_PROVIDER`, `GEN_ASSIGNMENT_MODEL`                           |
-| Lesson memory                                           | `openai`         | `gpt-5.6-luna` | `GEN_LESSON_MEMORY_PROVIDER`, `GEN_LESSON_MEMORY_MODEL`                     |
-| Homework memory                                         | `openai`         | `gpt-5.6-luna` | `GEN_HOMEWORK_MEMORY_PROVIDER`, `GEN_HOMEWORK_MEMORY_MODEL`                 |
-| Student-memory snapshot                                 | `openai`         | `gpt-5.6-luna` | `GEN_STUDENT_MEMORY_SNAPSHOT_PROVIDER`, `GEN_STUDENT_MEMORY_SNAPSHOT_MODEL` |
-| Profile revision / candidate patch / initial enrichment | `openai`         | `gpt-5.6-luna` | `GEN_PROFILE_DRAFT_PROVIDER`, `GEN_PROFILE_DRAFT_MODEL`                     |
+| Workload                                                | Provider default | Model default   | Exact env target                                                                                                |
+| ------------------------------------------------------- | ---------------- | --------------- | --------------------------------------------------------------------------------------------------------------- |
+| Assignment draft                                        | `openai`         | `gpt-6.3-astra` | Web uses the global setting in `/admins`. Direct defaults use `GEN_ASSIGNMENT_PROVIDER`, `GEN_ASSIGNMENT_MODEL` |
+| Lesson memory                                           | `openai`         | `gpt-5.6-luna`  | `GEN_LESSON_MEMORY_PROVIDER`, `GEN_LESSON_MEMORY_MODEL`                                                         |
+| Homework memory                                         | `openai`         | `gpt-5.6-luna`  | `GEN_HOMEWORK_MEMORY_PROVIDER`, `GEN_HOMEWORK_MEMORY_MODEL`                                                     |
+| Student-memory snapshot                                 | `openai`         | `gpt-5.6-luna`  | `GEN_STUDENT_MEMORY_SNAPSHOT_PROVIDER`, `GEN_STUDENT_MEMORY_SNAPSHOT_MODEL`                                     |
+| Profile revision / candidate patch / initial enrichment | `openai`         | `gpt-5.6-luna`  | `GEN_PROFILE_DRAFT_PROVIDER`, `GEN_PROFILE_DRAFT_MODEL`                                                         |
 
 Fresh LLM requests and maintenance overrides admit `openai` only. Google AI Studio and OpenRouter
 adapters, credentials, rosters and limits are retired. Model-only OpenAI overrides remain explicit;
-assignment admission still requires GPT-6.1 Sol. Unsupported providers or Gemini/Gemma model
+assignment admission accepts only Astra 6.3 and Sol 6.1. The server ignores client model hints and pins the current admin setting per Web run. Unsupported providers or Gemini/Gemma model
 selections fail before dispatch, including frozen jobs. No fallback or automatic retargeting exists.
 Public historical provider identifiers and stored request/model/usage evidence remain readable.
 
@@ -106,6 +106,17 @@ See the [inventory and Decisions comparison](../operations/openai-llm-migration.
   replacement schema-v2 or Luna listening evidence.
 
 ## Quota UX Mode
+
+The admin page reads [organization completions usage](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/completions)
+from 00:00 UTC across all projects. Group by model and service tier. Sum input (already including
+cached tokens) and output only for `incentivized-tier`. Compare with [Analytics](https://platform.openai.com/analytics/usage?range=today)
+under Processing tiers → Data sharing incentive tier. Astra 6.3 was observed in this tier on
+2026-12-13 and shares the larger group with Sol 6.1. The daily reference limits are 250,000
+and 2,500,000 for the larger and efficient groups respectively. Missing tier information, unknown
+incentivized models, incomplete pages and failed requests give no numeric balance. Provider data
+can lag. These figures never replace the local admission counters or change data-sharing settings.
+
+The generation response continues to expose local safety limits.
 
 - `hybrid`
   - configured limits from backend

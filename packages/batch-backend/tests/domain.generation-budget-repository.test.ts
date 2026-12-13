@@ -31,6 +31,7 @@ describe('shared OpenAI daily admission (PostgreSQL)', () => {
   it.each([
     ['gpt-5.6-luna', 'gpt-5.6-terra', 2250000],
     ['gpt-6.1-sol', 'gpt-6-sol', 225000],
+    ['gpt-6.3-astra', 'gpt-6.1-sol', 225000],
   ] as const)('serializes simultaneous %s / %s requests', async (a, b, cap) => {
     const results = await Promise.all([reserve(a, cap - 1, cap), reserve(b, cap - 1, cap)]);
     expect(results.filter((r) => r.allowed)).toHaveLength(1);

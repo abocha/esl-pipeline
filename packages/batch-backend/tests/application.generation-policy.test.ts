@@ -26,10 +26,10 @@ describe('explicit OpenAI workload generation routing', () => {
       });
     },
   );
-  it('keeps Sol assignment and Luna memory targets independent', () => {
+  it('keeps Astra assignment and Luna memory targets independent', () => {
     const config = loadConfig().generation;
     expect(resolveGenerationTarget({ config, workload: 'draft_generation' }).model).toBe(
-      'gpt-6.1-sol',
+      'gpt-6.3-astra',
     );
     for (const workload of [
       'lesson_memory',
@@ -70,9 +70,9 @@ describe('explicit OpenAI workload generation routing', () => {
     const config = loadConfig().generation;
     const options = buildGenerationOptionsPayload({ config });
     expect(options.providers).toEqual(['openai']);
-    expect(options.defaultModelByProvider).toEqual({ openai: 'gpt-6.1-sol' });
+    expect(options.defaultModelByProvider).toEqual({ openai: 'gpt-6.3-astra' });
     expect(options.modelOptions.filter((o) => o.defaultSelected)).toEqual([
-      { provider: 'openai', id: 'gpt-6.1-sol', defaultSelected: true, enabled: true },
+      { provider: 'openai', id: 'gpt-6.3-astra', defaultSelected: true, enabled: true },
     ]);
     expect(
       buildQuotaSnapshot({

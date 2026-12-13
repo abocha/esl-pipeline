@@ -190,7 +190,7 @@ describe('assignment material workflow', () => {
     await ready();
     const user = createMinimalUser();
     await user.click(screen.getByRole('button', { name: 'Continue to Create' }));
-    await user.click(await screen.findByRole('button', { name: /^Generate assignment$/ }));
+    await user.click(await screen.findByRole('button', { name: /^Сгенерировать$/ }));
     await screen.findByText('Generated assignment draft');
     await user.click(screen.getByRole('button', { name: /Teaching context/ }));
     expect(

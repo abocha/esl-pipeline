@@ -4,6 +4,7 @@ export const FRONTEND_SANDBOX_ACCESS_TOKEN = 'sandbox-access-token';
 export type FrontendSandboxScenario =
   | 'calm-studio-v2'
   | 'calendar-setup'
+  | 'homework-admin'
   | 'assignment-editor'
   | 'default'
   | 'step-one-no-recent'
@@ -17,6 +18,7 @@ export type FrontendSandboxScenario =
 const frontendSandboxScenarios = new Set<FrontendSandboxScenario>([
   'calm-studio-v2',
   'calendar-setup',
+  'homework-admin',
   'assignment-editor',
   'default',
   'step-one-no-recent',
@@ -57,7 +59,10 @@ export function getFrontendSandboxUser() {
   return {
     id: 'sandbox-tutor',
     email: 'sandbox.tutor@example.test',
-    role: 'user' as const,
+    role:
+      readFrontendSandboxScenario(window.location.search) === 'homework-admin'
+        ? ('admin' as const)
+        : ('user' as const),
     isActive: true,
     createdAt: '2026-07-03T00:00:00.000Z',
     updatedAt: '2026-07-03T00:00:00.000Z',

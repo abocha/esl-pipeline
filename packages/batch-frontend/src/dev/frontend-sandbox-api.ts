@@ -1334,9 +1334,36 @@ export function createFrontendSandboxApiAdapter(
       },
     },
   };
+  let homeworkModel = 'gpt-6.3-astra';
   return async (config: InternalAxiosRequestConfig): Promise<AxiosResponse> => {
     const method = (config.method ?? 'get').toLowerCase();
     const path = normalizePath(config.url);
+    if (path === '/admin/homework/model' && method === 'put') {
+      homeworkModel = String(readRequestBody(config.data).model);
+      return responseFor(config, { model: homeworkModel });
+    }
+    if (path === '/admin/homework/quota')
+      return responseFor(config, {
+        asOf: new Date().toISOString(),
+        status: 'reported',
+        larger: 86420,
+        efficient: 1385400,
+      });
+    if (path === '/admin/homework')
+      return responseFor(config, {
+        model: homeworkModel,
+        recent: ['running', 'succeeded', 'failed', 'succeeded'].map((status, index) => ({
+          id: String(index),
+          status,
+          startedAt: new Date(Date.now() - [45000, 870000, 2160000, 3900000][index]!).toISOString(),
+          durationMs: [45000, 132000, 36000, 98000][index],
+          requestedModel: index < 2 ? 'gpt-6.3-astra' : 'gpt-6.1-sol',
+          actualModel: [null, 'gpt-6.3-astra', null, 'gpt-6.1-sol'][index],
+          promptVersion: 'v10',
+          tokens: [null, 27623, null, 23144][index],
+          responseId: null,
+        })),
+      });
     const profileResult = profileSandbox.handle(config, path);
     if (profileResult !== undefined) return responseFor(config, profileResult);
 

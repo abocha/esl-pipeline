@@ -61,9 +61,16 @@ const STATIC_OPTIONS: Omit<JobOptionsResponse, 'supportedActions'> = {
 let jobOptionsCache: JobOptionsCacheEntry | null = null;
 let inflightJobOptions: Promise<JobOptionsResponse> | null = null;
 
-export async function getJobOptions(): Promise<JobOptionsResponse> {
+export async function getJobOptions(
+  homeworkModel?: import('@esl-pipeline/contracts').HomeworkModel,
+): Promise<JobOptionsResponse> {
   const now = Date.now();
-  if (jobOptionsCache && jobOptionsCache.expiresAt > now) {
+  if (
+    jobOptionsCache &&
+    jobOptionsCache.expiresAt > now &&
+    (!homeworkModel ||
+      jobOptionsCache.value.generation?.defaultModelByProvider?.openai === homeworkModel)
+  ) {
     return cloneJobOptions(jobOptionsCache.value);
   }
 
@@ -74,6 +81,12 @@ export async function getJobOptions(): Promise<JobOptionsResponse> {
 
   inflightJobOptions = (async () => {
     const runtimeConfig = loadConfig();
+    if (homeworkModel) {
+      runtimeConfig.generation.targets.draft_generation = {
+        provider: 'openai',
+        model: homeworkModel,
+      };
+    }
     try {
       const result = await getJobOptionsFromOrchestrator();
 

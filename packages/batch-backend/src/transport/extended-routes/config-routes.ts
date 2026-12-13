@@ -15,7 +15,7 @@ import {
   assignmentContext,
 } from '../../application/assignment-artifact.js';
 import { PromptPackageAssignmentError } from '../../application/create-prompt-package.js';
-import { GenerateDraftProviderError, generateDraft } from '../../application/generate-draft.js';
+import { GenerateDraftProviderError } from '../../application/generate-draft.js';
 import { getJobOptions } from '../../application/get-job-options.js';
 import { getPromptOptions } from '../../application/get-prompt-options.js';
 import { getStudentProfiles } from '../../application/get-student-profiles.js';
@@ -29,6 +29,7 @@ import {
   resolvePrimaryWorkspaceIdForUser,
   WorkspaceContextError,
 } from '../../application/workspace-context.js';
+import { getHomeworkModel } from '../../domain/homework-generations.js';
 import {
   getPromptPackageById,
   isPromptPackageAccessibleForUser,
@@ -39,6 +40,7 @@ import { logger } from '../../infrastructure/logger.js';
 import { getAuthenticatedUser } from '../auth-middleware.js';
 import { errorResponse, resolveRoutePath } from '../route-helpers.js';
 import type { ExtendedRoutesContext } from './context.js';
+import { registerHomeworkRoutes, runHomeworkGeneration } from './homework-routes.js';
 
 async function loadPresetFromFile(
   presetName: string,
@@ -59,6 +61,7 @@ function resolveHeadingThemeFromPreset(
 
 export function registerConfigRoutes(app: FastifyInstance, context: ExtendedRoutesContext): void {
   const { authenticate, config } = context;
+  registerHomeworkRoutes(app, context);
 
   app.get(
     '/config/job-options',
@@ -68,7 +71,9 @@ export function registerConfigRoutes(app: FastifyInstance, context: ExtendedRout
     async (request, reply) => {
       const routePath = resolveRoutePath(request, 'GET /config/job-options');
       try {
-        const options = await getJobOptions();
+        const options = await getJobOptions(
+          config.pg.enabled ? await getHomeworkModel() : undefined,
+        );
         reply.header('Cache-Control', 'private, max-age=60');
 
         logger.info('HTTP request handled', {
@@ -203,6 +208,7 @@ export function registerConfigRoutes(app: FastifyInstance, context: ExtendedRout
 
       const schema = z.object({
         promptPackageId: z.string().min(1),
+        runId: z.string().uuid().optional(),
         provider: z.enum(['openai']).optional(),
         model: z.string().min(1).optional(),
         maxOutputTokens: z.number().int().positive().optional(),
@@ -211,7 +217,14 @@ export function registerConfigRoutes(app: FastifyInstance, context: ExtendedRout
 
       try {
         const body = schema.parse(request.body ?? {});
-        const generated = await generateDraft(body, { config });
+        const userId = getAuthenticatedUser(request)?.id;
+        if (!userId || !(await isPromptPackageAccessibleForUser(body.promptPackageId, userId)))
+          return errorResponse(reply, 'not_found');
+        const generated = await runHomeworkGeneration(body, userId, config);
+        if (generated === 'conflict')
+          return reply
+            .code(409)
+            .send({ error: 'conflict', message: 'Generation already started.' });
 
         if (!generated) {
           logger.info('Draft generation skipped; prompt package missing', {

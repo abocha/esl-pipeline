@@ -190,6 +190,7 @@ export interface BatchBackendConfig {
     pathPrefix?: string;
     presignedUrlExpiresIn: number;
   };
+  openAiAdminKey?: string;
   generation: {
     targets: Record<GenerationWorkload, GenerationTarget>;
     quotaSourceMode: GenerationQuotaSource;
@@ -765,7 +766,7 @@ export function loadConfig(): BatchBackendConfig {
     return { provider, model };
   };
   const generationTargets = {
-    draft_generation: target('ASSIGNMENT', 'gpt-6.1-sol'),
+    draft_generation: target('ASSIGNMENT', 'gpt-6.3-astra'),
     lesson_memory: target('LESSON_MEMORY', generationOpenAiModel),
     homework_memory: target('HOMEWORK_MEMORY', generationOpenAiModel),
     student_memory_snapshot: target('STUDENT_MEMORY_SNAPSHOT', generationOpenAiModel),
@@ -776,9 +777,11 @@ export function loadConfig(): BatchBackendConfig {
     'GEN_ALLOWED_MODELS_OPENAI',
     uniqueStringList([
       generationOpenAiModel,
-      ...Object.values(generationTargets)
-        .filter((t) => t.provider === 'openai')
-        .map((t) => t.model),
+      // Keep the previous default Batch/planner roster independent of the WebUI choice.
+      readString('GEN_ASSIGNMENT_MODEL', 'gpt-6.1-sol')!,
+      ...Object.entries(generationTargets)
+        .filter(([workload, t]) => workload !== 'draft_generation' && t.provider === 'openai')
+        .map(([, t]) => t.model),
     ]).join(','),
   );
 
@@ -995,6 +998,7 @@ export function loadConfig(): BatchBackendConfig {
       pathPrefix: storagePathPrefix,
       presignedUrlExpiresIn,
     },
+    openAiAdminKey: readString('OPENAI_ADMIN_KEY'),
     generation: {
       targets: generationTargets,
       quotaSourceMode: generationQuotaSourceMode,

@@ -103,6 +103,8 @@ const BusinessSettingsPage = lazy(async () => {
   return { default: module.BusinessSettingsPage };
 });
 
+const HomeworkAdmin = lazy(() => import('./HomeworkAdmin'));
+
 const PromptTemplatesPage = lazy(async () => {
   const module = await import('./prompts/PromptTemplatesPage');
   return { default: module.PromptTemplatesPage };
@@ -352,6 +354,18 @@ const AuthenticatedApp: React.FC<AuthenticatedAppProps> = ({ user, onLogout, log
         <Route
           path="/prompts"
           element={<Navigate to={user.role === 'admin' ? '/admin/prompts' : '/'} replace />}
+        />
+        <Route
+          path="/admins"
+          element={
+            user.role === 'admin' ? (
+              <Suspense fallback={<RouteLoadingFallback />}>
+                <HomeworkAdmin />
+              </Suspense>
+            ) : (
+              <Navigate to="/" replace />
+            )
+          }
         />
         <Route
           path="/admin/prompts"

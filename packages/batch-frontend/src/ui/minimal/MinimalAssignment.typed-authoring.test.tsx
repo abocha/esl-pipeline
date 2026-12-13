@@ -20,6 +20,7 @@ vi.mock('../../utils/api', async () => ({
   fetchDraft: vi.fn(),
   renderHtmlPreview: vi.fn(),
   generateDraft: vi.fn(),
+  fetchDraftGenerationStatus: vi.fn(),
   createDraft: vi.fn(),
 }));
 
@@ -153,6 +154,7 @@ function setup(saved = draft(), overrides: Partial<AuthoringHydrationSnapshot> =
   return hook;
 }
 beforeEach(() => {
+  sessionStorage.clear();
   vi.clearAllMocks();
   vi.useFakeTimers();
 });
@@ -603,12 +605,44 @@ describe('AssignmentV1 authoring and historical access', () => {
       expect(result.current.draftValid).toBe(true);
       expect(result.current.draft?.assignment).toEqual(saveSucceeds ? assignment : undefined);
       expect(result.current.draftError).toBe(saveSucceeds ? null : 'Draft save failed');
+      const id = vi.mocked(api.generateDraft).mock.lastCall![0].runId;
+      expect(Object.values(sessionStorage).includes(id)).toBe(!saveSucceeds);
+      sessionStorage.clear();
       act(() => result.current.setDraftText(''));
       expect(result.current.assignmentValidationError).toContain('syntax error');
       expect(result.current.draftValid).toBe(false);
       expect(result.current.canPublishWithPreview).toBe(false);
     },
   );
+
+  it('keeps the run available across a temporary status outage without a second generation', async () => {
+    vi.mocked(api.generateDraft).mockImplementationOnce(() => new Promise(() => {}));
+    const first = setup();
+    act(() => {
+      void first.result.current.generateDraft();
+    });
+    const runId = vi.mocked(api.generateDraft).mock.lastCall![0].runId;
+    first.unmount();
+    vi.mocked(api.fetchDraftGenerationStatus).mockRejectedValue(new Error('offline'));
+    const offline = setup();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(14000);
+    });
+    expect(offline.result.current.generationError).toContain('Обновите страницу');
+    offline.unmount();
+    vi.mocked(api.fetchDraftGenerationStatus).mockResolvedValueOnce({
+      status: 'running',
+      durationMs: 192000,
+    });
+    const resumed = setup();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(api.fetchDraftGenerationStatus).toHaveBeenLastCalledWith(runId, expect.any(String));
+    expect(resumed.result.current.generationProgress?.confirmedAt).toBeTruthy();
+    expect(api.generateDraft).toHaveBeenCalledTimes(1);
+    resumed.unmount();
+  });
 
   it('reports missing validation context for an existing editable draft', () => {
     const { result } = setup({ ...draft(), validationContext: undefined }, { promptPackage: null });
@@ -664,7 +698,7 @@ describe('AssignmentV1 authoring and historical access', () => {
     expect(api.updateDraft).not.toHaveBeenCalled();
     expect(api.renderHtmlPreview).not.toHaveBeenCalled();
     expect(result.current.draft?.text).toBe(historical.text);
-    expect(await result.current.generateAssignment()).toBeNull();
+    expect(await result.current.generateAssignment({ prepareGeneration: vi.fn() })).toBeNull();
     expect(result.current.previewError).toMatch(/validation/i);
   });
   it('does not flush an older autosave after another valid edit and retains the newer local buffer', async () => {

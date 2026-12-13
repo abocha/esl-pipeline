@@ -58,7 +58,7 @@ async function renderResumedDraftSession(user = createMinimalUser()) {
   );
   globalThis.history.replaceState(null, '', '/?sessionId=session-teacher-notes');
   renderMinimalAssignment();
-  await screen.findByRole('button', { name: /^(Generate assignment|Regenerate)$/i });
+  await screen.findByRole('button', { name: /^Сгенерировать$/i });
   return user;
 }
 
@@ -267,9 +267,7 @@ export function registerPromptEditorTests() {
         screen.getByRole('button', { name: /Teaching context/i }).getAttribute('aria-current'),
       ).toBe('step');
       expect((notes as HTMLTextAreaElement).value).toBe('Newer note');
-      expect(
-        screen.queryByRole('button', { name: /^(Generate assignment|Regenerate)$/i }),
-      ).toBeNull();
+      expect(screen.queryByRole('button', { name: /^Сгенерировать$/i })).toBeNull();
 
       await act(async () => {
         await vi.advanceTimersByTimeAsync(1_500);
@@ -361,7 +359,7 @@ export function registerPromptEditorTests() {
       vi.mocked(api.fetchDraft).mockClear();
       renderMinimalAssignment();
       await waitFor(() => expect(api.listAssignmentSessions).toHaveBeenCalledTimes(2));
-      await screen.findByRole('button', { name: /^(Generate assignment|Regenerate)$/i });
+      await screen.findByRole('button', { name: /^Сгенерировать$/i });
 
       expect(api.fetchPromptPackage).not.toHaveBeenCalled();
       expect(api.fetchDraft).not.toHaveBeenCalled();
@@ -402,8 +400,8 @@ export function registerPromptEditorTests() {
       await user.click(
         screen.getByRole('button', { name: /Confirm and continue|Continue to Create/i }),
       );
-      await screen.findByRole('button', { name: /^(Generate assignment|Regenerate)$/i });
-      await user.click(screen.getByRole('button', { name: /^(Generate assignment|Regenerate)$/i }));
+      await screen.findByRole('button', { name: /^Сгенерировать$/i });
+      await user.click(screen.getByRole('button', { name: /^Сгенерировать$/i }));
 
       await waitFor(() =>
         expect(api.createPromptPackage).toHaveBeenCalledWith(
@@ -445,8 +443,8 @@ export function registerPromptEditorTests() {
       );
       const user = await renderResumedDraftSession();
 
-      await user.click(screen.getByRole('button', { name: /^(Generate assignment|Regenerate)$/i }));
-      await screen.findByRole('button', { name: /Generating assignment/i });
+      await user.click(screen.getByRole('button', { name: /^Сгенерировать$/i }));
+      await screen.findByRole('button', { name: /Генерация идёт/i });
 
       expect(
         screen
@@ -731,8 +729,8 @@ export function registerPromptEditorTests() {
       await user.click(
         screen.getByRole('button', { name: /Confirm and continue|Continue to Create/i }),
       );
-      await screen.findByRole('button', { name: /^(Generate assignment|Regenerate)$/i });
-      await user.click(screen.getByRole('button', { name: /^(Generate assignment|Regenerate)$/i }));
+      await screen.findByRole('button', { name: /^Сгенерировать$/i });
+      await user.click(screen.getByRole('button', { name: /^Сгенерировать$/i }));
 
       await waitFor(() => {
         expect(api.createPromptPackage).toHaveBeenCalledWith(
@@ -784,9 +782,7 @@ export function registerPromptEditorTests() {
           }),
         );
       });
-      expect(
-        screen.getByRole('button', { name: /^(Generate assignment|Regenerate)$/i }),
-      ).toBeTruthy();
+      expect(screen.getByRole('button', { name: /^Сгенерировать$/i })).toBeTruthy();
       expect(screen.getByRole('textbox', { name: /^Assignment title$/i })).toBeTruthy();
     });
 
@@ -810,7 +806,7 @@ export function registerPromptEditorTests() {
 
       expect(screen.queryByRole('combobox', { name: /Prompt template/i })).toBeNull();
       expect(screen.queryByText(/Focused Follow-up/i)).toBeNull();
-      await user.click(screen.getByRole('button', { name: /^(Generate assignment|Regenerate)$/i }));
+      await user.click(screen.getByRole('button', { name: /^Сгенерировать$/i }));
 
       await waitFor(() => {
         expect(api.createPromptPackage).toHaveBeenCalledWith(
@@ -839,7 +835,7 @@ export function registerPromptEditorTests() {
       await user.click(
         screen.getByRole('button', { name: /Confirm and continue|Continue to Create/i }),
       );
-      await screen.findByRole('button', { name: /^(Generate assignment|Regenerate)$/i });
+      await screen.findByRole('button', { name: /^Сгенерировать$/i });
       expect(api.confirmAssignmentSessionStep).toHaveBeenCalledWith(
         'session-1',
         expect.objectContaining({
@@ -848,7 +844,7 @@ export function registerPromptEditorTests() {
         }),
       );
       expect(api.createPromptPackage).not.toHaveBeenCalled();
-      await user.click(screen.getByRole('button', { name: /^(Generate assignment|Regenerate)$/i }));
+      await user.click(screen.getByRole('button', { name: /^Сгенерировать$/i }));
 
       await waitFor(() => {
         expect(api.createPromptPackage).toHaveBeenCalledWith(
@@ -949,7 +945,7 @@ export function registerPromptStudentSelectionTests() {
       });
 
       await advanceSourceToCreate(user);
-      await user.click(screen.getByRole('button', { name: /^(Generate assignment|Regenerate)$/i }));
+      await user.click(screen.getByRole('button', { name: /^Сгенерировать$/i }));
 
       await waitFor(() => {
         expect(api.createPromptPackage).toHaveBeenCalledWith(
@@ -1009,7 +1005,7 @@ export function registerPromptStudentSelectionTests() {
         expect(screen.getByDisplayValue('Student transcript text')).toBeTruthy();
       });
       await advanceSourceToCreate(user);
-      await user.click(screen.getByRole('button', { name: /^(Generate assignment|Regenerate)$/i }));
+      await user.click(screen.getByRole('button', { name: /^Сгенерировать$/i }));
 
       await waitFor(() => {
         expect(api.confirmStudentAssignmentSession).toHaveBeenCalledWith(
@@ -1079,7 +1075,7 @@ export function registerPromptStudentSelectionTests() {
         expect(screen.getByDisplayValue('Student transcript text')).toBeTruthy();
       });
       await advanceSourceToCreate(user);
-      await user.click(screen.getByRole('button', { name: /^(Generate assignment|Regenerate)$/i }));
+      await user.click(screen.getByRole('button', { name: /^Сгенерировать$/i }));
 
       await waitFor(() => {
         expect(api.attachAssignmentSource).toHaveBeenCalledWith(
@@ -1181,7 +1177,7 @@ export function registerPromptStudentSelectionTests() {
       await user.click(screen.getByRole('button', { name: /Drop audio file/i }));
       await screen.findByDisplayValue('Student transcript text');
       await advanceSourceToCreate(user);
-      await user.click(screen.getByRole('button', { name: /^(Generate assignment|Regenerate)$/i }));
+      await user.click(screen.getByRole('button', { name: /^Сгенерировать$/i }));
 
       await waitFor(() => {
         expect(api.updateAssignmentSessionRecovery).toHaveBeenCalledWith(

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 
 import {
   type AssignmentFormat,
@@ -12,7 +12,6 @@ import type {
   AssignmentSession,
   AssignmentValidationResponse,
   DraftResponse,
-  GenerateDraftRequest,
   GenerateDraftResponse,
   JobOptionsResponse,
   JobStatus,
@@ -25,7 +24,6 @@ import {
   createPromptPackage,
   fetchDraft,
   GenerationDraftApiError,
-  generateDraft,
   getJobStatus,
   materializeDraft,
   renderHtmlPreview,
@@ -33,6 +31,12 @@ import {
 } from '../../utils/api';
 import { copyTextToClipboard } from '../../utils/clipboard';
 import { formatTutorTime } from '../../utils/tutor-time';
+import {
+  type HomeworkProgress,
+  pendingRunKey,
+  StatusUnavailable,
+  trackHomework,
+} from './homework-progress';
 import {
   buildPublishJobOverrides,
   getDraftPreviewGate,
@@ -466,6 +470,7 @@ function authoringReducer(state: AuthoringState, action: AuthoringAction): Autho
     case 'invalidate_generation_requests':
       return {
         ...state,
+        promptLoading: false,
         generatingDraft: false,
       };
     case 'quota_window_tick':
@@ -538,6 +543,7 @@ interface UseMinimalAssignmentAuthoringControllerParams {
 }
 
 export interface AuthoringController extends AuthoringState {
+  generationProgress: HomeworkProgress | null;
   editorSessionKey: number;
   editorValidationContext: AssignmentValidationContext | undefined;
   reconcileDraft: (choice: 'local' | 'saved') => Promise<void>;
@@ -580,8 +586,9 @@ export interface AuthoringController extends AuthoringState {
   setPromptError: (value: string | null) => void;
   generatePrompt: () => Promise<PromptPackageResponse | null>;
   copyPrompt: () => Promise<void>;
-  generateAssignment: (options?: {
+  generateAssignment: (options: {
     forceFreshPrompt?: boolean;
+    prepareGeneration: (id: string) => Promise<boolean>;
   }) => Promise<GenerateDraftResponse | null>;
   generateDraft: () => Promise<GenerateDraftResponse | null>;
   runValidation: () => Promise<AssignmentValidationResponse>;
@@ -626,6 +633,16 @@ export function useMinimalAssignmentAuthoringController({
     createInitialAuthoringState(),
   );
   const generationRequestVersionRef = useRef(0);
+  const [generationProgress, setGenerationProgress] = useState<HomeworkProgress | null>(null);
+  const runController = useRef<AbortController | null>(null);
+  const pendingHydration = useRef(false);
+  useEffect(
+    () => () => {
+      generationRequestVersionRef.current++;
+      runController.current?.abort();
+    },
+    [],
+  );
   const authoringPersistenceVersionRef = useRef(0);
   const promptCopyResetTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const draftTextRef = useRef('');
@@ -874,6 +891,8 @@ export function useMinimalAssignmentAuthoringController({
 
   const invalidatePendingGeneration = useCallback(() => {
     generationRequestVersionRef.current += 1;
+    runController.current?.abort();
+    setGenerationProgress(null);
     dispatch({ type: 'invalidate_generation_requests' });
   }, []);
 
@@ -917,6 +936,8 @@ export function useMinimalAssignmentAuthoringController({
 
   const applyHydrationSnapshot = useCallback(
     (snapshot: AuthoringHydrationSnapshot) => {
+      invalidatePendingGeneration();
+      pendingHydration.current = Boolean(snapshot.promptPackage && !snapshot.draftError);
       invalidateDraftPersistence();
       acknowledgedDraftRef.current = snapshot.draft;
       if (promptCopyResetTimeoutRef.current) {
@@ -925,7 +946,7 @@ export function useMinimalAssignmentAuthoringController({
       }
       dispatch({ type: 'hydrate_authoring_snapshot', payload: snapshot });
     },
-    [invalidateDraftPersistence],
+    [invalidateDraftPersistence, invalidatePendingGeneration],
   );
 
   const setPromptText = useCallback((value: string) => {
@@ -1348,6 +1369,7 @@ export function useMinimalAssignmentAuthoringController({
     }
 
     invalidatePendingGeneration();
+    const version = generationRequestVersionRef.current;
     dispatch({ type: 'prompt_generate_started' });
     try {
       const normalizedTeacherNotes = teacherNotes.trim();
@@ -1355,6 +1377,7 @@ export function useMinimalAssignmentAuthoringController({
         assignmentSessionId,
         templateId: selectedTemplateId,
       });
+      if (version !== generationRequestVersionRef.current) return null;
       onTeacherNotesResolved(response.notes ?? normalizedTeacherNotes);
       dispatch({
         type: 'prompt_generate_succeeded',
@@ -1365,6 +1388,7 @@ export function useMinimalAssignmentAuthoringController({
       });
       return response;
     } catch (error) {
+      if (version !== generationRequestVersionRef.current) return null;
       const message = error instanceof Error ? error.message : 'Unable to generate prompt.';
       dispatch({ type: 'prompt_generate_failed', payload: { error: message } });
       return null;
@@ -1396,7 +1420,10 @@ export function useMinimalAssignmentAuthoringController({
   }, [state.promptText]);
 
   const generateDraftForPromptPackageId = useCallback(
-    async (promptPackageId: string | null | undefined): Promise<GenerateDraftResponse | null> => {
+    async (
+      promptPackageId: string | null | undefined,
+      resumeId?: string,
+    ): Promise<GenerateDraftResponse | null> => {
       if (!promptPackageId) {
         dispatch({
           type: 'draft_generate_failed',
@@ -1408,28 +1435,18 @@ export function useMinimalAssignmentAuthoringController({
       const requestVersion = generationRequestVersionRef.current + 1;
       generationRequestVersionRef.current = requestVersion;
 
+      const controller = new AbortController();
+      runController.current = controller;
+      const draft = acknowledgedDraftRef.current;
+      const storageKey = pendingRunKey(promptPackageId, draft?.id, draft?.workingVersion);
+      let clearRun = false;
       try {
-        const fallbackProvider =
-          state.selectedGenerationProvider ||
-          generationOptions?.defaultProvider ||
-          generationOptions?.providers?.[0] ||
-          undefined;
-        const fallbackModel =
-          state.selectedGenerationModel ||
-          (fallbackProvider
-            ? generationOptions?.defaultModelByProvider?.[
-                fallbackProvider as keyof NonNullable<
-                  typeof generationOptions
-                >['defaultModelByProvider']
-              ]
-            : undefined) ||
-          generationOptions?.modelOptions.find((option) => option.provider === fallbackProvider)
-            ?.id ||
-          undefined;
-        const generated = await generateDraft({
+        const generated = await trackHomework({
           promptPackageId,
-          provider: fallbackProvider as GenerateDraftRequest['provider'],
-          model: fallbackModel,
+          resumeId,
+          storageKey,
+          signal: controller.signal,
+          update: setGenerationProgress,
         });
         if (generationRequestVersionRef.current !== requestVersion) {
           return null;
@@ -1453,11 +1470,12 @@ export function useMinimalAssignmentAuthoringController({
         });
         if (generated.text?.trim()) {
           try {
-            await persistDraftText(generated.text, {
+            const saved = await persistDraftText(generated.text, {
               promptPackageId,
               format: generated.format,
               validationContext: generated.validationContext,
             });
+            clearRun = Boolean(saved);
             draftAutosaveLastSavedAtRef.current = Date.now();
           } catch (error) {
             const message =
@@ -1476,16 +1494,34 @@ export function useMinimalAssignmentAuthoringController({
           type: 'draft_generate_failed',
           payload: { error: mapGenerationError(error) },
         });
+        clearRun = !(error instanceof StatusUnavailable);
         return null;
+      } finally {
+        if (!controller.signal.aborted) {
+          if (clearRun) sessionStorage.removeItem(storageKey);
+          setGenerationProgress(null);
+        }
       }
     },
-    [
-      generationOptions,
-      persistDraftText,
-      state.selectedGenerationModel,
-      state.selectedGenerationProvider,
-    ],
+    [persistDraftText],
   );
+
+  useEffect(() => {
+    if (!pendingHydration.current) return;
+    pendingHydration.current = false;
+    const id = state.promptPackage?.id;
+    if (!id || !structuredDraft || currentJobId) return;
+    const runId = sessionStorage.getItem(
+      pendingRunKey(id, state.draft?.id, state.draft?.workingVersion),
+    );
+    if (runId) void generateDraftForPromptPackageId(id, runId);
+  }, [
+    currentJobId,
+    generateDraftForPromptPackageId,
+    state.draft,
+    state.promptPackage,
+    structuredDraft,
+  ]);
 
   const generateDraftHandler = useCallback(async (): Promise<GenerateDraftResponse | null> => {
     if (!state.promptPackage?.id) {
@@ -1500,13 +1536,27 @@ export function useMinimalAssignmentAuthoringController({
   }, [generateDraftForPromptPackageId, state.promptPackage?.id, structuredDraft]);
 
   const generateAssignment = useCallback(
-    async (options?: { forceFreshPrompt?: boolean }): Promise<GenerateDraftResponse | null> => {
+    async (options: {
+      forceFreshPrompt?: boolean;
+      prepareGeneration: (id: string) => Promise<boolean>;
+    }): Promise<GenerateDraftResponse | null> => {
       if (!structuredDraft) return null;
       const promptPackage =
         !options?.forceFreshPrompt && state.promptPackage?.id
           ? state.promptPackage
           : await generatePrompt();
       if (!promptPackage?.id) return null;
+      const version = generationRequestVersionRef.current;
+      dispatch({ type: 'draft_generate_started' });
+      const ready = await options.prepareGeneration(promptPackage.id);
+      if (generationRequestVersionRef.current !== version) return null;
+      if (!ready) {
+        dispatch({
+          type: 'draft_generate_failed',
+          payload: { error: 'Не удалось сохранить состояние задания. Попробуйте ещё раз.' },
+        });
+        return null;
+      }
       return generateDraftForPromptPackageId(promptPackage.id);
     },
     [generateDraftForPromptPackageId, generatePrompt, state.promptPackage, structuredDraft],
@@ -1936,6 +1986,7 @@ export function useMinimalAssignmentAuthoringController({
 
   return {
     ...state,
+    generationProgress,
     editorSessionKey,
     editorValidationContext: validationContext,
     reconcileDraft,

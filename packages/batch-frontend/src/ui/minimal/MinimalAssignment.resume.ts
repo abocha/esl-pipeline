@@ -25,6 +25,7 @@ import {
   listUserJobs,
 } from '../../utils/api';
 import { getRecordingErrorAction } from '../../utils/recording-state';
+import { pendingRunKey } from './homework-progress';
 import type { AuthoringHydrationSnapshot } from './MinimalAssignment.authoring';
 import { deriveResumeDestination } from './MinimalAssignment.confirmation';
 import {
@@ -62,7 +63,10 @@ function readSessionIdFromQuery(): string | null {
   return value || null;
 }
 
-function writeResumeTargetToQuery(target: { jobId?: string | null; sessionId?: string | null }) {
+export function writeResumeTargetToQuery(target: {
+  jobId?: string | null;
+  sessionId?: string | null;
+}) {
   if (globalThis.window === undefined) return;
   const nextUrl = new URL(globalThis.location.href);
   if (target.jobId) {
@@ -846,11 +850,20 @@ export function useMinimalAssignmentResume({
         if (typeof destination !== 'string') {
           throw new Error('Active assignment unexpectedly resolved to a completed job.');
         }
+        // A confirmed draft normally resumes in Review. Keep its replacement visible in Create.
+        const { draft, promptPackage } = snapshot.authoring;
+        const replacingDraft =
+          destination === 'review' &&
+          !session.historicalReadOnly &&
+          session.confirmedStep === 'create' &&
+          draft?.format === 'assignment_v1' &&
+          promptPackage?.requestEnvelope?.promptVersion === 'assignment_v1' &&
+          sessionStorage.getItem(pendingRunKey(promptPackage.id, draft.id, draft.workingVersion));
         const result: ResumeOpenSuccess = {
           ok: true,
           itemId: `session:${session.id}`,
           state: getSessionRecentAssignmentPresentation(session).state,
-          destination,
+          destination: replacingDraft ? 'assignment' : destination,
         };
         if (isInitialHydration && !initialHydrationResolvedRef.current) {
           initialHydrationResolvedRef.current = true;
