@@ -10,5 +10,7 @@ export function isGoogleCalendarCallbackUrl(url: string): boolean {
   return /^\/(?:api\/)?google\/calendar(?:\/|$)/i.test(decoded);
 }
 export function safeHttpLogUrl(url: string): string {
-  return isGoogleCalendarCallbackUrl(url) ? 'google_calendar_callback' : url;
+  if (isGoogleCalendarCallbackUrl(url)) return 'google_calendar_callback';
+  if (/^\/(?:api\/)?_homework-share(?:\/|[?]|$)/i.test(url)) return 'homework_share';
+  return url;
 }

@@ -73,8 +73,8 @@ if (scenario.healthFail || (scenario.healthRetry && attempts === 1)) {
       'reverse_proxy batch-frontend:8080\n' +
         '\0' +
         (scenario.edge
-          ? 'app.eslpipeline.com\0ops@example.com\0esl-pipeline.run.place\0serve'
-          : '\0\0disabled'),
+          ? 'app.eslpipeline.com\0ops@example.com\0esl-pipeline.run.place\0serve\0disabled'
+          : '\0\0disabled\0disabled'),
     );
     const applicationDigest = digest(
       [
@@ -174,6 +174,7 @@ echo schema > "\${prefix}_schema.sql"
           CADDY_ACME_EMAIL: '',
           CADDY_TRANSITION_HOSTNAME: scenario.edge ? 'esl-pipeline.run.place' : '',
           CADDY_TRANSITION_MODE: scenario.edge ? 'serve' : 'disabled',
+          CADDY_HOMEWORK_MODE: 'disabled',
           BACKUP_FAIL: String(Boolean(scenario.backupFail)),
           BACKUP_INTEGRITY_FAIL: String(Boolean(scenario.backupIntegrityFail)),
         },

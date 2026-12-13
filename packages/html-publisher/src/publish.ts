@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { unlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, extname, join } from 'node:path';
 
@@ -9,6 +9,7 @@ import { uploadFile } from '@esl-pipeline/storage-uploader';
 import { type AssignmentRenderOptions, renderAssignmentToHtml } from './assignment-adapter.js';
 
 export interface PublishHtmlOptions {
+  bucket?: string;
   keyPrefix?: string;
   publicRead?: boolean;
   filename?: string;
@@ -33,16 +34,19 @@ export async function publishHtmlToS3(
 ): Promise<Omit<HtmlPublishResult, 'html'>> {
   const renderHash =
     options.renderHash ?? hashHtmlArtifact(`html-v${HTML_ARTIFACT_IDENTITY_VERSION}:${html}`);
-  const localPath = join(tmpdir(), `esl-html-${renderHash}.html`);
+  const tempDir = await mkdtemp(join(tmpdir(), 'esl-html-'));
+  const localPath = join(tempDir, 'handout.html');
   const key = resolveHtmlObjectKey(renderHash, options);
 
-  await writeFile(localPath, html, 'utf8');
   try {
+    await writeFile(localPath, html, 'utf8');
     const upload = await uploadFile(localPath, {
       backend: 's3',
+      bucket: options.bucket,
+      prefix: options.bucket ? '' : undefined,
       key,
       sha256: renderHash,
-      skipIfExists: true,
+      skipIfExists: options.bucket ? false : true,
       public: options.publicRead ?? true,
     });
 
@@ -54,7 +58,7 @@ export async function publishHtmlToS3(
       renderHash,
     };
   } finally {
-    await unlink(localPath).catch(() => {});
+    await rm(tempDir, { recursive: true, force: true }).catch(() => {});
   }
 }
 
