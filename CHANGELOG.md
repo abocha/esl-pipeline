@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.12.0] - 2026-12-13
+
+### Changed
+
+- Automated release from PR #540: feat(homework): default to Astra 6.3 and add admin controls and resumable progress (https://github.com/abocha/esl-pipeline/pull/540)
+
 ## [25.11.3] - 2026-12-12
 
 ### Changed
