@@ -3721,8 +3721,9 @@ export async function generateDraft(request: GenerateDraftRequest): Promise<Gene
     if (axiosError) {
       const parsed = parseGenerationDraftError(axiosError);
       if (
-        !axiosError.response ||
-        ([502, 503, 504].includes(axiosError.response.status) && !parsed?.code)
+        request.runId &&
+        (!axiosError.response ||
+          ([502, 503, 504].includes(axiosError.response.status) && !parsed?.code))
       ) {
         const lost = new Error('Generation connection interrupted');
         lost.name = 'GenerationConnectionError';

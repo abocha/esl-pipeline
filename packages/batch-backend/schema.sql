@@ -3775,5 +3775,5 @@ VALUES
   ('0083_mcp_income_report_reconnect_scopes', '051e378ed8134c8640ab99c1ab0b1664aacf91a19b1b796bdf6ff1ffb27b73db', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0084_mcp_payment_write', 'd8ea7b9e16bf07ac75a89f2172083ca8912650b15ae3eb0861474f0ba13dd1b9', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0085_homework_memory_handoffs', 'cb02009a3107490e839e0ae6b236a79d1a291b66d67f49a58628951e5c376966', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
-  ('0086_homework_generation', 'b93a07ebb4fd1c7d51e0d49bfd028ae464de0e9b052dc2968af407fd6fc98a12', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
+  ('0086_homework_generation', '3f0a0b423eb0cc57e08cfbad5173bf2dfe4510a16b5af2a0cddfe982eefe6d24', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
 ON CONFLICT (id) DO NOTHING;
