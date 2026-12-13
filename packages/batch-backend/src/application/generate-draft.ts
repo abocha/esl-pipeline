@@ -10,6 +10,7 @@ import {
   ASSIGNMENT_RESPONSE_SCHEMA,
   ASSIGNMENT_TEMPLATE_CONTRACT,
   ASSIGNMENT_TEMPLATE_ID,
+  HOMEWORK_MODELS,
   validateFreshAssignmentV1,
 } from '@esl-pipeline/contracts';
 import {
@@ -105,6 +106,7 @@ export interface GenerateDraftDependencies {
   executors: Partial<Record<GenerationProvider, ProviderExecutor>>;
   budget: GenerationBudgetGuardDependencies;
   now: () => Date;
+  onProviderResult: (result: ProviderStructuredRawExecutionResult) => void;
 }
 
 export async function generateDraft(
@@ -169,12 +171,11 @@ export async function generateDraft(
       providerOverride: request.provider,
       modelOverride: request.model,
     });
-    if (target.provider !== 'openai' || target.model !== 'gpt-6.1-sol') {
+    if (target.provider !== 'openai' || !HOMEWORK_MODELS.some((model) => model === target.model)) {
       throw new GenerateDraftProviderError({
         category: 'provider_contract_error',
         ...target,
-        message:
-          'AssignmentV1 requires the verified OpenAI gpt-6.1-sol target. Select that target before generation.',
+        message: 'Unsupported homework model.',
       });
     }
     await enforceGenerationBudgetBeforeAttempt({
@@ -209,6 +210,7 @@ export async function generateDraft(
       },
     });
 
+    overrides?.onProviderResult?.(result);
     await recordGenerationBudgetUsageAfterSuccess({
       config,
       provider: target.provider,

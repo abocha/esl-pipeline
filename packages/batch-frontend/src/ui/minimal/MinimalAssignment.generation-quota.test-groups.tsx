@@ -34,6 +34,77 @@ export function registerGenerationDefaultsTests() {
       vi.useRealTimers();
     });
 
+    it(
+      'rejoins the server run after reload, uses elapsed server time and saves without dispatching twice',
+      async () => {
+        const user = createMinimalUser();
+        vi.mocked(api.generateDraft).mockImplementationOnce(() => new Promise(() => {}));
+        const first = await renderResumedAssignment();
+        await user.click(screen.getByRole('button', { name: 'Сгенерировать' }));
+        await screen.findByText('Обычно занимает 1–3 минуты');
+        const runId = vi.mocked(api.generateDraft).mock.calls[0]![0].runId;
+        expect(location.search).toContain('sessionId=session-resumed');
+        first.unmount();
+        vi.mocked(api.fetchDraftGenerationStatus)
+          .mockResolvedValueOnce({ status: 'running', durationMs: 190000 })
+          .mockResolvedValueOnce({
+            status: 'succeeded',
+            durationMs: 194000,
+            result: {
+              ...typedDraftFields(makeAssignmentText('# Recovered draft')),
+              text: makeAssignmentText('# Recovered draft'),
+              provider: 'openai',
+              model: 'gpt-6.3-astra',
+              quota: { source: 'hybrid', lastUpdatedAt: now },
+            },
+          });
+        renderMinimalAssignment();
+        await screen.findByText('Дольше обычного. Генерация продолжается');
+        expect(api.fetchDraftGenerationStatus).toHaveBeenCalledWith(runId, 'pkg-1');
+        expect(screen.getByRole('timer').textContent).toMatch(/^3:1[0-4]$/);
+        await screen.findByText('Recovered draft', {}, { timeout: 7000 });
+        await waitFor(() =>
+          expect(api.updateAssignmentSessionRecovery).toHaveBeenCalledWith(
+            'session-resumed',
+            expect.objectContaining({
+              patch: expect.objectContaining({ draftId: 'draft-1', promptPackageId: 'pkg-1' }),
+            }),
+          ),
+        );
+        expect(api.generateDraft).toHaveBeenCalledTimes(1);
+        expect(screen.queryByRole('timer')).toBeNull();
+      },
+      INTEGRATION_TEST_TIMEOUT_MS,
+    );
+
+    it(
+      'shows a pending replacement on reload even when the saved draft is confirmed',
+      async () => {
+        const first = await renderResumedAssignment({
+          draftText: makeAssignmentText('# Original'),
+        });
+        first.unmount();
+        const key = 'homework-run:pkg-1:draft-1:1';
+        sessionStorage.setItem(key, 'pending-replacement');
+        vi.mocked(api.fetchDraftGenerationStatus).mockResolvedValueOnce({
+          status: 'running',
+          durationMs: 190000,
+        });
+        try {
+          renderMinimalAssignment();
+          await screen.findByText('Дольше обычного. Генерация продолжается');
+          expect(api.fetchDraftGenerationStatus).toHaveBeenCalledWith(
+            'pending-replacement',
+            'pkg-1',
+          );
+          expect(api.generateDraft).not.toHaveBeenCalled();
+        } finally {
+          sessionStorage.removeItem(key);
+        }
+      },
+      INTEGRATION_TEST_TIMEOUT_MS,
+    );
+
     it('uses generation defaults without exposing provider, model, or quota controls', async () => {
       const user = createMinimalUser();
       await renderGenerationReadyAssignment();
@@ -45,17 +116,16 @@ export function registerGenerationDefaultsTests() {
       expect(screen.queryByText(/RPM:/i)).toBeNull();
       expect(screen.queryByText(/TPM:/i)).toBeNull();
       expect(screen.queryByText(/RPD:/i)).toBeNull();
-      expect(screen.getByRole('button', { name: /^Regenerate$/i }).className).toContain(
+      expect(screen.getByRole('button', { name: /^Сгенерировать$/i }).className).toContain(
         'minimal-secondary',
       );
 
-      await user.click(screen.getByRole('button', { name: /^(Generate assignment|Regenerate)$/i }));
+      await user.click(screen.getByRole('button', { name: /^Сгенерировать$/i }));
 
       await waitFor(() => {
         expect(api.generateDraft).toHaveBeenCalledWith({
           promptPackageId: 'pkg-1',
-          provider: 'openai',
-          model: 'gpt-5.2',
+          runId: expect.any(String),
         });
       });
       expect(await screen.findByText('Generated assignment draft')).toBeTruthy();
@@ -71,7 +141,7 @@ export function registerGenerationDefaultsTests() {
         const user = createMinimalUser();
         renderMinimalAssignment();
 
-        expect(screen.queryByRole('button', { name: /^Generate assignment$/i })).toBeNull();
+        expect(screen.queryByRole('button', { name: /^Сгенерировать$/i })).toBeNull();
 
         await preparePromptReady(user);
 
@@ -81,20 +151,17 @@ export function registerGenerationDefaultsTests() {
     );
 
     it(
-      'generates draft markdown with selected provider/model',
+      'lets the server select the model for the draft',
       async () => {
         const user = createMinimalUser();
         await renderGenerationReadyAssignment();
 
-        await user.click(
-          screen.getByRole('button', { name: /^(Generate assignment|Regenerate)$/i }),
-        );
+        await user.click(screen.getByRole('button', { name: /^Сгенерировать$/i }));
 
         await waitFor(() => {
           expect(api.generateDraft).toHaveBeenCalledWith({
             promptPackageId: 'pkg-1',
-            provider: 'openai',
-            model: 'gpt-5.2',
+            runId: expect.any(String),
           });
         });
         expect(await screen.findByText('Generated assignment draft')).toBeTruthy();
@@ -253,7 +320,7 @@ export function registerGenerationThrottleTests() {
           await renderResumedAssignment();
 
           const generateDraftButton = screen.getByRole('button', {
-            name: /^(Generate assignment|Regenerate)$/i,
+            name: /^Сгенерировать$/i,
           });
           await user.click(generateDraftButton);
 
@@ -263,7 +330,7 @@ export function registerGenerationThrottleTests() {
           expect(
             (
               screen.getByRole('button', {
-                name: /^(Generate assignment|Regenerate)$/i,
+                name: /^Сгенерировать$/i,
               }) as HTMLButtonElement
             ).disabled,
           ).toBe(true);
@@ -277,7 +344,7 @@ export function registerGenerationThrottleTests() {
             expect(
               (
                 screen.getByRole('button', {
-                  name: /^(Generate assignment|Regenerate)$/i,
+                  name: /^Сгенерировать$/i,
                 }) as HTMLButtonElement
               ).disabled,
             ).toBe(false);
@@ -304,15 +371,12 @@ export function registerGenerationThrottleTests() {
         );
 
         await renderGenerationReadyAssignment();
-        await user.click(
-          screen.getByRole('button', { name: /^(Generate assignment|Regenerate)$/i }),
-        );
+        await user.click(screen.getByRole('button', { name: /^Сгенерировать$/i }));
 
         await waitFor(() => {
           expect(api.generateDraft).toHaveBeenCalledWith({
             promptPackageId: 'pkg-1',
-            provider: 'openai',
-            model: 'gpt-5.2',
+            runId: expect.any(String),
           });
         });
 
@@ -353,7 +417,7 @@ export function registerGenerationThrottleTests() {
 
         await user.click(screen.getByRole('button', { name: /^Step 4Create$/i }));
         const generateDraftButton = await screen.findByRole('button', {
-          name: /^(Generate assignment|Regenerate)$/i,
+          name: /^Сгенерировать$/i,
         });
         await waitFor(() => {
           expect((generateDraftButton as HTMLButtonElement).disabled).toBe(false);
@@ -363,8 +427,7 @@ export function registerGenerationThrottleTests() {
         await waitFor(() => {
           expect(api.generateDraft).toHaveBeenCalledWith({
             promptPackageId: 'pkg-1',
-            provider: 'openai',
-            model: 'gpt-5.2',
+            runId: expect.any(String),
           });
           expect(screen.getByText('Generated assignment draft')).toBeTruthy();
         });
@@ -402,14 +465,11 @@ export function registerGenerationThrottleTests() {
 
         await renderResumedAssignment();
 
-        await user.click(
-          screen.getByRole('button', { name: /^(Generate assignment|Regenerate)$/i }),
-        );
+        await user.click(screen.getByRole('button', { name: /^Сгенерировать$/i }));
         await waitFor(() => {
           expect(api.generateDraft).toHaveBeenCalledWith({
             promptPackageId: 'pkg-1',
-            provider: 'openai',
-            model: 'gpt-5.2',
+            runId: expect.any(String),
           });
         });
 

@@ -388,6 +388,8 @@ describe('App', () => {
   });
 
   it.each([
+    { role: 'user', route: '/admins' },
+    { role: 'viewer', route: '/admins' },
     { role: 'user', route: '/admin/prompts' },
     { role: 'viewer', route: '/admin/prompts' },
     { role: 'user', route: '/prompts' },

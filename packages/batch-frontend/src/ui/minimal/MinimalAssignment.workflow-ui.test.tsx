@@ -1474,9 +1474,7 @@ describe('MinimalAssignment - staged workflow UI', () => {
       expect(screen.queryByText(/Select a student before uploading a recording\./i)).toBeNull();
       expect(screen.queryByText(/Drag a recording here or click to browse/i)).toBeNull();
       expect(screen.queryByText(/Learning profile context/i)).toBeNull();
-      expect(
-        screen.queryByRole('button', { name: /^(Generate assignment|Regenerate)$/i }),
-      ).toBeNull();
+      expect(screen.queryByRole('button', { name: /^Сгенерировать$/i })).toBeNull();
       expect(screen.queryByRole('button', { name: /Preview assignment/i })).toBeNull();
       expect(screen.queryByRole('button', { name: /Share assignment/i })).toBeNull();
       await user.click(screen.getByRole('button', { name: /Drop audio file/i }));
@@ -1492,7 +1490,7 @@ describe('MinimalAssignment - staged workflow UI', () => {
       await user.click(
         screen.getByRole('button', { name: /Confirm and continue|Continue to Create/i }),
       );
-      await user.click(screen.getByRole('button', { name: /^(Generate assignment|Regenerate)$/i }));
+      await user.click(screen.getByRole('button', { name: /^Сгенерировать$/i }));
       await screen.findByText('Generated assignment draft');
       await user.click(
         screen.getByRole('button', { name: /Confirm and continue|Continue to Create/i }),
@@ -1599,7 +1597,7 @@ describe('MinimalAssignment - staged workflow UI', () => {
         screen.getByRole('button', { name: /Confirm and continue|Continue to Create/i }),
       );
       const generateAssignmentButton = screen.getByRole('button', {
-        name: /^(Generate assignment|Regenerate)$/i,
+        name: /^Сгенерировать$/i,
       });
       await waitFor(() => {
         expect((generateAssignmentButton as HTMLButtonElement).disabled).toBe(false);
@@ -1615,8 +1613,7 @@ describe('MinimalAssignment - staged workflow UI', () => {
         );
         expect(api.generateDraft).toHaveBeenCalledWith({
           promptPackageId: 'pkg-1',
-          provider: 'openai',
-          model: 'gpt-5.2',
+          runId: expect.any(String),
         });
       });
       expect(await screen.findByText('Generated assignment draft')).toBeTruthy();
@@ -2380,7 +2377,7 @@ describe('MinimalAssignment - staged workflow UI', () => {
 
     renderMinimalAssignment();
 
-    await screen.findByRole('button', { name: /^(Generate assignment|Regenerate)$/i });
+    await screen.findByRole('button', { name: /^Сгенерировать$/i });
     await user.click(screen.getByRole('button', { name: /Teaching context/i }));
     expect(screen.getByRole('heading', { name: /Learner context/i })).toBeTruthy();
     expect(
@@ -2416,7 +2413,7 @@ describe('MinimalAssignment - staged workflow UI', () => {
     vi.mocked(api.fetchAssignmentSession).mockResolvedValue(session);
     globalThis.history.replaceState(null, '', '/?sessionId=session-teacher-notes');
     renderMinimalAssignment();
-    await screen.findByRole('button', { name: /^(Generate assignment|Regenerate)$/i });
+    await screen.findByRole('button', { name: /^Сгенерировать$/i });
     await user.click(screen.getByRole('button', { name: /Teaching context/i }));
     await waitFor(() =>
       expect(
@@ -2462,7 +2459,7 @@ describe('MinimalAssignment - staged workflow UI', () => {
     expect(screen.getByRole('status', { name: 'Opening assignment' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /^Step 4Create$/i })).toBeNull();
     await user.click(await screen.findByRole('button', { name: /^Step 4Create$/i }));
-    await screen.findByRole('button', { name: /^(Generate assignment|Regenerate)$/i });
+    await screen.findByRole('button', { name: /^Сгенерировать$/i });
     await user.click(screen.getByRole('button', { name: /Teaching context/i }));
     await waitFor(() =>
       expect(

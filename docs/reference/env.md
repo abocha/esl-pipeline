@@ -220,7 +220,12 @@ Primary groups:
   - `GEN_ASSIGNMENT_PROVIDER/MODEL`, `GEN_LESSON_MEMORY_PROVIDER/MODEL`,
     `GEN_HOMEWORK_MEMORY_PROVIDER/MODEL`, `GEN_STUDENT_MEMORY_SNAPSHOT_PROVIDER/MODEL`,
     `GEN_PROFILE_DRAFT_PROVIDER/MODEL` (each slash names two env variables)
-  - only OpenAI is admitted; assignment defaults to Sol 6.1, memory/profile to Luna 5.6
+  - Web homework defaults to Astra 6.3. The global PostgreSQL choice in `/admins` takes precedence
+    over `GEN_ASSIGNMENT_MODEL`, including older Sol values. Direct application calls without a
+    selected target retain the environment default. Memory/profile defaults remain Luna 5.6.
+  - Optional `OPENAI_ADMIN_KEY` is a backend secret for organization usage only. Keep it out of
+    frontend builds and logs. Without it, `/admins` shows quota as unavailable. Switching models
+    uses no organization credential and requires no environment edit or restart.
   - bounded workload model default: `GEN_OPENAI_MODEL`
   - `GEN_ALLOWED_MODELS_OPENAI` is an explicit selection roster and Batch/planner guard, never fallback
 - Output protection and budgets:

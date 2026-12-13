@@ -1400,7 +1400,7 @@ export function registerResumeBasicTests() {
       expect(api.confirmStudentAssignmentSession).not.toHaveBeenCalled();
       expect(screen.queryByRole('combobox', { name: /Learning preset/i })).toBeNull();
       expect(screen.getAllByText(/fetch failed/i).length).toBeGreaterThan(0);
-      expect(screen.queryByRole('button', { name: /^Generate assignment$/i })).toBeNull();
+      expect(screen.queryByRole('button', { name: /^Сгенерировать$/i })).toBeNull();
       expect(api.generateDraft).not.toHaveBeenCalled();
 
       globalThis.history.replaceState(null, '', '/');

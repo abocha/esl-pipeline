@@ -114,7 +114,9 @@ async function fetchWithTimeout(
   url: string,
   init: RequestInit,
   timeoutMs: number,
+  includeBody = false,
 ): Promise<Response> {
+  if (includeBody) return fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -338,6 +340,7 @@ export async function executeOpenAiStructuredGenerationRaw(args: {
       ),
     },
     args.config.providers.openai.requestTimeoutMs,
+    args.request.admission === 'assignment_v1',
   );
 
   let payload: unknown;

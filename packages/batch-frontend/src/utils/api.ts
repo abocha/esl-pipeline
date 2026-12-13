@@ -80,10 +80,14 @@ import type {
   TtsStrategy as ContractTtsStrategy,
   UpdateAssignmentSessionRecoveryRequest as ContractUpdateAssignmentSessionRecoveryRequest,
   VoiceOption as ContractVoiceOption,
+  DraftGenerationStatus,
   GenerationErrorCategory,
+  HomeworkAdminOverview,
+  HomeworkModel,
   JobActionRequest,
   JobStatusDto,
   MaintainedProfileContentDto,
+  OrganizationQuota,
   ProfileChangeListDto,
   ProfileRevisionBaseDto,
   ProfileRevisionConflictDto,
@@ -3679,6 +3683,30 @@ export async function publishAssignmentCorrection(
   }
 }
 
+export async function fetchHomeworkAdmin(): Promise<HomeworkAdminOverview> {
+  return (await apiClient.get(buildApiProxyPath('/admin/homework'))).data;
+}
+
+export async function updateHomeworkModel(model: HomeworkModel): Promise<void> {
+  await apiClient.put(buildApiProxyPath('/admin/homework/model'), { model });
+}
+
+export async function fetchOrganizationQuota(): Promise<OrganizationQuota> {
+  return (await apiClient.get(buildApiProxyPath('/admin/homework/quota'))).data;
+}
+
+export async function fetchDraftGenerationStatus(
+  runId: string,
+  promptPackageId: string,
+): Promise<DraftGenerationStatus> {
+  return (
+    await apiClient.get(buildApiProxyPath(`/generation/drafts/${encodeURIComponent(runId)}`), {
+      params: { promptPackageId },
+      timeout: 8000,
+    })
+  ).data;
+}
+
 export async function generateDraft(request: GenerateDraftRequest): Promise<GenerateDraftResponse> {
   try {
     const response = await apiClient.post(buildApiProxyPath('/generation/drafts'), request, {
@@ -3692,6 +3720,15 @@ export async function generateDraft(request: GenerateDraftRequest): Promise<Gene
     }
     if (axiosError) {
       const parsed = parseGenerationDraftError(axiosError);
+      if (
+        request.runId &&
+        (!axiosError.response ||
+          ([502, 503, 504].includes(axiosError.response.status) && !parsed?.code))
+      ) {
+        const lost = new Error('Generation connection interrupted');
+        lost.name = 'GenerationConnectionError';
+        throw lost;
+      }
       if (parsed) {
         throw parsed;
       }

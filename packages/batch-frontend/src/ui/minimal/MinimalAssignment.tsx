@@ -114,6 +114,7 @@ import {
   type HydrationMode,
   type ResumeOpenSuccess,
   useMinimalAssignmentResume,
+  writeResumeTargetToQuery,
 } from './MinimalAssignment.resume';
 import {
   buildRecentAssignmentItems,
@@ -473,7 +474,6 @@ export const MinimalAssignment: React.FC = () => {
     studentId: '',
     recordingId: '',
     transcriptId: '',
-    promptPackageId: '',
     draftId: '',
     lessonId: linkedLessonId,
   });
@@ -793,7 +793,6 @@ export const MinimalAssignment: React.FC = () => {
         studentId: snapshot.selectedStudentId,
         recordingId: snapshot.recording?.recordingId ?? '',
         transcriptId: snapshot.transcript?.transcriptId ?? '',
-        promptPackageId: snapshot.authoring.promptPackage?.id ?? '',
         draftId: snapshot.authoring.draft?.id ?? '',
         lessonId: snapshotLessonId,
       };
@@ -1272,7 +1271,6 @@ export const MinimalAssignment: React.FC = () => {
         studentId: '',
         recordingId: '',
         transcriptId: '',
-        promptPackageId: '',
         draftId: '',
         lessonId: scheduleFollowupContext.lessonId,
       };
@@ -1564,39 +1562,37 @@ export const MinimalAssignment: React.FC = () => {
     source.transcriptStatus,
   ]);
 
-  useEffect(() => {
-    const promptPackageId = authoring.promptPackage?.id ?? '';
-    if (
-      !promptPackageId ||
-      assignmentSessionMilestoneRef.current.promptPackageId === promptPackageId
-    ) {
-      return;
-    }
-    assignmentSessionMilestoneRef.current.promptPackageId = promptPackageId;
-    if (!assignmentSessionWritesAllowed()) return;
-    void saveAssignmentSessionProgress({
-      promptPackageId,
-      draftId: authoring.draft?.promptPackageId === promptPackageId ? authoring.draft.id : null,
-      ...(linkedLessonId ? { lessonId: linkedLessonId } : {}),
-      teacherNotes: teacherNotes.trim() || null,
+  const prepareGeneration = useCallback(
+    async (promptPackageId: string) => {
+      const current = activeAssignmentSessionRef.current;
+      if (!current || !assignmentSessionWritesAllowed()) return false;
+      if (current.promptPackageId !== promptPackageId) {
+        const saved = await saveAssignmentSessionProgress({
+          promptPackageId,
+          draftId: null,
+          ...(linkedLessonId ? { lessonId: linkedLessonId } : {}),
+          teacherNotes: teacherNotes.trim() || null,
+          material,
+        });
+        if (saved?.promptPackageId !== promptPackageId) return false;
+        assignmentSessionMilestoneRef.current.draftId = '';
+      }
+      if (activeAssignmentSessionRef.current?.id !== current.id) return false;
+      writeResumeTargetToQuery({ sessionId: current.id });
+      return true;
+    },
+    [
+      assignmentSessionWritesAllowed,
+      saveAssignmentSessionProgress,
+      linkedLessonId,
+      teacherNotes,
       material,
-      selectedGenerationProvider: isGenerationProvider(authoring.selectedGenerationProvider)
-        ? authoring.selectedGenerationProvider
-        : null,
-      selectedGenerationModel: authoring.selectedGenerationModel || null,
-    });
-  }, [
-    authoring.draft?.id,
-    authoring.draft?.promptPackageId,
-    authoring.promptPackage?.id,
-    authoring.selectedGenerationModel,
-    authoring.selectedGenerationProvider,
-    saveAssignmentSessionProgress,
-    linkedLessonId,
-    teacherNotes,
-    material,
-    assignmentSessionWritesAllowed,
-  ]);
+    ],
+  );
+
+  useEffect(() => {
+    if (authoring.generatingDraft) markAssignmentUserEdit();
+  }, [authoring.generatingDraft, markAssignmentUserEdit]);
 
   useEffect(() => {
     const draftId = authoring.draft?.id ?? '';
@@ -1604,6 +1600,7 @@ export const MinimalAssignment: React.FC = () => {
     assignmentSessionMilestoneRef.current.draftId = draftId;
     if (!assignmentSessionWritesAllowed()) return;
     void saveAssignmentSessionProgress({
+      promptPackageId: authoring.draft?.promptPackageId,
       draftId,
       ...(linkedLessonId ? { lessonId: linkedLessonId } : {}),
       publishTarget: authoring.publishTarget,
@@ -1614,6 +1611,7 @@ export const MinimalAssignment: React.FC = () => {
     });
   }, [
     authoring.draft?.id,
+    authoring.draft?.promptPackageId,
     authoring.publishTarget,
     authoring.selectedPreset,
     authoring.selectedTtsModel,
@@ -2207,7 +2205,9 @@ export const MinimalAssignment: React.FC = () => {
     [authoring, assignmentWorkingArtifacts],
   );
   const activeStepIndex = FOCUSED_STEP_ORDER.indexOf(activeStep);
-  const authoringOperationBusy = authoring.promptLoading || authoring.generatingDraft;
+  const [preparingHomework, setPreparingHomework] = useState(false);
+  const authoringOperationBusy =
+    preparingHomework || authoring.promptLoading || authoring.generatingDraft;
   const commitTeacherNotes = useCallback(async (): Promise<TeacherNotesCommitResult> => {
     if (!learnerContext?.confirmationAvailable) return null;
     const contextHydrationId = hydrationIdRef.current;
@@ -2280,12 +2280,27 @@ export const MinimalAssignment: React.FC = () => {
     material,
   ]);
   const handleGenerateAssignment = useCallback(async () => {
-    if (completedReferenceMode) return;
+    if (completedReferenceMode || authoringOperationBusy) return;
     markAssignmentUserEdit();
-    const commitResult = await commitTeacherNotes();
-    if (!commitResult) return;
-    await authoring.generateAssignment({ forceFreshPrompt: commitResult === 'invalidated' });
-  }, [authoring, commitTeacherNotes, completedReferenceMode, markAssignmentUserEdit]);
+    setPreparingHomework(true);
+    try {
+      const commitResult = await commitTeacherNotes();
+      if (!commitResult) return;
+      await authoring.generateAssignment({
+        forceFreshPrompt: commitResult === 'invalidated',
+        prepareGeneration,
+      });
+    } finally {
+      setPreparingHomework(false);
+    }
+  }, [
+    authoring,
+    authoringOperationBusy,
+    commitTeacherNotes,
+    completedReferenceMode,
+    markAssignmentUserEdit,
+    prepareGeneration,
+  ]);
   const handleFocusedStepRequest = useCallback(
     async (requestedStep: AssignmentStepId) => {
       if (
@@ -3720,7 +3735,8 @@ export const MinimalAssignment: React.FC = () => {
               draftDirty={authoring.draftDirty}
               generationOptionsAvailable={Boolean(generationOptions)}
               onGenerateAssignment={() => void handleGenerateAssignment()}
-              generatingDraft={authoring.generatingDraft}
+              generatingDraft={authoringOperationBusy}
+              generationProgress={authoring.generationProgress}
               generationBlockedByQuota={authoring.generationBlockedByQuota}
               generationQuotaBlockedReason={authoring.generationQuotaBlockedReason}
               generationError={authoring.generationError}

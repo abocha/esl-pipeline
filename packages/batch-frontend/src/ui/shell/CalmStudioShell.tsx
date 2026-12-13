@@ -7,6 +7,7 @@ import {
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
+  SlidersHorizontal,
   Users,
   X,
 } from 'lucide-react';
@@ -294,6 +295,18 @@ export function CalmStudioShell({
           {user.role === 'admin' ? (
             <nav className="calm-shell__nav" aria-label="Administration">
               <p className="calm-shell__nav-label">Administration</p>
+              <NavLink
+                to="/admins"
+                aria-label="Homework"
+                title="Homework"
+                className={({ isActive }) =>
+                  `calm-shell__nav-link${isActive ? ' calm-shell__nav-link--active' : ''}`
+                }
+                onClick={(event) => handleWorkspaceNavigation(event, '/admins')}
+              >
+                <SlidersHorizontal aria-hidden="true" />
+                <span>Homework</span>
+              </NavLink>
               <NavLink
                 to="/admin/prompts"
                 aria-label="Prompts"

@@ -577,7 +577,7 @@ describe('config/env - explicit generation targets', () => {
       async () => {
         const cfg = await loadConfigFresh();
         expect(cfg.generation.targets).toEqual({
-          draft_generation: { provider: 'openai', model: 'gpt-6.1-sol' },
+          draft_generation: { provider: 'openai', model: 'gpt-6.3-astra' },
           lesson_memory: { provider: 'openai', model: 'gpt-5.6-luna' },
           homework_memory: { provider: 'openai', model: 'gpt-5.6-luna' },
           student_memory_snapshot: { provider: 'openai', model: 'gpt-5.6-luna' },

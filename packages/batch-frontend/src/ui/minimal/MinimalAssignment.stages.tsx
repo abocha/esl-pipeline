@@ -39,6 +39,7 @@ import { UploadProgress } from '../shared/UploadProgress';
 import { ProductButton } from '../system/ProductButton';
 import { AssignmentEditor } from './AssignmentEditor';
 import { AssignmentMaterialForm } from './AssignmentMaterialForm';
+import type { HomeworkProgress } from './homework-progress';
 import type { RecentAssignmentItem } from './MinimalAssignment.entry-state';
 import { getTranscriptUnexpectedCharacterWarnings } from './MinimalAssignment.transcript-warnings';
 
@@ -308,6 +309,7 @@ interface AssignmentStageSectionProps {
   generationOptionsAvailable: boolean;
   onGenerateAssignment: () => void;
   generatingDraft: boolean;
+  generationProgress?: HomeworkProgress | null;
   generationBlockedByQuota: boolean;
   generationQuotaBlockedReason: string | null;
   generationError: string | null;
@@ -1290,6 +1292,7 @@ export function AssignmentStageSection({
   generationOptionsAvailable,
   onGenerateAssignment,
   generatingDraft,
+  generationProgress,
   generationBlockedByQuota,
   generationQuotaBlockedReason,
   generationError,
@@ -1329,7 +1332,7 @@ export function AssignmentStageSection({
         }}
         disabled={!canGenerateAssignment}
       >
-        {assignmentBusy ? '✨ Generating assignment…' : 'Regenerate'}
+        {assignmentBusy ? 'Генерация идёт…' : 'Сгенерировать'}
       </button>
     ) : null;
   return (
@@ -1361,6 +1364,7 @@ export function AssignmentStageSection({
               )}
             </div>
           </div>
+          {assignmentBusy && <GenerationTimer progress={generationProgress} />}
           {!generationOptionsAvailable ? (
             <p className="minimal-muted">
               Assignment setup is still loading. It will refresh automatically.
@@ -1386,9 +1390,8 @@ export function AssignmentStageSection({
                 onClick={onGenerateAssignment}
                 disabled={!canGenerateAssignment}
                 aria-busy={assignmentBusy || undefined}
-                aria-label={assignmentBusy ? 'Generating assignment' : 'Generate assignment'}
               >
-                {assignmentBusy ? '✨ Generating assignment…' : '✨ Generate assignment'}
+                {assignmentBusy ? 'Генерация идёт…' : 'Сгенерировать'}
               </button>
             </div>
           ) : null}
@@ -1705,5 +1708,34 @@ export function ReviewStageSection({
         </div>
       </div>
     </StageSection>
+  );
+}
+
+function GenerationTimer({ progress }: { progress?: HomeworkProgress | null }) {
+  const [now, setNow] = React.useState(Date.now);
+  const [initial] = React.useState(Date.now);
+  React.useEffect(() => {
+    const tick = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(tick);
+  }, []);
+  const seconds = Math.max(0, Math.floor((now - (progress?.startedAt ?? initial)) / 1000));
+  const confirmed = progress?.confirmedAt && now - progress.confirmedAt < 15000;
+  return (
+    <p className="minimal-muted">
+      <strong>
+        Генерация идёт ·{' '}
+        <span role="timer">
+          {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}
+        </span>
+      </strong>
+      {' · '}
+      <span role="status">
+        {seconds < 180
+          ? 'Обычно занимает 1–3 минуты'
+          : confirmed
+            ? 'Дольше обычного. Генерация продолжается'
+            : 'Проверяем статус генерации…'}
+      </span>
+    </p>
   );
 }

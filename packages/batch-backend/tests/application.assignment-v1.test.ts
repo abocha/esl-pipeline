@@ -318,14 +318,14 @@ describe('OpenAI assignment request and outcome admission', () => {
     const { operation, fetchMock } = await run(openAiAssignmentPayload());
     expect(await operation).toMatchObject({
       provider: 'openai',
-      model: 'gpt-6.1-sol',
+      model: 'gpt-6.3-astra',
       providerRequestId: 'resp-assignment',
       usage: { totalTokens: 36 },
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const body = JSON.parse(fetchMock.mock.calls[0]![1].body);
     expect(body).toMatchObject({
-      model: 'gpt-6.1-sol',
+      model: 'gpt-6.3-astra',
       stream: false,
       reasoning: { effort: 'medium' },
       max_output_tokens: 1000,

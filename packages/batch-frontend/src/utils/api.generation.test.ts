@@ -220,6 +220,16 @@ describe('utils/api generateDraft', () => {
     });
   });
 
+  it.each([undefined, 502, 503, 504])(
+    'signals recovery for a tracked run after a connection failure (status %s)',
+    async (status) => {
+      vi.mocked(apiClient.post).mockRejectedValueOnce(makeAxiosError({ status }));
+      await expect(
+        generateDraft({ promptPackageId: 'pkg-1', runId: crypto.randomUUID() }),
+      ).rejects.toMatchObject({ name: 'GenerationConnectionError' });
+    },
+  );
+
   it('falls back to generic API error handling for unknown/non-normalized failures', async () => {
     vi.mocked(handleApiError).mockReturnValueOnce('Upstream unavailable');
     vi.mocked(apiClient.post).mockRejectedValueOnce(

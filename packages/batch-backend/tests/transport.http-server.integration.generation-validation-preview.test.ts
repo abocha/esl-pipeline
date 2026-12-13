@@ -1,6 +1,7 @@
 import { beforeEach } from 'vitest';
 
 import * as draftRepository from '../src/domain/draft-repository.js';
+import * as runs from '../src/domain/homework-generations.js';
 import * as promptRepository from '../src/domain/prompt-package-repository.js';
 import { assignmentFixture, promptPackageFixture } from './assignment-v1.test-harness.js';
 import { describeHttpServerIntegrationSuite } from './transport.http-server.integration.harness.js';
@@ -17,6 +18,8 @@ describeHttpServerIntegrationSuite(
     vi,
   }) => {
     beforeEach(() => {
+      vi.spyOn(runs, 'startHomeworkRun').mockResolvedValue('gpt-6.3-astra');
+      vi.spyOn(runs, 'finishHomeworkRun').mockResolvedValue(undefined);
       vi.spyOn(promptRepository, 'isPromptPackageAccessibleForUser').mockResolvedValue(true);
       vi.spyOn(draftRepository, 'getDraftById').mockResolvedValue({
         id: 'draft-1',
@@ -57,6 +60,17 @@ describeHttpServerIntegrationSuite(
       });
       expect(response.statusCode).toBe(404);
       expect(read).not.toHaveBeenCalled();
+    });
+    it('denies foreign prompts before recording or dispatching a run', async () => {
+      vi.spyOn(promptRepository, 'isPromptPackageAccessibleForUser').mockResolvedValue(false);
+      vi.mocked(runs.startHomeworkRun).mockClear();
+      const response = await app.inject({
+        method: 'POST',
+        url: '/generation/drafts',
+        payload: { promptPackageId: 'foreign' },
+      });
+      expect(response.statusCode).toBe(404);
+      expect(runs.startHomeworkRun).not.toHaveBeenCalled();
     });
     it('POST /generation/drafts returns generated payload', async () => {
       const generateDraft = vi.spyOn(generateDraftModule, 'generateDraft');
@@ -104,7 +118,7 @@ describeHttpServerIntegrationSuite(
         {
           promptPackageId: 'prompt-1',
           provider: 'openai',
-          model: 'gpt-5.2',
+          model: 'gpt-6.3-astra',
           maxOutputTokens: 800,
         },
         expect.any(Object),

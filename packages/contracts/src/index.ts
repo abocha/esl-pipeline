@@ -168,7 +168,41 @@ export interface GenerationOptionsPayload {
   quota: GenerationQuotaView;
 }
 
+export const HOMEWORK_MODELS = ['gpt-6.3-astra', 'gpt-6.1-sol'] as const;
+export type HomeworkModel = (typeof HOMEWORK_MODELS)[number];
+
+export interface HomeworkGeneration {
+  id: string;
+  startedAt: string;
+  durationMs: number;
+  status: 'running' | 'succeeded' | 'failed' | 'interrupted' | 'checking';
+  requestedModel: HomeworkModel;
+  actualModel: string | null;
+  promptVersion: string;
+  tokens: number | null;
+  responseId: string | null;
+}
+
+export interface HomeworkAdminOverview {
+  model: HomeworkModel;
+  recent: HomeworkGeneration[];
+}
+
+export interface OrganizationQuota {
+  asOf: string;
+  status: 'reported' | 'unavailable' | 'unconfigured' | 'incomplete';
+  larger: number | null;
+  efficient: number | null;
+}
+
+export interface DraftGenerationStatus {
+  status: HomeworkGeneration['status'];
+  durationMs: number;
+  result?: GenerateDraftResponse;
+}
+
 export interface GenerateDraftRequest {
+  runId?: string;
   promptPackageId: string;
   provider?: GenerationProvider;
   model?: string;

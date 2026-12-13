@@ -1390,6 +1390,31 @@ CREATE TABLE public.google_oauth_grants (
     CONSTRAINT google_oauth_grants_status_check CHECK ((status = ANY (ARRAY['active'::text, 'reconnect_required'::text, 'disconnected'::text])))
 );
 
+CREATE TABLE public.homework_generation_settings (
+    singleton boolean DEFAULT true NOT NULL,
+    model text NOT NULL,
+    CONSTRAINT homework_generation_settings_model_check CHECK ((model = ANY (ARRAY['gpt-6.3-astra'::text, 'gpt-6.1-sol'::text]))),
+    CONSTRAINT homework_generation_settings_singleton_check CHECK (singleton)
+);
+
+CREATE TABLE public.homework_generations (
+    id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    prompt_package_id uuid NOT NULL,
+    requested_model text NOT NULL,
+    actual_model text,
+    tokens integer,
+    response_id text,
+    started_at timestamp with time zone DEFAULT now() NOT NULL,
+    heartbeat_at timestamp with time zone DEFAULT now() NOT NULL,
+    reclaim_after timestamp with time zone NOT NULL,
+    finished_at timestamp with time zone,
+    status text DEFAULT 'running'::text NOT NULL,
+    result jsonb,
+    CONSTRAINT homework_generations_status_check CHECK ((status = ANY (ARRAY['running'::text, 'failed'::text, 'succeeded'::text, 'interrupted'::text]))),
+    CONSTRAINT homework_generations_tokens_check CHECK ((tokens >= 0))
+);
+
 CREATE TABLE public.homework_memory_entries (
     id uuid NOT NULL,
     student_id uuid NOT NULL,
@@ -2439,6 +2464,12 @@ ALTER TABLE ONLY public.google_oauth_grants
 ALTER TABLE ONLY public.google_oauth_grants
     ADD CONSTRAINT google_oauth_grants_workspace_id_authorizing_user_id_issuer_key UNIQUE (workspace_id, authorizing_user_id, issuer, subject, client_id);
 
+ALTER TABLE ONLY public.homework_generation_settings
+    ADD CONSTRAINT homework_generation_settings_pkey PRIMARY KEY (singleton);
+
+ALTER TABLE ONLY public.homework_generations
+    ADD CONSTRAINT homework_generations_pkey PRIMARY KEY (id);
+
 ALTER TABLE ONLY public.homework_memory_entries
     ADD CONSTRAINT homework_memory_entries_pkey PRIMARY KEY (id);
 
@@ -2662,6 +2693,10 @@ CREATE INDEX idx_drafts_student_id ON public.drafts USING btree (student_id);
 CREATE INDEX idx_generation_budget_counters_bucket_start ON public.generation_budget_counters USING btree (bucket_start);
 
 CREATE INDEX idx_generation_budget_counters_provider_model ON public.generation_budget_counters USING btree (provider, model);
+
+CREATE INDEX idx_homework_generation_recent ON public.homework_generations USING btree (started_at DESC);
+
+CREATE UNIQUE INDEX idx_homework_generation_running ON public.homework_generations USING btree (user_id, prompt_package_id) WHERE (status = 'running'::text);
 
 CREATE INDEX idx_homework_memory_entries_job_generated_at ON public.homework_memory_entries USING btree (job_id, generated_at DESC, id DESC);
 
@@ -3167,6 +3202,12 @@ ALTER TABLE ONLY public.google_oauth_grants
 
 ALTER TABLE ONLY public.google_oauth_grants
     ADD CONSTRAINT google_oauth_grants_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id);
+
+ALTER TABLE ONLY public.homework_generations
+    ADD CONSTRAINT homework_generations_prompt_package_id_fkey FOREIGN KEY (prompt_package_id) REFERENCES public.prompt_packages(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.homework_generations
+    ADD CONSTRAINT homework_generations_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.homework_memory_entries
     ADD CONSTRAINT homework_memory_entries_assignment_lineage_key_fkey FOREIGN KEY (assignment_lineage_key) REFERENCES public.jobs(id) ON DELETE CASCADE;
@@ -3733,5 +3774,6 @@ VALUES
   ('0082_mcp_income_report_read_grants', '92143259f5d4fba763ad23285796dba76edff6d44a5aeba56f5666a203d122d3', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0083_mcp_income_report_reconnect_scopes', '051e378ed8134c8640ab99c1ab0b1664aacf91a19b1b796bdf6ff1ffb27b73db', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0084_mcp_payment_write', 'd8ea7b9e16bf07ac75a89f2172083ca8912650b15ae3eb0861474f0ba13dd1b9', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
-  ('0085_homework_memory_handoffs', 'cb02009a3107490e839e0ae6b236a79d1a291b66d67f49a58628951e5c376966', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
+  ('0085_homework_memory_handoffs', 'cb02009a3107490e839e0ae6b236a79d1a291b66d67f49a58628951e5c376966', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
+  ('0086_homework_generation', '3f0a0b423eb0cc57e08cfbad5173bf2dfe4510a16b5af2a0cddfe982eefe6d24', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
 ON CONFLICT (id) DO NOTHING;

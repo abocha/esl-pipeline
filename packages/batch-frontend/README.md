@@ -279,7 +279,15 @@ Each new editor session opens the first section in the assignment outline (curre
 Edits and autosaves preserve the tutor's selected section. Highlight toggles the selected text:
 fully highlighted selections become plain text; plain or mixed selections become highlighted.
 Editor highlights share the learner preview's blue fill and border, including answer explanations.
-Generation readiness is shown by the draft itself; save status and loading/error feedback remain.
+Create has one “Сгенерировать” action. The backend selects the model. The session URL and prompt
+link are saved before dispatch. Refresh in the same tab resumes by the run ID in session storage,
+scoped to the package and draft version. The timer uses server elapsed time on resume, and the
+long-running message after three minutes requires current server confirmation. Recovery does
+not resubmit the generation. A successful result follows the normal typed draft save path.
+
+Admins open Administration → Homework (`/admins`) for the global model switch, recent runs and
+organization quota. The prompt editor stays at `/admin/prompts`. The dev-only mock-auth scenario
+`/admins?sandboxScenario=homework-admin` uses synthetic data and resets the switch on reload.
 
 ## Assignment material (Step 3)
 

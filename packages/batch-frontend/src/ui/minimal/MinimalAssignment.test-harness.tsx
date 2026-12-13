@@ -86,6 +86,7 @@ vi.mock('../../utils/api', () => ({
   fetchStudentOptions: vi.fn(),
   fetchRecordingTranscript: vi.fn(),
   generateDraft: vi.fn(),
+  fetchDraftGenerationStatus: vi.fn(),
   GenerationDraftApiError: class GenerationDraftApiError extends Error {
     code?: string;
     provider?: string;
@@ -517,11 +518,7 @@ export async function advanceSourceToCreate(user: ReturnType<typeof userEvent.se
     timeout: UI_WAIT_TIMEOUT_MS,
   });
   await user.click(continueButton);
-  await screen.findByRole(
-    'button',
-    { name: /^(Generate assignment|Regenerate)$/i },
-    { timeout: UI_WAIT_TIMEOUT_MS },
-  );
+  await screen.findByRole('button', { name: /^Сгенерировать$/i }, { timeout: UI_WAIT_TIMEOUT_MS });
 }
 
 export async function preparePromptReady(user: ReturnType<typeof userEvent.setup>) {
@@ -531,7 +528,7 @@ export async function preparePromptReady(user: ReturnType<typeof userEvent.setup
 
   await advanceSourceToCreate(user);
 
-  fireEvent.click(screen.getByRole('button', { name: /^Generate assignment$/i }));
+  fireEvent.click(screen.getByRole('button', { name: /^Сгенерировать$/i }));
   await screen.findByText('Generated assignment draft', {}, { timeout: UI_WAIT_TIMEOUT_MS });
 }
 
@@ -646,11 +643,7 @@ async function waitForResumedPromptReady(
   } else {
     await user.click(createStep);
   }
-  await screen.findByRole(
-    'button',
-    { name: /^(Generate assignment|Regenerate)$/i },
-    { timeout: UI_WAIT_TIMEOUT_MS },
-  );
+  await screen.findByRole('button', { name: /^Сгенерировать$/i }, { timeout: UI_WAIT_TIMEOUT_MS });
   if (hasDraft)
     await screen.findByRole(
       'textbox',
@@ -887,6 +880,7 @@ export async function renderPublishedAssignment(
 export function setupMinimalAssignmentTest() {
   vi.useRealTimers();
   vi.resetAllMocks();
+  sessionStorage.clear();
   vi.spyOn(globalThis, 'confirm').mockReturnValue(true);
   globalThis.history.replaceState(null, '', '/');
   scrollIntoViewMock.mockReset();
