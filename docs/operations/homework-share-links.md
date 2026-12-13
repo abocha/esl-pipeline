@@ -5,8 +5,9 @@
 
 - Provision a dedicated S3 bucket in the same region as ESL storage with all four Block Public
   Access settings on. Do not reuse the legacy public bucket. Use bucket-owner-enforced ownership
-  and server-side encryption. The deployment principal needs only GetObject and PutObject on the
-  new bucket's `homework-shares/*` prefix; reading existing legacy audio remains necessary when
+  and server-side encryption. The deployment principal needs GetBucketPublicAccessBlock on the
+  bucket (the publisher verifies it before writing), and GetObject and PutObject on the
+  bucket's `homework-shares/*` prefix; reading existing legacy audio remains necessary when
   republishing an old assignment. No public ACLs, CORS rule or public bucket policy are required.
 - Add the Cloudflare proxied DNS record and verify TLS to the origin for
   `homework.eslpipeline.com`. Set `CADDY_HOMEWORK_MODE=serve` in the Compose environment and

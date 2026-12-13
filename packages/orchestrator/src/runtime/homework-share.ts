@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { CopyObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { CopyObjectCommand, GetPublicAccessBlockCommand, S3Client } from '@aws-sdk/client-s3';
 
 import { ConfigurationError } from '@esl-pipeline/contracts';
 import {
@@ -101,6 +101,17 @@ export async function publishPrivateHomework(
     })),
   ];
   try {
+    const { PublicAccessBlockConfiguration: block } = await s3.send(
+      new GetPublicAccessBlockCommand({ Bucket: bucket }),
+    );
+    if (
+      !block?.BlockPublicAcls ||
+      !block.IgnorePublicAcls ||
+      !block.BlockPublicPolicy ||
+      !block.RestrictPublicBuckets
+    ) {
+      throw new ConfigurationError('The homework bucket must block all public access.');
+    }
     for (const [index, { kind, artifact }] of entries.entries()) {
       if (!artifact) continue;
       const source = existingAudioSource(artifact, bucket);
