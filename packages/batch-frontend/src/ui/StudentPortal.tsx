@@ -1,19 +1,28 @@
+import {
+  ArrowLeft,
+  BookOpen,
+  CalendarDays,
+  ChartNoAxesColumn,
+  ChevronRight,
+  Ellipsis,
+  FolderOpen,
+  House,
+  LogOut,
+  Settings,
+  Wallet,
+} from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import {
+  Link,
+  ScrollRestoration,
+  useLoaderData,
+  useNavigation,
+  useParams,
+  useRevalidator,
+  useSearchParams,
+} from 'react-router-dom';
+import type { Home, Lesson, loadStudentPortal } from './studentPortalData';
 import './StudentPortal.css';
-
-type Lesson = {
-  id: string;
-  startsAt: string;
-  durationMinutes: number;
-  status: 'scheduled' | 'completed' | 'canceled' | 'no_show';
-  homework: string[];
-};
-type Home = {
-  lessons: Lesson[];
-  balance: number;
-  payments: { date: string; amountMinor: number; currency: string }[];
-};
 
 function Transcript({ id, en }: { id: string; en: boolean }) {
   const [text, setText] = useState<string | null>();
@@ -58,15 +67,73 @@ function Transcript({ id, en }: { id: string; en: boolean }) {
   );
 }
 
+const sectionIcons = {
+  home: House,
+  lessons: BookOpen,
+  schedule: CalendarDays,
+  materials: FolderOpen,
+  payments: Wallet,
+  progress: ChartNoAxesColumn,
+  settings: Settings,
+};
+type Section = keyof typeof sectionIcons;
+const secondarySections: Section[] = ['materials', 'payments', 'progress'];
+
+function PortalNavigation({
+  active,
+  labels,
+  en,
+}: {
+  active: Section;
+  labels: Record<Section, string>;
+  en: boolean;
+}) {
+  function link(id: Section) {
+    const Icon = sectionIcons[id];
+    return (
+      <Link
+        key={id}
+        onClick={(event) => event.currentTarget.closest<HTMLElement>('[popover]')?.hidePopover?.()}
+        to={id === 'home' ? '/portal' : '/portal?tab=' + id}
+        aria-current={active === id ? 'page' : undefined}
+      >
+        <Icon size={20} aria-hidden="true" />
+        {labels[id]}
+      </Link>
+    );
+  }
+  return (
+    <nav aria-label={en ? 'Learner portal' : 'Кабинет ученика'}>
+      {link('home')}
+      {link('lessons')}
+      {link('schedule')}
+      <div className="sp-wide-links">{secondarySections.map(link)}</div>
+      <button
+        className="sp-more"
+        popoverTarget="sp-more-links"
+        data-active={secondarySections.includes(active)}
+      >
+        <Ellipsis size={20} aria-hidden="true" />
+        {en ? 'More' : 'Ещё'}
+      </button>
+      <div id="sp-more-links" popover="auto">
+        {secondarySections.map(link)}
+      </div>
+      {link('settings')}
+    </nav>
+  );
+}
+
 export function StudentPortal() {
   const { lessonId } = useParams();
-  const [state, setState] = useState<Home | 'loading' | 'signed-out' | 'error'>('loading');
+  const state = useLoaderData<typeof loadStudentPortal>();
+  const navigation = useNavigation();
+  const { revalidate, state: validation } = useRevalidator();
   const [en, setEn] = useState(() => localStorage.getItem('portal-language') === 'en');
-  const [day, setDay] = useState('');
   const [logoutError, setLogoutError] = useState(false);
   const locale = en ? 'en-GB' : 'ru-RU';
   const device = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const zones = Intl.supportedValuesOf('timeZone');
+  const [zones] = useState(() => Intl.supportedValuesOf('timeZone'));
   const [zone, setZone] = useState(() => {
     const saved = localStorage.getItem('portal-zone');
     return saved && zones.includes(saved) ? saved : '';
@@ -84,46 +151,69 @@ export function StudentPortal() {
   };
   const tabs = {
     home: copy('Главная', 'Home'),
+    lessons: copy('Уроки', 'Lessons'),
     schedule: copy('Расписание', 'Schedule'),
-    history: copy('История', 'History'),
-    homework: copy('Домашние задания', 'Homework'),
+    materials: copy('Материалы', 'Materials'),
     payments: copy('Оплаты', 'Payments'),
+    progress: copy('Прогресс', 'Progress'),
+    settings: copy('Настройки', 'Settings'),
   };
-  const query = new URLSearchParams(window.location.search);
+  const [query, setQuery] = useSearchParams();
+  const day = query.get('day') ?? '';
   const tab = query.get('tab') || 'home';
-  const view = Object.hasOwn(tabs, tab) ? (tab as keyof typeof tabs) : 'home';
-  const title = tabs[view];
+  // Keep bookmarks from the first pilot, including the homework-only view.
+  const view: Section =
+    tab === 'history' || tab === 'homework'
+      ? 'lessons'
+      : Object.hasOwn(tabs, tab)
+        ? (tab as Section)
+        : 'home';
+  const onlyHomework = tab === 'homework';
+  function filterLessons(date: string, withHomework: boolean) {
+    setQuery(
+      { tab: withHomework ? 'homework' : 'lessons', ...(date && { day: date }) },
+      { replace: true, preventScrollReset: true },
+    );
+  }
+  const lessonFilters =
+    view === 'lessons'
+      ? '?' +
+        new URLSearchParams({ tab: onlyHomework ? 'homework' : 'lessons', ...(day && { day }) })
+      : '';
+  const currentLesson =
+    typeof state === 'object' && lessonId
+      ? state.lessons.find((l) => l.id === lessonId)
+      : undefined;
+  const active: Section = lessonId
+    ? !lessonFilters && currentLesson && Date.parse(currentLesson.startsAt) > Date.now()
+      ? 'schedule'
+      : 'lessons'
+    : view;
+  const title = lessonId ? copy('Урок', 'Lesson') : tabs[view];
+  const soon = copy('Скоро', 'Coming soon');
+  function changeLanguage(english: boolean) {
+    localStorage.setItem('portal-language', english ? 'en' : 'ru');
+    setEn(english);
+  }
   useEffect(() => {
     document.title = title + ' · ESL Pipeline';
     document.documentElement.lang = en ? 'en' : 'ru';
   }, [en, title]);
   useEffect(() => {
-    const abort = new AbortController();
-    async function load() {
-      const response = await fetch('/api/student/home', {
-        signal: abort.signal,
-        cache: 'no-store',
-      });
-      if (response.status === 401) {
-        setState('signed-out');
-        return;
-      }
-      if (!response.ok) throw Error();
-      const home = (await response.json()) as Home;
-      if (!abort.signal.aborted) setState(home);
-    }
-    load().catch(() => {
-      if (!abort.signal.aborted) setState('error');
-    });
+    // Recheck a restored tab, including sign-out or a profile change in another tab.
+    const check = () => {
+      if (document.visibilityState === 'visible') void revalidate();
+    };
     const restore = (event: PageTransitionEvent) => {
       if (event.persisted) window.location.reload();
     };
+    document.addEventListener('visibilitychange', check);
     window.addEventListener('pageshow', restore);
     return () => {
-      abort.abort();
+      document.removeEventListener('visibilitychange', check);
       window.removeEventListener('pageshow', restore);
     };
-  }, []);
+  }, [revalidate]);
   async function logout() {
     try {
       const response = await fetch('/api/student/logout', { method: 'POST' });
@@ -141,25 +231,35 @@ export function StudentPortal() {
       </a>
     ));
   }
-  function list(items: Lesson[], showSheets = false) {
-    if (!items.length) return <p>{copy('Нет записей', 'No entries')}</p>;
+  function list(items: Lesson[]) {
+    if (!items.length)
+      return (
+        <p className="sp-empty">
+          {view === 'schedule'
+            ? copy('Нет предстоящих уроков.', 'No upcoming lessons.')
+            : day
+              ? copy(
+                  'В этот день уроков по выбранному фильтру нет.',
+                  'No matching lessons on this date.',
+                )
+              : onlyHomework
+                ? copy('Опубликованных заданий пока нет.', 'No published homework yet.')
+                : copy('Уроков пока нет.', 'No lessons yet.')}
+        </p>
+      );
     return (
       <ul>
         {items.map((l) => (
           <li key={l.id}>
             <div>
-              <a className="sp-lesson" href={'/portal/lessons/' + l.id}>
+              <Link className="sp-lesson" to={`/portal/lessons/${l.id}${lessonFilters}`}>
                 <time dateTime={l.startsAt}>{label(l)}</time>
-              </a>
+              </Link>
               <small>
                 {statuses[l.status]} · {l.durationMinutes} {copy('мин', 'min')}
               </small>
             </div>
-            {showSheets ? (
-              sheets(l)
-            ) : l.homework.length > 0 ? (
-              <span className="sp-tag">{copy('Есть задание', 'Homework')}</span>
-            ) : null}
+            {sheets(l)}
           </li>
         ))}
       </ul>
@@ -167,40 +267,54 @@ export function StudentPortal() {
   }
   function content(home: Home) {
     const now = Date.now();
-    const past = home.lessons.filter((l) => Date.parse(l.startsAt) <= now);
-    const future = home.lessons.filter((l) => Date.parse(l.startsAt) > now).reverse();
-    const next = future.find((l) => l.status === 'scheduled');
-    const homework = home.lessons.filter((l) => l.homework.length > 0);
+    const upcoming = () => home.lessons.filter((l) => Date.parse(l.startsAt) > now).reverse();
     if (lessonId) {
-      const l = home.lessons.find((item) => item.id === lessonId);
+      const l = currentLesson;
       if (!l) return <p role="alert">{copy('Урок недоступен.', 'Lesson unavailable.')}</p>;
       return (
         <>
+          <Link
+            className="sp-back"
+            to={lessonFilters ? '/portal' + lessonFilters : '/portal?tab=' + active}
+          >
+            <ArrowLeft size={16} aria-hidden="true" />
+            {tabs[active]}
+          </Link>
           <h1>{label(l)}</h1>
           <p>
             {statuses[l.status]} · {l.durationMinutes} {copy('мин', 'min')} · {timeZone}
           </p>
           {l.homework.length > 0 && (
             <section>
-              <h2>{tabs.homework}</h2>
+              <h2>{copy('Домашнее задание', 'Homework')}</h2>
               {sheets(l)}
             </section>
           )}
-          {past.includes(l) && <Transcript key={l.id} id={l.id} en={en} />}
+          {Date.parse(l.startsAt) <= now && <Transcript key={l.id} id={l.id} en={en} />}
         </>
       );
     }
     switch (view) {
-      case 'home':
+      case 'home': {
+        const past = home.lessons.filter((l) => Date.parse(l.startsAt) <= now);
+        const next = upcoming().find((l) => l.status === 'scheduled');
+        const latest = home.lessons.find((l) => l.homework.length > 0);
+        const recent = past.filter((l) => l !== latest).slice(0, 3);
         return (
           <>
             <section className="sp-next">
-              <h1>{copy('Следующий урок', 'Next lesson')}</h1>
+              <div className="sp-section-heading">
+                <h1>{copy('Следующий урок', 'Next lesson')}</h1>
+                <Link to="/portal?tab=schedule">
+                  {tabs.schedule}
+                  <ChevronRight size={16} aria-hidden="true" />
+                </Link>
+              </div>
               {next ? (
                 <>
-                  <a className="sp-date" href={'/portal/lessons/' + next.id}>
+                  <Link className="sp-date" to={'/portal/lessons/' + next.id}>
                     {label(next)}
-                  </a>
+                  </Link>
                   <p>
                     {next.durationMinutes} {copy('мин', 'min')} · {timeZone}
                   </p>
@@ -209,39 +323,173 @@ export function StudentPortal() {
                 <p>{copy('Пока нет запланированных уроков.', 'No upcoming lessons.')}</p>
               )}
             </section>
-            <section>
-              <h2>{copy('Последнее задание', 'Latest homework')}</h2>
-              {list(homework.slice(0, 1), true)}
-            </section>
-            <section>
-              <h2>{copy('Недавние уроки', 'Recent lessons')}</h2>
-              {list(past.slice(0, 3))}
-            </section>
+            {latest && (
+              <section>
+                <div className="sp-section-heading">
+                  <h2>{copy('Последнее задание', 'Latest homework')}</h2>
+                  <Link to="/portal?tab=homework">
+                    {copy('Все задания', 'All homework')}{' '}
+                    <ChevronRight size={16} aria-hidden="true" />
+                  </Link>
+                </div>
+                {list([latest])}
+              </section>
+            )}
+            {recent.length > 0 && (
+              <section>
+                <div className="sp-section-heading">
+                  <h2>{copy('Недавние уроки', 'Recent lessons')}</h2>
+                  <Link to="/portal?tab=lessons">
+                    {copy('Все уроки', 'All lessons')} <ChevronRight size={16} aria-hidden="true" />
+                  </Link>
+                </div>
+                {list(recent)}
+              </section>
+            )}
           </>
         );
-      case 'history':
+      }
+      case 'lessons': {
+        const lessons = onlyHomework
+          ? home.lessons.filter((l) => l.homework.length > 0)
+          : home.lessons.filter((l) => Date.parse(l.startsAt) <= now || l.homework.length > 0);
         return (
           <>
-            <h1>{tabs.history}</h1>
-            <label>
-              {copy('Дата урока', 'Lesson date')}{' '}
-              <input type="date" value={day} onChange={(e) => setDay(e.target.value)} />
-            </label>
-            {list(past.filter((l) => !day || dayKey.format(new Date(l.startsAt)) === day))}
+            <h1>{copy('Уроки и домашние задания', 'Lessons and homework')}</h1>
+            <section>
+              <div className="sp-filters">
+                <label>
+                  {copy('Дата урока', 'Lesson date')}
+                  <input
+                    type="date"
+                    value={day}
+                    onChange={(e) => filterLessons(e.target.value, onlyHomework)}
+                  />
+                </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={onlyHomework}
+                    onChange={(e) => filterLessons(day, e.target.checked)}
+                  />
+                  {copy('Только с заданием', 'With homework only')}
+                </label>
+              </div>
+              {day && (
+                <button className="sp-clear" onClick={() => filterLessons('', onlyHomework)}>
+                  {copy('Сбросить дату', 'Clear date')}
+                </button>
+              )}
+              {list(lessons.filter((l) => !day || dayKey.format(new Date(l.startsAt)) === day))}
+            </section>
           </>
         );
+      }
       case 'schedule':
         return (
           <>
             <h1>{tabs.schedule}</h1>
-            {list(future)}
+            <section>
+              <Link className="sp-inline" to="/portal?tab=settings">
+                {timeZone} <ChevronRight size={16} aria-hidden="true" />
+              </Link>
+              {list(upcoming())}
+            </section>
+            <section className="sp-planned">
+              <h2>{copy('Запись и перенос', 'Booking and rescheduling')}</h2>
+              <p>
+                {copy(
+                  'Самостоятельная запись и перенос уроков появятся позже.',
+                  'Booking and rescheduling will be available here later.',
+                )}
+              </p>
+            </section>
           </>
         );
-      case 'homework':
+      case 'materials':
         return (
           <>
-            <h1>{tabs.homework}</h1>
-            {list(homework, true)}
+            <h1>{tabs.materials}</h1>
+            <section className="sp-planned">
+              <h2>{soon}</h2>
+              <p>
+                {copy(
+                  'Здесь можно будет найти все материалы от преподавателя и перейти к связанным урокам.',
+                  'Your teacher’s resources and materials for specific lessons will appear here.',
+                )}
+              </p>
+            </section>
+          </>
+        );
+      case 'progress':
+        return (
+          <>
+            <h1>{tabs.progress}</h1>
+            <section className="sp-planned">
+              <h2>{soon}</h2>
+            </section>
+          </>
+        );
+      case 'settings':
+        return (
+          <>
+            <h1>{tabs.settings}</h1>
+            <section className="sp-preferences">
+              <label>
+                {copy('Язык интерфейса', 'Language')}
+                <select
+                  value={en ? 'en' : 'ru'}
+                  onChange={(e) => changeLanguage(e.target.value === 'en')}
+                >
+                  <option value="ru">Русский</option>
+                  <option value="en">English</option>
+                </select>
+              </label>
+              <label>
+                {copy('Часовой пояс', 'Time zone')}
+                <select
+                  value={zone}
+                  onChange={(e) => {
+                    setZone(e.target.value);
+                    localStorage.setItem('portal-zone', e.target.value);
+                  }}
+                >
+                  <option value="">{copy('Автоматически', 'Automatic')}</option>
+                  {zones.map((z) => (
+                    <option key={z}>{z}</option>
+                  ))}
+                </select>
+              </label>
+              {!zone && (
+                <small>
+                  {copy('Часовой пояс устройства', 'Device time zone')} · {device}
+                </small>
+              )}
+              <small>
+                {copy(
+                  'Эти настройки сохраняются в этом браузере.',
+                  'These preferences are saved in this browser.',
+                )}
+              </small>
+            </section>
+            <section className="sp-planned">
+              <h2>{copy('Аккаунт и вход', 'Account and sign-in')}</h2>
+              <p>
+                {copy(
+                  'Смена почты и управление способами входа появятся позже.',
+                  'Changing your email and managing sign-in methods will be available later.',
+                )}
+              </p>
+            </section>
+            <section className="sp-planned">
+              <h2>{copy('Уведомления', 'Notifications')}</h2>
+              <p>
+                {copy(
+                  'Позже можно будет выбрать, какие уведомления получать по почте или в Telegram.',
+                  'Later you’ll be able to choose which notifications to receive by email or Telegram.',
+                )}
+              </p>
+            </section>
           </>
         );
       case 'payments':
@@ -285,24 +533,26 @@ export function StudentPortal() {
   }
   return (
     <main className="student-portal">
+      <ScrollRestoration />
       <header>
-        <a href="/portal">ESL Pipeline</a>
-        <button
-          onClick={() => {
-            localStorage.setItem('portal-language', en ? 'ru' : 'en');
-            setEn(!en);
-          }}
-        >
-          {en ? 'Русский' : 'English'}
-        </button>
-        {typeof state === 'object' && <button onClick={logout}>{copy('Выйти', 'Sign out')}</button>}
+        <Link to="/portal">ESL Pipeline</Link>
+        {typeof state === 'object' ? (
+          <button onClick={logout}>
+            <LogOut size={17} aria-hidden="true" />
+            {copy('Выйти', 'Sign out')}
+          </button>
+        ) : (
+          <button onClick={() => changeLanguage(!en)}>{en ? 'Русский' : 'English'}</button>
+        )}
       </header>
       {logoutError && (
         <p role="alert">
           {copy('Не удалось выйти. Попробуйте снова.', 'Could not sign out. Try again.')}
         </p>
       )}
-      {state === 'loading' && <p role="status">{copy('Загрузка…', 'Loading…')}</p>}
+      {navigation.state === 'loading' && (
+        <div className="sp-loading" role="status" aria-label={copy('Загрузка…', 'Loading…')} />
+      )}
       {state === 'error' && (
         <p role="alert">
           {copy(
@@ -328,39 +578,16 @@ export function StudentPortal() {
         </section>
       )}
       {typeof state === 'object' && (
-        <>
-          <nav>
-            {Object.entries(tabs).map(([id, title]) => (
-              <a
-                key={id}
-                href={'/portal?tab=' + id}
-                aria-current={!lessonId && view === id ? 'page' : undefined}
-              >
-                {title}
-              </a>
-            ))}
-          </nav>
-          {content(state)}
-          <footer>
-            <label>
-              {copy('Часовой пояс', 'Time zone')}{' '}
-              <select
-                value={zone}
-                onChange={(e) => {
-                  setZone(e.target.value);
-                  localStorage.setItem('portal-zone', e.target.value);
-                }}
-              >
-                <option value="">
-                  {copy('Автоматически', 'Automatic')} · {device}
-                </option>
-                {zones.map((z) => (
-                  <option key={z}>{z}</option>
-                ))}
-              </select>
-            </label>
-          </footer>
-        </>
+        <div className="sp-layout">
+          <PortalNavigation active={active} labels={tabs} en={en} />
+          <div className="sp-content" aria-busy={validation === 'loading'}>
+            {validation === 'loading' ? (
+              <p role="status">{copy('Загрузка…', 'Loading…')}</p>
+            ) : (
+              content(state)
+            )}
+          </div>
+        </div>
       )}
     </main>
   );

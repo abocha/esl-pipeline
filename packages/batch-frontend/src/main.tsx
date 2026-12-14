@@ -3,23 +3,41 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { createBrowserRouter, RouterProvider } from 'react-router-dom';
 
-import { AuthProvider } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
 import './index.css';
 
-import { App } from './ui/App';
 import { StudentPortal } from './ui/StudentPortal';
+import { portalData } from './ui/studentPortalData';
 
+const portalRoute = {
+  element: <StudentPortal />,
+  ...portalData,
+  hydrateFallbackElement: (
+    <main className="student-portal" role="status">
+      ESL Pipeline…
+    </main>
+  ),
+};
 const router = createBrowserRouter([
-  { path: '/portal', element: <StudentPortal /> },
-  { path: '/portal/lessons/:lessonId', element: <StudentPortal /> },
+  { path: '/portal', ...portalRoute },
+  { path: '/portal/lessons/:lessonId', ...portalRoute },
   {
     path: '*',
-    element: (
-      <AuthProvider>
-        <App />
-      </AuthProvider>
-    ),
+    // Keep teacher screens and authentication out of the learner's initial download.
+    lazy: async () => {
+      const [{ AuthProvider }, { App }] = await Promise.all([
+        import('./context/AuthContext'),
+        import('./ui/App'),
+      ]);
+      return {
+        element: (
+          <AuthProvider>
+            <App />
+          </AuthProvider>
+        ),
+      };
+    },
+    hydrateFallbackElement: <div role="status">ESL Pipeline…</div>,
   },
 ]);
 

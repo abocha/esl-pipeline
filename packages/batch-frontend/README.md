@@ -515,3 +515,12 @@ The portal defaults to Russian and the device time zone. Language and time zone 
 to the browser. History filters dates in the selected zone. Payment dates remain calendar dates.
 See the [backend pilot instructions](../batch-backend/README.md#student-portal-pilot) for the
 two-profile preview and access checks.
+
+The desktop sidebar and mobile bottom navigation share the same destinations. On mobile, More
+contains Materials, Payments and Progress. Settings keeps the language and time zone in this
+browser only. Booking, materials, progress, account changes and notifications are placeholders.
+
+Lessons and homework share one list. Old `?tab=history` and `?tab=homework` links open that list
+with the appropriate filter. Filtering loaded lessons locally preserves the date when opening
+a lesson and returning. Screen changes and returning to a visible tab recheck the student session.
+Transcripts require access to the lesson. Published worksheets keep their unlisted links.

@@ -2,10 +2,11 @@ body:has(.student-portal) {
   background: #f4f6f8;
 }
 .student-portal {
-  max-width: 52rem;
+  max-width: 67rem;
   margin: auto;
-  padding: clamp(1rem, 4vw, 2.5rem);
+  padding: 1.25rem clamp(1rem, 4vw, 2.5rem);
   color: #1b3043;
+  overflow-wrap: anywhere;
   font:
     1rem/1.55 system-ui,
     sans-serif;
@@ -24,7 +25,6 @@ body:has(.student-portal) {
   font-size: 1.23rem;
 }
 .student-portal header,
-.student-portal nav,
 .student-portal li,
 .sp-balance {
   display: flex;
@@ -39,7 +39,7 @@ body:has(.student-portal) {
 .student-portal a:not(:hover) {
   text-decoration: none;
 }
-.student-portal header a {
+.student-portal :where(header) > a {
   font-size: 1.2rem;
   font-weight: 750;
   margin-right: auto;
@@ -56,20 +56,127 @@ body:has(.student-portal) {
   border-radius: 0.6rem;
   background: transparent;
 }
+.student-portal p {
+  margin: 0.4rem 0 0;
+  color: inherit;
+}
+.student-portal label {
+  font-size: 0.9rem;
+  color: #52677a;
+}
+.student-portal select,
+.student-portal input {
+  max-width: 100%;
+  width: auto;
+  border: 1px solid #bbcad6;
+  background: white;
+}
 .student-portal button:hover,
 .student-portal nav a:hover {
   background: #e1e9f0;
 }
-.student-portal nav {
-  gap: 0.2rem;
-  margin: 1.2rem 0 1.7rem;
+.student-portal header {
   border-bottom: 1px solid #d4dfe8;
-  padding-bottom: 1rem;
+  padding-bottom: 1.15rem;
+  margin-bottom: 1.75rem;
 }
-.student-portal nav [aria-current='page'] {
+.sp-layout {
+  display: grid;
+  grid-template-columns: 13rem minmax(0, 1fr);
+  gap: clamp(1.5rem, 4vw, 3.25rem);
+}
+.sp-content > :first-child {
+  margin-top: 0;
+}
+.student-portal nav {
+  display: grid;
+  align-self: start;
+  gap: 0.28rem;
+  position: sticky;
+  top: 1.2rem;
+}
+.student-portal nav a,
+.student-portal header button,
+.student-portal .sp-more,
+.sp-inline,
+.sp-back,
+.sp-section-heading > :any-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+.student-portal nav a {
+  padding: 0.78rem 0.95rem;
+  font-weight: 500;
+  font-size: 1rem;
+  gap: 0.85rem;
+}
+.sp-wide-links {
+  display: contents;
+}
+.student-portal .sp-more {
+  display: none;
+}
+.student-portal nav [aria-current='page'],
+.student-portal .sp-more[data-active='true'] {
   background: #dce8f5;
   color: #16436c;
   font-weight: 650;
+}
+.student-portal nav a:hover {
+  text-decoration: none;
+}
+.sp-section-heading,
+.sp-filters,
+.sp-preferences label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+.student-portal .sp-section-heading h2 {
+  margin: 0;
+}
+.sp-section-heading > :any-link,
+.sp-inline,
+.sp-back {
+  font-size: 0.92rem;
+  gap: 0.2rem;
+}
+.sp-back {
+  margin-bottom: 1rem;
+}
+.student-portal .sp-filters label {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+}
+.student-portal .sp-filters input[type='checkbox'] {
+  width: 1.08rem;
+  height: 1.08rem;
+  accent-color: #16436c;
+  margin: 0;
+}
+.student-portal .sp-preferences label {
+  font-size: 1rem;
+  color: inherit;
+  font-weight: 550;
+  margin-bottom: 1.1rem;
+}
+.student-portal .sp-preferences select {
+  appearance: auto;
+  width: 20rem;
+  min-width: 0;
+  min-height: 2.75rem;
+}
+.student-portal .sp-planned h2 {
+  font-size: 1.12rem;
+  margin-bottom: 0.35rem;
+}
+.student-portal .sp-planned p {
+  color: #536a7d;
 }
 .student-portal section,
 .sp-balance {
@@ -88,17 +195,13 @@ body:has(.student-portal) {
   font-size: 1rem;
   letter-spacing: 0;
   color: #c8e1f8;
-  margin-bottom: 0.42rem;
+  margin: 0;
 }
 .student-portal .sp-date {
   font-weight: 650;
   font-size: clamp(1.4rem, 4vw, 2rem);
   color: inherit;
   letter-spacing: -0.025em;
-}
-.student-portal p {
-  margin: 0.4rem 0 0;
-  color: inherit;
 }
 .student-portal ul {
   list-style: none;
@@ -134,13 +237,6 @@ body:has(.student-portal) {
 .student-portal .sp-sheet:hover {
   background: #154641;
 }
-.sp-tag {
-  color: #17554f;
-  background: #ddf1ea;
-  padding: 0.24rem 0.6rem;
-  font-size: 0.82rem;
-  border-radius: 1rem;
-}
 .sp-balance strong {
   margin-left: auto;
   font-size: 2rem;
@@ -149,22 +245,6 @@ body:has(.student-portal) {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   line-height: 1.8;
-}
-.student-portal footer {
-  margin-top: 2.25rem;
-  border-top: 1px solid #d4dfe8;
-  padding: 1rem 0;
-}
-.student-portal label {
-  font-size: 0.9rem;
-  color: #52677a;
-}
-.student-portal select,
-.student-portal input {
-  max-width: 100%;
-  width: auto;
-  border: 1px solid #bbcad6;
-  background: white;
 }
 .student-portal .sp-login {
   max-width: 26rem;
@@ -175,18 +255,114 @@ body:has(.student-portal) {
 .student-portal .sp-login p {
   margin: 1rem;
 }
-@media (max-width: 480px) {
+@media (max-width: 760px) {
+  .student-portal {
+    padding: 1rem 1rem calc(6rem + env(safe-area-inset-bottom));
+  }
   .student-portal header {
+    margin-bottom: 1.25rem;
+    padding-bottom: 0.75rem;
+  }
+  .sp-layout {
+    display: block;
+  }
+  .student-portal nav {
+    position: fixed;
+    z-index: 3;
+    inset: auto 0 0;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    background: white;
+    border-top: 1px solid #d4dfe8;
+    padding: 0.45rem 0.25rem calc(0.45rem + env(safe-area-inset-bottom));
     gap: 0.1rem;
   }
-  .student-portal header a {
+  .sp-wide-links {
+    display: none;
+  }
+  .student-portal nav > a,
+  .student-portal .sp-more {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.25rem;
+    padding: 0.48rem 0;
+    font-size: clamp(0.64rem, 2.95vw, 0.77rem);
+    font-weight: 550;
+    line-height: 1.35;
+    min-width: 0;
+  }
+  #sp-more-links:popover-open {
+    display: grid;
+    position: fixed;
+    inset: auto 0.6rem calc(5rem + env(safe-area-inset-bottom)) auto;
+    margin: 0;
+    padding: 0.4rem;
+    width: min(19rem, calc(100% - 1.2rem));
+    background: white;
+    border: 1px solid #d4dfe8;
+    border-radius: 1rem;
+    box-shadow: 0 5px 30px #102b4430;
+  }
+  #sp-more-links::backdrop {
+    background: #102b441f;
+  }
+  .student-portal .sp-preferences select,
+  .student-portal input[type='date'] {
     font-size: 1rem;
   }
-  .student-portal nav a,
-  .student-portal button {
-    padding: 0.42rem 0.48rem;
+}
+@media (max-width: 520px) {
+  .student-portal .sp-preferences select {
+    width: 100%;
+  }
+  .student-portal .sp-preferences label {
+    gap: 0.35rem;
   }
   .student-portal .sp-sheet {
+    min-height: 2.75rem;
     font-size: 0.87rem;
+  }
+  .student-portal .sp-section-heading h2 {
+    font-size: 1.06rem;
+  }
+  .sp-section-heading > :any-link {
+    font-size: 0.84rem;
+  }
+}
+
+.student-portal .sp-next .sp-section-heading {
+  margin-bottom: 0.55rem;
+  gap: 0.4rem;
+}
+.student-portal .sp-next .sp-section-heading > :any-link {
+  color: white;
+}
+.student-portal .sp-empty {
+  margin: 1.25rem 0 0.25rem;
+  color: #536a7d;
+}
+.student-portal .sp-clear {
+  color: #164c7d;
+  padding: 0.5rem 0 0;
+}
+.student-portal .sp-clear:hover {
+  text-decoration: underline;
+  background: none;
+}
+.student-portal .sp-loading {
+  position: fixed;
+  inset: 0 0 auto;
+  height: 3px;
+  z-index: 5;
+  background: #397eaa;
+  animation: sp-loading 0.25s ease-in both;
+}
+@keyframes sp-loading {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
   }
 }
