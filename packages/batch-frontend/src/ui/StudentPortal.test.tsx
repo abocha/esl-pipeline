@@ -5,27 +5,27 @@ import { StudentPortal } from './StudentPortal';
 import { portalData } from './studentPortalData';
 
 const url = 'https://homework.eslpipeline.com/' + 'A'.repeat(22);
+const home = {
+  lessons: [
+    {
+      id: 'own',
+      startsAt: '2025-05-04T21:00:00Z',
+      durationMinutes: 60,
+      status: 'completed',
+      homework: [url],
+    },
+    {
+      id: 'other-date',
+      startsAt: '2025-04-12T10:00:00Z',
+      durationMinutes: 45,
+      status: 'canceled',
+      homework: [],
+    },
+  ],
+  balance: 7,
+  payments: [],
+};
 function openPortal(path: string) {
-  const home = {
-    lessons: [
-      {
-        id: 'own',
-        startsAt: '2025-05-04T21:00:00Z',
-        durationMinutes: 60,
-        status: 'completed',
-        homework: [url],
-      },
-      {
-        id: 'other-date',
-        startsAt: '2025-04-12T10:00:00Z',
-        durationMinutes: 45,
-        status: 'canceled',
-        homework: [],
-      },
-    ],
-    balance: 7,
-    payments: [],
-  };
   const request = vi.fn(async (path: string) =>
     Response.json(path === '/api/student/home' ? home : { text: 'Confirmed transcript' }),
   );
@@ -56,6 +56,7 @@ it('opens old homework bookmarks as a lesson filter and keeps the worksheet sepa
   expect(screen.getByRole('link', { name: /Открыть задание/ }).getAttribute('href')).toBe(url);
   expect(screen.queryByText(/Отменён/)).toBeNull();
   fireEvent.click(within(screen.getByRole('list')).getByRole('link', { name: /2025/ }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Показать расшифровку' }));
   await screen.findByText('Confirmed transcript');
   fireEvent.click(within(screen.getByRole('navigation')).getByRole('link', { name: 'Уроки' }));
   await screen.findByText(/Отменён/);
@@ -81,6 +82,7 @@ it('applies the saved time zone to day filtering, preserves the filter on return
   await waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(1));
   expect(request).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('link', { name: /5 May 2025/ }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Show transcript' }));
   await screen.findByText('Confirmed transcript');
   fireEvent.click(screen.getByRole('link', { name: 'Lessons', current: false }));
   expect(((await screen.findByLabelText('Lesson date')) as HTMLInputElement).value).toBe(
@@ -102,4 +104,59 @@ it('keeps a foreign lesson inaccessible and rechecks the session when changing s
   await screen.findByRole('link', { name: 'Войти через Google' });
   expect(screen.queryByRole('navigation')).toBeNull();
   expect(screen.queryByRole('list')).toBeNull();
+});
+
+it('keeps the current screen usable during navigation and discards a superseded response', async () => {
+  const request = openPortal('/portal?tab=lessons');
+  const payments = await screen.findByRole('link', { name: 'Оплаты' });
+  let finish!: (response: Response) => void;
+  request.mockImplementationOnce(
+    () =>
+      new Promise<Response>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  fireEvent.click(payments);
+  await screen.findByRole('status', { name: 'Загрузка…' });
+  expect(payments.hasAttribute('data-pending')).toBe(true);
+  expect(screen.getByRole('checkbox')).toBeDefined();
+  fireEvent.click(screen.getByRole('link', { name: 'Настройки' }));
+  await screen.findByRole('heading', { name: 'Настройки' });
+  finish(Response.json({ lessons: [], payments: [], balance: 777 }));
+  await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
+  expect(screen.queryByText('777')).toBeNull();
+  expect(screen.getByRole('combobox', { name: /Язык интерфейса/ })).toBeDefined();
+});
+
+it('lets the learner read the worksheet while a slow transcript loads and retry in place', async () => {
+  const request = openPortal('/portal?tab=lessons');
+  const link = await screen.findByRole('link', { name: /мая/ });
+  let fail!: (response: Response) => void;
+  request.mockResolvedValueOnce(Response.json(home));
+  request.mockImplementationOnce(
+    () =>
+      new Promise<Response>((resolve) => {
+        fail = resolve;
+      }),
+  );
+  fireEvent.click(link);
+  const toggle = await screen.findByRole('button', { name: 'Показать расшифровку' });
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  expect(screen.queryByText(/Загружаем/)).toBeNull();
+  expect(request.mock.calls.map(([path]) => path)).toEqual([
+    '/api/student/home',
+    '/api/student/home',
+    '/api/student/lessons/own/transcript',
+  ]);
+  fireEvent.click(toggle);
+  expect(screen.getByRole('status').textContent).toContain('Загружаем');
+  expect(screen.getByRole('link', { name: /Открыть задание/ }).getAttribute('href')).toBe(url);
+  fail(new Response(null, { status: 503 }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Повторить' }));
+  await screen.findByText('Confirmed transcript');
+  fireEvent.click(toggle);
+  expect(screen.queryByText('Confirmed transcript')).toBeNull();
+  fireEvent.click(toggle);
+  expect(screen.getByText('Confirmed transcript')).toBeDefined();
+  expect(request).toHaveBeenCalledTimes(4);
 });

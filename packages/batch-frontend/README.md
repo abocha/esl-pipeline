@@ -523,4 +523,6 @@ browser only. Booking, materials, progress, account changes and notifications ar
 Lessons and homework share one list. Old `?tab=history` and `?tab=homework` links open that list
 with the appropriate filter. Filtering loaded lessons locally preserves the date when opening
 a lesson and returning. Screen changes and returning to a visible tab recheck the student session.
-Transcripts require access to the lesson. Published worksheets keep their unlisted links.
+A past lesson starts loading its transcript after the access check. The transcript stays collapsed
+by default and is kept only while the lesson is mounted. Learners can retry failed loads in place.
+Published worksheets keep their unlisted links. Screen transitions respect reduced motion.

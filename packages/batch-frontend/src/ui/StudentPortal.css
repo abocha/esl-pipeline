@@ -350,19 +350,98 @@ body:has(.student-portal) {
   text-decoration: underline;
   background: none;
 }
+.student-portal .sp-transcript {
+  padding: 0;
+}
+.student-portal .sp-transcript h2 {
+  font-size: 1rem;
+  margin: 0;
+}
+.student-portal .sp-transcript h2 button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  text-align: start;
+  gap: 0.5rem;
+  padding: 1.1rem clamp(1rem, 4vw, 1.65rem);
+  font-size: inherit;
+  font-weight: 600;
+  color: #164c7d;
+  border-radius: 1.2rem;
+}
+.sp-transcript [aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+#sp-transcript-text {
+  padding: 0 clamp(1rem, 4vw, 1.65rem) 1.25rem;
+}
+.student-portal .sp-retry {
+  color: #164c7d;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.student-portal button:disabled {
+  cursor: wait;
+}
+.student-portal nav [data-pending] {
+  background: #e5eef7;
+  color: #16436c;
+  box-shadow: inset 0 0 0 1px #aac7e0;
+}
+.student-portal .sp-content a[data-pending] {
+  text-decoration: underline;
+}
 .student-portal .sp-loading {
   position: fixed;
   inset: 0 0 auto;
   height: 3px;
   z-index: 5;
   background: #397eaa;
-  animation: sp-loading 0.25s ease-in both;
+  pointer-events: none;
 }
-@keyframes sp-loading {
+.sp-placeholder {
+  border-radius: 1.2rem;
+  height: 9rem;
+  background: #e4ebf2;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sp-content,
+  #sp-transcript-text:not([hidden]),
+  #sp-more-links:popover-open {
+    animation: sp-enter 150ms ease-out;
+  }
+  .student-portal nav a,
+  .student-portal button,
+  .student-portal .sp-sheet {
+    transition:
+      background-color 110ms,
+      color 110ms;
+  }
+  .sp-transcript button svg {
+    transition: transform 150ms ease-out;
+  }
+  .student-portal .sp-loading {
+    width: 46%;
+    animation: sp-progress 1.05s ease-in-out 140ms infinite both;
+  }
+}
+@keyframes sp-enter {
   from {
-    opacity: 0;
+    opacity: 0.68;
+    transform: translateY(4px);
   }
   to {
     opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes sp-progress {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(218%);
   }
 }

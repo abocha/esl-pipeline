@@ -14,7 +14,11 @@ const portalRoute = {
   ...portalData,
   hydrateFallbackElement: (
     <main className="student-portal" role="status">
-      ESL Pipeline…
+      <header>
+        <strong>ESL Pipeline</strong>
+      </header>
+      <div className="sp-loading" />
+      <div className="sp-placeholder" aria-hidden="true" />
     </main>
   ),
 };

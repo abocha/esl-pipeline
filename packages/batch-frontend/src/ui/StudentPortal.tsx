@@ -3,6 +3,7 @@ import {
   BookOpen,
   CalendarDays,
   ChartNoAxesColumn,
+  ChevronDown,
   ChevronRight,
   Ellipsis,
   FolderOpen,
@@ -25,6 +26,52 @@ import type { Home, Lesson, loadStudentPortal } from './studentPortalData';
 import './StudentPortal.css';
 
 function Transcript({ id, en }: { id: string; en: boolean }) {
+  const [expanded, setExpanded] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  return (
+    <section className="sp-transcript">
+      <h2>
+        <button
+          aria-expanded={expanded}
+          aria-controls="sp-transcript-text"
+          onClick={() => setExpanded(!expanded)}
+        >
+          {en
+            ? expanded
+              ? 'Hide transcript'
+              : 'Show transcript'
+            : expanded
+              ? 'Скрыть расшифровку'
+              : 'Показать расшифровку'}
+          <ChevronDown size={20} aria-hidden="true" />
+        </button>
+      </h2>
+      <div id="sp-transcript-text" hidden={!expanded}>
+        <TranscriptText
+          key={attempt}
+          id={id}
+          en={en}
+          expanded={expanded}
+          retry={() => setAttempt(attempt + 1)}
+        />
+      </div>
+    </section>
+  );
+}
+
+// Start only on an authorized lesson. Keep the result in this mounted lesson,
+// without rendering a potentially long transcript until the learner opens it.
+function TranscriptText({
+  id,
+  en,
+  expanded,
+  retry,
+}: {
+  id: string;
+  en: boolean;
+  expanded: boolean;
+  retry: () => void;
+}) {
   const [text, setText] = useState<string | null>();
   const [error, setError] = useState(false);
   useEffect(() => {
@@ -34,6 +81,7 @@ function Transcript({ id, en }: { id: string; en: boolean }) {
         signal: abort.signal,
         cache: 'no-store',
       });
+      if (abort.signal.aborted) return;
       if (response.status === 401 || response.status === 404) {
         window.location.replace('/portal');
         return;
@@ -47,24 +95,20 @@ function Transcript({ id, en }: { id: string; en: boolean }) {
     });
     return () => abort.abort();
   }, [id]);
+  if (!expanded) return null;
   if (error)
     return (
-      <p role="alert">
+      <div role="alert">
         {en ? 'Could not load the transcript.' : 'Не удалось загрузить расшифровку.'}
-      </p>
+        <button className="sp-retry" onClick={retry}>
+          {en ? 'Retry' : 'Повторить'}
+        </button>
+      </div>
     );
-  return (
-    <section>
-      <h2>{en ? 'Transcript' : 'Расшифровка'}</h2>
-      {text === undefined ? (
-        <p role="status">{en ? 'Loading…' : 'Загрузка…'}</p>
-      ) : text === null ? (
-        <p>{en ? 'No transcript available.' : 'Расшифровка недоступна.'}</p>
-      ) : (
-        <p className="sp-text">{text}</p>
-      )}
-    </section>
-  );
+  if (text === undefined)
+    return <p role="status">{en ? 'Loading transcript…' : 'Загружаем расшифровку…'}</p>;
+  if (text === null) return <p>{en ? 'No transcript available.' : 'Расшифровка недоступна.'}</p>;
+  return <p className="sp-text">{text}</p>;
 }
 
 const sectionIcons = {
@@ -79,6 +123,12 @@ const sectionIcons = {
 type Section = keyof typeof sectionIcons;
 const secondarySections: Section[] = ['materials', 'payments', 'progress'];
 
+// Keep bookmarks from the first pilot, including the homework-only view.
+function portalSection(tab: string | null): Section {
+  if (tab === 'history' || tab === 'homework') return 'lessons';
+  return tab && Object.hasOwn(sectionIcons, tab) ? (tab as Section) : 'home';
+}
+
 function PortalNavigation({
   active,
   labels,
@@ -88,6 +138,11 @@ function PortalNavigation({
   labels: Record<Section, string>;
   en: boolean;
 }) {
+  const { location } = useNavigation();
+  const pending =
+    location?.pathname === '/portal'
+      ? portalSection(new URLSearchParams(location.search).get('tab'))
+      : undefined;
   function link(id: Section) {
     const Icon = sectionIcons[id];
     return (
@@ -95,6 +150,7 @@ function PortalNavigation({
         key={id}
         onClick={(event) => event.currentTarget.closest<HTMLElement>('[popover]')?.hidePopover?.()}
         to={id === 'home' ? '/portal' : '/portal?tab=' + id}
+        data-pending={pending === id || undefined}
         aria-current={active === id ? 'page' : undefined}
       >
         <Icon size={20} aria-hidden="true" />
@@ -112,6 +168,7 @@ function PortalNavigation({
         className="sp-more"
         popoverTarget="sp-more-links"
         data-active={secondarySections.includes(active)}
+        data-pending={(pending && secondarySections.includes(pending)) || undefined}
       >
         <Ellipsis size={20} aria-hidden="true" />
         {en ? 'More' : 'Ещё'}
@@ -130,7 +187,10 @@ export function StudentPortal() {
   const navigation = useNavigation();
   const { revalidate, state: validation } = useRevalidator();
   const [en, setEn] = useState(() => localStorage.getItem('portal-language') === 'en');
-  const [logoutError, setLogoutError] = useState(false);
+  const [logoutState, setLogoutState] = useState<'idle' | 'pending' | 'error'>('idle');
+  const busy =
+    navigation.state === 'loading' || validation === 'loading' || logoutState === 'pending';
+  const pendingPath = navigation.location?.pathname;
   const locale = en ? 'en-GB' : 'ru-RU';
   const device = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const [zones] = useState(() => Intl.supportedValuesOf('timeZone'));
@@ -161,13 +221,7 @@ export function StudentPortal() {
   const [query, setQuery] = useSearchParams();
   const day = query.get('day') ?? '';
   const tab = query.get('tab') || 'home';
-  // Keep bookmarks from the first pilot, including the homework-only view.
-  const view: Section =
-    tab === 'history' || tab === 'homework'
-      ? 'lessons'
-      : Object.hasOwn(tabs, tab)
-        ? (tab as Section)
-        : 'home';
+  const view = portalSection(tab);
   const onlyHomework = tab === 'homework';
   function filterLessons(date: string, withHomework: boolean) {
     setQuery(
@@ -215,12 +269,13 @@ export function StudentPortal() {
     };
   }, [revalidate]);
   async function logout() {
+    setLogoutState('pending');
     try {
       const response = await fetch('/api/student/logout', { method: 'POST' });
       if (!response.ok) throw Error();
       window.location.replace('/portal');
     } catch {
-      setLogoutError(true);
+      setLogoutState('error');
     }
   }
   function sheets(l: Lesson) {
@@ -252,7 +307,11 @@ export function StudentPortal() {
         {items.map((l) => (
           <li key={l.id}>
             <div>
-              <Link className="sp-lesson" to={`/portal/lessons/${l.id}${lessonFilters}`}>
+              <Link
+                className="sp-lesson"
+                data-pending={pendingPath === `/portal/lessons/${l.id}` || undefined}
+                to={`/portal/lessons/${l.id}${lessonFilters}`}
+              >
                 <time dateTime={l.startsAt}>{label(l)}</time>
               </Link>
               <small>
@@ -312,7 +371,11 @@ export function StudentPortal() {
               </div>
               {next ? (
                 <>
-                  <Link className="sp-date" to={'/portal/lessons/' + next.id}>
+                  <Link
+                    className="sp-date"
+                    data-pending={pendingPath === `/portal/lessons/${next.id}` || undefined}
+                    to={'/portal/lessons/' + next.id}
+                  >
                     {label(next)}
                   </Link>
                   <p>
@@ -537,28 +600,30 @@ export function StudentPortal() {
       <header>
         <Link to="/portal">ESL Pipeline</Link>
         {typeof state === 'object' ? (
-          <button onClick={logout}>
+          <button onClick={logout} disabled={logoutState === 'pending'}>
             <LogOut size={17} aria-hidden="true" />
-            {copy('Выйти', 'Sign out')}
+            {logoutState === 'pending'
+              ? copy('Выходим…', 'Signing out…')
+              : copy('Выйти', 'Sign out')}
           </button>
         ) : (
           <button onClick={() => changeLanguage(!en)}>{en ? 'Русский' : 'English'}</button>
         )}
       </header>
-      {logoutError && (
+      {logoutState === 'error' && (
         <p role="alert">
           {copy('Не удалось выйти. Попробуйте снова.', 'Could not sign out. Try again.')}
         </p>
       )}
-      {navigation.state === 'loading' && (
+      {busy && (
         <div className="sp-loading" role="status" aria-label={copy('Загрузка…', 'Loading…')} />
       )}
       {state === 'error' && (
         <p role="alert">
-          {copy(
-            'Не удалось открыть кабинет. Обновите страницу.',
-            'Could not load your lessons. Refresh the page.',
-          )}
+          {copy('Не удалось открыть кабинет.', 'Could not load your lessons.')}
+          <button className="sp-retry" disabled={busy} onClick={() => void revalidate()}>
+            {copy('Повторить', 'Retry')}
+          </button>
         </p>
       )}
       {state === 'signed-out' && (
@@ -580,7 +645,7 @@ export function StudentPortal() {
       {typeof state === 'object' && (
         <div className="sp-layout">
           <PortalNavigation active={active} labels={tabs} en={en} />
-          <div className="sp-content" aria-busy={validation === 'loading'}>
+          <div key={lessonId ?? view} className="sp-content" aria-busy={busy}>
             {validation === 'loading' ? (
               <p role="status">{copy('Загрузка…', 'Loading…')}</p>
             ) : (
