@@ -1,0 +1,31 @@
+.student-portal {
+  max-width: 42rem;
+  margin-inline: auto;
+  padding: clamp(1rem, 5vw, 3rem);
+  line-height: 1.5;
+}
+.student-portal h1 {
+  margin: 0 0 1rem;
+}
+.student-portal section {
+  margin-block-start: 1.5rem;
+}
+.student-portal ul {
+  list-style: none;
+  padding: 0;
+}
+.student-portal li {
+  padding-block: 0.6rem;
+  border-block-end: 1px solid currentColor;
+}
+.student-portal a {
+  text-decoration: underline;
+}
+.student-portal-button {
+  display: inline-block;
+  border: 1px solid currentColor;
+  border-radius: 0.5rem;
+  padding: 0.55rem 0.9rem;
+  color: inherit;
+  background: transparent;
+}

@@ -1135,3 +1135,23 @@ available for restoration. Migration 0078 clears the corresponding false deletio
 Migration 0075 is runtime-incompatible: old API/workers do not enforce the saved charge intent.
 Quiesce old writers through the normal migration protocol; an old image alone is not a safe rollback
 after new charge choices are saved. Local migration evidence does not authorize a production rollout.
+
+### Student portal pilot
+
+The read-only learner portal is at `/portal` on the canonical frontend origin. It is disabled unless
+`STUDENT_PORTAL_ENABLED=true`. Configure a dedicated web Google client via
+`STUDENT_GOOGLE_CLIENT_ID`, `STUDENT_GOOGLE_CLIENT_SECRET`, and
+`STUDENT_GOOGLE_REDIRECT_URI` (the canonical HTTPS origin plus
+`/api/student/auth/google/callback`). Do not reuse Calendar credentials. The pilot requests only
+`openid email` and neither stores nor requests Google refresh credentials.
+
+Provision an explicit active enrollment in `student_portal_enrollments` for the exact workspace,
+student and normalized mailbox. Never import contacts or Calendar attendees as enrollments. On first
+Google sign-in a Google-authoritative mailbox can claim the enrollment; subsequent sign-ins use
+the stable Google subject. Set `revoked_at` to revoke access, including existing sessions. A new
+invitation is a new row, not a reset of a historical enrollment. The separate student cookie cannot
+grant access to teacher routes. No enrollment is created by the migration.
+
+Before enabling on a live installation, verify the single-use callback and signed-out/unenrolled
+states with a non-admin account, and check that two synthetic learners see only their own schedule
+and published homework. This pilot does not yet have a teacher enrollment UI or email-code fallback.
