@@ -2058,6 +2058,30 @@ CREATE TABLE public.student_payment_records (
     CONSTRAINT student_payment_records_receipt_reference_check CHECK (((receipt_reference IS NULL) OR (receipt_reference ~ '^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$'::text)))
 );
 
+CREATE TABLE public.student_portal_enrollments (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    student_id uuid NOT NULL,
+    workspace_id uuid NOT NULL,
+    email text NOT NULL,
+    google_subject text,
+    revoked_at timestamp with time zone,
+    CONSTRAINT student_portal_enrollments_email_check CHECK (((email = lower(btrim(email))) AND (email <> ''::text)))
+);
+
+CREATE TABLE public.student_portal_google_attempts (
+    state_hash text NOT NULL,
+    browser_hash text NOT NULL,
+    verifier text NOT NULL,
+    nonce text NOT NULL,
+    expires_at timestamp with time zone NOT NULL
+);
+
+CREATE TABLE public.student_portal_sessions (
+    token_hash text NOT NULL,
+    enrollment_id uuid NOT NULL,
+    expires_at timestamp with time zone NOT NULL
+);
+
 CREATE TABLE public.student_profile_candidate_draft_revisions (
     candidate_id uuid NOT NULL,
     revision_id uuid NOT NULL,
@@ -2569,6 +2593,15 @@ ALTER TABLE ONLY public.student_memory_snapshots
 ALTER TABLE ONLY public.student_payment_records
     ADD CONSTRAINT student_payment_records_pkey PRIMARY KEY (id);
 
+ALTER TABLE ONLY public.student_portal_enrollments
+    ADD CONSTRAINT student_portal_enrollments_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY public.student_portal_google_attempts
+    ADD CONSTRAINT student_portal_google_attempts_pkey PRIMARY KEY (state_hash);
+
+ALTER TABLE ONLY public.student_portal_sessions
+    ADD CONSTRAINT student_portal_sessions_pkey PRIMARY KEY (token_hash);
+
 ALTER TABLE ONLY public.legacy_student_profile_bindings
     ADD CONSTRAINT student_profile_bindings_pkey PRIMARY KEY (id);
 
@@ -2945,6 +2978,16 @@ CREATE INDEX profile_initial_enrichment_success_student_idx ON public.profile_in
 CREATE UNIQUE INDEX student_memory_snapshot_replay_key ON public.student_memory_snapshots USING btree (student_id, ((generation_notes ->> 'replayKey'::text))) WHERE (((generation_notes ->> 'replayKey'::text) IS NOT NULL) AND ((generation_notes ->> 'pendingEntryId'::text) IS NULL));
 
 CREATE UNIQUE INDEX student_payment_records_workspace_receipt_reference_idx ON public.student_payment_records USING btree (workspace_id, receipt_reference) WHERE (receipt_reference IS NOT NULL);
+
+CREATE UNIQUE INDEX student_portal_active_email ON public.student_portal_enrollments USING btree (email) WHERE (revoked_at IS NULL);
+
+CREATE UNIQUE INDEX student_portal_active_student ON public.student_portal_enrollments USING btree (student_id) WHERE (revoked_at IS NULL);
+
+CREATE UNIQUE INDEX student_portal_active_subject ON public.student_portal_enrollments USING btree (google_subject) WHERE ((revoked_at IS NULL) AND (google_subject IS NOT NULL));
+
+CREATE INDEX student_portal_attempt_expiration ON public.student_portal_google_attempts USING btree (expires_at);
+
+CREATE INDEX student_portal_session_expiration ON public.student_portal_sessions USING btree (expires_at);
 
 CREATE INDEX student_profile_maintenance_changes_page ON public.student_profile_maintenance_changes USING btree (student_id, applied_at DESC, id DESC);
 
@@ -3464,6 +3507,12 @@ ALTER TABLE ONLY public.student_payment_records
 ALTER TABLE ONLY public.student_payment_records
     ADD CONSTRAINT student_payment_records_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE SET NULL;
 
+ALTER TABLE ONLY public.student_portal_enrollments
+    ADD CONSTRAINT student_portal_enrollments_student_id_workspace_id_fkey FOREIGN KEY (student_id, workspace_id) REFERENCES public.students(id, workspace_id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.student_portal_sessions
+    ADD CONSTRAINT student_portal_sessions_enrollment_id_fkey FOREIGN KEY (enrollment_id) REFERENCES public.student_portal_enrollments(id) ON DELETE CASCADE;
+
 ALTER TABLE ONLY public.legacy_student_profile_bindings
     ADD CONSTRAINT student_profile_bindings_changed_by_fkey FOREIGN KEY (changed_by) REFERENCES public.users(id) ON DELETE SET NULL;
 
@@ -3775,5 +3824,6 @@ VALUES
   ('0083_mcp_income_report_reconnect_scopes', '051e378ed8134c8640ab99c1ab0b1664aacf91a19b1b796bdf6ff1ffb27b73db', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0084_mcp_payment_write', 'd8ea7b9e16bf07ac75a89f2172083ca8912650b15ae3eb0861474f0ba13dd1b9', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0085_homework_memory_handoffs', 'cb02009a3107490e839e0ae6b236a79d1a291b66d67f49a58628951e5c376966', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
-  ('0086_homework_generation', '3f0a0b423eb0cc57e08cfbad5173bf2dfe4510a16b5af2a0cddfe982eefe6d24', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
+  ('0086_homework_generation', '3f0a0b423eb0cc57e08cfbad5173bf2dfe4510a16b5af2a0cddfe982eefe6d24', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
+  ('0087_student_portal', 'f43c5dd0f3ef42d5f1752f84af7209f67cbce207073e5a696023ba29e6a7ce55', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
 ON CONFLICT (id) DO NOTHING;

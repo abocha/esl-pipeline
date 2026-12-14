@@ -507,3 +507,11 @@ homework; completed lessons offer Add homework. These enter the existing native 
 where durable session linking owns automatic completion. Native requests carry the reviewed charge
 and status. If another writer changes them, the saved link remains available, no credit is consumed,
 and a fresh review is required before retry. The request ID/revision recovery path is preserved.
+
+## Read-only learner pilot
+
+`/portal` and `/portal/lessons/:lessonId` use student sessions separately from operator routes.
+The portal defaults to Russian and the device time zone. Language and time zone overrides are local
+to the browser. History filters dates in the selected zone. Payment dates remain calendar dates.
+See the [backend pilot instructions](../batch-backend/README.md#student-portal-pilot) for the
+two-profile preview and access checks.

@@ -1,16 +1,43 @@
 import { createHash, randomBytes } from 'node:crypto';
 
+import { HOMEWORK_SHARE_HOST, HOMEWORK_SHARE_TOKEN } from '@esl-pipeline/orchestrator';
 import { withPgClient, withSanitizedPgLogging } from '../infrastructure/db.js';
 
 export const portalToken = () => randomBytes(32).toString('base64url');
-const hash = (token: string) => createHash('sha256').update(token).digest('hex');
+export const portalTokenHash = (token: string) => createHash('sha256').update(token).digest('hex');
 type Attempt = { state: string; browser: string; verifier: string; nonce: string };
 type Identity = { subject: string; email: string; googleControlsMailbox: boolean };
-type Lesson = { startsAt: string; timezone: string; title: string | null };
-export type PortalHome = {
-  upcoming: (Lesson & { durationMinutes: number })[];
-  homework: (Omit<Lesson, 'title'> & { url: string })[];
+type PortalLesson = {
+  id: string;
+  startsAt: string;
+  durationMinutes: number;
+  status: 'scheduled' | 'completed' | 'canceled' | 'no_show';
+  homework: string[];
 };
+export type PortalHome = {
+  lessons: PortalLesson[];
+  balance: number;
+  payments: { amountMinor: number; currency: string; date: string }[];
+};
+
+// Archived student records retain their approved read access. Only the session
+// and its explicit enrollment establish the student/workspace for these reads.
+const owned = (alias: string) => `${alias}.student_id = a.student_id AND
+  (${alias}.workspace_id = a.workspace_id OR (${alias}.workspace_id IS NULL
+    AND a.workspace_id = '00000000-0000-4000-8000-000000000001'::uuid))`;
+export const authorizedPortalLessons = `authorized AS (
+  SELECT e.student_id, e.workspace_id FROM student_portal_sessions p
+  JOIN student_portal_enrollments e ON e.id = p.enrollment_id
+  JOIN students s ON (s.id,s.workspace_id) = (e.student_id,e.workspace_id)
+  WHERE p.token_hash = $1 AND p.expires_at > now() AND e.revoked_at IS NULL
+), visible_lessons AS (
+  SELECT l.id, a.student_id, a.workspace_id, l.starts_at, l.duration_minutes, l.status
+  FROM authorized a JOIN student_lessons l ON ${owned('l')}
+  WHERE l.schedule_hidden_at IS NULL
+)`;
+
+// The public reader accepts exactly one opaque path segment, never arbitrary HTTPS links.
+const worksheetPattern = `^https://${HOMEWORK_SHARE_HOST.replaceAll('.', '[.]')}/${HOMEWORK_SHARE_TOKEN.source.slice(1)}`;
 
 export const portalStore = {
   beginAttempt(attempt: Attempt) {
@@ -20,7 +47,12 @@ export const portalStore = {
         await db.query(
           `INSERT INTO student_portal_google_attempts (state_hash, browser_hash, verifier, nonce, expires_at)
          VALUES ($1, $2, $3, $4, now() + interval '10 minutes')`,
-          [hash(attempt.state), hash(attempt.browser), attempt.verifier, attempt.nonce],
+          [
+            portalTokenHash(attempt.state),
+            portalTokenHash(attempt.browser),
+            attempt.verifier,
+            attempt.nonce,
+          ],
         );
       }),
     );
@@ -32,7 +64,7 @@ export const portalStore = {
           `DELETE FROM student_portal_google_attempts
          WHERE state_hash = $1 AND browser_hash = $2 AND expires_at > now()
          RETURNING verifier, nonce`,
-          [hash(state), hash(browser)],
+          [portalTokenHash(state), portalTokenHash(browser)],
         );
         return rows[0] ?? null;
       }),
@@ -47,7 +79,7 @@ export const portalStore = {
           `WITH candidate AS (
            SELECT e.id FROM student_portal_enrollments e
            JOIN students s ON (s.id, s.workspace_id) = (e.student_id, e.workspace_id)
-           WHERE e.revoked_at IS NULL AND s.archived_at IS NULL
+           WHERE e.revoked_at IS NULL
              AND (e.google_subject = $1 OR
                ($3::boolean AND e.google_subject IS NULL AND e.email = $2))
            ORDER BY (e.google_subject = $1) DESC NULLS LAST LIMIT 1
@@ -63,7 +95,7 @@ export const portalStore = {
             identity.subject,
             identity.email.trim().toLowerCase(),
             identity.googleControlsMailbox,
-            hash(token),
+            portalTokenHash(token),
           ],
         );
         return rowCount === 1;
@@ -73,7 +105,9 @@ export const portalStore = {
   endSession(token: string) {
     return withSanitizedPgLogging(() =>
       withPgClient(async (db) => {
-        await db.query('DELETE FROM student_portal_sessions WHERE token_hash = $1', [hash(token)]);
+        await db.query('DELETE FROM student_portal_sessions WHERE token_hash = $1', [
+          portalTokenHash(token),
+        ]);
       }),
     );
   },
@@ -81,35 +115,39 @@ export const portalStore = {
     return withSanitizedPgLogging(() =>
       withPgClient(async (db) => {
         const { rows } = await db.query<PortalHome>(
-          `WITH authorized AS (
-           SELECT e.student_id, e.workspace_id FROM student_portal_sessions p
-           JOIN student_portal_enrollments e ON e.id = p.enrollment_id
-           JOIN students s ON (s.id, s.workspace_id) = (e.student_id, e.workspace_id)
-           WHERE p.token_hash = $1 AND p.expires_at > now() AND e.revoked_at IS NULL
-             AND s.archived_at IS NULL
-         )
-         SELECT ARRAY(
-           SELECT json_build_object('startsAt', l.starts_at, 'timezone', l.timezone,
-             'durationMinutes', l.duration_minutes, 'title', l.title)
-           FROM student_lessons l
-           WHERE (l.student_id, l.workspace_id) = (a.student_id, a.workspace_id)
-             AND l.status = 'scheduled' AND l.schedule_hidden_at IS NULL AND l.starts_at >= now()
-           ORDER BY l.starts_at, l.id LIMIT 12
-         ) AS upcoming, ARRAY(
-           SELECT json_build_object('startsAt', l.starts_at, 'timezone', l.timezone, 'url', published.html_url)
-           FROM student_lessons l
-           JOIN LATERAL (
-             SELECT j.html_url FROM jobs j
-             WHERE j.lesson_id = l.id AND j.student_id = a.student_id
-               AND j.state = 'succeeded'
-               AND j.html_url LIKE 'https://%'
-             ORDER BY coalesce(j.finished_at, j.updated_at, j.created_at) DESC, j.id DESC LIMIT 1
-           ) published ON true
-           WHERE (l.student_id, l.workspace_id) = (a.student_id, a.workspace_id)
-             AND l.schedule_hidden_at IS NULL
-           ORDER BY l.starts_at DESC, l.id DESC LIMIT 30
-         ) AS homework FROM authorized a`,
-          [hash(token)],
+          `WITH RECURSIVE ${authorizedPortalLessons},
+          html_jobs AS (
+            SELECT j.id, j.lesson_id, j.user_id, j.source_job_id, j.draft_id, j.prompt_package_id,
+                   j.publication_sequence, j.html_url
+            FROM visible_lessons l JOIN jobs j ON j.lesson_id=l.id AND j.student_id=l.student_id
+            WHERE j.state='succeeded' AND j.publish_target='html'
+              AND j.published_content_hash=j.assignment_artifact->>'contentHash'
+          ), publications AS (
+            SELECT j.id AS root, j.* FROM html_jobs j WHERE j.source_job_id IS NULL
+            UNION ALL
+            SELECT p.root, j.* FROM publications p JOIN html_jobs j ON j.source_job_id=p.id
+              AND j.lesson_id=p.lesson_id AND j.user_id=p.user_id
+              AND j.draft_id=p.draft_id AND j.prompt_package_id=p.prompt_package_id
+          ), current_sheets AS (
+            SELECT DISTINCT ON (root) lesson_id, html_url, root
+            FROM publications
+            WHERE publication_sequence > 0 AND html_url ~ $2
+            ORDER BY root, publication_sequence DESC, id DESC
+          )
+          SELECT ARRAY(
+            SELECT json_build_object('id',l.id,'startsAt',l.starts_at,
+              'durationMinutes',l.duration_minutes,'status',l.status,
+              'homework',ARRAY(SELECT html_url FROM current_sheets WHERE lesson_id=l.id ORDER BY root))
+            FROM visible_lessons l ORDER BY l.starts_at DESC,l.id DESC
+          ) AS lessons,
+          (SELECT COALESCE(SUM(c.quantity_delta),0)::int FROM student_credit_events c
+            WHERE ${owned('c')} AND c.voided_at IS NULL) AS balance,
+          ARRAY(SELECT json_build_object('date',to_char(p.received_at,'YYYY-MM-DD'),
+            'amountMinor',p.amount_minor,'currency',p.currency)
+            FROM student_payment_records p WHERE ${owned('p')} AND p.voided_at IS NULL
+            ORDER BY p.received_at DESC,p.id DESC) AS payments
+          FROM authorized a`,
+          [portalTokenHash(token), worksheetPattern],
         );
         return rows[0] ?? null;
       }),

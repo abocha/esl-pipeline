@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { FastifyInstance, preHandlerHookHandler } from 'fastify';
 import { z } from 'zod';
 
+import { readPortalTranscript } from '../application/confirmed-lesson-transcript.js';
 import { portalStore, portalToken } from '../domain/student-portal-store.js';
 import { StudentGoogleSignIn } from '../infrastructure/student-google-sign-in.js';
 
@@ -76,6 +77,20 @@ export function registerStudentPortal(
         const home = token.success ? await db.readHome(token.data) : null;
         return home ? reply.send(home) : reply.code(401).send({ error: 'sign_in_required' });
       });
+
+      portal.get(
+        '/lessons/:lessonId/transcript',
+        { preHandler: rateLimit },
+        async (request, reply) => {
+          const token = randomToken.safeParse(request.cookies[sessionCookie]);
+          if (!token.success) return reply.code(401).send({ error: 'sign_in_required' });
+          const params = z.object({ lessonId: z.guid() }).safeParse(request.params);
+          const result = params.success
+            ? await readPortalTranscript(token.data, params.data.lessonId)
+            : null;
+          return result ? reply.send(result) : reply.code(404).send({ error: 'not_found' });
+        },
+      );
 
       portal.post('/logout', async (request, reply) => {
         if (request.headers.origin !== `https://${host}`) return reply.code(403).send();

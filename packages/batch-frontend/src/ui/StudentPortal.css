@@ -1,31 +1,192 @@
-.student-portal {
-  max-width: 42rem;
-  margin-inline: auto;
-  padding: clamp(1rem, 5vw, 3rem);
-  line-height: 1.5;
+body:has(.student-portal) {
+  background: #f4f6f8;
 }
-.student-portal h1 {
+.student-portal {
+  max-width: 52rem;
+  margin: auto;
+  padding: clamp(1rem, 4vw, 2.5rem);
+  color: #1b3043;
+  font:
+    1rem/1.55 system-ui,
+    sans-serif;
+}
+.student-portal :is(h1, h2) {
+  color: inherit;
+  font-family: inherit;
+  letter-spacing: -0.03em;
+  line-height: 1.24;
   margin: 0 0 1rem;
 }
-.student-portal section {
-  margin-block-start: 1.5rem;
+.student-portal h1 {
+  font-size: clamp(1.55rem, 4vw, 2rem);
+}
+.student-portal h2 {
+  font-size: 1.23rem;
+}
+.student-portal header,
+.student-portal nav,
+.student-portal li,
+.sp-balance {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+.student-portal a {
+  color: #164c7d;
+  text-underline-offset: 0.24em;
+}
+.student-portal a:not(:hover) {
+  text-decoration: none;
+}
+.student-portal header a {
+  font-size: 1.2rem;
+  font-weight: 750;
+  margin-right: auto;
+  letter-spacing: -0.04em;
+}
+.student-portal button,
+.student-portal nav a,
+.student-portal select,
+.student-portal input {
+  font: inherit;
+  color: #385268;
+  font-size: 0.9rem;
+  padding: 0.45rem 0.72rem;
+  border-radius: 0.6rem;
+  background: transparent;
+}
+.student-portal button:hover,
+.student-portal nav a:hover {
+  background: #e1e9f0;
+}
+.student-portal nav {
+  gap: 0.2rem;
+  margin: 1.2rem 0 1.7rem;
+  border-bottom: 1px solid #d4dfe8;
+  padding-bottom: 1rem;
+}
+.student-portal nav [aria-current='page'] {
+  background: #dce8f5;
+  color: #16436c;
+  font-weight: 650;
+}
+.student-portal section,
+.sp-balance {
+  background: white;
+  border: 1px solid #dee5ec;
+  padding: clamp(1rem, 4vw, 1.65rem);
+  border-radius: 1.2rem;
+  margin: 1rem 0;
+}
+.student-portal .sp-next {
+  background: #163f63;
+  color: white;
+  border: none;
+}
+.student-portal .sp-next h1 {
+  font-size: 1rem;
+  letter-spacing: 0;
+  color: #c8e1f8;
+  margin-bottom: 0.42rem;
+}
+.student-portal .sp-date {
+  font-weight: 650;
+  font-size: clamp(1.4rem, 4vw, 2rem);
+  color: inherit;
+  letter-spacing: -0.025em;
+}
+.student-portal p {
+  margin: 0.4rem 0 0;
+  color: inherit;
 }
 .student-portal ul {
   list-style: none;
   padding: 0;
+  margin: 1rem 0 0;
 }
 .student-portal li {
-  padding-block: 0.6rem;
-  border-block-end: 1px solid currentColor;
+  justify-content: space-between;
+  padding: 0.95rem 0;
+  border-top: 1px solid #e0e7ed;
 }
-.student-portal a {
-  text-decoration: underline;
+.student-portal li:last-child {
+  padding-bottom: 0;
 }
-.student-portal-button {
+.student-portal small {
+  display: block;
+  color: #536a7d;
+  margin-top: 0.18rem;
+}
+.student-portal .sp-lesson {
+  font-weight: 650;
+}
+.student-portal .sp-sheet {
   display: inline-block;
-  border: 1px solid currentColor;
-  border-radius: 0.5rem;
-  padding: 0.55rem 0.9rem;
-  color: inherit;
-  background: transparent;
+  border-radius: 0.65rem;
+  color: white;
+  background: #1c5c55;
+  font-weight: 600;
+  font-size: 0.92rem;
+  padding: 0.65rem 0.92rem;
+  margin: 0.15rem 0.2rem 0.15rem 0;
+}
+.student-portal .sp-sheet:hover {
+  background: #154641;
+}
+.sp-tag {
+  color: #17554f;
+  background: #ddf1ea;
+  padding: 0.24rem 0.6rem;
+  font-size: 0.82rem;
+  border-radius: 1rem;
+}
+.sp-balance strong {
+  margin-left: auto;
+  font-size: 2rem;
+}
+.sp-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.8;
+}
+.student-portal footer {
+  margin-top: 2.25rem;
+  border-top: 1px solid #d4dfe8;
+  padding: 1rem 0;
+}
+.student-portal label {
+  font-size: 0.9rem;
+  color: #52677a;
+}
+.student-portal select,
+.student-portal input {
+  max-width: 100%;
+  width: auto;
+  border: 1px solid #bbcad6;
+  background: white;
+}
+.student-portal .sp-login {
+  max-width: 26rem;
+  margin: 12vh auto;
+  text-align: center;
+  padding: 2.4rem 1rem;
+}
+.student-portal .sp-login p {
+  margin: 1rem;
+}
+@media (max-width: 480px) {
+  .student-portal header {
+    gap: 0.1rem;
+  }
+  .student-portal header a {
+    font-size: 1rem;
+  }
+  .student-portal nav a,
+  .student-portal button {
+    padding: 0.42rem 0.48rem;
+  }
+  .student-portal .sp-sheet {
+    font-size: 0.87rem;
+  }
 }

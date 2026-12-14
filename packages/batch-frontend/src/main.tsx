@@ -12,6 +12,7 @@ import { StudentPortal } from './ui/StudentPortal';
 
 const router = createBrowserRouter([
   { path: '/portal', element: <StudentPortal /> },
+  { path: '/portal/lessons/:lessonId', element: <StudentPortal /> },
   {
     path: '*',
     element: (
