@@ -1135,3 +1135,77 @@ available for restoration. Migration 0078 clears the corresponding false deletio
 Migration 0075 is runtime-incompatible: old API/workers do not enforce the saved charge intent.
 Quiesce old writers through the normal migration protocol; an old image alone is not a safe rollback
 after new charge choices are saved. Local migration evidence does not authorize a production rollout.
+
+### Student portal pilot
+
+The read-only learner portal is at `/portal` on the canonical frontend origin. It is disabled unless
+`STUDENT_PORTAL_ENABLED=true`. Configure a dedicated web Google client via
+`STUDENT_GOOGLE_CLIENT_ID`, `STUDENT_GOOGLE_CLIENT_SECRET`, and
+`STUDENT_GOOGLE_REDIRECT_URI` (the canonical HTTPS origin plus
+`/api/student/auth/google/callback`). Do not reuse Calendar credentials. The pilot requests only
+`openid email` and neither stores nor requests Google refresh credentials.
+
+Provision an explicit active enrollment in `student_portal_enrollments` for the exact workspace,
+student and normalized mailbox. Never import contacts or Calendar attendees as enrollments. On first
+Google sign-in a Google-authoritative mailbox can claim the enrollment; subsequent sign-ins use
+the stable Google subject. Set `revoked_at` to revoke access, including existing sessions. A new
+invitation is a new row, not a reset of a historical enrollment. The separate student cookie cannot
+grant access to teacher routes. No enrollment is created by the migration.
+
+Before enabling on a live installation, verify the single-use callback and signed-out/unenrolled
+states with a non-admin account, and check that two synthetic learners see only their own schedule
+and published homework. This pilot does not yet have a teacher enrollment UI or email-code fallback.
+
+The portal reads timetable, lesson history, linked worksheets and billing in one session-scoped
+query. The lesson route loads only verified confirmed transcript text and rechecks authorization
+after storage access. Archiving preserves these reads. A revoked enrollment invalidates even an
+existing session on the next request. Calendar titles, private notes, drafts, receipt references
+and payment allocations are excluded. Balance includes recorded credit adjustments. Each worksheet
+uses the latest verified HTML publication per assignment lineage with a supported opaque URL.
+[Unlisted worksheets](../../docs/operations/homework-share-links.md) remain independently accessible
+after portal revocation. Never apply that exception to lesson or transcript routes.
+
+#### Closed Google pilot
+
+Run `src/tools/closed-student-pilot.ts` with tsx from the backend package only for an isolated
+synthetic test. It serves the built portal and student endpoints on loopback port 43141.
+Use a separately migrated `portal129_closed_test` database on 127.0.0.1 port 55429 as
+`portal129_closed`, filesystem storage in a dedicated folder and the Google settings above.
+Register only `https://learner.eslpipeline.com/api/student/auth/google/callback` for this client.
+Use an HTTPS-only learner tunnel with the original Host and forwarded scheme and a 404 fallback.
+Never route the local chooser, the teacher application or any other hostname through it.
+
+Start with zero enrollments. Verify an anonymous home read returns 401 and teacher, preview and
+unknown routes return 404. Only after explicit approval, bind an independent Google account to
+one synthetic fixture student. Never use a teacher identity or plus alias. For the closed pilot only, a successful
+HTML job may point at `https://learner.eslpipeline.com/worksheet/<token>` with a fresh 128-bit
+base64url token and both hashes set to the SHA-256 of `src/tools/closed-student-worksheet.html`.
+Only that static exercise is served, including after sign-out. Removing the publication disables
+its URL. This does not publish to the live homework service or enable local demo tokens.
+Check own history, rejection of another lesson, sign-out and revocation on the running pilot.
+To roll back, stop the dedicated connector, revoke pilot enrollments and invalidate sessions and
+login attempts in that isolated database, then stop the pilot. Remove only its DNS record and
+tunnel, and remove the learner callback if retiring the client. No shared migration or routing
+change is required. Never re-enable the old teacher callback for a live test.
+
+#### Local synthetic pilot
+
+Use an isolated disposable PostgreSQL database named `portal129_demo_test` at `127.0.0.1`.
+Set `BATCH_BACKEND_TEST_PG` to its connection URL in the preview process only. The harness runs
+migrations and inserts a fresh pair of synthetic learners on startup. Do not use a shared database.
+From the repository root with workspace dependencies installed, run
+
+```sh
+pnpm --filter @esl-pipeline/batch-backend^... build
+pnpm --filter @esl-pipeline/batch-frontend build
+pnpm --filter @esl-pipeline/batch-backend exec tsx --tsconfig tsconfig.json tests/support/student-portal-preview.ts
+```
+
+Open [the local pilot](http://127.0.0.1:43139/portal) and select Google sign-in. Only the test
+server substitutes a local chooser for Google, serves synthetic worksheet examples and adapts the
+loopback logout origin. No credentials or email delivery are required. Use separate browser profiles
+or sign out between learners. Anna has seven credits and Boris has two. Boris is archived.
+[Check access](http://127.0.0.1:43139/check) links to both lessons and revokes Boris for this pair.
+Check his session and a fresh login after revocation. Restart the harness and sign in again for a
+new pair. Stop it with Ctrl+C. For automated coverage, run the PostgreSQL project with
+`tests/transport.student-portal.postgres.test.ts` on a separate disposable test database.

@@ -25,7 +25,7 @@
 
 (transition-serve) {
 	{$CADDY_TRANSITION_HOSTNAME} {
-		@oauth path /api/google/calendar /api/google/calendar/* /api/oauth /api/oauth/* /api/mcp /api/mcp/* /.well-known/* /api/.well-known/*
+		@oauth path /api/student /api/student/* /api/google/calendar /api/google/calendar/* /api/oauth /api/oauth/* /api/mcp /api/mcp/* /.well-known/* /api/.well-known/*
 		header @oauth Cache-Control no-store
 		respond @oauth "Use the canonical MCP endpoint" 410
 		import application
