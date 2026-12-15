@@ -106,7 +106,12 @@ describe('student portal HTTP boundary', () => {
       app.inject({
         method: 'POST',
         url: '/student/logout',
-        headers: { host, origin, cookie: `__Host-esl_student=${token}` },
+        headers: {
+          host,
+          origin,
+          'transfer-encoding': 'chunked',
+          cookie: `__Host-esl_student=${token}`,
+        },
       });
     expect((await logout('https://other.example.test')).statusCode).toBe(403);
     expect(db.endSession).not.toHaveBeenCalled();

@@ -92,12 +92,22 @@ export function registerStudentPortal(
         },
       );
 
-      portal.post('/logout', async (request, reply) => {
-        if (request.headers.origin !== `https://${host}`) return reply.code(403).send();
-        const token = randomToken.safeParse(request.cookies[sessionCookie]);
-        if (token.success) await db.endSession(token.data);
-        return reply.clearCookie(sessionCookie, cookieOptions).code(204).send();
-      });
+      portal.post(
+        '/logout',
+        {
+          onRequest: async (request, reply) => {
+            if (request.headers.origin !== `https://${host}`) return reply.code(403).send();
+            // A proxy may forward an empty fetch POST as a chunked stream without a
+            // media type. Logout consumes only the cookie, never a request body.
+            request.headers['content-type'] ??= 'text/plain';
+          },
+        },
+        async (request, reply) => {
+          const token = randomToken.safeParse(request.cookies[sessionCookie]);
+          if (token.success) await db.endSession(token.data);
+          return reply.clearCookie(sessionCookie, cookieOptions).code(204).send();
+        },
+      );
     },
     { prefix: '/student' },
   );
