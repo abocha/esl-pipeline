@@ -1,4 +1,4 @@
--- Private pilot PDFs. No public storage URL or homework publication is created.
+-- Private files and external resources. No public storage URL or homework publication is created.
 CREATE TABLE student_materials (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   workspace_id uuid NOT NULL,
@@ -6,7 +6,11 @@ CREATE TABLE student_materials (
   title text NOT NULL CHECK (length(btrim(title)) BETWEEN 1 AND 160),
   category text NOT NULL CHECK (category IN ('reference','practice','other')),
   created_at timestamptz NOT NULL DEFAULT now(),
-  pdf bytea NOT NULL CHECK (octet_length(pdf) BETWEEN 1 AND 5242880),
+  format text NOT NULL CHECK (format IN ('pdf','txt','md','png','jpg','mp3','link')),
+  content bytea,
+  url text,
+  CHECK ((format='link' AND content IS NULL AND url IS NOT NULL AND url LIKE 'https://%' AND length(url)<=2048)
+      OR (format<>'link' AND url IS NULL AND content IS NOT NULL AND octet_length(content) BETWEEN 1 AND 5242880)),
   FOREIGN KEY (student_id, workspace_id) REFERENCES students(id, workspace_id) ON DELETE CASCADE,
   UNIQUE (student_id, id)
 );

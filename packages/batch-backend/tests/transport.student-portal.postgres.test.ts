@@ -13,7 +13,7 @@ import { portalStore } from '../src/domain/student-portal-store.js';
 import { closePgPool, withPgClient } from '../src/infrastructure/db.js';
 import { FilesystemTranscriptionStorage } from '../src/infrastructure/transcription-storage.js';
 import { registerStudentPortal } from '../src/transport/student-portal-routes.js';
-import { seedPortalPair } from './support/student-portal-fixture.js';
+import { samplePdf, seedPortalPair } from './support/student-portal-fixture.js';
 
 it('isolates two signed-in learners, including archived history, and rejects revocation during a direct read', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'portal-'));
@@ -107,11 +107,21 @@ it('isolates two signed-in learners, including archived history, and rejects rev
     expect((await visit(direct(a.lesson))).statusCode).toBe(401);
     const path = '/students/' + a.student + '/materials';
     const headers = { host, authorization: 'Bearer fixture' };
-    const pdf = '%PDF-1.4\nSynthetic page\n%%EOF';
-    const upload = async (title: string, category: string, lessonIds: string[], text = pdf) => {
+    const pdf = samplePdf('Could we meet on Friday?');
+    const upload = async (
+      title: string,
+      category: string,
+      lessonIds: string[],
+      text = pdf,
+      plain = false,
+    ) => {
       const form = new FormData();
       form.append('metadata', JSON.stringify({ title, category, lessonIds }));
-      form.append('file', new Blob([text], { type: 'application/pdf' }), 'fixture.pdf');
+      form.append(
+        'file',
+        new Blob([text], { type: plain ? 'text/plain' : 'application/pdf' }),
+        plain ? 'words.txt' : 'fixture.pdf',
+      );
       const encoded = new Response(form);
       return app.inject({
         method: 'POST',
@@ -149,6 +159,34 @@ it('isolates two signed-in learners, including archived history, and rejects rev
       [a.lesson],
     ]);
     expect(own.lessons[1].homework).toEqual([a.homework]);
+    expect((await visit('home', boris)).json().materials).toEqual([]);
+    const link = (url: string) =>
+      app.inject({
+        method: 'POST',
+        url: path,
+        headers,
+        payload: { title: 'Dictionary', category: 'reference', lessonIds: [a.lesson], url },
+      });
+    for (const bad of [
+      'javascript:alert(1)',
+      'http://example.org',
+      'https://a:b@example.org',
+      a.homework,
+    ]) {
+      expect((await link(bad)).statusCode).toBe(400);
+    }
+    const dictionary = 'https://dictionary.cambridge.org/';
+    const added = await link(dictionary);
+    expect(added.statusCode).toBe(201);
+    expect((await visit('materials/' + added.json().id + '/file', alice)).statusCode).toBe(404);
+    const words = await upload('Word list', 'other', [], 'hello world', true);
+    expect(words.statusCode).toBe(201);
+    const wordPath = 'materials/' + words.json().id + '/file';
+    expect((await visit(wordPath, alice)).body).toBe('hello world');
+    expect((await visit(wordPath, boris)).statusCode).toBe(404);
+    const mixed = (await visit('home', alice)).json().materials;
+    expect(mixed.map((m: { format: string }) => m.format)).toEqual(['txt', 'link', 'pdf', 'pdf']);
+    expect(mixed[1]).toMatchObject({ url: dictionary, lessonIds: [a.lesson] });
     expect((await visit('home', boris)).json().materials).toEqual([]);
     const file = 'materials/' + memo.json().id + '/file';
     const result = await visit(file, alice);

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { FastifyInstance, preHandlerHookHandler } from 'fastify';
 import { z } from 'zod';
 
+import { fileTypes } from '../domain/student-materials.js';
 import { readPortalTranscript } from '../application/confirmed-lesson-transcript.js';
 import { portalStore, portalToken, readMaterialFile } from '../domain/student-portal-store.js';
 import { StudentGoogleSignIn } from '../infrastructure/student-google-sign-in.js';
@@ -82,18 +83,18 @@ export function registerStudentPortal(
         const token = randomToken.safeParse(request.cookies[sessionCookie]);
         if (!token.success) return reply.code(401).send({ error: 'sign_in_required' });
         const params = z.object({ id: z.guid() }).safeParse(request.params);
-        const pdf = params.success ? await readMaterialFile(token.data, params.data.id) : null;
-        if (!pdf) return reply.code(404).send({ error: 'not_found' });
+        const file = params.success ? await readMaterialFile(token.data, params.data.id) : null;
+        if (!file) return reply.code(404).send({ error: 'not_found' });
         return reply
           .header('X-Content-Type-Options', 'nosniff')
           .header('Content-Security-Policy', "default-src 'none'; sandbox")
           .header('Cross-Origin-Resource-Policy', 'same-origin')
           .header(
             'Content-Disposition',
-            'attachment; filename="material-' + params.data?.id + '.pdf"',
+            `attachment; filename="material-${params.data?.id}.${file.format}"`,
           )
-          .type('application/pdf')
-          .send(pdf);
+          .type(fileTypes[file.format])
+          .send(file.content);
       });
 
       portal.get(

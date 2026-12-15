@@ -3,6 +3,25 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { withPgClient } from '../../src/infrastructure/db.js';
 import { FilesystemTranscriptionStorage } from '../../src/infrastructure/transcription-storage.js';
 
+// ASCII-only one-page handout for the disposable preview and HTTP upload tests.
+export function samplePdf(text: string) {
+  const stream = 'BT /F1 14 Tf 45 720 Td (' + text + ') Tj ET';
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+    '<< /Length ' + stream.length + ' >>\nstream\n' + stream + '\nendstream',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ];
+  let pdf = '%PDF-1.4\n',
+    xref = 'xref\n0 6\n0000000000 65535 f \n';
+  objects.forEach((v, i) => {
+    xref += String(pdf.length).padStart(10, '0') + ' 00000 n \n';
+    pdf += i + 1 + ' 0 obj\n' + v + '\nendobj\n';
+  });
+  return pdf + xref + 'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n' + pdf.length + '\n%%EOF\n';
+}
+
 export async function seedPortalPair(directory: string) {
   const workspace = randomUUID(),
     user = randomUUID();
@@ -141,7 +160,18 @@ export async function seedPortalPair(directory: string) {
         "INSERT INTO assignment_source_bindings (id,workspace_id,user_id,student_id,assignment_session_id,source_identity_kind,source_fingerprint_scheme,source_fingerprint,binding_role,recording_id,transcript_id) VALUES (gen_random_uuid(),$1,$2,$3,$4,'audio','prepared-media-sha256-v1',$5,'confirmed',$6,$7)",
         [workspace, user, student, session, fingerprint, recordingId, transcriptId],
       );
-      return { student, identity, lesson, upcoming, hidden, credits, amount, homework, text };
+      return {
+        workspace,
+        student,
+        identity,
+        lesson,
+        upcoming,
+        hidden,
+        credits,
+        amount,
+        homework,
+        text,
+      };
     }
     return [await learner(false), await learner(true)] as const;
   });

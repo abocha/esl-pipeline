@@ -1167,15 +1167,18 @@ after portal revocation. Never apply that exception to lesson or transcript rout
 
 #### Private student materials
 
-Migration 0088 adds bounded PDF attachments in PostgreSQL and student-scoped lesson links.
-Teacher GET /students/:id/materials lists files and selectable lessons. POST the same path with
-multipart `file` (PDF, maximum 5 MiB) and `metadata` (JSON title, category reference/practice/other,
-lessonIds). PUT /students/:id/materials/:materialId/lessons replaces the links. Empty links mean
+Migration 0088 adds private files and HTTPS links to the same student-owned collection.
+Teacher GET /students/:id/materials lists resources and selectable lessons. POST the same path
+with JSON (title, category reference/practice/other, lessonIds, url) for links, or multipart
+`file` and `metadata` (the same JSON without url) for files. PDF, PNG, JPEG, MP3 and UTF-8
+text/Markdown are limited to 5 MiB per file. PostgreSQL holds the bytes. Keep pilot volume small
+and assess storage and backup costs before rollout. ESL never fetches or proxies the target.
+PUT /students/:id/materials/:materialId/lessons replaces lesson links. Empty links mean
 standalone. Attachments are immediately visible. Lists do not contain file bytes.
 
 Student home includes material metadata with visible lesson IDs only. A fresh authorized request
 to GET /api/student/materials/:id/file is required for every download, including archived learners.
-Unlisted homework remains independent. PDF signature and size checks do not guarantee a safe document.
+Unlisted homework remains independent. File signature and size checks do not guarantee a safe document.
 Use trusted synthetic files for the pilot. Before running this version in a separate locked-down pilot,
 apply 0088 and grant its reader SELECT on student_materials and student_material_lessons there.
 The previous closed pilot and its database remain independent.

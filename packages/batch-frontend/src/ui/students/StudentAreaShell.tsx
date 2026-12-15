@@ -23,12 +23,7 @@ import { useStudentDirectoryRefresh } from './StudentWorkspaceContext';
 import { getStudentInitials } from './studentIdentity';
 
 type StudentAreaPageKey =
-  | 'overview'
-  | 'learning'
-  | 'history'
-  | 'schedule-billing'
-  | 'schedule'
-  | 'billing';
+  'overview' | 'learning' | 'history' | 'schedule-billing' | 'schedule' | 'materials' | 'billing';
 
 type StudentAreaDensity = 'overview' | 'learning' | 'reading' | 'operations';
 
@@ -59,6 +54,7 @@ const STUDENT_AREA_PAGE_META: Record<StudentAreaPageKey, StudentAreaPageMeta> = 
 
   schedule: { label: 'Schedule', density: 'operations' },
   billing: { label: 'Billing', density: 'operations' },
+  materials: { label: 'Materials', density: 'reading' },
   'schedule-billing': {
     label: 'Schedule & Billing',
 
@@ -74,6 +70,7 @@ const STUDENT_AREA_PAGE_ORDER: StudentAreaPageKey[] = [
   'history',
 
   'schedule-billing',
+  'materials',
 ];
 
 function getActivePage(pathname: string): StudentAreaPageKey {
@@ -88,7 +85,7 @@ function getActivePage(pathname: string): StudentAreaPageKey {
 export const StudentAreaShell: React.FC = () => {
   const studioV2 = useStudioV2();
   const pages: StudentAreaPageKey[] = studioV2
-    ? ['overview', 'learning', 'history', 'schedule', 'billing']
+    ? ['overview', 'learning', 'history', 'schedule', 'billing', 'materials']
     : STUDENT_AREA_PAGE_ORDER;
   const { studentId = '' } = useParams<{ studentId: string }>();
 

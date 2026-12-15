@@ -7,7 +7,17 @@ export type Lesson = {
   status: 'scheduled' | 'completed' | 'canceled' | 'no_show';
   homework: string[];
 };
+export type StudentMaterial = {
+  format: 'pdf' | 'md' | 'txt' | 'png' | 'jpg' | 'mp3' | 'link';
+  url: string | null;
+  id: string;
+  title: string;
+  category: 'reference' | 'practice' | 'other';
+  createdAt: string;
+  lessonIds: string[];
+};
 export type Home = {
+  materials: StudentMaterial[];
   lessons: Lesson[];
   balance: number;
   payments: { date: string; amountMinor: number; currency: string }[];

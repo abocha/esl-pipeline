@@ -1,0 +1,85 @@
+.sm-page {
+  max-width: 52rem;
+  padding: 1rem;
+  overflow-wrap: anywhere;
+}
+.sm-page .sm-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+.sm-page article {
+  padding: 1rem 0;
+  border-top: 1px solid #d9e1e8;
+}
+.sm-page article div {
+  flex: 1;
+  min-width: 10rem;
+}
+.sm-page small {
+  display: block;
+  color: #526475;
+  margin: 0.25rem 0;
+}
+.sm-page button,
+.sm-page select,
+.sm-page input:not([type='checkbox']) {
+  font: inherit;
+  color: inherit;
+  background: white;
+  border: 1px solid #bdcbd5;
+  border-radius: 0.55rem;
+  padding: 0.58rem 0.8rem;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.sm-page button {
+  cursor: pointer;
+}
+.sm-page button.sm-primary {
+  background: #185d52;
+  color: white;
+  border-color: transparent;
+}
+.sm-page button:disabled {
+  opacity: 0.6;
+}
+.sm-page form {
+  border: 1px solid #dae3e9;
+  border-radius: 1rem;
+  padding: 1rem;
+  background: white;
+  margin-bottom: 1rem;
+}
+.sm-page fieldset,
+.sm-page label {
+  display: grid;
+  gap: 0.5rem;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.sm-page fieldset {
+  gap: 1rem;
+}
+.sm-page .sm-lessons {
+  max-height: 13rem;
+  overflow: auto;
+  gap: 0.35rem;
+}
+.sm-page .sm-lessons label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  cursor: pointer;
+  padding: 0.3rem 0;
+}
+.sm-page legend {
+  padding: 0 0 0.35rem;
+}
+.sm-page [role='alert'] {
+  color: #9a3427;
+}

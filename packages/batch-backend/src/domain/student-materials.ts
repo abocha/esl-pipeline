@@ -1,7 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import { withPgClient, withPgClientSessionContext } from '../infrastructure/db.js';
 
+export const fileTypes = {
+  pdf: 'application/pdf',
+  txt: 'text/plain',
+  md: 'text/markdown',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  mp3: 'audio/mpeg',
+} as const;
+export type FileFormat = keyof typeof fileTypes;
 export type Material = {
+  format: FileFormat | 'link';
+  url: string | null;
   id: string;
   title: string;
   category: 'reference' | 'practice' | 'other';
@@ -10,9 +21,9 @@ export type Material = {
 };
 
 // Both lists use the same projection. The caller provides the authorized student (a)
-// and visible_lessons; neither filenames nor PDF bytes belong in a list response.
+// and visible_lessons; neither filenames nor file bytes belong in a list response.
 export const materialList = `ARRAY(
-  SELECT json_build_object('id',m.id,'title',m.title,'category',m.category,'createdAt',m.created_at,
+  SELECT json_build_object('id',m.id,'title',m.title,'format',m.format,'url',m.url,'category',m.category,'createdAt',m.created_at,
     'lessonIds',ARRAY(SELECT l.id FROM student_material_lessons ml
       JOIN visible_lessons l ON l.id=ml.lesson_id AND l.student_id=ml.student_id
       WHERE ml.material_id=m.id AND ml.student_id=a.student_id ORDER BY l.starts_at DESC,l.id DESC))
@@ -40,7 +51,11 @@ export function teacherMaterials(student: string, workspace: string) {
   );
 }
 
-type Upload = Pick<Material, 'title' | 'category'> & { pdf: Buffer };
+type Upload = Pick<Material, 'title' | 'category'> &
+  (
+    | { format: FileFormat; content: Buffer; url: null }
+    | { format: 'link'; content: null; url: string }
+  );
 export function saveMaterial(
   student: string,
   workspace: string,
@@ -73,9 +88,18 @@ export function saveMaterial(
       );
     } else {
       await db.query(
-        `INSERT INTO student_materials(id,student_id,workspace_id,title,category,pdf)
-        VALUES ($1,$2,$3,$4,$5,$6)`,
-        [id, student, workspace, input.title, input.category, input.pdf],
+        `INSERT INTO student_materials(id,student_id,workspace_id,title,category,format,content,url)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+        [
+          id,
+          student,
+          workspace,
+          input.title,
+          input.category,
+          input.format,
+          input.content,
+          input.url,
+        ],
       );
     }
     await db.query(

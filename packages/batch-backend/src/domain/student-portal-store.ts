@@ -4,7 +4,7 @@ import { HOMEWORK_SHARE_HOST, HOMEWORK_SHARE_TOKEN } from '@esl-pipeline/orchest
 
 import { withPgClient, withSanitizedPgLogging } from '../infrastructure/db.js';
 
-import { materialList, type Material } from './student-materials.js';
+import { type FileFormat, materialList, type Material } from './student-materials.js';
 
 export const portalToken = () => randomBytes(32).toString('base64url');
 export const portalTokenHash = (token: string) => createHash('sha256').update(token).digest('hex');
@@ -50,13 +50,13 @@ export function readMaterialFile(token: string, id: string) {
     withPgClient(
       async (db) =>
         (
-          await db.query<{ pdf: Buffer }>(
+          await db.query<{ content: Buffer; format: FileFormat }>(
             `WITH ${authorizedPortalLessons}
-      SELECT m.pdf FROM authorized a JOIN student_materials m
-      ON (m.student_id,m.workspace_id)=(a.student_id,a.workspace_id) WHERE m.id=$2`,
+      SELECT m.content,m.format FROM authorized a JOIN student_materials m
+      ON (m.student_id,m.workspace_id)=(a.student_id,a.workspace_id) WHERE m.id=$2 AND m.content IS NOT NULL`,
             [portalTokenHash(token), id],
           )
-        ).rows[0]?.pdf,
+        ).rows[0],
     ),
   );
 }

@@ -7,6 +7,44 @@ import { portalData } from './studentPortalData';
 
 const url = 'https://homework.eslpipeline.com/' + 'A'.repeat(22);
 const home = {
+  materials: [
+    {
+      id: 'practice',
+      format: 'pdf',
+      url: null,
+      title: 'Extra practice',
+      category: 'practice',
+      createdAt: '2025-05-10',
+      lessonIds: ['own'],
+    },
+    {
+      id: 'notes',
+      format: 'pdf',
+      url: null,
+      title: 'Meeting notes',
+      category: 'reference',
+      createdAt: '2025-05-08',
+      lessonIds: ['own'],
+    },
+    {
+      id: 'alone',
+      format: 'txt',
+      url: null,
+      title: 'Independent reading',
+      category: 'other',
+      createdAt: '2025-05-06',
+      lessonIds: [],
+    },
+    {
+      id: 'dictionary',
+      format: 'link',
+      title: 'Dictionary',
+      url: 'https://dictionary.cambridge.org/',
+      category: 'reference',
+      createdAt: '2025-05-07',
+      lessonIds: ['own'],
+    },
+  ],
   lessons: [
     {
       id: 'own',
@@ -48,6 +86,55 @@ function openPortal(path: string) {
 afterEach(() => {
   vi.unstubAllGlobals();
   localStorage.clear();
+});
+
+it('filters and sorts the library, follows both directions and keeps public homework separate', async () => {
+  openPortal('/portal?tab=materials');
+  const search = await screen.findByRole('searchbox');
+  const list = () =>
+    within(screen.getByRole('list'))
+      .getAllByRole('link')
+      .map((a) => a.textContent);
+  expect(list()[0]).toContain('Extra practice');
+  fireEvent.change(screen.getByLabelText('Сортировка'), { target: { value: 'old' } });
+  expect(list()[0]).toContain('Independent reading');
+  fireEvent.change(search, { target: { value: 'meETing' } });
+  expect(list()).toHaveLength(1);
+  fireEvent.change(screen.getByLabelText('Категория'), { target: { value: 'practice' } });
+  expect(screen.getByRole('status').textContent).toContain('Ничего');
+  fireEvent.change(search, { target: { value: '' } });
+  expect(list()).toHaveLength(1);
+  fireEvent.click(screen.getByText('Extra practice'));
+  expect((await screen.findByText('Скачать PDF')).getAttribute('href')).toBe(
+    '/api/student/materials/practice/file',
+  );
+  fireEvent.click(screen.getByRole('link', { name: /2025/ }));
+  expect((await screen.findByRole('link', { name: /Открыть задание/ })).getAttribute('href')).toBe(
+    url,
+  );
+  expect(screen.getByText('Extra practice')).toBeTruthy();
+  expect(screen.queryByText('Independent reading')).toBeNull();
+  fireEvent.click(screen.getByText('Meeting notes'));
+  expect((await screen.findByText('Скачать PDF')).getAttribute('href')).toBe(
+    '/api/student/materials/notes/file',
+  );
+});
+
+it('opens an external resource without sending a referrer and downloads private text through the session', async () => {
+  openPortal('/portal?tab=materials');
+  const source = await screen.findByLabelText('Тип материала');
+  fireEvent.change(source, { target: { value: 'link' } });
+  expect(screen.queryByText('Extra practice')).toBeNull();
+  fireEvent.click(screen.getByText('Dictionary'));
+  const target = await screen.findByRole('link', { name: /Открыть dictionary.cambridge.org/ });
+  expect(target.getAttribute('href')).toBe('https://dictionary.cambridge.org/');
+  expect(target.getAttribute('rel')).toContain('noreferrer');
+  fireEvent.click(screen.getAllByRole('link', { name: 'Материалы' }).at(-1)!);
+  fireEvent.change(await screen.findByLabelText('Тип материала'), { target: { value: 'file' } });
+  fireEvent.click(screen.getByText('Independent reading'));
+  expect((await screen.findByRole('link', { name: 'Скачать TXT' })).getAttribute('href')).toBe(
+    '/api/student/materials/alone/file',
+  );
 });
 
 it('opens old homework bookmarks as a lesson filter and keeps the worksheet separate from the protected transcript', async () => {

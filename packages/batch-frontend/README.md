@@ -518,7 +518,13 @@ two-profile preview and access checks.
 
 The desktop sidebar and mobile bottom navigation share the same destinations. On mobile, More
 contains Materials, Payments and Progress. Settings keeps the language and time zone in this
-browser only. Booking, materials, progress, account changes and notifications are placeholders.
+browser only. Booking, progress, account changes and notifications are placeholders.
+
+Teachers use /students/:studentId/materials next to Billing to attach a file or an external HTTPS
+link immediately and edit its lesson links. Learners use /portal?tab=materials to search, sort and
+filter by category and source. Each item links to its visible lessons. The synthetic preview gives
+Anna two lesson PDFs, a standalone word list and a dictionary link. Boris cannot access them.
+External sites control access to their own pages. Worksheets stay in Homework.
 
 Lessons and homework share one list. Old `?tab=history` and `?tab=homework` links open that list
 with the appropriate filter. Filtering loaded lessons locally preserves the date when opening

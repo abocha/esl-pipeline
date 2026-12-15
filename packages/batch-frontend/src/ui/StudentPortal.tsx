@@ -23,6 +23,7 @@ import {
   useSearchParams,
 } from 'react-router-dom';
 
+import { LessonMaterials, PortalMaterials } from './PortalMaterials';
 import type { Home, Lesson, loadStudentPortal } from './studentPortalData';
 import './StudentPortal.css';
 
@@ -350,6 +351,7 @@ export function StudentPortal() {
               {sheets(l)}
             </section>
           )}
+          <LessonMaterials items={home.materials ?? []} en={en} lessonId={l.id} />
           {Date.parse(l.startsAt) <= now && <Transcript key={l.id} id={l.id} en={en} />}
         </>
       );
@@ -471,20 +473,7 @@ export function StudentPortal() {
           </>
         );
       case 'materials':
-        return (
-          <>
-            <h1>{tabs.materials}</h1>
-            <section className="sp-planned">
-              <h2>{soon}</h2>
-              <p>
-                {copy(
-                  'Здесь можно будет найти все материалы от преподавателя и перейти к связанным урокам.',
-                  'Your teacher’s resources and materials for specific lessons will appear here.',
-                )}
-              </p>
-            </section>
-          </>
-        );
+        return <PortalMaterials home={home} en={en} label={label} />;
       case 'progress':
         return (
           <>

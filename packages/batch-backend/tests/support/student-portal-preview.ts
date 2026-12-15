@@ -8,7 +8,8 @@ import Fastify from 'fastify';
 import { withPgClient } from '../../src/infrastructure/db.js';
 import { closeMigrationPool, runMigrations } from '../../src/infrastructure/migrations.js';
 import { registerStudentPortal } from '../../src/transport/student-portal-routes.js';
-import { seedPortalPair } from './student-portal-fixture.js';
+import { saveMaterial } from '../../src/domain/student-materials.js';
+import { samplePdf, seedPortalPair } from './student-portal-fixture.js';
 
 const db = new URL(process.env.BATCH_BACKEND_TEST_PG ?? '');
 if (
@@ -37,6 +38,32 @@ const host = '127.0.0.1',
 await runMigrations();
 await closeMigrationPool();
 const [anna, boris] = await seedPortalPair(directory);
+for (const [title, category, text] of [
+  ['Changing plans', 'reference', 'Could we meet on Friday instead? Does 10 am work for you?'],
+  ['A different time', 'practice', 'Suggest two new times and ask which one works better.'],
+] as const) {
+  await saveMaterial(anna.student, anna.workspace, [anna.lesson], {
+    title,
+    category,
+    format: 'pdf',
+    content: Buffer.from(samplePdf(text)),
+    url: null,
+  });
+}
+await saveMaterial(anna.student, anna.workspace, [], {
+  title: 'Useful phrases',
+  category: 'other',
+  format: 'txt',
+  content: Buffer.from('Thanks for letting me know. See you then.'),
+  url: null,
+});
+await saveMaterial(anna.student, anna.workspace, [anna.lesson], {
+  title: 'Cambridge Dictionary',
+  category: 'reference',
+  format: 'link',
+  url: 'https://dictionary.cambridge.org/',
+  content: null,
+});
 await app.register(cookie);
 app.addHook('onRequest', async (request, reply) => {
   if (request.host !== host + ':' + port) return reply.code(404).send();

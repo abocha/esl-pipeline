@@ -1938,9 +1938,12 @@ CREATE TABLE public.student_materials (
     title text NOT NULL,
     category text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    pdf bytea NOT NULL,
+    format text NOT NULL,
+    content bytea,
+    url text,
     CONSTRAINT student_materials_category_check CHECK ((category = ANY (ARRAY['reference'::text, 'practice'::text, 'other'::text]))),
-    CONSTRAINT student_materials_pdf_check CHECK (((octet_length(pdf) >= 1) AND (octet_length(pdf) <= 5242880))),
+    CONSTRAINT student_materials_check CHECK ((((format = 'link'::text) AND (content IS NULL) AND (url IS NOT NULL) AND (url ~~ 'https://%'::text) AND (length(url) <= 2048)) OR ((format <> 'link'::text) AND (url IS NULL) AND (content IS NOT NULL) AND ((octet_length(content) >= 1) AND (octet_length(content) <= 5242880))))),
+    CONSTRAINT student_materials_format_check CHECK ((format = ANY (ARRAY['pdf'::text, 'txt'::text, 'md'::text, 'png'::text, 'jpg'::text, 'mp3'::text, 'link'::text]))),
     CONSTRAINT student_materials_title_check CHECK (((length(btrim(title)) >= 1) AND (length(btrim(title)) <= 160)))
 );
 
@@ -3869,5 +3872,5 @@ VALUES
   ('0085_homework_memory_handoffs', 'cb02009a3107490e839e0ae6b236a79d1a291b66d67f49a58628951e5c376966', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0086_homework_generation', '3f0a0b423eb0cc57e08cfbad5173bf2dfe4510a16b5af2a0cddfe982eefe6d24', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0087_student_portal', 'deefcfa6da5c7fd02f5442c637eca104190d102f3380e4f908c3bd876bf6837b', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
-  ('0088_student_materials', 'd68cba9806700d3e8b07450e5f1bf6a0062c4163097833094c24b029e78a43f9', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
+  ('0088_student_materials', 'f8cde91338bf01659dd40a5000dee639eb816c917abf41b3ec49c26ba078e73e', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
 ON CONFLICT (id) DO NOTHING;
