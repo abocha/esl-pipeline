@@ -4,6 +4,8 @@ import { HOMEWORK_SHARE_HOST, HOMEWORK_SHARE_TOKEN } from '@esl-pipeline/orchest
 
 import { withPgClient, withSanitizedPgLogging } from '../infrastructure/db.js';
 
+import { materialList, type Material } from './student-materials.js';
+
 export const portalToken = () => randomBytes(32).toString('base64url');
 export const portalTokenHash = (token: string) => createHash('sha256').update(token).digest('hex');
 type Attempt = { state: string; browser: string; verifier: string; nonce: string };
@@ -17,6 +19,7 @@ type PortalLesson = {
 };
 export type PortalHome = {
   lessons: PortalLesson[];
+  materials: Material[];
   balance: number;
   payments: { amountMinor: number; currency: string; date: string }[];
 };
@@ -41,6 +44,22 @@ export const authorizedPortalLessons = `authorized AS (
 const worksheetPattern = `^https://${HOMEWORK_SHARE_HOST.replaceAll('.', '[.]')}/${HOMEWORK_SHARE_TOKEN.source.slice(1)}`;
 
 const pilotWorksheetPattern = `^https://learner[.]eslpipeline[.]com/worksheet/${HOMEWORK_SHARE_TOKEN.source.slice(1)}`;
+
+export function readMaterialFile(token: string, id: string) {
+  return withSanitizedPgLogging(() =>
+    withPgClient(
+      async (db) =>
+        (
+          await db.query<{ pdf: Buffer }>(
+            `WITH ${authorizedPortalLessons}
+      SELECT m.pdf FROM authorized a JOIN student_materials m
+      ON (m.student_id,m.workspace_id)=(a.student_id,a.workspace_id) WHERE m.id=$2`,
+            [portalTokenHash(token), id],
+          )
+        ).rows[0]?.pdf,
+    ),
+  );
+}
 
 export const portalStore = {
   beginAttempt(attempt: Attempt) {
@@ -145,7 +164,7 @@ export const portalStore = {
               'durationMinutes',l.duration_minutes,'status',l.status,
               'homework',ARRAY(SELECT html_url FROM current_sheets WHERE lesson_id=l.id ORDER BY root))
             FROM visible_lessons l ORDER BY l.starts_at DESC,l.id DESC
-          ) AS lessons,
+          ) AS lessons, ${materialList},
           (SELECT COALESCE(SUM(c.quantity_delta),0)::int FROM student_credit_events c
             WHERE ${owned('c')} AND c.voided_at IS NULL) AS balance,
           ARRAY(SELECT json_build_object('date',to_char(p.received_at,'YYYY-MM-DD'),

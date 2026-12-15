@@ -26,7 +26,7 @@ async function fixture() {
     }),
     startSession: vi.fn(async () => true),
     endSession: vi.fn(async () => {}),
-    readHome: vi.fn(async () => ({ lessons: [], balance: 0, payments: [] })),
+    readHome: vi.fn(async () => ({ lessons: [], materials: [], balance: 0, payments: [] })),
   } satisfies typeof portalStore;
   const oauth = {
     authorizationUrl: vi.fn((state: string) => `https://accounts.google.com/?state=${state}`),

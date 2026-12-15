@@ -3,6 +3,9 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import cookie from '@fastify/cookie';
+import multipart from '@fastify/multipart';
+import { loadConfig } from '../src/config/env.js';
+import { registerStudentRoutes } from '../src/transport/extended-routes/students-routes.js';
 import Fastify from 'fastify';
 import { expect, it, vi } from 'vitest';
 
@@ -19,6 +22,27 @@ it('isolates two signed-in learners, including archived history, and rejects rev
     vi.stubEnv('STORAGE_PROVIDER', 'filesystem');
     vi.stubEnv('FILESYSTEM_UPLOAD_DIR', directory);
     const [a, b] = await seedPortalPair(directory);
+    const teacher = await withPgClient(
+      async (db) =>
+        (
+          await db.query(
+            `INSERT INTO workspace_memberships(workspace_id,user_id,role)
+       SELECT s.workspace_id,j.user_id,'owner' FROM students s JOIN jobs j ON j.student_id=s.id WHERE s.id=$1 LIMIT 1 RETURNING user_id`,
+            [a.student],
+          )
+        ).rows[0].user_id,
+    );
+    registerStudentRoutes(app, {
+      config: loadConfig(),
+      authenticate: async (req, reply) => {
+        if (req.headers.authorization !== 'Bearer fixture') {
+          reply.code(401).send();
+          return;
+        }
+        Object.assign(req, { user: { id: teacher } });
+      },
+    });
+    await app.register(multipart);
     await app.register(cookie);
     const host = 'learner.example.test';
     registerStudentPortal(
@@ -56,6 +80,7 @@ it('isolates two signed-in learners, including archived history, and rejects rev
       expect(home.body).not.toContain(other.lesson);
       expect(home.body).not.toContain(other.homework);
       expect(home.json()).toEqual({
+        materials: [],
         balance: own.credits,
         payments: [
           {
@@ -80,6 +105,58 @@ it('isolates two signed-in learners, including archived history, and rejects rev
       }
     }
     expect((await visit(direct(a.lesson))).statusCode).toBe(401);
+    const path = '/students/' + a.student + '/materials';
+    const headers = { host, authorization: 'Bearer fixture' };
+    const pdf = '%PDF-1.4\nSynthetic page\n%%EOF';
+    const upload = async (title: string, category: string, lessonIds: string[], text = pdf) => {
+      const form = new FormData();
+      form.append('metadata', JSON.stringify({ title, category, lessonIds }));
+      form.append('file', new Blob([text], { type: 'application/pdf' }), 'fixture.pdf');
+      const encoded = new Response(form);
+      return app.inject({
+        method: 'POST',
+        url: path,
+        headers: { ...headers, 'content-type': encoded.headers.get('content-type')! },
+        payload: Buffer.from(await encoded.arrayBuffer()),
+      });
+    };
+    expect((await app.inject({ url: path, headers: { host, cookie: alice } })).statusCode).toBe(
+      401,
+    );
+    expect((await upload('Foreign', 'reference', [a.lesson, b.lesson])).statusCode).toBe(404);
+    expect((await upload('Hidden', 'practice', [a.hidden])).statusCode).toBe(404);
+    expect((await upload('Wrong', 'other', [], '<html>')).statusCode).toBe(415);
+    const memo = await upload('Reference', 'reference', [a.lesson]);
+    expect(memo.statusCode).toBe(201);
+    const optional = await upload('Optional practice', 'practice', []);
+    expect(optional.statusCode).toBe(201);
+    const teacherView = (await app.inject({ url: path, headers })).json();
+    expect(teacherView.materials).toHaveLength(2);
+    expect(teacherView.lessons.map((l: { id: string }) => l.id)).not.toContain(a.hidden);
+    const relink = (lessonIds: string[]) =>
+      app.inject({
+        method: 'PUT',
+        url: path + '/' + optional.json().id + '/lessons',
+        headers,
+        payload: { lessonIds },
+      });
+    expect((await visit('home', alice)).json().materials[0].lessonIds).toEqual([]);
+    expect((await relink([a.lesson, a.upcoming])).statusCode).toBe(200);
+    expect((await relink([b.lesson])).statusCode).toBe(404);
+    const own = (await visit('home', alice)).json();
+    expect(own.materials.map((m: { lessonIds: string[] }) => m.lessonIds)).toEqual([
+      [a.upcoming, a.lesson],
+      [a.lesson],
+    ]);
+    expect(own.lessons[1].homework).toEqual([a.homework]);
+    expect((await visit('home', boris)).json().materials).toEqual([]);
+    const file = 'materials/' + memo.json().id + '/file';
+    const result = await visit(file, alice);
+    expect(result.body).toBe(pdf);
+    expect(result.headers['cache-control']).toContain('no-store');
+    expect(result.headers['content-disposition']).toContain('attachment');
+    expect((await visit(file, boris)).statusCode).toBe(404);
+    expect((await visit(file)).statusCode).toBe(401);
     // An opt-in pilot URL must not be returned by the regular homework reader.
     const pilotUrl = a.homework.replace(
       'homework.eslpipeline.com/',
@@ -111,6 +188,12 @@ it('isolates two signed-in learners, including archived history, and rejects rev
     expect((await visit('home', boris)).statusCode).toBe(401);
     expect(await signIn('b')).toBeNull();
     expect((await visit(direct(a.lesson), alice)).json()).toEqual({ text: a.text });
+    await withPgClient((db) =>
+      db.query('UPDATE student_portal_enrollments SET revoked_at=now() WHERE student_id=$1', [
+        a.student,
+      ]),
+    );
+    expect((await visit(file, alice)).statusCode).toBe(404);
   } finally {
     vi.restoreAllMocks();
     vi.unstubAllEnvs();

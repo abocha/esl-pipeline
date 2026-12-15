@@ -1925,6 +1925,25 @@ CREATE TABLE public.student_lessons (
     CONSTRAINT student_lessons_status_check CHECK ((status = ANY (ARRAY['scheduled'::text, 'completed'::text, 'canceled'::text, 'no_show'::text])))
 );
 
+CREATE TABLE public.student_material_lessons (
+    student_id uuid NOT NULL,
+    material_id uuid NOT NULL,
+    lesson_id uuid NOT NULL
+);
+
+CREATE TABLE public.student_materials (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    workspace_id uuid NOT NULL,
+    student_id uuid NOT NULL,
+    title text NOT NULL,
+    category text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    pdf bytea NOT NULL,
+    CONSTRAINT student_materials_category_check CHECK ((category = ANY (ARRAY['reference'::text, 'practice'::text, 'other'::text]))),
+    CONSTRAINT student_materials_pdf_check CHECK (((octet_length(pdf) >= 1) AND (octet_length(pdf) <= 5242880))),
+    CONSTRAINT student_materials_title_check CHECK (((length(btrim(title)) >= 1) AND (length(btrim(title)) <= 160)))
+);
+
 CREATE TABLE public.student_memory_openai_batch_claims (
     id uuid NOT NULL,
     item_id uuid NOT NULL,
@@ -2572,6 +2591,15 @@ ALTER TABLE ONLY public.student_lesson_plans
 ALTER TABLE ONLY public.student_lessons
     ADD CONSTRAINT student_lessons_pkey PRIMARY KEY (id);
 
+ALTER TABLE ONLY public.student_material_lessons
+    ADD CONSTRAINT student_material_lessons_pkey PRIMARY KEY (material_id, lesson_id);
+
+ALTER TABLE ONLY public.student_materials
+    ADD CONSTRAINT student_materials_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY public.student_materials
+    ADD CONSTRAINT student_materials_student_id_id_key UNIQUE (student_id, id);
+
 ALTER TABLE ONLY public.student_memory_openai_batch_claims
     ADD CONSTRAINT student_memory_openai_batch_claims_item_id_key UNIQUE (item_id);
 
@@ -2974,6 +3002,12 @@ CREATE UNIQUE INDEX profile_initial_enrichment_live_student_idx ON public.profil
 CREATE INDEX profile_initial_enrichment_reconcile_idx ON public.profile_initial_enrichment_operations USING btree (state, updated_at) WHERE (state = ANY (ARRAY['waiting_evidence'::text, 'queued'::text, 'submitting'::text, 'result_ready'::text]));
 
 CREATE INDEX profile_initial_enrichment_success_student_idx ON public.profile_initial_enrichment_operations USING btree (student_id) WHERE (state = 'succeeded'::text);
+
+CREATE UNIQUE INDEX student_lessons_material_owner ON public.student_lessons USING btree (student_id, id);
+
+CREATE INDEX student_material_lessons_by_lesson ON public.student_material_lessons USING btree (lesson_id);
+
+CREATE INDEX student_materials_by_owner ON public.student_materials USING btree (student_id, created_at DESC, id DESC);
 
 CREATE UNIQUE INDEX student_memory_snapshot_replay_key ON public.student_memory_snapshots USING btree (student_id, ((generation_notes ->> 'replayKey'::text))) WHERE (((generation_notes ->> 'replayKey'::text) IS NOT NULL) AND ((generation_notes ->> 'pendingEntryId'::text) IS NULL));
 
@@ -3474,6 +3508,15 @@ ALTER TABLE ONLY public.student_lessons
 ALTER TABLE ONLY public.student_lessons
     ADD CONSTRAINT student_lessons_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE SET NULL;
 
+ALTER TABLE ONLY public.student_material_lessons
+    ADD CONSTRAINT student_material_lessons_student_id_lesson_id_fkey FOREIGN KEY (student_id, lesson_id) REFERENCES public.student_lessons(student_id, id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.student_material_lessons
+    ADD CONSTRAINT student_material_lessons_student_id_material_id_fkey FOREIGN KEY (student_id, material_id) REFERENCES public.student_materials(student_id, id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.student_materials
+    ADD CONSTRAINT student_materials_student_id_workspace_id_fkey FOREIGN KEY (student_id, workspace_id) REFERENCES public.students(id, workspace_id) ON DELETE CASCADE;
+
 ALTER TABLE ONLY public.student_memory_openai_batch_claims
     ADD CONSTRAINT student_memory_openai_batch_claims_item_id_fkey FOREIGN KEY (item_id) REFERENCES public.student_memory_openai_batch_items(id) ON DELETE CASCADE;
 
@@ -3825,5 +3868,6 @@ VALUES
   ('0084_mcp_payment_write', 'd8ea7b9e16bf07ac75a89f2172083ca8912650b15ae3eb0861474f0ba13dd1b9', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0085_homework_memory_handoffs', 'cb02009a3107490e839e0ae6b236a79d1a291b66d67f49a58628951e5c376966', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0086_homework_generation', '3f0a0b423eb0cc57e08cfbad5173bf2dfe4510a16b5af2a0cddfe982eefe6d24', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
-  ('0087_student_portal', 'deefcfa6da5c7fd02f5442c637eca104190d102f3380e4f908c3bd876bf6837b', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
+  ('0087_student_portal', 'deefcfa6da5c7fd02f5442c637eca104190d102f3380e4f908c3bd876bf6837b', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
+  ('0088_student_materials', 'd68cba9806700d3e8b07450e5f1bf6a0062c4163097833094c24b029e78a43f9', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
 ON CONFLICT (id) DO NOTHING;

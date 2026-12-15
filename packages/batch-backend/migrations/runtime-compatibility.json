@@ -87,6 +87,7 @@
     "0084_mcp_payment_write": "compatible",
     "0085_homework_memory_handoffs": "compatible",
     "0086_homework_generation": "compatible",
-    "0087_student_portal": "compatible"
+    "0087_student_portal": "compatible",
+    "0088_student_materials": "compatible"
   }
 }

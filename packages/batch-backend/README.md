@@ -1165,6 +1165,21 @@ uses the latest verified HTML publication per assignment lineage with a supporte
 [Unlisted worksheets](../../docs/operations/homework-share-links.md) remain independently accessible
 after portal revocation. Never apply that exception to lesson or transcript routes.
 
+#### Private student materials
+
+Migration 0088 adds bounded PDF attachments in PostgreSQL and student-scoped lesson links.
+Teacher GET /students/:id/materials lists files and selectable lessons. POST the same path with
+multipart `file` (PDF, maximum 5 MiB) and `metadata` (JSON title, category reference/practice/other,
+lessonIds). PUT /students/:id/materials/:materialId/lessons replaces the links. Empty links mean
+standalone. Attachments are immediately visible. Lists do not contain file bytes.
+
+Student home includes material metadata with visible lesson IDs only. A fresh authorized request
+to GET /api/student/materials/:id/file is required for every download, including archived learners.
+Unlisted homework remains independent. PDF signature and size checks do not guarantee a safe document.
+Use trusted synthetic files for the pilot. Before running this version in a separate locked-down pilot,
+apply 0088 and grant its reader SELECT on student_materials and student_material_lessons there.
+The previous closed pilot and its database remain independent.
+
 #### Closed Google pilot
 
 Run `src/tools/closed-student-pilot.ts` with tsx from the backend package only for an isolated
