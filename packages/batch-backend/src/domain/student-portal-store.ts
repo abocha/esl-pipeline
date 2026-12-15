@@ -40,6 +40,8 @@ export const authorizedPortalLessons = `authorized AS (
 // The public reader accepts exactly one opaque path segment, never arbitrary HTTPS links.
 const worksheetPattern = `^https://${HOMEWORK_SHARE_HOST.replaceAll('.', '[.]')}/${HOMEWORK_SHARE_TOKEN.source.slice(1)}`;
 
+const pilotWorksheetPattern = `^https://learner[.]eslpipeline[.]com/worksheet/${HOMEWORK_SHARE_TOKEN.source.slice(1)}`;
+
 export const portalStore = {
   beginAttempt(attempt: Attempt) {
     return withSanitizedPgLogging(() =>
@@ -112,7 +114,10 @@ export const portalStore = {
       }),
     );
   },
-  readHome(token: string): Promise<PortalHome | null> {
+  readHome(
+    token: string,
+    source: 'homework' | 'closed-pilot' = 'homework',
+  ): Promise<PortalHome | null> {
     return withSanitizedPgLogging(() =>
       withPgClient(async (db) => {
         const { rows } = await db.query<PortalHome>(
@@ -148,7 +153,10 @@ export const portalStore = {
             FROM student_payment_records p WHERE ${owned('p')} AND p.voided_at IS NULL
             ORDER BY p.received_at DESC,p.id DESC) AS payments
           FROM authorized a`,
-          [portalTokenHash(token), worksheetPattern],
+          [
+            portalTokenHash(token),
+            source === 'closed-pilot' ? pilotWorksheetPattern : worksheetPattern,
+          ],
         );
         return rows[0] ?? null;
       }),

@@ -116,6 +116,7 @@ export function registerStudentPortal(
 export function registerConfiguredStudentPortal(
   app: FastifyInstance,
   rateLimit: preHandlerHookHandler,
+  db: typeof portalStore = portalStore,
 ) {
   if (process.env.STUDENT_PORTAL_ENABLED !== 'true') return;
   const clientId = process.env.STUDENT_GOOGLE_CLIENT_ID;
@@ -139,5 +140,6 @@ export function registerConfiguredStudentPortal(
     new StudentGoogleSignIn({ clientId, clientSecret, redirectUri }),
     target.hostname,
     rateLimit,
+    db,
   );
 }

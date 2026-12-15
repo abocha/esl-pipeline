@@ -1177,8 +1177,11 @@ Never route the local chooser, the teacher application or any other hostname thr
 
 Start with zero enrollments. Verify an anonymous home read returns 401 and teacher, preview and
 unknown routes return 404. Only after explicit approval, bind an independent Google account to
-one synthetic fixture student. Never use a teacher identity or plus alias. Use an existing approved
-synthetic worksheet URL for an external handout check. The local fixture tokens are not published.
+one synthetic fixture student. Never use a teacher identity or plus alias. For the closed pilot only, a successful
+HTML job may point at `https://learner.eslpipeline.com/worksheet/<token>` with a fresh 128-bit
+base64url token and both hashes set to the SHA-256 of `src/tools/closed-student-worksheet.html`.
+Only that static exercise is served, including after sign-out. Removing the publication disables
+its URL. This does not publish to the live homework service or enable local demo tokens.
 Check own history, rejection of another lesson, sign-out and revocation on the running pilot.
 To roll back, stop the dedicated connector, revoke pilot enrollments and invalidate sessions and
 login attempts in that isolated database, then stop the pilot. Remove only its DNS record and

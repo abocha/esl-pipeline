@@ -6,6 +6,7 @@ import cookie from '@fastify/cookie';
 import Fastify from 'fastify';
 import { expect, it, vi } from 'vitest';
 
+import { portalStore } from '../src/domain/student-portal-store.js';
 import { closePgPool, withPgClient } from '../src/infrastructure/db.js';
 import { FilesystemTranscriptionStorage } from '../src/infrastructure/transcription-storage.js';
 import { registerStudentPortal } from '../src/transport/student-portal-routes.js';
@@ -79,6 +80,22 @@ it('isolates two signed-in learners, including archived history, and rejects rev
       }
     }
     expect((await visit(direct(a.lesson))).statusCode).toBe(401);
+    // An opt-in pilot URL must not be returned by the regular homework reader.
+    const pilotUrl = a.homework.replace(
+      'homework.eslpipeline.com/',
+      'learner.eslpipeline.com/worksheet/',
+    );
+    await withPgClient((db) =>
+      db.query('UPDATE jobs SET html_url=$1 WHERE student_id=$2 AND html_url=$3', [
+        pilotUrl,
+        a.student,
+        a.homework,
+      ]),
+    );
+    expect((await visit('home', alice)).body).not.toContain(pilotUrl);
+    const pilot = await portalStore.readHome(alice.slice(alice.indexOf('=') + 1), 'closed-pilot');
+    expect(pilot?.lessons.flatMap((lesson) => lesson.homework)).toEqual([pilotUrl]);
+
     const open = FilesystemTranscriptionStorage.prototype.getStream;
     vi.spyOn(FilesystemTranscriptionStorage.prototype, 'getStream').mockImplementationOnce(
       async function (this: FilesystemTranscriptionStorage, uri: string) {

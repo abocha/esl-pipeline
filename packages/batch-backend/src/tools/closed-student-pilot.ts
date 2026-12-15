@@ -1,10 +1,12 @@
 // Standalone synthetic pilot only. Never mount the preview chooser or teacher application here.
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { HOMEWORK_SHARE_TOKEN } from '@esl-pipeline/orchestrator';
 import cookie from '@fastify/cookie';
-import Fastify from 'fastify';
+import Fastify, { type preHandlerHookHandler } from 'fastify';
 
-import { withPgClient } from '../infrastructure/db.js';
+import { portalStore, portalTokenHash } from '../domain/student-portal-store.js';
+import { withPgClient, withSanitizedPgLogging } from '../infrastructure/db.js';
 import { registerConfiguredStudentPortal } from '../transport/student-portal-routes.js';
 
 const host = 'learner.eslpipeline.com';
@@ -89,14 +91,47 @@ for (const route of ['/portal', '/portal/lessons/:lessonId']) {
 // Bound aggregate OAuth/storage work for this single-user pilot, independent of forwarded IPs.
 let remaining = 60;
 let reset = Date.now() + 60000;
+const limitWork: preHandlerHookHandler = async (_req, reply) => {
+  if (Date.now() >= reset) {
+    remaining = 60;
+    reset = Date.now() + 60000;
+  }
+  if (--remaining < 0) return reply.code(429).send();
+};
+// This single synthetic handout is the only unlisted content on the pilot.
+// Never render stored job content or resolve request paths against private storage.
+const sheet = await readFile(join(import.meta.dirname, 'closed-student-worksheet.html'), 'utf8');
+const digest = portalTokenHash(sheet);
+app.get<{ Params: { token: string } }>(
+  '/worksheet/:token',
+  { preHandler: limitWork },
+  async (req, reply) => {
+    if (!HOMEWORK_SHARE_TOKEN.test(req.params.token)) return reply.code(404).send();
+    const published = await withSanitizedPgLogging(() =>
+      withPgClient(async (db) =>
+        db.query(
+          `SELECT 1 FROM jobs WHERE html_url=$1 AND state='succeeded' AND publish_target='html'
+       AND publication_sequence > 0 AND published_content_hash=$2
+       AND assignment_artifact->>'contentHash'=$2 LIMIT 1`,
+          ['https://' + host + '/worksheet/' + req.params.token, digest],
+        ),
+      ),
+    );
+    if (!published.rowCount) return reply.code(404).send();
+    return reply
+      .header(
+        'Content-Security-Policy',
+        "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; sandbox",
+      )
+      .type('text/html')
+      .send(sheet);
+  },
+);
 app.register(
   async (api) => {
-    registerConfiguredStudentPortal(api, async (_req, reply) => {
-      if (Date.now() >= reset) {
-        remaining = 60;
-        reset = Date.now() + 60000;
-      }
-      if (--remaining < 0) return reply.code(429).send();
+    registerConfiguredStudentPortal(api, limitWork, {
+      ...portalStore,
+      readHome: (token) => portalStore.readHome(token, 'closed-pilot'),
     });
   },
   { prefix: '/api' },
