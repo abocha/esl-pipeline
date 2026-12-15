@@ -1,5 +1,6 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { type FormEvent, useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
+
 import apiClient, { buildApiProxyPath } from '../../utils/api-client';
 import type { StudentMaterial } from '../studentPortalData';
 import './StudentMaterialsPage.css';
@@ -19,6 +20,7 @@ function Materials({ studentId }: { studentId: string }) {
   const [data, setData] = useState<Data>();
   const [editing, setEditing] = useState<StudentMaterial | 'new'>();
   const [selected, setSelected] = useState<string[]>([]);
+  const [lessonQuery, setLessonQuery] = useState('');
   const [kind, setKind] = useState('file');
   const [url, setUrl] = useState('');
   const [file, setFile] = useState<File>();
@@ -42,6 +44,7 @@ function Materials({ studentId }: { studentId: string }) {
   function edit(item?: StudentMaterial) {
     setEditing(item ?? 'new');
     setSelected(item?.lessonIds ?? []);
+    setLessonQuery('');
     setTitle('');
     setCategory('reference');
     setFile(undefined);
@@ -102,6 +105,20 @@ function Materials({ studentId }: { studentId: string }) {
   const date = (value: string) =>
     new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
   const lessons = new Map(data?.lessons.map((l) => [l.id, date(l.startsAt)]));
+  const query = lessonQuery.trim().toLocaleLowerCase();
+  const matchingLessons = (data?.lessons ?? []).filter((lesson) => {
+    if (selected.includes(lesson.id)) return false;
+    const label = lessons.get(lesson.id) ?? '';
+    const haystack = (
+      label +
+      ' ' +
+      lesson.startsAt.slice(0, 10) +
+      ' ' +
+      lesson.status
+    ).toLocaleLowerCase();
+    return query.split(/\s+/).every((word) => haystack.includes(word));
+  });
+  const visibleLessons = matchingLessons.slice(0, query ? 8 : 4);
   return (
     <section className="sm-page">
       <div className="sm-line">
@@ -127,7 +144,15 @@ function Materials({ studentId }: { studentId: string }) {
           <p role="status">Loading materials…</p>
         ))}
       {editing && data && (
-        <form onSubmit={save}>
+        <form onSubmit={save} className="sm-composer">
+          <div className="sm-compose-heading">
+            <h3>{editing === 'new' ? 'Add material' : 'Edit linked lessons'}</h3>
+            <p>
+              {editing === 'new'
+                ? 'Share a file or a useful link with this learner.'
+                : 'Choose where this material appears.'}
+            </p>
+          </div>
           <fieldset disabled={saving}>
             {editing === 'new' ? (
               <>
@@ -158,7 +183,7 @@ function Materials({ studentId }: { studentId: string }) {
                     />
                   </label>
                 ) : (
-                  <label>
+                  <label className="sm-file">
                     File · PDF, TXT, MD, JPG, PNG or MP3 · up to 5 MB
                     <input
                       type="file"
@@ -197,24 +222,61 @@ function Materials({ studentId }: { studentId: string }) {
               <h3>{editing.title}</h3>
             )}
             <fieldset className="sm-lessons">
-              <legend>Linked lessons (optional)</legend>
-              {data.lessons.length === 0 && <span>No lessons yet</span>}
-              {data.lessons.map((l) => (
-                <label key={l.id}>
-                  <input
-                    type="checkbox"
-                    checked={selected.includes(l.id)}
-                    onChange={(e) =>
-                      setSelected(
-                        e.target.checked
-                          ? [...selected, l.id]
-                          : selected.filter((id) => id !== l.id),
-                      )
-                    }
-                  />
-                  {lessons.get(l.id)} · {l.status.replaceAll('_', ' ')}
-                </label>
-              ))}
+              <legend>
+                Linked lessons <span>Optional</span>
+              </legend>
+              {selected.length > 0 && (
+                <ul className="sm-selected" aria-label="Selected lessons">
+                  {selected.map((id) => (
+                    <li key={id}>
+                      <button
+                        type="button"
+                        aria-label={'Remove lesson ' + (lessons.get(id) ?? id)}
+                        onClick={() => setSelected((ids) => ids.filter((value) => value !== id))}
+                      >
+                        {lessons.get(id) ?? id} <span aria-hidden="true">×</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <input
+                type="search"
+                aria-label="Find a lesson"
+                placeholder="Find a lesson by date or status"
+                value={lessonQuery}
+                onChange={(event) => setLessonQuery(event.target.value)}
+              />
+              {visibleLessons.length ? (
+                <ul
+                  className="sm-results"
+                  aria-label={query ? 'Matching lessons' : 'Recent lessons'}
+                >
+                  {visibleLessons.map((lesson) => (
+                    <li key={lesson.id}>
+                      <button
+                        type="button"
+                        onClick={() => setSelected((ids) => [...ids, lesson.id])}
+                      >
+                        <span>{lessons.get(lesson.id)}</span>
+                        <small>{lesson.status.replaceAll('_', ' ')}</small>
+                        <span aria-hidden="true">+</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <small role="status">
+                  {query ? 'No matching lessons.' : 'No other lessons to link.'}
+                </small>
+              )}
+              {matchingLessons.length > visibleLessons.length && (
+                <small>
+                  {query
+                    ? 'Narrow the search to see more matches.'
+                    : 'Showing recent lessons. Search to find an older one.'}
+                </small>
+              )}
             </fieldset>
             <small>
               {editing === 'new'

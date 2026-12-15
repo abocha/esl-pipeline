@@ -2,6 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
+
 import { StudentAreaShell } from './StudentAreaShell';
 import StudentMaterialsPage from './StudentMaterialsPage';
 
@@ -21,6 +22,13 @@ it('adds a standalone PDF from a learner card and links it to two lessons withou
     startsAt: '2026-12-' + day + 'T12:00:00Z',
     status: 'completed',
   }));
+  lessons.push(
+    ...Array.from({ length: 100 }, (_, index) => ({
+      id: 'old-' + index,
+      startsAt: new Date(Date.UTC(2025, 0, index + 1, 12)).toISOString(),
+      status: 'completed',
+    })),
+  );
   const memo = {
     format: 'pdf',
     url: null,
@@ -62,14 +70,19 @@ it('adds a standalone PDF from a learner card and links it to two lessons withou
     category: 'reference',
   });
   await user.click(button);
-  for (const input of within(screen.getByRole('group', { name: /Linked lessons/ })).getAllByRole(
-    'checkbox',
-  ))
-    await user.click(input);
+  const picker = screen.getByRole('group', { name: /Linked lessons/ });
+  expect(within(picker).getAllByRole('button')).toHaveLength(4);
+  const search = within(picker).getByRole('searchbox', { name: 'Find a lesson' });
+  await user.type(search, '2026-12-12');
+  await user.click(within(picker).getByRole('button', { name: /completed/ }));
+  await user.clear(search);
+  await user.type(search, '2025-01-01');
+  await user.click(within(picker).getByRole('button', { name: /completed/ }));
+  expect(within(picker).getAllByRole('button', { name: /Remove lesson/ })).toHaveLength(2);
   await user.click(screen.getByRole('button', { name: 'Save links' }));
   await screen.findByRole('button', { name: 'Edit links' });
   expect(api.put).toHaveBeenCalledWith('/api/students/anna/materials/memo/lessons', {
-    lessonIds: ['12', '15'],
+    lessonIds: ['12', 'old-0'],
   });
   expect(api.post).toHaveBeenCalledTimes(1);
   await user.click(screen.getByRole('button', { name: 'Add material' }));

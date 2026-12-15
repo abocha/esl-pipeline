@@ -5,10 +5,10 @@ import { join } from 'node:path';
 import cookie from '@fastify/cookie';
 import Fastify from 'fastify';
 
+import { saveMaterial } from '../../src/domain/student-materials.js';
 import { withPgClient } from '../../src/infrastructure/db.js';
 import { closeMigrationPool, runMigrations } from '../../src/infrastructure/migrations.js';
 import { registerStudentPortal } from '../../src/transport/student-portal-routes.js';
-import { saveMaterial } from '../../src/domain/student-materials.js';
 import { samplePdf, seedPortalPair } from './student-portal-fixture.js';
 
 const db = new URL(process.env.BATCH_BACKEND_TEST_PG ?? '');
@@ -101,7 +101,7 @@ app.get('/profiles', async (req, reply) => {
 });
 app.get('/assets/:file', async (req, reply) => {
   const { file } = req.params as { file: string };
-  if (!/^[\w.-]+\.(css|js)$/.test(file)) return reply.code(404).send();
+  if (!/^[\w.-]+\.(css|m?js)$/.test(file)) return reply.code(404).send();
   return reply
     .type(file.endsWith('.css') ? 'text/css' : 'text/javascript')
     .send(await readFile(join(dist, 'assets', file)));

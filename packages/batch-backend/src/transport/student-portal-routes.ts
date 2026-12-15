@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto';
 import type { FastifyInstance, preHandlerHookHandler } from 'fastify';
 import { z } from 'zod';
 
-import { fileTypes } from '../domain/student-materials.js';
 import { readPortalTranscript } from '../application/confirmed-lesson-transcript.js';
+import { fileTypes } from '../domain/student-materials.js';
 import { portalStore, portalToken, readMaterialFile } from '../domain/student-portal-store.js';
 import { StudentGoogleSignIn } from '../infrastructure/student-google-sign-in.js';
 
@@ -85,13 +85,40 @@ export function registerStudentPortal(
         const params = z.object({ id: z.guid() }).safeParse(request.params);
         const file = params.success ? await readMaterialFile(token.data, params.data.id) : null;
         if (!file) return reply.code(404).send({ error: 'not_found' });
+        const play =
+          file.format === 'mp3' &&
+          z.object({ play: z.literal('1') }).safeParse(request.query).success;
+        if (play) {
+          const range = request.headers.range;
+          const size = file.content.length;
+          reply.header('Accept-Ranges', 'bytes');
+          if (range) {
+            const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+            const start = match?.[1] ? Number(match[1]) : Math.max(0, size - Number(match?.[2]));
+            const end = match?.[1] && match[2] ? Math.min(size - 1, Number(match[2])) : size - 1;
+            if (
+              !match ||
+              (!match[1] && !match[2]) ||
+              !Number.isSafeInteger(start) ||
+              !Number.isSafeInteger(end) ||
+              start > end ||
+              !size
+            )
+              return reply
+                .header('Content-Range', 'bytes */' + size)
+                .code(416)
+                .send();
+            reply.header('Content-Range', 'bytes ' + start + '-' + end + '/' + size).code(206);
+            file.content = file.content.subarray(start, end + 1);
+          }
+        }
         return reply
           .header('X-Content-Type-Options', 'nosniff')
           .header('Content-Security-Policy', "default-src 'none'; sandbox")
           .header('Cross-Origin-Resource-Policy', 'same-origin')
           .header(
             'Content-Disposition',
-            `attachment; filename="material-${params.data?.id}.${file.format}"`,
+            `${play ? 'inline' : 'attachment'}; filename="material-${params.data?.id}.${file.format}"`,
           )
           .type(fileTypes[file.format])
           .send(file.content);

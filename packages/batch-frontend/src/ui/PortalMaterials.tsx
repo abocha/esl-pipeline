@@ -1,6 +1,8 @@
 import { ArrowLeft, ChevronRight, Download } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+
+import { MaterialPreview } from './MaterialPreview';
 import type { Home, Lesson, StudentMaterial } from './studentPortalData';
 
 type Props = { home: Home; en: boolean; label: (l: Lesson) => string };
@@ -78,6 +80,7 @@ export function PortalMaterials({ home, en, label }: Props) {
             <h1>{m.title}</h1>
             <section>
               <h2>{names[m.category]}</h2>
+              {!m.url && <MaterialPreview key={m.id} material={m} en={en} />}
               {m.url ? (
                 <a className="sp-sheet" target="_blank" rel="noopener noreferrer" href={m.url}>
                   {en ? 'Open' : 'Открыть'} {new URL(m.url).hostname} ↗

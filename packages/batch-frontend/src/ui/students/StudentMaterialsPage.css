@@ -25,7 +25,7 @@
 }
 .sm-page button,
 .sm-page select,
-.sm-page input:not([type='checkbox']) {
+.sm-page input:not([type="checkbox"]) {
   font: inherit;
   color: inherit;
   background: white;
@@ -80,6 +80,68 @@
 .sm-page legend {
   padding: 0 0 0.35rem;
 }
-.sm-page [role='alert'] {
+.sm-page [role="alert"] {
   color: #9a3427;
+}
+
+.sm-page .sm-composer {
+  padding: clamp(1rem, 3vw, 1.6rem);
+  box-shadow: 0 10px 24px #1d32400e;
+}
+.sm-page .sm-compose-heading h3 {
+  margin: 0;
+}
+.sm-page .sm-compose-heading p {
+  margin: 0.35rem 0 1.15rem;
+  color: #526475;
+}
+.sm-page .sm-file {
+  background: #f3f8f7;
+  padding: 0.9rem;
+  border: 1px dashed #90ada6;
+  border-radius: 0.75rem;
+}
+.sm-page .sm-lessons {
+  max-height: none;
+  overflow: visible;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  border: 1px solid #d9e1e8;
+  border-radius: 0.75rem;
+}
+.sm-page .sm-lessons legend {
+  padding: 0 0.35rem;
+  font-weight: 600;
+}
+.sm-page .sm-lessons legend span {
+  margin-inline-start: 0.35rem;
+  color: #526475;
+  font-weight: 400;
+}
+.sm-page .sm-selected,
+.sm-page .sm-results {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 0.35rem;
+}
+.sm-page .sm-selected {
+  display: flex;
+  flex-wrap: wrap;
+}
+.sm-page .sm-selected button {
+  border-radius: 2rem;
+  background: #e8f3f0;
+}
+.sm-page .sm-results button {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  width: 100%;
+  text-align: start;
+}
+.sm-page .sm-results button small {
+  margin: 0;
+  margin-inline-start: auto;
 }
