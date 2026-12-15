@@ -22,6 +22,7 @@ import {
   useRevalidator,
   useSearchParams,
 } from 'react-router-dom';
+
 import type { Home, Lesson, loadStudentPortal } from './studentPortalData';
 import './StudentPortal.css';
 

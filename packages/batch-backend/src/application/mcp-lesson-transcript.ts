@@ -8,10 +8,10 @@ import type {
 
 import { type BoundOAuthGrant, hasTranscriptScope } from '../domain/mcp-oauth-grants.js';
 import {
+  loadPinnedText,
   type Source,
   selectSource,
   versionParts,
-  loadPinnedText,
 } from './confirmed-lesson-transcript.js';
 
 type Input = z.output<typeof mcpLessonTranscriptInputSchema>;

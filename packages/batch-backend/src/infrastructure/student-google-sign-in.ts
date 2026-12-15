@@ -33,6 +33,7 @@ export class StudentGoogleSignIn {
     return this.client.generateAuthUrl({
       scope: ['openid', 'email'],
       access_type: 'online',
+      prompt: 'select_account',
       include_granted_scopes: false,
       state,
       nonce,

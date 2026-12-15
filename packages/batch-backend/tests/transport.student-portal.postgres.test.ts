@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import cookie from '@fastify/cookie';
 import Fastify from 'fastify';
-import { it, expect, vi } from 'vitest';
+import { expect, it, vi } from 'vitest';
+
 import { closePgPool, withPgClient } from '../src/infrastructure/db.js';
 import { FilesystemTranscriptionStorage } from '../src/infrastructure/transcription-storage.js';
 import { registerStudentPortal } from '../src/transport/student-portal-routes.js';

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { addAbortSignal } from 'node:stream';
+
 import { confirmedSourceBindingPredicate } from '../domain/assignment-session-repository.js';
 import type { BoundOAuthGrant } from '../domain/mcp-oauth-grants.js';
 import { authorizedPortalLessons, portalTokenHash } from '../domain/student-portal-store.js';

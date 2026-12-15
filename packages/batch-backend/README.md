@@ -1165,6 +1165,26 @@ uses the latest verified HTML publication per assignment lineage with a supporte
 [Unlisted worksheets](../../docs/operations/homework-share-links.md) remain independently accessible
 after portal revocation. Never apply that exception to lesson or transcript routes.
 
+#### Closed Google pilot
+
+Run `src/tools/closed-student-pilot.ts` with tsx from the backend package only for an isolated
+synthetic test. It serves the built portal and student endpoints on loopback port 43141.
+Use a separately migrated `portal129_closed_test` database on 127.0.0.1 port 55429 as
+`portal129_closed`, filesystem storage in a dedicated folder and the Google settings above.
+Register only `https://learner.eslpipeline.com/api/student/auth/google/callback` for this client.
+Use an HTTPS-only learner tunnel with the original Host and forwarded scheme and a 404 fallback.
+Never route the local chooser, the teacher application or any other hostname through it.
+
+Start with zero enrollments. Verify an anonymous home read returns 401 and teacher, preview and
+unknown routes return 404. Only after explicit approval, bind an independent Google account to
+one synthetic fixture student. Never use a teacher identity or plus alias. Use an existing approved
+synthetic worksheet URL for an external handout check. The local fixture tokens are not published.
+Check own history, rejection of another lesson, sign-out and revocation on the running pilot.
+To roll back, stop the dedicated connector, revoke pilot enrollments and invalidate sessions and
+login attempts in that isolated database, then stop the pilot. Remove only its DNS record and
+tunnel, and remove the learner callback if retiring the client. No shared migration or routing
+change is required. Never re-enable the old teacher callback for a live test.
+
 #### Local synthetic pilot
 
 Use an isolated disposable PostgreSQL database named `portal129_demo_test` at `127.0.0.1`.

@@ -1,6 +1,7 @@
-import { fireEvent, render, screen, within, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
+
 import { StudentPortal } from './StudentPortal';
 import { portalData } from './studentPortalData';
 

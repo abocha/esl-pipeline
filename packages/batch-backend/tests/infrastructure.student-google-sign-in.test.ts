@@ -10,7 +10,7 @@ describe('student sign-in Google identity adapter', () => {
   const config = {
     clientId: 'student-portal-audience',
     clientSecret: 'test-secret',
-    redirectUri: 'https://app.example.test/api/student/auth/google/callback',
+    redirectUri: 'https://learner.eslpipeline.com/api/student/auth/google/callback',
   };
   const identity = {
     sub: 'google-account-123',
@@ -35,6 +35,8 @@ describe('student sign-in Google identity adapter', () => {
     const url = new URL(
       new StudentGoogleSignIn(config).authorizationUrl('state', 'nonce', 'challenge'),
     );
+    expect(url.searchParams.get('redirect_uri')).toBe(config.redirectUri);
+    expect(url.searchParams.get('prompt')).toBe('select_account');
     expect(url.searchParams.get('scope')).toBe('openid email');
     expect(url.searchParams.get('access_type')).toBe('online');
     expect(url.searchParams.get('state')).toBe('state');

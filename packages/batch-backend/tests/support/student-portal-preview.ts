@@ -4,8 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import cookie from '@fastify/cookie';
 import Fastify from 'fastify';
+
 import { withPgClient } from '../../src/infrastructure/db.js';
-import { runMigrations, closeMigrationPool } from '../../src/infrastructure/migrations.js';
+import { closeMigrationPool, runMigrations } from '../../src/infrastructure/migrations.js';
 import { registerStudentPortal } from '../../src/transport/student-portal-routes.js';
 import { seedPortalPair } from './student-portal-fixture.js';
 

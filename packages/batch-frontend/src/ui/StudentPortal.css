@@ -8,7 +8,7 @@ body:has(.student-portal) {
   color: #1b3043;
   overflow-wrap: anywhere;
   font:
-    1rem/1.55 system-ui,
+    1rem / 1.55 system-ui,
     sans-serif;
 }
 .student-portal :is(h1, h2) {
@@ -117,8 +117,8 @@ body:has(.student-portal) {
 .student-portal .sp-more {
   display: none;
 }
-.student-portal nav [aria-current='page'],
-.student-portal .sp-more[data-active='true'] {
+.student-portal nav [aria-current="page"],
+.student-portal .sp-more[data-active="true"] {
   background: #dce8f5;
   color: #16436c;
   font-weight: 650;
@@ -153,7 +153,7 @@ body:has(.student-portal) {
   gap: 0.55rem;
   flex-wrap: wrap;
 }
-.student-portal .sp-filters input[type='checkbox'] {
+.student-portal .sp-filters input[type="checkbox"] {
   width: 1.08rem;
   height: 1.08rem;
   accent-color: #16436c;
@@ -308,7 +308,7 @@ body:has(.student-portal) {
     background: #102b441f;
   }
   .student-portal .sp-preferences select,
-  .student-portal input[type='date'] {
+  .student-portal input[type="date"] {
     font-size: 1rem;
   }
 }
@@ -370,7 +370,7 @@ body:has(.student-portal) {
   color: #164c7d;
   border-radius: 1.2rem;
 }
-.sp-transcript [aria-expanded='true'] svg {
+.sp-transcript [aria-expanded="true"] svg {
   transform: rotate(180deg);
 }
 #sp-transcript-text {

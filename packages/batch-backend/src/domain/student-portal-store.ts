@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 
 import { HOMEWORK_SHARE_HOST, HOMEWORK_SHARE_TOKEN } from '@esl-pipeline/orchestrator';
+
 import { withPgClient, withSanitizedPgLogging } from '../infrastructure/db.js';
 
 export const portalToken = () => randomBytes(32).toString('base64url');
