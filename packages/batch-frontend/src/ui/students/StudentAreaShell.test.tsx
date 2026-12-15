@@ -25,7 +25,7 @@ function createDeferred<T>(): Deferred<T> {
   return { promise, resolve };
 }
 
-function StudentShellProbe() {
+export function StudentShellProbe() {
   const context = useOutletContext<{
     student: { id: string } | null;
     studentId: string;
@@ -91,6 +91,9 @@ describe('StudentAreaShell', () => {
     );
     expect(screen.getByRole('link', { name: 'Billing' }).getAttribute('href')).toBe(
       '/students/student-alex/billing?q=alex&focus=1',
+    );
+    expect(screen.getByRole('link', { name: 'Materials' }).getAttribute('href')).toBe(
+      '/students/student-alex/materials?q=alex&focus=1',
     );
     expect(screen.queryByRole('link', { name: 'Schedule & Billing' })).toBeNull();
   });

@@ -91,6 +91,7 @@ import { logger } from '../../infrastructure/logger.js';
 import { getAuthenticatedUser } from '../auth-middleware.js';
 import { errorResponse, resolveRoutePath } from '../route-helpers.js';
 import type { ExtendedRoutesContext } from './context.js';
+import { registerStudentMaterials } from './student-material-routes.js';
 import { registerStudentProfileRoutes } from './student-profile-routes.js';
 
 async function resolveWorkspaceIdForRequest(request: FastifyRequest): Promise<string> {
@@ -152,6 +153,7 @@ export function registerStudentRoutes(
   }
 
   registerStudentProfileRoutes(app, context, authorizeStudent);
+  registerStudentMaterials(app, [authenticate, authorizeStudent], resolveWorkspaceIdForRequest);
 
   const starterProfileSchema = z.object({
     overallLevel: z.string().nullable().optional(),

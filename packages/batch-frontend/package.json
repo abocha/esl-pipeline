@@ -20,6 +20,7 @@
     "@esl-pipeline/learner-handout": "workspace:*",
     "axios": "^1.22.0",
     "lucide-react": "^1.55.0",
+    "pdfjs-dist": "6.5.438",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-dropzone": "^20.2.1",

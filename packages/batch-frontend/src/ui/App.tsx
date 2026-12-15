@@ -17,6 +17,7 @@ const CalmStudioV2 = import.meta.env.DEV
 
 const AssignmentListPage = lazy(() => import('./studio-v2/AssignmentListPage'));
 const DayPage = lazy(() => import('./studio-v2/DayPage'));
+const StudentMaterialsPage = lazy(() => import('./students/StudentMaterialsPage'));
 const StudentScheduleBillingLayout = lazy(async () => {
   const module = await import('./students/StudentScheduleBillingPage');
   return { default: module.StudentScheduleBillingLayout };
@@ -425,6 +426,14 @@ const AuthenticatedApp: React.FC<AuthenticatedAppProps> = ({ user, onLogout, log
               element={
                 <Suspense fallback={<RouteLoadingFallback studentTab />}>
                   <StudentHistoryPage />
+                </Suspense>
+              }
+            />
+            <Route
+              path="materials"
+              element={
+                <Suspense fallback={<RouteLoadingFallback studentTab />}>
+                  <StudentMaterialsPage />
                 </Suspense>
               }
             />

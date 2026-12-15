@@ -11,6 +11,7 @@ import { registerOpsRoutes } from './extended-routes/ops-routes.js';
 import { registerRecordingRoutes } from './extended-routes/recordings-routes.js';
 import { registerStudentRoutes } from './extended-routes/students-routes.js';
 import { registerTemplateRoutes } from './extended-routes/templates-routes.js';
+import { registerConfiguredStudentPortal } from './student-portal-routes.js';
 
 export type { ExtendedRouteOptions } from './extended-routes/context.js';
 export { inferTranscriptSttProvider } from './extended-routes/recording-provider-cache.js';
@@ -34,6 +35,7 @@ export function registerExtendedRoutes(
   registerTemplateRoutes(app, context);
   registerRecordingRoutes(app, context);
   registerAuthUserRoutes(app, context);
+  registerConfiguredStudentPortal(app, context.uploadRateLimitMiddleware);
   registerGoogleCalendarConnectionRoutes(app, context);
   registerOpsRoutes(app, context);
 }

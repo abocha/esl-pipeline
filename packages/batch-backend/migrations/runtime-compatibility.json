@@ -86,6 +86,8 @@
     "0083_mcp_income_report_reconnect_scopes": "compatible",
     "0084_mcp_payment_write": "compatible",
     "0085_homework_memory_handoffs": "compatible",
-    "0086_homework_generation": "compatible"
+    "0086_homework_generation": "compatible",
+    "0087_student_portal": "compatible",
+    "0088_student_materials": "compatible"
   }
 }
