@@ -12,7 +12,7 @@ import {
   Settings,
   Wallet,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Link,
   ScrollRestoration,
@@ -184,6 +184,8 @@ function PortalNavigation({
 }
 
 export function StudentPortal() {
+  const contentRef = useRef<HTMLDivElement>(null);
+  const [reserved, setReserved] = useState(0);
   const { lessonId } = useParams();
   const state = useLoaderData<typeof loadStudentPortal>();
   const navigation = useNavigation();
@@ -258,7 +260,10 @@ export function StudentPortal() {
   useEffect(() => {
     // Recheck a restored tab, including sign-out or a profile change in another tab.
     const check = () => {
-      if (document.visibilityState === 'visible') void revalidate();
+      if (document.visibilityState === 'visible') {
+        setReserved(contentRef.current?.offsetHeight ?? 0);
+        void revalidate();
+      }
     };
     const restore = (event: PageTransitionEvent) => {
       if (event.persisted) window.location.reload();
@@ -635,7 +640,13 @@ export function StudentPortal() {
       {typeof state === 'object' && (
         <div className="sp-layout">
           <PortalNavigation active={active} labels={tabs} en={en} />
-          <div key={lessonId ?? view} className="sp-content" aria-busy={busy}>
+          <div
+            ref={contentRef}
+            style={validation === 'loading' ? { minHeight: reserved } : undefined}
+            key={lessonId ?? view}
+            className="sp-content"
+            aria-busy={busy}
+          >
             {validation === 'loading' ? (
               <p role="status">{copy('Загрузка…', 'Loading…')}</p>
             ) : (

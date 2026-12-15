@@ -1,7 +1,8 @@
-import { ArrowLeft, ChevronRight, Download } from 'lucide-react';
+import { ArrowLeft, ChevronRight, Download, Search, CalendarDays } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 
+import { MaterialIcon } from './MaterialIcon';
 import { MaterialPreview } from './MaterialPreview';
 import type { Home, Lesson, StudentMaterial } from './studentPortalData';
 
@@ -16,17 +17,24 @@ function categoryNames(en: boolean) {
 function MaterialRows({ items, en }: { items: StudentMaterial[]; en: boolean }) {
   const names = categoryNames(en);
   return (
-    <ul>
+    <ul className="sp-material-list">
       {items.map((m) => (
         <li key={m.id}>
           <Link className="sp-material" to={'/portal?tab=materials&item=' + m.id}>
-            <span>
+            <MaterialIcon format={m.format} />
+            <span className="sp-resource-name">
               <strong>{m.title}</strong>
               <small>
-                {names[m.category]} · {m.url ? new URL(m.url).hostname : m.format.toUpperCase()} ·{' '}
-                {new Date(m.createdAt).toLocaleDateString(en ? 'en-GB' : 'ru-RU')}
+                {names[m.category]} · {m.url ? new URL(m.url).hostname : m.format.toUpperCase()}
               </small>
             </span>
+            <time dateTime={m.createdAt}>
+              {new Date(m.createdAt).toLocaleDateString(en ? 'en-GB' : 'ru-RU', {
+                day: 'numeric',
+                month: 'short',
+                year: 'numeric',
+              })}
+            </time>
             <ChevronRight size={18} aria-hidden="true" />
           </Link>
         </li>
@@ -77,39 +85,46 @@ export function PortalMaterials({ home, en, label }: Props) {
           <p role="alert">{en ? 'Material unavailable.' : 'Материал недоступен.'}</p>
         ) : (
           <>
-            <h1>{m.title}</h1>
-            <section>
-              <h2>{names[m.category]}</h2>
-              {!m.url && <MaterialPreview key={m.id} material={m} en={en} />}
-              {m.url ? (
-                <a className="sp-sheet" target="_blank" rel="noopener noreferrer" href={m.url}>
-                  {en ? 'Open' : 'Открыть'} {new URL(m.url).hostname} ↗
-                </a>
-              ) : (
-                <a
-                  className="sp-sheet"
-                  href={'/api/student/materials/' + m.id + '/file'}
-                  download={m.title + '.' + m.format}
-                >
-                  <Download size={16} aria-hidden="true" /> {en ? 'Download' : 'Скачать'}{' '}
-                  {m.format.toUpperCase()}
-                </a>
+            <section className="sp-reader">
+              <div className="sp-reader-head">
+                <MaterialIcon format={m.format} />
+                <div>
+                  <h1>{m.title}</h1>
+                  <small>
+                    {names[m.category]} · {m.url ? new URL(m.url).hostname : m.format.toUpperCase()}
+                  </small>
+                </div>
+                {m.url ? (
+                  <a className="sp-sheet" target="_blank" rel="noopener noreferrer" href={m.url}>
+                    {en ? 'Open' : 'Открыть'} {new URL(m.url).hostname} ↗
+                  </a>
+                ) : (
+                  <a
+                    className="sp-save"
+                    href={'/api/student/materials/' + m.id + '/file'}
+                    download={m.title + '.' + m.format}
+                  >
+                    <Download size={17} aria-hidden="true" /> {en ? 'Download' : 'Скачать'}{' '}
+                    {m.format.toUpperCase()}
+                  </a>
+                )}
+              </div>
+              {linked.length > 0 && (
+                <div className="sp-related">
+                  <CalendarDays size={16} aria-hidden="true" />
+                  {linked.map((l) => (
+                    <Link key={l.id} to={'/portal/lessons/' + l.id}>
+                      {en ? 'Lesson' : 'Урок'} · {label(l)}
+                    </Link>
+                  ))}
+                </div>
+              )}
+              {['md', 'txt', 'pdf', 'mp3'].includes(m.format) && (
+                <div key={m.id} className={'sp-viewer sp-view-' + m.format}>
+                  <MaterialPreview material={m} en={en} />
+                </div>
               )}
             </section>
-            {linked.length > 0 && (
-              <section>
-                <h2>{en ? 'Linked lessons' : 'Связанные уроки'}</h2>
-                <ul>
-                  {linked.map((l) => (
-                    <li key={l.id}>
-                      <Link className="sp-lesson" to={'/portal/lessons/' + l.id}>
-                        {label(l)}
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            )}
           </>
         )}
       </>
@@ -133,19 +148,22 @@ export function PortalMaterials({ home, en, label }: Props) {
   return (
     <>
       <h1>{heading}</h1>
-      <section>
+      <section className="sp-library">
         {items.length === 0 ? (
           <p>{en ? 'No materials yet.' : 'Материалов пока нет.'}</p>
         ) : (
           <>
             <div className="sp-material-filters">
-              <input
-                type="search"
-                aria-label={en ? 'Search materials' : 'Поиск материалов'}
-                placeholder={en ? 'Search materials' : 'Поиск материалов'}
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
+              <label className="sp-find">
+                <Search size={17} aria-hidden="true" />
+                <input
+                  type="search"
+                  aria-label={en ? 'Search materials' : 'Поиск материалов'}
+                  placeholder={en ? 'Search materials' : 'Поиск материалов'}
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                />
+              </label>
               <select
                 aria-label={en ? 'Category' : 'Категория'}
                 value={category}

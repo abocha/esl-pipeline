@@ -58,9 +58,11 @@ it('adds a standalone PDF from a learner card and links it to two lessons withou
   await user.click(await screen.findByRole('link', { name: 'Materials' }));
   await user.click(await screen.findByRole('button', { name: 'Add material' }));
   const file = new File(['%PDF-1.4\n%%EOF'], 'Grammar.pdf', { type: 'application/pdf' });
-  await user.upload(screen.getByLabelText(/File · PDF/), file);
-  await user.click(screen.getByRole('button', { name: 'Add file' }));
-  const button = await screen.findByRole('button', { name: 'Edit links' });
+  await user.upload(screen.getByLabelText('Choose file'), file);
+  await user.click(
+    within(screen.getByRole('dialog')).getByRole('button', { name: 'Add material' }),
+  );
+  const button = await screen.findByRole('button', { name: 'Edit lessons for Grammar' });
   expect(api.post.mock.calls[0]?.[0]).toBe('/api/students/anna/materials');
   const body = api.post.mock.calls[0]?.[1] as FormData;
   expect(body.get('file')).toBe(file);
@@ -71,25 +73,35 @@ it('adds a standalone PDF from a learner card and links it to two lessons withou
   });
   await user.click(button);
   const picker = screen.getByRole('group', { name: /Linked lessons/ });
-  expect(within(picker).getAllByRole('button')).toHaveLength(4);
+  expect(within(picker).getAllByRole('button', { name: /completed/ })).toHaveLength(102);
   const search = within(picker).getByRole('searchbox', { name: 'Find a lesson' });
   await user.type(search, '2026-12-12');
   await user.click(within(picker).getByRole('button', { name: /completed/ }));
   await user.clear(search);
   await user.type(search, '2025-01-01');
   await user.click(within(picker).getByRole('button', { name: /completed/ }));
-  expect(within(picker).getAllByRole('button', { name: /Remove lesson/ })).toHaveLength(2);
+  expect(
+    within(picker)
+      .getByRole('button', { name: /completed/ })
+      .getAttribute('aria-pressed'),
+  ).toBe('true');
+  await user.click(within(picker).getByRole('button', { name: '2 selected' }));
+  expect(within(picker).getAllByRole('button', { name: /completed/, pressed: true })).toHaveLength(
+    2,
+  );
   await user.click(screen.getByRole('button', { name: 'Save links' }));
-  await screen.findByRole('button', { name: 'Edit links' });
+  await screen.findByRole('button', { name: 'Edit lessons for Grammar' });
   expect(api.put).toHaveBeenCalledWith('/api/students/anna/materials/memo/lessons', {
     lessonIds: ['12', 'old-0'],
   });
   expect(api.post).toHaveBeenCalledTimes(1);
   await user.click(screen.getByRole('button', { name: 'Add material' }));
-  await user.selectOptions(screen.getByLabelText('Source'), 'link');
+  await user.click(screen.getByRole('button', { name: 'Link' }));
   await user.type(screen.getByLabelText('HTTPS link'), 'https://dictionary.cambridge.org/');
   await user.type(screen.getByLabelText('Title'), 'Dictionary');
-  await user.click(screen.getByRole('button', { name: 'Add link' }));
+  await user.click(
+    within(screen.getByRole('dialog')).getByRole('button', { name: 'Add material' }),
+  );
   expect(api.post).toHaveBeenLastCalledWith('/api/students/anna/materials', {
     title: 'Dictionary',
     category: 'reference',

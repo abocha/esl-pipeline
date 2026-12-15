@@ -5,6 +5,7 @@ import {
   type PDFDocumentProxy,
 } from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import { ChevronLeft, ChevronRight, Minus, Plus } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 GlobalWorkerOptions.workerSrc = workerUrl;
@@ -22,6 +23,7 @@ export default function MaterialPdf({
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [document, setDocument] = useState<PDFDocumentProxy>();
+  const [zoom, setZoom] = useState(100);
   const [page, setPage] = useState(1);
   const [failed, setFailed] = useState(false);
   const [rendered, setRendered] = useState(0);
@@ -79,31 +81,58 @@ export default function MaterialPdf({
   if (failed) return <p role="status">{unavailable}</p>;
   return (
     <div className="sp-material-pdf">
-      {rendered !== page && <p role="status">{en ? 'Loading page…' : 'Загружаем страницу…'}</p>}
-      {document && document.numPages > 1 && (
-        <div className="sp-pdf-pages">
-          <button type="button" disabled={page === 1} onClick={() => setPage(page - 1)}>
-            {en ? 'Previous' : 'Назад'}
-          </button>
-          <span aria-live="polite">
-            {page} / {document.numPages}
-          </span>
-          <button
-            type="button"
-            disabled={page === document.numPages}
-            onClick={() => setPage(page + 1)}
-          >
-            {en ? 'Next' : 'Дальше'}
-          </button>
-        </div>
-      )}
-      <canvas
-        key={page}
-        ref={canvas}
-        hidden={rendered !== page}
-        role="img"
-        aria-label={title + ' · ' + (en ? 'page ' : 'страница ') + page}
-      />
+      <div className="sp-pdf-pages">
+        {document && document.numPages > 1 && (
+          <>
+            <button
+              type="button"
+              aria-label={en ? 'Previous page' : 'Предыдущая страница'}
+              disabled={rendered !== page || page === 1}
+              onClick={() => setPage(page - 1)}
+            >
+              <ChevronLeft size={17} />
+            </button>
+            <span aria-live="polite">
+              {page} / {document.numPages}
+            </span>
+            <button
+              type="button"
+              aria-label={en ? 'Next page' : 'Следующая страница'}
+              disabled={rendered !== page || page === document.numPages}
+              onClick={() => setPage(page + 1)}
+            >
+              <ChevronRight size={17} />
+            </button>
+          </>
+        )}
+        <button
+          type="button"
+          aria-label={en ? 'Zoom out' : 'Уменьшить'}
+          disabled={zoom === 100}
+          onClick={() => setZoom(zoom - 50)}
+        >
+          <Minus size={16} />
+        </button>
+        <span aria-live="polite">{zoom}%</span>
+        <button
+          type="button"
+          aria-label={en ? 'Zoom in' : 'Увеличить'}
+          disabled={zoom === 300}
+          onClick={() => setZoom(zoom + 50)}
+        >
+          <Plus size={16} />
+        </button>
+      </div>
+      <div className="sp-paper" key={page}>
+        {rendered !== page && <p role="status">{en ? 'Loading PDF…' : 'Загружаем PDF…'}</p>}
+        <canvas
+          style={{ width: zoom + '%' }}
+          ref={canvas}
+          hidden={rendered !== page}
+          role="img"
+          aria-label={title + ' · ' + (en ? 'page ' : 'страница ') + page}
+        />
+      </div>
     </div>
   );
 }
