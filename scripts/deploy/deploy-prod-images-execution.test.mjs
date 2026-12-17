@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -26,6 +27,7 @@ function deploy(scenario = {}) {
     for (const subdir of ['scripts/deploy', 'scripts/docker', 'deploy/caddy', 'bin', 'state'])
       mkdirSync(join(directory, subdir), { recursive: true });
     for (const file of [
+      'check-learner-env-duplicates.mjs',
       'deploy-prod-images.sh',
       'deploy-prod-images-plan.sh',
       'schema-compatibility.mjs',
@@ -58,9 +60,13 @@ if (scenario.healthFail || (scenario.healthRetry && attempts === 1)) {
     writeFileSync(join(directory, 'bin/aws'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
     writeFileSync(join(directory, 'ecr-credentials'), '', { mode: 0o600 });
     // cpSync preserves the executable fixture's mode.
-    const applicationEnv = scenario.edge
-      ? 'CADDY_PUBLIC_HOSTNAME=app.eslpipeline.com\nCADDY_ACME_EMAIL=ops@example.com\nCADDY_TRANSITION_HOSTNAME=esl-pipeline.run.place\nCADDY_TRANSITION_MODE=serve\n'
-      : '';
+    const applicationEnv =
+      (scenario.edge
+        ? 'CADDY_PUBLIC_HOSTNAME=app.eslpipeline.com\nCADDY_ACME_EMAIL=ops@example.com\nCADDY_TRANSITION_HOSTNAME=esl-pipeline.run.place\nCADDY_TRANSITION_MODE=serve\n'
+        : '') +
+      (scenario.duplicateLearnerEnv
+        ? 'STUDENT_BOOKING_ENABLED=synthetic-first\nSTUDENT_BOOKING_ENABLED=synthetic-second\n'
+        : '');
     writeFileSync(join(directory, '.env'), applicationEnv);
     writeFileSync(join(directory, 'docker-compose.prod.yml'), 'services: {}\n');
     writeFileSync(
@@ -181,10 +187,18 @@ echo schema > "\${prefix}_schema.sql"
         },
       },
     );
-    const events = readFileSync(join(directory, 'events.jsonl'), 'utf8')
-      .trim()
-      .split('\n')
-      .map((line) => JSON.parse(line));
+    assert.ifError(result.error);
+    const output = result.stdout + result.stderr;
+    const eventsPath = join(directory, 'events.jsonl');
+    const hasEvents = existsSync(eventsPath);
+    // Only the intentional pre-Docker failure may have no log. Otherwise preserve child output.
+    assert.ok(hasEvents || scenario.duplicateLearnerEnv, output);
+    const events = hasEvents
+      ? readFileSync(eventsPath, 'utf8')
+          .trim()
+          .split('\n')
+          .map((line) => JSON.parse(line))
+      : [];
     let record;
     try {
       record = JSON.parse(
@@ -205,7 +219,7 @@ echo schema > "\${prefix}_schema.sql"
         });
       })
       .join('\n');
-    return { ...result, events, record, state, logs, output: result.stdout + result.stderr };
+    return { ...result, events, record, state, logs, output };
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -297,6 +311,21 @@ test('changing only learner routing recreates Caddy, not the application', () =>
   assert.ok(updates[0].includes('caddy-edge'));
   assert.ok(updates[0].includes('--no-deps'));
   assert.equal(index(result, migration), -1);
+});
+
+test('duplicate learner flags stop plan and deploy before Docker without exposing values', () => {
+  for (const plan of [false, true]) {
+    const result = deploy({ duplicateLearnerEnv: true, plan });
+    assert.equal(result.status, 1, result.output);
+    assert.match(
+      result.output,
+      /Remove duplicate learner feature settings: STUDENT_BOOKING_ENABLED/,
+    );
+    assert.doesNotMatch(result.output, /synthetic-first|synthetic-second/);
+    assert.deepEqual(result.events, []);
+    assert.equal(result.record, undefined);
+    assert.ok(result.state.startsWith(`BATCH_BACKEND_IMAGE=${previousImage}\n`));
+  }
 });
 
 test('failed production environment preflight leaves the old runtime and state intact', () => {
