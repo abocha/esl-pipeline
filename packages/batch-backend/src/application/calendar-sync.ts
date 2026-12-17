@@ -1070,6 +1070,7 @@ async function canReplaceCalendarProjection(
       `SELECT l.*,
       EXISTS(SELECT 1 FROM student_credit_events c WHERE c.source_lesson_id=l.id OR c.id=l.credit_event_id) OR
       EXISTS(SELECT 1 FROM assignment_sessions a WHERE a.lesson_id=l.id OR (a.student_id=l.student_id AND jsonb_path_exists(to_jsonb(a),'$.** ? (@ == $lesson)',jsonb_build_object('lesson',l.id::text)))) OR
+      EXISTS(SELECT 1 FROM student_material_lessons WHERE lesson_id=l.id) OR
       EXISTS(SELECT 1 FROM prompt_packages p WHERE p.lesson_id=l.id) OR
       EXISTS(SELECT 1 FROM drafts d WHERE d.lesson_id=l.id) OR
       EXISTS(SELECT 1 FROM jobs j WHERE j.lesson_id=l.id) OR
@@ -1087,12 +1088,12 @@ async function canReplaceCalendarProjection(
   ).rows[0];
   return Boolean(
     row &&
-      !row.protected &&
-      !row.consumes_credit &&
-      !row.credit_event_id &&
-      !row.completed_by &&
-      new Date(row.starts_at) >= now &&
-      (row.status === 'scheduled' || (row.status === 'canceled' && link.canceled_by_calendar)) &&
-      (!row.schedule_hidden_at || row.schedule_hidden_reason === 'calendar_projection_replaced'),
+    !row.protected &&
+    !row.consumes_credit &&
+    !row.credit_event_id &&
+    !row.completed_by &&
+    new Date(row.starts_at) >= now &&
+    (row.status === 'scheduled' || (row.status === 'canceled' && link.canceled_by_calendar)) &&
+    (!row.schedule_hidden_at || row.schedule_hidden_reason === 'calendar_projection_replaced'),
   );
 }

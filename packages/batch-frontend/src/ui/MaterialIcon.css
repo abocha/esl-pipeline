@@ -1,0 +1,22 @@
+.sp-file-icon {
+  display: inline-grid;
+  place-items: center;
+  border-radius: 0.8rem;
+  width: 2.65rem;
+  height: 2.65rem;
+  background: #eaf1f9;
+  color: #366694;
+  flex: none;
+}
+.sp-f-pdf {
+  background: #faeee7;
+  color: #a75634;
+}
+.sp-f-mp3 {
+  background: #eeeefa;
+  color: #585296;
+}
+.sp-f-link {
+  background: #e6f4ef;
+  color: #21675a;
+}
