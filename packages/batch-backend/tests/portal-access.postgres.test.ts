@@ -368,3 +368,151 @@ it('permits a current owner/admin to issue a reviewed grant and keeps workspace 
     await app.close();
   }
 });
+
+it('pairs notifications through a private bot Start and explicit confirmation in the originating portal session', async () => {
+  const [a, b] = await seed();
+  const token = portalToken(),
+    sameLearnerOtherSession = portalToken(),
+    other = portalToken();
+  await portalStore.startSession(a.identity, token);
+  await portalStore.startSession(a.identity, sameLearnerOtherSession);
+  await portalStore.startSession(b.identity, other);
+  const subject = randomUUID();
+  await withPgClient((db) =>
+    db.query('UPDATE student_portal_enrollments SET telegram_subject=$2 WHERE student_id=$1', [
+      a.student,
+      subject,
+    ]),
+  );
+  vi.stubEnv('STUDENT_PORTAL_PILOT_EMAIL', a.identity.email);
+  vi.stubEnv('STUDENT_PORTAL_PILOT_STUDENT_ID', a.student);
+  vi.stubEnv('STUDENT_TELEGRAM_ENABLED', 'true');
+  vi.stubEnv('STUDENT_TELEGRAM_CLIENT_ID', '123');
+  vi.stubEnv('STUDENT_TELEGRAM_CLIENT_SECRET', 'fixture');
+  vi.stubEnv('STUDENT_TELEGRAM_BOT_TOKEN', '123:fixture');
+  vi.stubEnv('STUDENT_TELEGRAM_BOT_USERNAME', 'learner_test_bot');
+  const secret = 'fixture-webhook-secret-0123456789abcdef';
+  vi.stubEnv('STUDENT_TELEGRAM_WEBHOOK_SECRET', secret);
+  const send = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ ok: true }));
+  vi.stubGlobal('fetch', send);
+  const app = Fastify();
+  await app.register(cookie);
+  const host = 'learner.example.test';
+  registerStudentPortal(
+    app,
+    { authorizationUrl: () => '', verify: async () => a.identity },
+    host,
+    async () => {},
+  );
+  const request = (
+    method: 'GET' | 'POST',
+    path: string,
+    session = token,
+    payload?: object,
+    origin = 'https://' + host,
+  ) =>
+    app.inject({
+      method,
+      url: '/student/' + path,
+      headers: { host, origin, cookie: '__Host-esl_student=' + session },
+      payload,
+    });
+  const pair = 'auth/telegram/pairing';
+  const start = (proof: string, headers: Record<string, string> = {}, chatType = 'private') =>
+    app.inject({
+      method: 'POST',
+      url: '/student/telegram/webhook',
+      headers: { host, 'x-telegram-bot-api-secret-token': secret, ...headers },
+      payload: {
+        message: {
+          text: '/start ' + proof,
+          from: { id: 423, first_name: 'Fixture', username: 'fixture_user', is_bot: false },
+          chat: { id: 423, type: chatType },
+        },
+      },
+    });
+  const issue = async () => {
+    const response = await request('POST', pair);
+    expect(response.statusCode).toBe(200);
+    const url = new URL(response.json().url);
+    expect(url.origin + url.pathname).toBe('https://t.me/learner_test_bot');
+    return url.searchParams.get('start')!;
+  };
+  const status = async () => (await request('GET', pair)).json();
+  try {
+    expect((await request('POST', pair, token, {}, 'https://not-the-portal.test')).statusCode).toBe(
+      403,
+    );
+    expect((await request('POST', pair, other)).statusCode).toBe(409);
+    expect(
+      (await request('POST', 'auth/telegram/link', token, { mode: 'messages' })).statusCode,
+    ).toBe(400);
+    const replaced = await issue();
+    const proof = await issue();
+    expect((await start(proof, { 'x-telegram-bot-api-secret-token': 'wrong' })).statusCode).toBe(
+      404,
+    );
+    expect((await start(proof, { host: 'teacher.example.test' })).statusCode).toBe(404);
+    expect((await start(replaced)).statusCode).toBe(204);
+    expect((await start(proof, {}, 'group')).statusCode).toBe(204);
+    expect((await status()).state).toBe('pending');
+    expect(send).not.toHaveBeenCalled();
+    const results = await Promise.all([start(proof), start(proof)]);
+    expect(results.map((r) => r.statusCode)).toEqual([204, 204]);
+    expect(send).toHaveBeenCalledTimes(1);
+    const candidate = await status();
+    expect(candidate).toEqual({
+      state: 'confirm',
+      account: '@fixture_user',
+      pairing: expect.stringMatching(/^[a-f0-9]{64}$/),
+    });
+    expect((await request('GET', 'account')).json()).toMatchObject({
+      linked: true,
+      messages: false,
+      canMessage: true,
+    });
+    expect((await request('GET', pair, sameLearnerOtherSession)).json()).toEqual({ state: 'idle' });
+    expect(
+      (
+        await request('POST', pair + '/confirm', sameLearnerOtherSession, {
+          pairing: candidate.pairing,
+        })
+      ).statusCode,
+    ).toBe(409);
+    expect(
+      (await request('POST', pair + '/confirm', token, { pairing: candidate.pairing })).statusCode,
+    ).toBe(204);
+    expect(
+      (await request('POST', pair + '/confirm', token, { pairing: candidate.pairing })).statusCode,
+    ).toBe(409);
+    expect((await request('GET', 'account')).json()).toMatchObject({
+      linked: true,
+      messages: true,
+    });
+    expect(
+      (await request('POST', 'auth/telegram/remove', token, { messagesOnly: true })).statusCode,
+    ).toBe(204);
+    const expires = await issue();
+    await withPgClient((db) =>
+      db.query(
+        "UPDATE student_portal_telegram_pairings SET expires_at=now()-interval '1 minute' WHERE proof_hash=$1",
+        [portalTokenHash(expires)],
+      ),
+    );
+    await start(expires);
+    expect((await status()).state).toBe('idle');
+    const revoked = await issue();
+    expect(
+      (await request('POST', 'auth/telegram/remove', token, { messagesOnly: false })).statusCode,
+    ).toBe(204);
+    await start(revoked);
+    expect((await request('GET', 'account')).json()).toMatchObject({
+      linked: false,
+      messages: false,
+    });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect((await status()).state).toBe('idle');
+  } finally {
+    await app.close();
+  }
+});

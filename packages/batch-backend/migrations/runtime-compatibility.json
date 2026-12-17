@@ -92,6 +92,7 @@
     "0089_homework_email": "compatible",
     "0090_learner_access": "compatible",
     "0091_learner_booking": "incompatible",
-    "0092_learner_pilot_stability": "incompatible"
+    "0092_learner_pilot_stability": "incompatible",
+    "0093_learner_telegram_pairing": "compatible"
   }
 }

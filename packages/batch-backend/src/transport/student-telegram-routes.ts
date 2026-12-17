@@ -29,7 +29,7 @@ type Attempt = {
 };
 type Provider = NonNullable<ReturnType<typeof telegramProvider>>;
 
-export function registerTelegram(portal: FastifyInstance, provider: Provider) {
+export function registerTelegram(portal: FastifyInstance, provider: Provider, pairing = false) {
   async function begin(mode: TelegramPurpose, req: FastifyRequest) {
     const nonce = portalToken(),
       verifier = portalToken(),
@@ -67,7 +67,7 @@ export function registerTelegram(portal: FastifyInstance, provider: Provider) {
       .object({ mode: z.enum(['link', 'messages']) })
       .strict()
       .safeParse(req.body);
-    if (!body.success || (body.data.mode === 'messages' && !botAvailable()))
+    if (!body.success || (body.data.mode === 'messages' && (pairing || !botAvailable())))
       return reply.code(400).send();
     const start = await begin(body.data.mode, req);
     if (!start) return reply.code(401).send();
@@ -92,6 +92,7 @@ export function registerTelegram(portal: FastifyInstance, provider: Provider) {
        (SELECT token_hash FROM student_portal_sessions WHERE enrollment_id=$1)`,
         [e.id],
       );
+      await db.query('DELETE FROM student_portal_telegram_pairings WHERE enrollment_id=$1', [e.id]);
       if (!body.data.messagesOnly)
         await db.query(
           'DELETE FROM student_portal_sessions WHERE enrollment_id=$1 AND token_hash<>$2',
@@ -210,7 +211,7 @@ export function registerTelegram(portal: FastifyInstance, provider: Provider) {
           return 'subject_mismatch';
         if (claimed.mode === 'messages') {
           if (e.telegram_subject !== identity.subject) return 'subject_mismatch';
-          if (!botAvailable()) return 'bot_unavailable';
+          if (pairing || !botAvailable()) return 'bot_unavailable';
           if (!identity.chatId) return 'profile_id_missing';
         }
         const finished = await db.query(

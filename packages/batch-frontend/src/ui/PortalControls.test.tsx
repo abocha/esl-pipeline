@@ -44,7 +44,7 @@ it('does not equate linking Telegram with notification permission', async () => 
     ),
   );
   render(<StudentAccount en />);
-  await screen.findByRole('button', { name: 'Allow bot messages' });
+  await screen.findByRole('button', { name: 'Connect Telegram notifications' });
   expect(screen.getByText(/verified email/)).toBeTruthy();
   expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(false);
 });
@@ -87,4 +87,48 @@ it('shows the local time, asks for approval inside the cancellation window and n
     lessonId: 'lesson',
     expectedStartsAt: startsAt,
   });
+});
+
+it('shows a Start link and enables Telegram only after the browser confirms the named account', async () => {
+  const user = userEvent.setup();
+  const pairing = 'a'.repeat(64);
+  let issued = false,
+    enabled = false;
+  const fetcher = vi.fn(async (url: string, init: RequestInit) => {
+    if (url.endsWith('/account')) {
+      return Response.json({
+        verified: true,
+        linked: true,
+        telegram: true,
+        messages: enabled,
+        canMessage: true,
+        homework: false,
+        schedule: false,
+        homeworkAvailable: true,
+        scheduleAvailable: false,
+      });
+    }
+    if (url.endsWith('/pairing/confirm') && init.method === 'POST') {
+      enabled = true;
+      return new Response(null, { status: 204 });
+    }
+    if (init.method === 'POST') {
+      issued = true;
+      return Response.json({ url: 'https://t.me/learner_test_bot?start=fixture' });
+    }
+    return Response.json(
+      issued ? { state: 'confirm', account: '@fixture_user', pairing } : { state: 'idle' },
+    );
+  });
+  vi.stubGlobal('fetch', fetcher);
+  render(<StudentAccount en />);
+  await user.click(await screen.findByRole('button', { name: 'Connect Telegram notifications' }));
+  expect(await screen.findByText('@fixture_user')).toBeTruthy();
+  expect(screen.getByText(/go to your verified email/)).toBeTruthy();
+  await user.click(screen.getByRole('button', { name: 'Confirm Telegram' }));
+  expect(await screen.findByText(/go to Telegram instead/)).toBeTruthy();
+  expect(fetcher.mock.calls.some(([url]) => url.endsWith('/telegram/link'))).toBe(false);
+  expect(fetcher.mock.calls.find(([url]) => url.endsWith('/pairing/confirm'))?.[1].body).toBe(
+    JSON.stringify({ pairing }),
+  );
 });
