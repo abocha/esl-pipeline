@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.14.0] - 2026-12-17
+
+### Changed
+
+- Automated release from PR #552: feat(portal): combine learner portal, materials and homework email (ESL-129) (https://github.com/abocha/esl-pipeline/pull/552)
+
 ## [25.13.0] - 2026-12-13
 
 ### Changed
