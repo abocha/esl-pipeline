@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.15.0] - 2026-12-17
+
+### Changed
+
+- Automated release from PR #553: feat(portal): isolate learner access and add opt-in sign-in, booking and Telegram (https://github.com/abocha/esl-pipeline/pull/553)
+
 ## [25.14.0] - 2026-12-17
 
 ### Changed
