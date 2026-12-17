@@ -11,7 +11,8 @@ import {
 } from '../src/application/homework-email-dispatcher.js';
 import { dispatchHomeworkEmail } from '../src/domain/homework-email.js';
 import { updateJobStateAndResult } from '../src/domain/job-repository.js';
-import { portalStore } from '../src/domain/student-portal-store.js';
+import { saveMaterial } from '../src/domain/student-materials.js';
+import { portalStore, readMaterialFile } from '../src/domain/student-portal-store.js';
 import { closePgPool, withPgClient } from '../src/infrastructure/db.js';
 import { seedPortalPair } from './support/student-portal-fixture.js';
 
@@ -149,4 +150,47 @@ it('skips disabled delivery and never replays an uncertain attempt beyond provid
   await (await draft('d', original.id)).publish();
   expect(request).toHaveBeenCalledTimes(1);
   expect(await rows()).toEqual([{ job_id: change.id, status: 'expired' }]);
+});
+
+it('keeps lesson materials and the published worksheet together after a simulated notification', async () => {
+  const { a, b, draft, optIn, rows, sql } = await fixture();
+  const studentToken = randomUUID();
+  const otherToken = randomUUID();
+  expect(await portalStore.startSession(a.identity, studentToken)).toBe(true);
+  expect(await portalStore.startSession(b.identity, otherToken)).toBe(true);
+  await optIn();
+  const content = Buffer.from('Synthetic lesson practice');
+  const material = await saveMaterial(a.student, a.workspace, [a.lesson], {
+    title: 'Changing plans practice',
+    category: 'practice',
+    format: 'txt',
+    content,
+    url: null,
+  });
+  if (!material) throw new Error('Fixture material was not saved');
+  const publication = await draft('e');
+  expect(await rows()).toEqual([]);
+  await publication.publish();
+
+  const request = vi.fn<typeof fetch>().mockResolvedValue(new Response('{}'));
+  const mockedDelivery = resendHomeworkEmail('fake', request);
+  await dispatchHomeworkEmail(mockedDelivery);
+  await dispatchHomeworkEmail(mockedDelivery);
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(String(request.mock.calls[0]?.[1]?.body))).toMatchObject({
+    to: [a.identity.email],
+    text: expect.stringContaining('https://learner.eslpipeline.com/portal'),
+  });
+
+  const home = await portalStore.readHome(studentToken);
+  expect(home?.materials).toContainEqual(
+    expect.objectContaining({ id: material.id, lessonIds: [a.lesson] }),
+  );
+  expect(home?.lessons.find((lesson) => lesson.id === a.lesson)?.homework).toContain(a.homework);
+  const { rows: published } = await sql('SELECT html_url FROM jobs WHERE id=$1', [publication.id]);
+  expect(home?.lessons.find((lesson) => lesson.id === a.lesson)?.homework).toContain(
+    published[0].html_url,
+  );
+  expect(await readMaterialFile(studentToken, material.id)).toMatchObject({ content });
+  expect(await readMaterialFile(otherToken, material.id)).toBeUndefined();
 });
