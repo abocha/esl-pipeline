@@ -1,9 +1,10 @@
 // Standalone synthetic pilot only. Never mount the preview chooser or teacher application here.
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { HOMEWORK_SHARE_TOKEN } from '@esl-pipeline/orchestrator';
 import cookie from '@fastify/cookie';
 import Fastify, { type preHandlerHookHandler } from 'fastify';
+
+import { HOMEWORK_SHARE_TOKEN } from '@esl-pipeline/orchestrator';
 
 import { portalStore, portalTokenHash } from '../domain/student-portal-store.js';
 import { withPgClient, withSanitizedPgLogging } from '../infrastructure/db.js';

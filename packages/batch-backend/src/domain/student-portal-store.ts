@@ -3,8 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { HOMEWORK_SHARE_HOST, HOMEWORK_SHARE_TOKEN } from '@esl-pipeline/orchestrator';
 
 import { withPgClient, withSanitizedPgLogging } from '../infrastructure/db.js';
-
-import { type FileFormat, materialList, type Material } from './student-materials.js';
+import { type FileFormat, type Material, materialList } from './student-materials.js';
 
 export const portalToken = () => randomBytes(32).toString('base64url');
 export const portalTokenHash = (token: string) => createHash('sha256').update(token).digest('hex');
