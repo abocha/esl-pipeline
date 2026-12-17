@@ -41,7 +41,7 @@ export const authorizedPortalLessons = `authorized AS (
 )`;
 
 // The public reader accepts exactly one opaque path segment, never arbitrary HTTPS links.
-const worksheetPattern = `^https://${HOMEWORK_SHARE_HOST.replaceAll('.', '[.]')}/${HOMEWORK_SHARE_TOKEN.source.slice(1)}`;
+export const worksheetPattern = `^https://${HOMEWORK_SHARE_HOST.replaceAll('.', '[.]')}/${HOMEWORK_SHARE_TOKEN.source.slice(1)}`;
 
 const pilotWorksheetPattern = `^https://learner[.]eslpipeline[.]com/worksheet/${HOMEWORK_SHARE_TOKEN.source.slice(1)}`;
 
@@ -60,6 +60,20 @@ export function readMaterialFile(token: string, id: string) {
     ),
   );
 }
+
+export const portalPublications = `html_jobs AS (
+            SELECT j.id, j.lesson_id, j.user_id, j.source_job_id, j.draft_id, j.prompt_package_id,
+                   j.publication_sequence, j.html_url, j.published_content_hash
+            FROM visible_lessons l JOIN jobs j ON j.lesson_id=l.id AND j.student_id=l.student_id
+            WHERE j.state='succeeded' AND j.publish_target='html'
+              AND j.published_content_hash=j.assignment_artifact->>'contentHash'
+          ), publications AS (
+            SELECT j.id AS root, j.* FROM html_jobs j WHERE j.source_job_id IS NULL
+            UNION ALL
+            SELECT p.root, j.* FROM publications p JOIN html_jobs j ON j.source_job_id=p.id
+              AND j.lesson_id=p.lesson_id AND j.user_id=p.user_id
+              AND j.draft_id=p.draft_id AND j.prompt_package_id=p.prompt_package_id
+          )`;
 
 export const portalStore = {
   beginAttempt(attempt: Attempt) {
@@ -106,9 +120,11 @@ export const portalStore = {
                ($3::boolean AND e.google_subject IS NULL AND e.email = $2))
            ORDER BY (e.google_subject = $1) DESC NULLS LAST LIMIT 1
          ), bound AS (
-           UPDATE student_portal_enrollments e SET google_subject = $1 FROM candidate
+           UPDATE student_portal_enrollments e SET google_subject = $1,
+             verified_email = CASE WHEN $3::boolean AND e.email = $2 THEN e.email END
+           FROM candidate
            WHERE e.id = candidate.id AND e.revoked_at IS NULL
-             AND (e.google_subject = $1 OR e.google_subject IS NULL)
+             AND (e.google_subject = $1 OR ($3::boolean AND e.google_subject IS NULL AND e.email = $2))
            RETURNING e.id
          )
          INSERT INTO student_portal_sessions (token_hash, enrollment_id, expires_at)
@@ -141,19 +157,7 @@ export const portalStore = {
       withPgClient(async (db) => {
         const { rows } = await db.query<PortalHome>(
           `WITH RECURSIVE ${authorizedPortalLessons},
-          html_jobs AS (
-            SELECT j.id, j.lesson_id, j.user_id, j.source_job_id, j.draft_id, j.prompt_package_id,
-                   j.publication_sequence, j.html_url
-            FROM visible_lessons l JOIN jobs j ON j.lesson_id=l.id AND j.student_id=l.student_id
-            WHERE j.state='succeeded' AND j.publish_target='html'
-              AND j.published_content_hash=j.assignment_artifact->>'contentHash'
-          ), publications AS (
-            SELECT j.id AS root, j.* FROM html_jobs j WHERE j.source_job_id IS NULL
-            UNION ALL
-            SELECT p.root, j.* FROM publications p JOIN html_jobs j ON j.source_job_id=p.id
-              AND j.lesson_id=p.lesson_id AND j.user_id=p.user_id
-              AND j.draft_id=p.draft_id AND j.prompt_package_id=p.prompt_package_id
-          ), current_sheets AS (
+          ${portalPublications}, current_sheets AS (
             SELECT DISTINCT ON (root) lesson_id, html_url, root
             FROM publications
             WHERE publication_sequence > 0 AND html_url ~ $2

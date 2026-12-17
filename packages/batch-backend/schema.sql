@@ -1390,6 +1390,18 @@ CREATE TABLE public.google_oauth_grants (
     CONSTRAINT google_oauth_grants_status_check CHECK ((status = ANY (ARRAY['active'::text, 'reconnect_required'::text, 'disconnected'::text])))
 );
 
+CREATE TABLE public.homework_email_outbox (
+    job_id uuid NOT NULL,
+    enrollment_id uuid NOT NULL,
+    mailbox_hash bytea NOT NULL,
+    status text DEFAULT 'pending'::text NOT NULL,
+    due_at timestamp with time zone DEFAULT now() NOT NULL,
+    first_attempt_at timestamp with time zone,
+    attempts integer DEFAULT 0 NOT NULL,
+    accepted_at timestamp with time zone,
+    CONSTRAINT homework_email_outbox_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'accepted'::text, 'suppressed'::text, 'expired'::text, 'failed'::text])))
+);
+
 CREATE TABLE public.homework_generation_settings (
     singleton boolean DEFAULT true NOT NULL,
     model text NOT NULL,
@@ -2087,7 +2099,10 @@ CREATE TABLE public.student_portal_enrollments (
     email text NOT NULL,
     google_subject text,
     revoked_at timestamp with time zone,
-    CONSTRAINT student_portal_enrollments_email_check CHECK (((email = lower(btrim(email))) AND (email <> ''::text)))
+    verified_email text,
+    homework_email_enabled boolean DEFAULT false NOT NULL,
+    CONSTRAINT student_portal_enrollments_email_check CHECK (((email = lower(btrim(email))) AND (email <> ''::text))),
+    CONSTRAINT verified_portal_mailbox CHECK (((verified_email IS NULL) OR ((verified_email = email) AND (google_subject IS NOT NULL))))
 );
 
 CREATE TABLE public.student_portal_google_attempts (
@@ -2510,6 +2525,9 @@ ALTER TABLE ONLY public.google_oauth_grants
 ALTER TABLE ONLY public.google_oauth_grants
     ADD CONSTRAINT google_oauth_grants_workspace_id_authorizing_user_id_issuer_key UNIQUE (workspace_id, authorizing_user_id, issuer, subject, client_id);
 
+ALTER TABLE ONLY public.homework_email_outbox
+    ADD CONSTRAINT homework_email_outbox_pkey PRIMARY KEY (job_id);
+
 ALTER TABLE ONLY public.homework_generation_settings
     ADD CONSTRAINT homework_generation_settings_pkey PRIMARY KEY (singleton);
 
@@ -2723,6 +2741,8 @@ ALTER TABLE ONLY public.workspaces
 CREATE INDEX calendar_operations_dispatch ON public.calendar_operations USING btree (due_at) WHERE (state = ANY (ARRAY['pending'::text, 'running'::text, 'retry_wait'::text]));
 
 CREATE INDEX google_oauth_attempts_browser_pending ON public.google_oauth_attempts USING btree (browser_binding_hash) WHERE (status = ANY (ARRAY['pending'::text, 'claimed'::text]));
+
+CREATE INDEX homework_email_due ON public.homework_email_outbox USING btree (due_at) WHERE (status = 'pending'::text);
 
 CREATE UNIQUE INDEX homework_memory_replay_key ON public.homework_memory_entries USING btree (assignment_lineage_key, ((generation_notes ->> 'replayKey'::text))) WHERE (((generation_notes ->> 'replayKey'::text) IS NOT NULL) AND ((generation_notes ->> 'pendingEntryId'::text) IS NULL));
 
@@ -3282,6 +3302,12 @@ ALTER TABLE ONLY public.google_oauth_grants
 
 ALTER TABLE ONLY public.google_oauth_grants
     ADD CONSTRAINT google_oauth_grants_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id);
+
+ALTER TABLE ONLY public.homework_email_outbox
+    ADD CONSTRAINT homework_email_outbox_enrollment_id_fkey FOREIGN KEY (enrollment_id) REFERENCES public.student_portal_enrollments(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.homework_email_outbox
+    ADD CONSTRAINT homework_email_outbox_job_id_fkey FOREIGN KEY (job_id) REFERENCES public.jobs(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.homework_generations
     ADD CONSTRAINT homework_generations_prompt_package_id_fkey FOREIGN KEY (prompt_package_id) REFERENCES public.prompt_packages(id) ON DELETE CASCADE;
@@ -3872,5 +3898,6 @@ VALUES
   ('0085_homework_memory_handoffs', 'cb02009a3107490e839e0ae6b236a79d1a291b66d67f49a58628951e5c376966', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0086_homework_generation', '3f0a0b423eb0cc57e08cfbad5173bf2dfe4510a16b5af2a0cddfe982eefe6d24', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0087_student_portal', 'deefcfa6da5c7fd02f5442c637eca104190d102f3380e4f908c3bd876bf6837b', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
-  ('0088_student_materials', 'f8cde91338bf01659dd40a5000dee639eb816c917abf41b3ec49c26ba078e73e', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
+  ('0088_student_materials', 'f8cde91338bf01659dd40a5000dee639eb816c917abf41b3ec49c26ba078e73e', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
+  ('0089_homework_email', '8c1939fc58ae0baff6f9d0d3a09901125dd49a89aec095aea18fa12254005cd9', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
 ON CONFLICT (id) DO NOTHING;

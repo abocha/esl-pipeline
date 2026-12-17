@@ -15,6 +15,7 @@ import { requireTypedAssignment } from '../application/historical-assignment.js'
 import { buildLearningPresetProvenance } from '../application/learning-preset.js';
 import { createPgPool, withPgClient } from '../infrastructure/db.js';
 import { logger } from '../infrastructure/logger.js';
+import { enqueueHomeworkEmail } from './homework-email.js';
 import { recordHomeworkMemoryHandoff } from './homework-memory-repository.js';
 import { JobActionType } from './job-actions.js';
 import {
@@ -1105,6 +1106,9 @@ export async function updateJobStateAndResult(args: {
       );
       const published = result.rows[0];
       if (publication && published?.student_id && published.assignment_artifact) {
+        if (process.env.STUDENT_HOMEWORK_EMAIL_ENABLED === 'true' && published.lesson_id) {
+          await enqueueHomeworkEmail(client, id, publication.rootId);
+        }
         await recordHomeworkMemoryHandoff(client, {
           assignmentLineageKey: publication.rootId,
           jobId: id,

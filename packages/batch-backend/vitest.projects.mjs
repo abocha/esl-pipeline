@@ -20,6 +20,7 @@ const postgresFiles = [
   'integration.student-area-authorization.test.ts',
   'transport.mcp-oauth.postgres.test.ts',
   'transport.student-portal.postgres.test.ts',
+  'homework-email.postgres.test.ts',
   'domain.job-repository.test.ts',
   'domain.generation-budget-repository.test.ts',
   'domain.homework-generations.test.ts',

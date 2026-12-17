@@ -1227,3 +1227,37 @@ or sign out between learners. Anna has seven credits and Boris has two. Boris is
 Check his session and a fresh login after revocation. Restart the harness and sign in again for a
 new pair. Stop it with Ctrl+C. For automated coverage, run the PostgreSQL project with
 `tests/transport.student-portal.postgres.test.ts` on a separate disposable test database.
+
+### Homework publication email (ESL-129, disabled by default)
+
+Migration 0089 adds a PostgreSQL outbox and enrollment fields. No backfill. The batch worker
+requires `STUDENT_HOMEWORK_EMAIL_ENABLED=true` to enqueue and dispatch. Without a configured
+`RESEND_API_KEY` dispatch stays paused. The portal must be available at
+`https://learner.eslpipeline.com/portal` before any future rollout. The isolated closed-pilot
+worksheet server uses its own URL scheme and is excluded.
+
+Delivery requires an active enrollment, explicit `homework_email_enabled` (default false, no
+settings UI in this slice), and a matching Google-authoritative sign-in after migration.
+An approved address or bound subject alone is insufficient. Changing the enrollment email
+requires clearing `verified_email` and resetting consent. Recheck the same enrollment, mailbox,
+permission and portal visibility before each attempt.
+
+The existing successful HTML transition compares content with the preceding visible version
+under the assignment root lock. It commits the outbox row with the job. A return from A to B
+to A counts as a change. No network call occurs inside publication. The worker leases a row
+for two minutes and uses the job UUID for a stable Resend key. A timeout, 408, 409, 429 or 5xx
+retries with backoff (1–64 minutes). After 23 hours from first claim, unresolved attempts
+expire to avoid replay outside [Resend's 24-hour window](https://resend.com/docs/dashboard/emails/idempotency-keys).
+An uncertain outcome can therefore leave a message undelivered. Terminal rows remain while
+the job and enrollment exist. `accepted` means provider acceptance only.
+
+To try locally, use the [validation prerequisites](#validation) and a fresh disposable
+`BATCH_BACKEND_TEST_PG` database ending in `_test`. The test supplies synthetic enrollments,
+a fake key and a fake HTTP transport. No Redis, Google login or outbound mail is needed.
+
+```bash
+pnpm --filter @esl-pipeline/batch-backend exec vitest run --config vitest.config.ts --project postgres tests/homework-email.postgres.test.ts
+```
+
+When integrating Materials (#549), keep both 0088 and 0089 in the compatibility manifest
+and regenerate the baseline from the combined migration chain.
