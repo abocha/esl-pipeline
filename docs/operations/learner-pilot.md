@@ -4,7 +4,7 @@
 
 - Audience: operators and maintainers preparing the learner portal.
 - Authority Level: operations runbook.
-- Last Verified Against: 2026-12-17 isolated PostgreSQL and loopback ingress exercises; no production change.
+- Last Verified Against: 2026-12-17 v25.15.0 closed-pilot report and isolated ESL-135–138 verification; no pilot settings changed in this pass.
 - Owner: founder-maintainer + automation agents.
 - Review Cadence: before any learner rollout or routing change.
 - Status: `runbook`.
@@ -56,10 +56,18 @@ Resend acceptance is not proof of receipt.
 
 ## 3. Calendar and Telegram
 
-- Use a separate selected **test calendar**. Enable booking, set workspace hours and overrides
-  in the teacher card, then allow that learner to book. Empty hours mean no slots. The workspace
-  clock defines days; the portal shows times in the learner's clock. A date override with zero
-  windows closes the day. A recurring window that crosses an ambiguous DST transition is skipped.
+- Use a separate selected **test lesson calendar**. In Schedule → Teaching calendar → Manage → Learner booking,
+  set regular hours, date-specific hours and limits. The settings apply to all eligible learners.
+  In the student's Overview, explicitly allow that learner to book. The workspace clock defines
+  civil dates; the learner sees times in their own clock. **Use regular hours** removes the special
+  rule, **Closed all day** replaces regular hours with none, and **Custom hours for this date**
+  replaces all hours with the entered open windows. A window crossing an ambiguous DST transition is skipped.
+- Add other readable calendars under the same settings only if their busy times should block slots.
+  The lesson calendar is always checked and is the only place ESL writes. The connected Google
+  account must be able to list events on each selected source; a free/busy-only ACL is insufficient
+  without another scope. An incomplete read means unknown availability, not an empty calendar.
+  Cancellation of an existing eligible lesson does not need these reads. Changing the writable
+  calendar requires reviewing saved conflict selections. Use test calendars only for the closed pilot.
 - An explicit request key, a connection lock and pending reservations serialize ESL claims.
   Google remains an external calendar: its event insertion is not atomic with a free/busy query.
   Check availability at acceptance and again before the write. Unconfirmed work is shown as pending;
@@ -81,6 +89,30 @@ Resend acceptance is not proof of receipt.
   Bot sends are not idempotent: persist an attempt before sending and do not retry or fall back
   after an uncertain response. No live bots, Calendar writes or deliveries are tested by CI.
   Payment alerts, general reminders and legacy bot retirement are separate work.
+
+## Next pilot: Telegram consent diagnosis
+
+The previous closed pilot verified Telegram sign-in, but message consent did not persist. A failure
+shown at the consent screen does not establish the source. After an approved build with diagnostics
+is running, use the already linked synthetic learner and try **Allow bot messages** once in the same
+browser. Read the one backend log event named `learner_telegram_callback` at that time and share only
+the `mode` and `stage` fields. Do not copy the callback URL, cookies, codes, ID token or provider
+response. The browser continues to show generic errors.
+
+- `callback_*`, `attempt_*` or `session_mismatch`: check the same-browser, still-active attempt before
+  investigating Telegram claims. Declining leaves settings unchanged.
+- `token_exchange`, `token_response`, `token_*`: check the token exchange or verified token validation.
+  `profile_id_missing/type/range` distinguishes a missing, wrongly typed or invalid signed profile ID.
+  `bot_scope_missing` indicates the provider explicitly reported a scope without bot access.
+- `binding_unavailable`, `mailbox_unverified`, `subject_mismatch`, `bot_unavailable`, `persist`:
+  check the linked account, dedicated bot configuration and storage boundary, not the outbound sender.
+- `saved` means the storage transaction committed. Check the Settings toggle after reloading. Only
+  after separate approval, trigger one test notification and confirm one Telegram copy and no
+  email. Neither a token audit nor simulated provider checks establish live delivery.
+
+Migration 0092 adds policy and consent fences; do not switch to an old worker that would ignore
+the selected calendars. Preflight rejects duplicate learner feature keys before loading settings,
+without printing any values.
 
 ## Stop / roll back
 

@@ -5,9 +5,17 @@ import { permitted } from '../domain/portal-access.js';
 import { portalTokenHash } from '../domain/student-portal-store.js';
 import { botAvailable, sendStudentTelegram } from '../infrastructure/student-telegram.js';
 
+function scheduleNoticesEnabled() {
+  return (
+    process.env.STUDENT_PORTAL_ENABLED === 'true' &&
+    process.env.STUDENT_BOOKING_ENABLED === 'true' &&
+    process.env.STUDENT_BOOKING_NOTICES_ENABLED === 'true'
+  );
+}
+
 // A queued operation is not a confirmation. Only enqueue after the Calendar projection succeeded.
 export async function enqueueBookingNotice(db: PoolClient, operation: string) {
-  if (process.env.STUDENT_BOOKING_NOTICES_ENABLED !== 'true') return;
+  if (!scheduleNoticesEnabled()) return;
   await db.query(
     `INSERT INTO portal_booking_notices(request_id,channel,recipient_hash)
  SELECT r.id,CASE WHEN e.telegram_messages AND $2 THEN 'telegram' ELSE 'email' END,
@@ -22,7 +30,7 @@ export async function enqueueBookingNotice(db: PoolClient, operation: string) {
 }
 
 export async function dispatchBookingNotice(key?: string) {
-  if (process.env.STUDENT_BOOKING_NOTICES_ENABLED !== 'true') return;
+  if (!scheduleNoticesEnabled()) return;
   const row = await calendarTransaction(async (db) => {
     const n = (
       await db.query<{
@@ -70,7 +78,7 @@ export async function dispatchBookingNotice(key?: string) {
     subject + '. Откройте расписание: https://learner.eslpipeline.com/portal?tab=schedule';
   let status = 'accepted';
   if (row.channel === 'telegram') {
-    if (!(await sendStudentTelegram(row.recipient, text))) status = 'failed';
+    status = await sendStudentTelegram(row.recipient, text);
   } else {
     const response = await fetch('https://api.resend.com/emails', {
       method: 'POST',

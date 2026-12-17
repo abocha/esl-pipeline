@@ -1155,7 +1155,9 @@ grant access to teacher routes. No enrollment is created by the migration.
 Before enabling on a live installation, verify the single-use callback and signed-out/unenrolled
 states with a non-admin account, and check that two synthetic learners see only their own schedule
 and published homework. Owners and admins manage access in the student Overview. Sign-in codes, Telegram and booking have
-separate switches. See [controlled rollout](../../docs/operations/learner-pilot.md).
+separate switches. Calendar settings hold workspace-wide booking policy; the learner card holds the individual grant and late-change requests.
+The lesson calendar is the only writable source; configured readable calendars contribute only availability. An incomplete read never produces bookable slots.
+See [controlled rollout and sanitized Telegram diagnosis](../../docs/operations/learner-pilot.md).
 
 The portal reads timetable, lesson history, linked worksheets and billing in one session-scoped
 query. The lesson route loads only verified confirmed transcript text and rechecks authorization

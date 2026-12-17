@@ -4,9 +4,12 @@ import { z } from 'zod';
 import { calendarTransaction } from '../domain/calendar-repository.js';
 import { createSession, getEnrollment, permitted } from '../domain/portal-access.js';
 import { portalToken, portalTokenHash } from '../domain/student-portal-store.js';
+import { logger } from '../infrastructure/logger.js';
 import {
   botAvailable,
   type TelegramPurpose,
+  TelegramVerificationError,
+  type TelegramVerifyFailure,
   telegramProvider,
 } from '../infrastructure/student-telegram.js';
 import {
@@ -100,71 +103,143 @@ export function registerTelegram(portal: FastifyInstance, provider: Provider) {
   });
   portal.get('/auth/telegram/callback', async (req, reply) => {
     const query = z
-      .object({ state: randomToken, code: z.string().min(1).max(4096) })
+      .union([
+        z.object({
+          state: randomToken,
+          code: z.string().min(1).max(4096),
+          error: z.undefined().optional(),
+        }),
+        z.object({
+          state: randomToken,
+          error: z.string().min(1).max(128),
+          code: z.undefined().optional(),
+        }),
+      ])
       .safeParse(req.query);
     const browser = randomToken.safeParse(req.cookies[cookie]);
-    const failed = '/portal?login=failed';
-    if (!query.success || !browser.success) return reply.redirect(failed);
-    const attempt = await calendarTransaction(
-      async (db) =>
-        (
-          await db.query<Attempt>(
-            `DELETE FROM student_portal_telegram_attempts
-      WHERE state_hash=$1 AND browser_hash=$2 AND expires_at>now() RETURNING verifier,nonce,mode,session_hash`,
-            [portalTokenHash(query.data.state), portalTokenHash(browser.data)],
-          )
-        ).rows[0],
-    );
-    if (!attempt) return reply.redirect(failed);
+    let mode: TelegramPurpose | 'unknown' = 'unknown';
+    type Stage =
+      | TelegramVerifyFailure
+      | 'callback_query'
+      | 'callback_cookie'
+      | 'attempt_store'
+      | 'attempt_missing'
+      | 'session_mismatch'
+      | 'declined'
+      | 'verification'
+      | 'attempt_invalidated'
+      | 'binding_unavailable'
+      | 'mailbox_unverified'
+      | 'subject_mismatch'
+      | 'bot_unavailable'
+      | 'persist'
+      | 'saved';
+    const observe = (stage: Stage) =>
+      logger.info('Learner Telegram callback', { event: 'learner_telegram_callback', mode, stage });
+    const failure = (stage: Stage) => {
+      observe(stage);
+      return reply.redirect(
+        mode === 'login' || mode === 'unknown'
+          ? '/portal?login=failed'
+          : settings + '&error=telegram',
+      );
+    };
+    if (!query.success) return failure('callback_query');
+    if (!browser.success) return failure('callback_cookie');
+    const state = portalTokenHash(query.data.state);
+    let attempt: Attempt | undefined;
+    try {
+      attempt = await calendarTransaction(
+        async (db) =>
+          (
+            await db.query<Attempt>(
+              `UPDATE student_portal_telegram_attempts SET claimed_at=now()
+        WHERE state_hash=$1 AND browser_hash=$2 AND expires_at>now() AND claimed_at IS NULL
+        RETURNING verifier,nonce,mode,session_hash`,
+              [state, portalTokenHash(browser.data)],
+            )
+          ).rows[0],
+      );
+    } catch {
+      return failure('attempt_store');
+    }
+    if (!attempt) return failure('attempt_missing');
+    const claimed = attempt;
+    mode = claimed.mode;
     reply.clearCookie(cookie, cookieOptions);
     const token = sessionToken(req);
-    if (attempt.mode !== 'login' && attempt.session_hash !== portalTokenHash(token))
-      return reply.redirect(settings + '&error=telegram');
+    if (mode !== 'login' && (!token || claimed.session_hash !== portalTokenHash(token)))
+      return failure('session_mismatch');
+    if (!query.data.code) {
+      observe('declined');
+      return reply.redirect(mode === 'login' ? '/portal' : settings);
+    }
+
+    let identity: Awaited<ReturnType<Provider['verify']>>;
     try {
-      const identity = await provider.verify(
-        query.data.code,
-        attempt.verifier,
-        attempt.nonce,
-        attempt.mode,
-      );
-      const session = portalToken();
-      const ok = await calendarTransaction(async (db) => {
-        if (attempt.mode === 'login') {
+      identity = await provider.verify(query.data.code, claimed.verifier, claimed.nonce, mode);
+    } catch (error) {
+      return failure(error instanceof TelegramVerificationError ? error.stage : 'verification');
+    }
+
+    const session = portalToken();
+    try {
+      const result = await calendarTransaction(async (db): Promise<Stage> => {
+        // Lock enrollment before consuming an attempt, in the same order used by disconnect/revoke.
+        // A settings change while the provider was in flight can remove this claimed attempt.
+        if (claimed.mode === 'login') {
           const found = (
             await db.query<{ id: string; student_id: string; email: string }>(
               'SELECT id,student_id,email FROM student_portal_enrollments WHERE telegram_subject=$1 AND revoked_at IS NULL FOR UPDATE',
               [identity.subject],
             )
           ).rows[0];
-          if (!found || !permitted(found.student_id, found.email)) return false;
+          if (!found || !permitted(found.student_id, found.email)) return 'binding_unavailable';
+          const finished = await db.query(
+            'DELETE FROM student_portal_telegram_attempts WHERE state_hash=$1 AND claimed_at IS NOT NULL AND expires_at>now()',
+            [state],
+          );
+          if (!finished.rowCount) return 'attempt_invalidated';
           await createSession(db, found.id, session);
-          return true;
+          return 'saved';
         }
         const e = await getEnrollment(db, token);
-        if (!e || !e.verified || (e.telegram_subject && e.telegram_subject !== identity.subject))
-          return false;
-        if (attempt.mode === 'messages') {
-          if (!botAvailable() || !identity.chatId || e.telegram_subject !== identity.subject)
-            return false;
+        if (!e) return 'binding_unavailable';
+        if (!e.verified) return 'mailbox_unverified';
+        if (e.telegram_subject && e.telegram_subject !== identity.subject)
+          return 'subject_mismatch';
+        if (claimed.mode === 'messages') {
+          if (e.telegram_subject !== identity.subject) return 'subject_mismatch';
+          if (!botAvailable()) return 'bot_unavailable';
+          if (!identity.chatId) return 'profile_id_missing';
+        }
+        const finished = await db.query(
+          'DELETE FROM student_portal_telegram_attempts WHERE state_hash=$1 AND claimed_at IS NOT NULL AND expires_at>now()',
+          [state],
+        );
+        if (!finished.rowCount) return 'attempt_invalidated';
+        if (claimed.mode === 'messages') {
           await db.query(
             'UPDATE student_portal_enrollments SET telegram_chat_id=$1,telegram_messages=true WHERE id=$2',
             [identity.chatId, e.id],
           );
-        } else
+        } else {
           await db.query('UPDATE student_portal_enrollments SET telegram_subject=$1 WHERE id=$2', [
             identity.subject,
             e.id,
           ]);
-        return true;
+        }
+        return 'saved';
       });
-      if (!ok) throw Error('Not linked');
-      if (attempt.mode === 'login')
-        return reply
-          .setCookie(sessionCookie, session, { ...cookieOptions, maxAge: 28800 })
-          .redirect('/portal');
-      return reply.redirect(settings);
+      if (result !== 'saved') return failure(result);
+      observe('saved');
+      return mode === 'login'
+        ? reply
+            .setCookie(sessionCookie, session, { ...cookieOptions, maxAge: 28800 })
+            .redirect('/portal')
+        : reply.redirect(settings);
     } catch {
-      return reply.redirect(attempt.mode === 'login' ? failed : settings + '&error=telegram');
+      return failure('persist');
     }
   });
 }

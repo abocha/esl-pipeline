@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRevalidator } from 'react-router-dom';
 
 import { portalRequest } from './portalRequest';
@@ -6,6 +6,7 @@ import { portalRequest } from './portalRequest';
 type Entry = { id: string; startsAt: string; duration: number };
 type View = {
   slots: string[];
+  availability?: 'known' | 'unavailable';
   lessons: Entry[];
   duration: number;
   notice: number;
@@ -27,7 +28,10 @@ export function PortalBooking({ zone, en }: { zone: string; en: boolean }) {
     [sending, send] = useState(false),
     [selected, setSelected] = useState<Entry>(),
     [message, show] = useState(''),
-    [key, remember] = useState('');
+    [key, remember] = useState(''),
+    [uncertain, setUncertain] = useState<object | null>(null);
+  const flight = useRef(false);
+  const busyAction = sending || uncertain !== null;
   const { move } = query;
   const select = (move: string) => setQuery({ move });
   const date = new Intl.DateTimeFormat(en ? 'en-GB' : 'ru-RU', {
@@ -88,17 +92,20 @@ export function PortalBooking({ zone, en }: { zone: string; en: boolean }) {
     source && cutoff !== undefined && Date.parse(source.startsAt) - Date.now() < cutoff * 3600000,
   );
   async function submit() {
-    if (!key || sending) return;
+    if (!key || flight.current) return;
+    const request = uncertain ?? {
+      key,
+      action: move ? 'move' : source ? 'cancel' : 'book',
+      ...(source ? { lessonId: source.id, expectedStartsAt: source.startsAt } : {}),
+      ...(!source || move ? { startsAt: slot } : {}),
+    };
+    flight.current = true;
     send(true);
     fail('');
     show('');
     try {
-      const result = await portalRequest<{ state: string }>('booking', 'POST', {
-        key,
-        action: move ? 'move' : source ? 'cancel' : 'book',
-        ...(source ? { lessonId: source.id, expectedStartsAt: source.startsAt } : {}),
-        ...(!source || move ? { startsAt: slot } : {}),
-      });
+      const result = await portalRequest<{ state: string }>('booking', 'POST', request);
+      setUncertain(null);
       show(
         result.state === 'review'
           ? t(
@@ -112,20 +119,25 @@ export function PortalBooking({ zone, en }: { zone: string; en: boolean }) {
       );
       refresh();
     } catch (err) {
-      fail(err instanceof Error && err.message === '409' ? 'changed' : 'uncertain');
+      if (err instanceof Error && err.message === '409' && !uncertain) fail('changed');
+      else {
+        setUncertain(request);
+        fail('uncertain');
+      }
     } finally {
+      flight.current = false;
       send(false);
     }
   }
   const slots = data?.slots?.filter((s) => s !== source?.startsAt) ?? [];
   const days = [...new Set(slots.map(dateLabel))];
   const shown = days.includes(day) ? day : days[0];
-  if (!data && !error && !busy) return null;
+  if (!data && !error) return null;
   return (
     <section className="sp-controls sp-booking" aria-busy={busy || sending}>
       <div className="sp-choice">
         <h2>{t('Запись на урок', 'Book a lesson')}</h2>
-        <button disabled={sending || busy} onClick={refresh}>
+        <button disabled={busyAction || busy} onClick={refresh}>
           {t('Обновить', 'Refresh')}
         </button>
       </div>
@@ -143,10 +155,20 @@ export function PortalBooking({ zone, en }: { zone: string; en: boolean }) {
                   'Availability or rules changed. Refresh the schedule.',
                 )
               : t(
-                  'Не удалось проверить результат. Обновите расписание перед новой попыткой.',
-                  'Result uncertain. Refresh the schedule before trying again.',
+                  'Не удалось проверить результат. Проверьте тот же запрос, чтобы не создать новую запись.',
+                  'Result uncertain. Check the same request so you don’t create a new booking.',
                 )}
         </p>
+      )}
+      {uncertain && (
+        <button
+          type="button"
+          className="sp-action"
+          disabled={sending}
+          onClick={() => void submit()}
+        >
+          {t('Проверить тот же запрос', 'Check the same request')}
+        </button>
       )}
       {busy ? (
         <small>{t('Проверяем календарь…', 'Checking calendar…')}</small>
@@ -154,6 +176,14 @@ export function PortalBooking({ zone, en }: { zone: string; en: boolean }) {
         data?.lessons &&
         error !== 'calendar' && (
           <>
+            {data.availability === 'unavailable' && (
+              <p role="alert">
+                {t(
+                  'Не удалось подтвердить свободные часы. Отменить существующий урок всё ещё можно.',
+                  'Availability could not be confirmed. You can still cancel an existing lesson.',
+                )}
+              </p>
+            )}
             {data.pending.map((p) => (
               <p key={p.id} role="status">
                 {p.state === 'review'
@@ -171,7 +201,7 @@ export function PortalBooking({ zone, en }: { zone: string; en: boolean }) {
                   <div className="sp-choice" key={l.id}>
                     <strong>{label(l.startsAt)}</strong>
                     <button
-                      disabled={sending}
+                      disabled={busyAction || data.availability === 'unavailable'}
                       aria-pressed={move === l.id}
                       onClick={() => {
                         setSelected(undefined);
@@ -184,10 +214,10 @@ export function PortalBooking({ zone, en }: { zone: string; en: boolean }) {
                       {t('Перенести', 'Move')}
                     </button>
                     <button
-                      disabled={sending}
+                      disabled={busyAction}
                       aria-pressed={selected?.id === l.id}
                       onClick={() => {
-                        select('');
+                        if (move) select('');
                         setSelected(l);
                         choose('');
                         show('');
@@ -206,7 +236,7 @@ export function PortalBooking({ zone, en }: { zone: string; en: boolean }) {
                   {move ? t('Перенос', 'Moving') : t('Отмена', 'Cancelling')} ·{' '}
                   {label(source.startsAt)}
                 </strong>
-                <button onClick={refresh} disabled={sending}>
+                <button onClick={refresh} disabled={busyAction}>
                   {t('Назад', 'Back')}
                 </button>
               </div>
@@ -223,7 +253,7 @@ export function PortalBooking({ zone, en }: { zone: string; en: boolean }) {
                       {days.map((d) => (
                         <button
                           aria-pressed={shown === d}
-                          disabled={sending}
+                          disabled={busyAction}
                           key={d}
                           onClick={() => {
                             chooseDay(d);
@@ -242,7 +272,7 @@ export function PortalBooking({ zone, en }: { zone: string; en: boolean }) {
                           <button
                             key={s}
                             aria-pressed={slot === s}
-                            disabled={sending}
+                            disabled={busyAction}
                             onClick={() => {
                               choose(s);
                               remember(crypto.randomUUID());
@@ -253,9 +283,9 @@ export function PortalBooking({ zone, en }: { zone: string; en: boolean }) {
                         ))}
                     </div>
                   </>
-                ) : (
+                ) : data.availability !== 'unavailable' ? (
                   <p>{t('Свободных мест пока нет.', 'No slots available right now.')}</p>
-                )}
+                ) : null}
               </>
             )}
             <small>
@@ -286,7 +316,7 @@ export function PortalBooking({ zone, en }: { zone: string; en: boolean }) {
                 {slot && <strong>{label(slot)}</strong>}
                 <button
                   className="sp-action"
-                  disabled={sending || !!error || !key}
+                  disabled={busyAction || !!error || !key}
                   onClick={() => void submit()}
                 >
                   {late

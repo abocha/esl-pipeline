@@ -18,6 +18,12 @@ import {
   retryCalendarOperation,
   reviewCalendarOperation,
 } from '../../application/calendar-scheduling.js';
+import {
+  portalConflictChoices,
+  portalPolicyChange,
+  readPortalPolicy,
+  savePortalPolicy,
+} from '../../application/portal-booking-settings.js';
 import { CalendarError } from '../../domain/calendar-repository.js';
 import { CalendarConnectionError } from '../../domain/google-connection-repository.js';
 import { GoogleCalendarError } from '../../infrastructure/google-calendar-client.js';
@@ -38,11 +44,14 @@ export function registerCalendarSchedulingRoutes(
       request: import('fastify').FastifyRequest,
     ) => Promise<unknown>,
     status = 200,
+    providerAction = false,
   ) => {
     app.route({
       method,
       url: path,
-      preHandler: context.authenticate,
+      preHandler: providerAction
+        ? [context.authenticate, context.uploadRateLimitMiddleware]
+        : context.authenticate,
       handler: async (request, reply) => {
         reply.header('Cache-Control', 'no-store');
         try {
@@ -66,6 +75,22 @@ export function registerCalendarSchedulingRoutes(
       },
     });
   };
+  route('GET', `${base}/learner-booking`, readPortalPolicy);
+  route(
+    'GET',
+    `${base}/learner-booking/calendars`,
+    (workspace, user) => portalConflictChoices(workspace, user),
+    200,
+    true,
+  );
+  route(
+    'POST',
+    `${base}/learner-booking`,
+    (workspace, user, request) =>
+      savePortalPolicy(workspace, user, portalPolicyChange.parse(request.body)),
+    200,
+    true,
+  );
   route('GET', `${base}/scheduling-status`, (workspace, user) =>
     getCalendarSchedulingStatus(workspace, user),
   );

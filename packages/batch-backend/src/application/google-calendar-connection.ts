@@ -12,6 +12,7 @@ import {
   CalendarConnectionError,
   calendarCredentialServices,
   calendarTransaction,
+  getCalendarAccess,
 } from '../domain/google-connection-repository.js';
 
 interface GrantRow {
@@ -147,13 +148,24 @@ export async function getCalendarConnectionStatus(
   });
 }
 
-async function fetchCalendars(accessToken: string): Promise<CalendarSelectionDto[]> {
-  const calendars: CalendarSelectionDto[] = [];
+type CalendarListEntry = Omit<CalendarSelectionDto, 'accessRole'> & { accessRole: string };
+
+async function fetchCalendars(accessToken: string, mode: 'write'): Promise<CalendarSelectionDto[]>;
+async function fetchCalendars(accessToken: string, mode: 'read'): Promise<CalendarListEntry[]>;
+async function fetchCalendars(
+  accessToken: string,
+  mode: 'write' | 'read',
+): Promise<CalendarListEntry[]> {
+  const calendars: CalendarListEntry[] = [];
+  const roles =
+    mode === 'write'
+      ? ['owner', 'writer']
+      : ['owner', 'writer', 'writerWithoutPrivateAccess', 'reader'];
   let pageToken: string | undefined;
   const seen = new Set<string>();
   do {
     const url = new URL('https://www.googleapis.com/calendar/v3/users/me/calendarList');
-    url.searchParams.set('minAccessRole', 'writer');
+    url.searchParams.set('minAccessRole', mode === 'write' ? 'writer' : 'reader');
     url.searchParams.set('maxResults', '250');
     if (pageToken) url.searchParams.set('pageToken', pageToken);
     const response = await fetch(url, {
@@ -187,7 +199,8 @@ async function fetchCalendars(accessToken: string): Promise<CalendarSelectionDto
         typeof item.id === 'string' &&
         typeof item.summary === 'string' &&
         typeof item.timeZone === 'string' &&
-        (item.accessRole === 'writer' || item.accessRole === 'owner') &&
+        typeof item.accessRole === 'string' &&
+        roles.includes(item.accessRole) &&
         !item.deleted
       )
         calendars.push({
@@ -204,12 +217,19 @@ async function fetchCalendars(accessToken: string): Promise<CalendarSelectionDto
   return calendars;
 }
 
+// Save/time checks use the grant attached to the selected teaching calendar, never a teacher's pending grant.
+export async function listGoogleBusyCalendars(connectionId: string, generation: number) {
+  const { accessToken } = await getCalendarAccess(connectionId, generation);
+  const options = await fetchCalendars(accessToken, 'read');
+  return options.map(({ id, summary, timeZone }) => ({ id, summary, timeZone }));
+}
+
 export async function listGoogleLessonCalendars(
   workspaceId: string,
   userId: string,
 ): Promise<CalendarSelectionDto[]> {
   const { grant, accessToken } = await pendingGrantAccess(workspaceId, userId);
-  const result = await fetchCalendars(accessToken);
+  const result = await fetchCalendars(accessToken, 'write');
   // A role change while the request was in flight must also fence the response.
   await calendarTransaction(async (client) => {
     await assertWorkspaceCalendarRole(client, workspaceId, userId, true);
@@ -229,7 +249,7 @@ export async function selectGoogleLessonCalendar(
   confirmReplacement: boolean,
 ): Promise<CalendarConnectionDto> {
   const { grant, accessToken } = await pendingGrantAccess(workspaceId, userId);
-  const selected = (await fetchCalendars(accessToken)).find(
+  const selected = (await fetchCalendars(accessToken, 'write')).find(
     (calendar) => calendar.id === calendarId,
   );
   if (!selected) throw new CalendarConnectionError('google_calendar_not_writable', 400);

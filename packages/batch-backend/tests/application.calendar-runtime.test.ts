@@ -33,6 +33,7 @@ import {
 } from '../src/application/calendar-sync.js';
 import { defaultRules } from '../src/application/portal-availability.js';
 import { bookingView, submitBooking } from '../src/application/portal-booking.js';
+import { readPortalPolicy, savePortalPolicy } from '../src/application/portal-booking-settings.js';
 import { dispatchBookingNotice } from '../src/application/portal-notices.js';
 import { getStudentActivity } from '../src/application/student-activity.js';
 import {
@@ -402,6 +403,169 @@ describePg('Calendar durable runtime with PostgreSQL and a controlled provider',
       (await q('SELECT status,consumes_credit FROM student_lessons WHERE id=$1', [lesson.id]))
         .rows[0],
     ).toEqual({ status: 'canceled', consumes_credit: false });
+  });
+
+  it('uses two read-only calendars for availability and rechecks them before writing only to the lesson calendar', async ({
+    onTestFinished,
+  }) => {
+    vi.stubEnv('STUDENT_PORTAL_ENABLED', 'true');
+    vi.stubEnv('STUDENT_BOOKING_ENABLED', 'true');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    const token = portalToken(),
+      email = student + '@example.test';
+    await q(
+      'INSERT INTO student_portal_enrollments(student_id,workspace_id,email,booking_enabled) VALUES($1,$2,$3,true)',
+      [student, workspace, email],
+    );
+    expect(
+      await portalStore.startSession(
+        { subject: student, email, googleControlsMailbox: true },
+        token,
+      ),
+    ).toBe(true);
+    const rules = {
+      ...defaultRules,
+      buffer: 0,
+      notice: 0,
+      move: 0,
+      cancel: 0,
+      horizon: 4,
+      weekly: Array.from({ length: 7 }, (_, weekday) => ({
+        weekday,
+        start: '09:00',
+        end: '17:00',
+      })),
+    };
+    const choose = (id: string) => ({ id, summary: id, timeZone: 'Asia/Bangkok' });
+    const first = 'read-a@example.test',
+      second = 'read-b@example.test';
+    const list = vi.fn(async () => [choose(first), choose(second)]);
+    await expect(readPortalPolicy(workspace, member)).rejects.toThrow(
+      'calendar_permission_changed',
+    );
+    await expect(
+      savePortalPolicy(
+        workspace,
+        owner,
+        { connectionId: connection, version: null, rules, conflictIds: ['other'] },
+        list,
+      ),
+    ).rejects.toThrow('conflict_calendar_unavailable');
+    const initial = await savePortalPolicy(
+      workspace,
+      owner,
+      { connectionId: connection, version: null, rules, conflictIds: [] },
+      list,
+    );
+    const f = providerFixture();
+    const sources = new Map<string, GoogleCalendarPage>();
+    let missing: string | undefined;
+    const busyEvents = vi.fn(
+      async (connectionId: string, _g: string, range: { pageToken?: string }, extra?: string) => {
+        expect(connectionId).toBe(connection);
+        if (extra === undefined) return { items: [...f.events.values()] };
+        if (extra === missing) throw new GoogleCalendarError('permission_denied');
+        return sources.get(extra + (range.pageToken ?? '')) ?? { items: [] };
+      },
+    );
+    const provider = { ...f.provider, busyEvents, move: vi.fn() };
+    const base = await bookingView(token, undefined, provider);
+    expect(base.slots.length).toBeGreaterThan(4);
+    expect(busyEvents.mock.calls.every((c) => c[3] === undefined)).toBe(true);
+    const [slotA, slotB, transparent, booked] = base.slots as [
+      string,
+      string,
+      string,
+      string,
+      ...string[],
+    ];
+    const policy = await savePortalPolicy(
+      workspace,
+      owner,
+      { connectionId: connection, version: initial.version, rules, conflictIds: [first, second] },
+      list,
+    );
+    expect(policy.conflictIds).toEqual([first, second]);
+    await expect(
+      savePortalPolicy(
+        workspace,
+        owner,
+        { connectionId: connection, version: initial.version, rules, conflictIds: [] },
+        list,
+      ),
+    ).rejects.toThrow('settings_changed');
+    const segment = (start: string, id: string): GoogleCalendarEvent => ({
+      id,
+      start: { dateTime: start },
+      end: { dateTime: new Date(Date.parse(start) + rules.duration * 60000).toISOString() },
+    });
+    sources.set(first, { items: [segment(slotA, 'busy')] });
+    sources.set(second, {
+      items: [{ ...segment(transparent, 'transparent'), transparency: 'transparent' }],
+      nextPageToken: 'more',
+    });
+    sources.set(second + 'more', {
+      items: [{ ...segment(slotB, 'recurring'), recurringEventId: 'weekly' }],
+    });
+    const view = await bookingView(token, undefined, provider);
+    expect(view.slots).not.toContain(slotA);
+    expect(view.slots).not.toContain(slotB);
+    expect(view.slots).toContain(transparent);
+    expect(view).not.toHaveProperty('conflictIds');
+    await expect(
+      submitBooking(token, { action: 'book', startsAt: slotB, key: randomUUID() }, provider),
+    ).rejects.toThrow('slot_unavailable');
+    await submitBooking(token, { action: 'book', startsAt: booked, key: randomUUID() }, provider);
+    await dispatchCalendarWork(provider, 4);
+    expect(f.insert).toHaveBeenCalledTimes(1);
+    expect(f.insert.mock.calls[0]![0]).toBe(connection);
+    const [source] = (await bookingView(token, undefined, provider)).lessons;
+    if (!source) throw Error('No projected lesson');
+    expect((await bookingView(token, source.id, provider)).slots).toContain(booked);
+    const id = [...f.events.keys()][0]!;
+    sources.set(first, { items: [segment(booked, id)] }); // coincident ID on a different calendar
+    expect((await bookingView(token, source.id, provider)).slots).not.toContain(booked);
+    await expect(
+      submitBooking(
+        token,
+        {
+          action: 'move',
+          startsAt: slotB,
+          key: randomUUID(),
+          lessonId: source.id,
+          expectedStartsAt: booked,
+        },
+        provider,
+      ),
+    ).rejects.toThrow('slot_unavailable');
+    expect(provider.move).not.toHaveBeenCalled();
+
+    await submitBooking(
+      token,
+      { action: 'book', startsAt: transparent, key: randomUUID() },
+      provider,
+    );
+    missing = second;
+    expect(await bookingView(token, undefined, provider)).toMatchObject({
+      slots: [],
+      availability: 'unavailable',
+      lessons: [{ id: source.id }],
+    });
+    await dispatchCalendarWork(provider, 4);
+    expect(f.insert).toHaveBeenCalledTimes(1);
+    expect(
+      (await q('SELECT status FROM workspace_calendar_connections WHERE id=$1', [connection]))
+        .rows[0],
+    ).toEqual({ status: 'connected' });
+    await submitBooking(
+      token,
+      { action: 'cancel', key: randomUUID(), lessonId: source.id, expectedStartsAt: booked },
+      provider,
+    );
+    await dispatchCalendarWork(provider, 4);
+    expect(f.cancel).toHaveBeenCalledExactlyOnceWith(connection, expect.any(String), id, 'v1');
   });
 
   it('shows the frozen assignment title for a completed Calendar lesson', async ({

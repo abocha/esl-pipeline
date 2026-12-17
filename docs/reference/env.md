@@ -370,10 +370,11 @@ All feature switches are opt-in (literal `true`). See [controlled rollout](../op
   dedicated identity-only client, not Calendar credentials.
 - For a single synthetic profile, set **both** `STUDENT_PORTAL_PILOT_EMAIL` and `STUDENT_PORTAL_PILOT_STUDENT_ID`.
   Production without that pair fails closed unless `STUDENT_PORTAL_ROLLOUT=approved` is set deliberately after rollout approval.
+  Keep one assignment per learner feature key in the production env file. Deploy preflight prints only duplicate key names.
   Set the same scope on API and workers. That switch does not grant individual access.
 - `STUDENT_EMAIL_CODE_ENABLED` and `RESEND_API_KEY` for sign-in codes. `STUDENT_HOMEWORK_EMAIL_ENABLED`
   controls homework notification creation and dispatch; `STUDENT_BOOKING_NOTICES_ENABLED` controls booking notifications.
   Both still require learner opt-in. Keep secrets outside version control.
-- `STUDENT_BOOKING_ENABLED` requires a connected selected Calendar, workspace rules and a learner-specific opt-in by the teacher.
+- `STUDENT_BOOKING_ENABLED` requires a connected selected lesson calendar, workspace rules and a learner-specific opt-in. Additional conflict calendars are selected in Calendar settings, not inferred from OAuth or env. Disabling the portal pauses learner notice delivery; booking notices also require booking enabled.
 - `STUDENT_TELEGRAM_ENABLED` requires dedicated `STUDENT_TELEGRAM_CLIENT_ID` and `STUDENT_TELEGRAM_CLIENT_SECRET`.
   `STUDENT_TELEGRAM_BOT_TOKEN` is separate and must identify that client for optional direct messages.

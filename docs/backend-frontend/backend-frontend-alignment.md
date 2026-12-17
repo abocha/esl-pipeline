@@ -328,7 +328,8 @@ See [generation policy and compatible rollout](../reference/GENERATION_PROVIDER_
 
 ## Learner access and private scheduling (ESL-129)
 
-On the learner host, `/api/student` is a separate session boundary. Authentication options,
+The teacher manages workspace hours, exceptions and conflict calendars in Teaching calendar settings. Individual booking permission stays in Student Overview.
+On the learner host, `/api/student` is a separate session boundary. Partial Google availability does not produce slots or expose conflict calendars. Authentication options,
 email requests, Telegram linking, notification preferences and booking never accept a workspace
 or student ID supplied by the learner. Schedule reads take an optional owned lesson ID for moves;
 writes use a stable request key and an expected start time for existing lessons. HTTP 202 is

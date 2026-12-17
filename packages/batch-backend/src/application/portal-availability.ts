@@ -132,25 +132,46 @@ export async function calendarBusy(
   timezone: string,
   now: number,
   horizon: number,
+  extras: readonly string[] = [],
 ) {
-  if (!provider.busyEvents) throw new CalendarError('calendar_busy_unknown', 503);
-  const busy: Busy[] = [];
-  let pageToken: string | undefined;
-  for (let page = 0; page < 10; page++) {
-    const result = await provider.busyEvents(c, g, {
-      timeMin: new Date(now - day).toISOString(),
-      timeMax: new Date(now + (horizon + 1) * day).toISOString(),
-      pageToken,
-    });
-    for (const item of result.items) {
-      if (item.status === 'cancelled' || item.transparency === 'transparent') continue;
-      const start = eventBoundary(item.start, result.timeZone ?? timezone),
-        end = eventBoundary(item.end, result.timeZone ?? timezone);
-      if (!(end > start)) throw new CalendarError('calendar_busy_unknown', 503);
-      busy.push({ start, end, event: item.id });
+  const read = provider.busyEvents?.bind(provider);
+  if (!read) throw new CalendarError('calendar_busy_unknown', 503);
+  async function scan(calendar?: string) {
+    const busy: Busy[] = [];
+    const seen = new Set<string>();
+    let pageToken: string | undefined;
+    for (let page = 0; page < 10; page++) {
+      const range = {
+        timeMin: new Date(now - day).toISOString(),
+        timeMax: new Date(now + (horizon + 1) * day).toISOString(),
+        pageToken,
+      };
+      const result = calendar ? await read!(c, g, range, calendar) : await read!(c, g, range);
+      for (const item of result.items) {
+        if (item.status === 'cancelled' || item.transparency === 'transparent') continue;
+        const zone = result.timeZone ?? (calendar ? undefined : timezone);
+        if ((item.start?.date || item.end?.date) && !zone)
+          throw new CalendarError('calendar_busy_unknown', 503);
+        const start = eventBoundary(item.start, zone ?? 'UTC'),
+          end = eventBoundary(item.end, zone ?? 'UTC');
+        if (!(end > start)) throw new CalendarError('calendar_busy_unknown', 503);
+        // Only the original occurrence on the lesson calendar can be excluded during a move.
+        busy.push(calendar ? { start, end } : { start, end, event: item.id });
+      }
+      if (!result.nextPageToken) return busy;
+      if (seen.has(result.nextPageToken)) break;
+      seen.add(result.nextPageToken);
+      pageToken = result.nextPageToken;
     }
-    if (!result.nextPageToken) return busy;
-    pageToken = result.nextPageToken;
+    throw new CalendarError('calendar_busy_unknown', 503);
   }
-  throw new CalendarError('calendar_busy_unknown', 503);
+  // Obtain/refresh the credential through the primary source before parallel read-only checks.
+  const main = await scan();
+  try {
+    const more = await Promise.all(extras.map((id) => scan(id)));
+    return main.concat(...more);
+  } catch {
+    // An inaccessible conflict source is not a revoked *lesson* connection.
+    throw new CalendarError('calendar_busy_unknown', 503);
+  }
 }

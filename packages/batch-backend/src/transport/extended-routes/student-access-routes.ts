@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 
-import { defaultRules, ruleSchema } from '../../application/portal-availability.js';
+import type { Rules } from '../../application/portal-availability.js';
 import { calendarTransaction } from '../../domain/calendar-repository.js';
 import {
   assertWorkspaceCalendarRole,
@@ -20,10 +20,7 @@ export function registerStudentAccess(
   if (process.env.STUDENT_PORTAL_ENABLED !== 'true') return;
   const pilot = rollout();
   if (process.env.STUDENT_BOOKING_ENABLED === 'true') {
-    const edit = z.union([
-      z.object({ version: z.uuid().nullable(), rules: ruleSchema }).strict(),
-      z.object({ handled: z.uuid() }).strict(),
-    ]);
+    const edit = z.object({ handled: z.uuid() }).strict();
     app.route<{ Params: { id: string } }>({
       method: ['GET', 'POST'],
       url: '/students/:id/portal-booking',
@@ -39,32 +36,17 @@ export function registerStudentAccess(
           const result = await calendarTransaction(async (db) => {
             await assertWorkspaceCalendarRole(db, workspace, user.id, true);
             if (change) {
-              const input = change.data;
-              if ('handled' in input) {
-                const updated = await db.query(
-                  `UPDATE portal_booking_requests r SET resolved_at=now()
+              const updated = await db.query(
+                `UPDATE portal_booking_requests r SET resolved_at=now()
         FROM student_portal_enrollments e WHERE r.enrollment_id=e.id AND e.workspace_id=$1 AND e.student_id=$2
          AND r.id=$3 AND r.operation_id IS NULL AND r.resolved_at IS NULL`,
-                  [workspace, req.params.id, input.handled],
-                );
-                if (!updated.rowCount) return null;
-              } else {
-                const saved = input.version
-                  ? await db.query(
-                      `UPDATE portal_booking_rules SET rules=$2,approved_by=$3,version=gen_random_uuid()
-        WHERE workspace_id=$1 AND version=$4`,
-                      [workspace, input.rules, user.id, input.version],
-                    )
-                  : await db.query(
-                      `INSERT INTO portal_booking_rules(workspace_id,rules,approved_by) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`,
-                      [workspace, input.rules, user.id],
-                    );
-                if (!saved.rowCount) return null;
-              }
+                [workspace, req.params.id, change.data.handled],
+              );
+              if (!updated.rowCount) return null;
             }
             const policy = (
-              await db.query(
-                'SELECT rules,version FROM portal_booking_rules WHERE workspace_id=$1',
+              await db.query<{ rules: Rules }>(
+                'SELECT rules FROM portal_booking_rules WHERE workspace_id=$1',
                 [workspace],
               )
             ).rows[0];
@@ -78,8 +60,7 @@ export function registerStudentAccess(
               )
             ).rows;
             return {
-              rules: policy?.rules ?? defaultRules,
-              version: policy?.version ?? null,
+              lateCharge: policy?.rules.lateCharge ?? true,
               timezone: await readWorkspaceTimezone(db, workspace),
               reviews,
             };

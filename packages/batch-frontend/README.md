@@ -520,7 +520,7 @@ The desktop sidebar and mobile bottom navigation share the same destinations. On
 contains Materials, Payments and Progress. Settings keeps the language and time zone in this
 browser only. Booking is available only to eligible learners. Notification preferences and optional Telegram
 linking live in Settings. Owners and admins grant or revoke access and manage workspace hours in
-Student Overview. Progress and email changes are not implemented. The learner host uses a separate
+Student Overview. Workspace booking hours, date-specific closures and conflict calendars live in Schedule → Teaching calendar → Manage → Learner booking. Only the lesson calendar receives writes. Progress and email changes are not implemented. The learner host uses a separate
 generated HTML entry with no third-party fonts. See [controlled rollout](../../docs/operations/learner-pilot.md).
 
 Teachers use /students/:studentId/materials next to Billing to attach a file or an external HTTPS

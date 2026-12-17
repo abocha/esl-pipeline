@@ -11,7 +11,7 @@ import type {
 } from '../infrastructure/google-calendar-client.js';
 import { assertCalendarStudent } from './calendar-scheduling.js';
 import { calendarEventTiming, projectCalendarObservation } from './calendar-sync.js';
-import { checkPortalDispatch } from './portal-booking.js';
+import { assertPortalDispatch, checkPortalDispatch } from './portal-booking.js';
 import { enqueueBookingNotice } from './portal-notices.js';
 
 export async function processPortalMove(
@@ -49,8 +49,9 @@ export async function processPortalMove(
       timing?.duration !== data.duration
     )
       throw new CalendarError('move_source_changed');
-    await checkPortalDispatch(op, provider);
+    const policy = await checkPortalDispatch(op, provider);
     await calendarTransaction(async (client) => {
+      await assertPortalDispatch(client, op, policy);
       await assertWorkspaceCalendarRole(client, op.workspace_id, op.initiating_user_id!, true);
       await assertCalendarStudent(client, op.workspace_id, op.student_id!);
       await lockCalendarOperation(client, op);

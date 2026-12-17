@@ -1,7 +1,12 @@
 import { generateKeyPair, SignJWT } from 'jose';
 import { expect, it } from 'vitest';
 
-import { defaultRules, lessonSlots, withinNotice } from '../src/application/portal-availability.js';
+import {
+  calendarBusy,
+  defaultRules,
+  lessonSlots,
+  withinNotice,
+} from '../src/application/portal-availability.js';
 import { verifyTelegramToken } from '../src/infrastructure/student-telegram.js';
 import { portalBucket } from '../src/transport/student-portal-rate.js';
 
@@ -69,6 +74,59 @@ it('requires a signed Telegram subject, issuer, audience and browser nonce; does
     subject: 'subject',
     chatId: null,
   });
-  await expect(verifyTelegramToken(token, '888', 'verified', 'login', resolve)).rejects.toThrow();
-  await expect(verifyTelegramToken(token, '777', 'wrong', 'login', resolve)).rejects.toThrow();
+  await expect(
+    verifyTelegramToken(token, '888', 'verified', 'login', resolve),
+  ).rejects.toMatchObject({ stage: 'token_audience' });
+  await expect(verifyTelegramToken(token, '777', 'wrong', 'login', resolve)).rejects.toMatchObject({
+    stage: 'token_nonce',
+  });
+});
+
+it('does not guess chat addresses when Telegram profile proof is absent or malformed', async () => {
+  const { privateKey, publicKey } = await generateKeyPair('RS256');
+  const signed = (id?: unknown) =>
+    new SignJWT({ sub: '123456789', nonce: 'n', ...(id === undefined ? {} : { id }) })
+      .setIssuer('https://oauth.telegram.org')
+      .setAudience('777')
+      .setIssuedAt()
+      .setExpirationTime('5m')
+      .setProtectedHeader({ alg: 'RS256' })
+      .sign(privateKey);
+  const resolve = async () => publicKey;
+  await expect(
+    verifyTelegramToken(await signed(), '777', 'n', 'messages', resolve),
+  ).rejects.toMatchObject({ stage: 'profile_id_missing' });
+  await expect(
+    verifyTelegramToken(await signed('12345'), '777', 'n', 'messages', resolve),
+  ).rejects.toMatchObject({ stage: 'profile_id_type' });
+});
+
+it('treats an all-day event in the extra calendar’s timezone as busy, not as a primary event', async () => {
+  const provider = {
+    busyEvents: async (_c: string, _g: string, _q: unknown, extra?: string) =>
+      extra
+        ? {
+            timeZone: 'America/New_York',
+            items: [
+              {
+                id: 'external-all-day',
+                start: { date: '2030-01-07' },
+                end: { date: '2030-01-08' },
+              },
+            ],
+          }
+        : { items: [] },
+  } as import('../src/infrastructure/google-calendar-client.js').CalendarProvider;
+  const busy = await calendarBusy(
+    provider,
+    'c',
+    '1',
+    'Asia/Ho_Chi_Minh',
+    Date.parse('2030-01-07T00:00:00Z'),
+    2,
+    ['extra'],
+  );
+  expect(busy).toEqual([
+    { start: Date.parse('2030-01-07T05:00:00Z'), end: Date.parse('2030-01-08T05:00:00Z') },
+  ]);
 });

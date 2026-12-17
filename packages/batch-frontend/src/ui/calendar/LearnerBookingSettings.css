@@ -1,0 +1,124 @@
+.learner-booking-settings {
+  margin-block: 0.5rem;
+  border: 1px solid var(--border-color, #7776);
+  border-radius: 0.75rem;
+  padding: 0.75rem;
+}
+.learner-booking-settings summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+.learner-booking-settings > summary span,
+.learner-day-comparison small {
+  font-size: 0.8em;
+  font-weight: 400;
+}
+.learner-booking-settings form,
+.learner-booking-settings fieldset {
+  display: grid;
+  min-width: 0;
+  gap: 0.5rem;
+}
+.learner-booking-settings form {
+  margin-top: 0.5rem;
+}
+.learner-booking-settings fieldset {
+  border: 0;
+  border-top: 1px solid var(--border-color, #7776);
+  margin: 0;
+  padding: 0.5rem 0 0;
+}
+.learner-booking-settings legend {
+  font-weight: 650;
+  font-size: 0.9rem;
+}
+.learner-booking-settings p {
+  margin: 0;
+  line-height: 1.45;
+}
+.learner-booking-toolbar,
+.learner-time,
+.learner-date-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.65rem;
+}
+.learner-booking-toolbar {
+  justify-content: space-between;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding-block: 0.45rem;
+  background: var(--cs-surface, #fff);
+}
+.learner-date-controls > button {
+  align-self: end;
+}
+.learner-booking-settings input:not([type="checkbox"]),
+.learner-booking-settings select {
+  max-width: 100%;
+  min-width: 0;
+}
+.learner-calendar-option {
+  display: flex;
+  align-items: baseline;
+  gap: 0.55rem;
+}
+.learner-calendar-option small {
+  padding-inline-start: 0.3em;
+}
+.learner-weekday {
+  display: grid;
+  grid-template-columns: minmax(5.4rem, 7rem) minmax(0, 1fr);
+  gap: 0.45rem;
+  align-items: start;
+}
+.learner-weekday > strong {
+  padding-top: 0.36rem;
+}
+.learner-ranges {
+  display: grid;
+  gap: 0.3rem;
+  justify-items: start;
+}
+.learner-date {
+  border: 1px solid var(--border-color, #7776);
+  border-radius: 0.6rem;
+  padding: 0.55rem;
+  display: grid;
+  gap: 0.5rem;
+}
+.learner-date-controls label,
+.learner-limits-grid label {
+  display: grid;
+  gap: 0.2rem;
+}
+.learner-day-comparison {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.75rem;
+  font-size: 0.82rem;
+}
+.learner-limits-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr));
+  gap: 0.5rem;
+}
+.learner-booking-settings button {
+  justify-self: start;
+}
+.learner-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+@media (max-width: 525px) {
+  .learner-weekday {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.15rem;
+  }
+}

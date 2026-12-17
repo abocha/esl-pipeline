@@ -1,5 +1,5 @@
 import './support/bootstrap-pg-test-env.js';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -34,7 +34,7 @@ async function fixture() {
     withPgClient((db) => db.query(query, values));
   async function draft(letter: string, parent?: string) {
     const id = randomUUID(),
-      hash = letter.repeat(64);
+      hash = createHash('sha256').update(letter).digest('hex');
     await sql(
       `INSERT INTO jobs (id,user_id,student_id,lesson_id,state,publish_target,source_job_id,md,assignment_artifact,assignment_renderer_version,draft_id,prompt_package_id)
      SELECT $1,user_id,student_id,lesson_id,'running','html',$2,md,
@@ -95,6 +95,10 @@ it('only queues new visible content for a verified opt-in and survives a lost re
     .mockResolvedValue(new Response('{}'));
   vi.stubEnv('RESEND_API_KEY', 'fake');
   vi.stubGlobal('fetch', request);
+  vi.stubEnv('STUDENT_PORTAL_ENABLED', 'false');
+  expect(startHomeworkEmailDispatcher()).toBeUndefined();
+  expect(request).not.toHaveBeenCalled();
+  vi.stubEnv('STUDENT_PORTAL_ENABLED', 'true');
   const dispatcher = startHomeworkEmailDispatcher();
   await dispatcher?.close();
   expect(request).toHaveBeenCalledTimes(1);
@@ -196,7 +200,7 @@ it('keeps lesson materials and the published worksheet together after a simulate
 });
 
 it('chooses a single verified bot recipient and never retries a lost bot response over email', async () => {
-  const { a, draft, optIn, verify, sql } = await fixture();
+  const { a, draft, optIn, verify, sql, rows } = await fixture();
   vi.stubEnv('STUDENT_TELEGRAM_ENABLED', 'true');
   vi.stubEnv('STUDENT_TELEGRAM_CLIENT_ID', '123');
   vi.stubEnv('STUDENT_TELEGRAM_BOT_TOKEN', '123:synthetic');
@@ -212,7 +216,8 @@ it('chooses a single verified bot recipient and never retries a lost bot respons
   const bot = vi.fn<typeof fetch>().mockRejectedValueOnce(new Error('response lost'));
   vi.stubGlobal('fetch', bot);
   const mail = vi.fn().mockResolvedValue('accepted');
-  await expect(dispatchHomeworkEmail(mail)).rejects.toThrow();
+  await dispatchHomeworkEmail(mail);
+  expect(await rows()).toEqual([{ job_id: first.id, status: 'unknown' }]);
   await sql('UPDATE homework_email_outbox SET due_at=now() WHERE job_id=$1', [first.id]);
   await dispatchHomeworkEmail(mail);
   expect(bot).toHaveBeenCalledTimes(1);
@@ -220,4 +225,24 @@ it('chooses a single verified bot recipient and never retries a lost bot respons
   const message = JSON.parse(String(bot.mock.calls[0]![1]?.body));
   expect(message.text).toContain('learner.eslpipeline.com/portal');
   expect(message.text).not.toContain(a.identity.email);
+
+  const next = await draft('g', first.id);
+  await next.publish();
+  bot.mockResolvedValueOnce(Response.json({ ok: true }));
+  await Promise.all([dispatchHomeworkEmail(mail), dispatchHomeworkEmail(mail)]);
+  expect(await rows()).toEqual(
+    expect.arrayContaining([
+      { job_id: first.id, status: 'unknown' },
+      { job_id: next.id, status: 'accepted' },
+    ]),
+  );
+  const withdrawn = await draft('h', next.id);
+  await withdrawn.publish();
+  await sql('UPDATE student_portal_enrollments SET telegram_messages=false WHERE student_id=$1', [
+    a.student,
+  ]);
+  await dispatchHomeworkEmail(mail);
+  expect(await rows()).toContainEqual({ job_id: withdrawn.id, status: 'suppressed' });
+  expect(bot).toHaveBeenCalledTimes(2);
+  expect(mail).not.toHaveBeenCalled();
 });
