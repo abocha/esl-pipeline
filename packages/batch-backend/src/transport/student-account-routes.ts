@@ -4,7 +4,6 @@ import { z } from 'zod';
 import { calendarTransaction } from '../domain/calendar-repository.js';
 import { getEnrollment, issueCode, verifyCode } from '../domain/portal-access.js';
 import { portalToken, portalTokenHash } from '../domain/student-portal-store.js';
-import { botAvailable } from '../infrastructure/student-telegram.js';
 
 export const cookieOptions = {
   secure: true,
@@ -46,6 +45,7 @@ export function registerStudentAccount(
   portal: FastifyInstance,
   telegram: boolean,
   send = sendSignInCode,
+  pairing = false,
 ) {
   const email =
     process.env.STUDENT_EMAIL_CODE_ENABLED === 'true' && !!process.env.RESEND_API_KEY?.trim();
@@ -126,7 +126,7 @@ export function registerStudentAccount(
           telegram,
           linked: !!e.telegram_subject,
           messages: e.telegram_messages,
-          canMessage: telegram && botAvailable(),
+          canMessage: pairing,
           homeworkAvailable: process.env.STUDENT_HOMEWORK_EMAIL_ENABLED === 'true',
           scheduleAvailable: process.env.STUDENT_BOOKING_NOTICES_ENABLED === 'true',
         };

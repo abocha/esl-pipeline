@@ -378,3 +378,6 @@ All feature switches are opt-in (literal `true`). See [controlled rollout](../op
 - `STUDENT_BOOKING_ENABLED` requires a connected selected lesson calendar, workspace rules and a learner-specific opt-in. Additional conflict calendars are selected in Calendar settings, not inferred from OAuth or env. Disabling the portal pauses learner notice delivery; booking notices also require booking enabled.
 - `STUDENT_TELEGRAM_ENABLED` requires dedicated `STUDENT_TELEGRAM_CLIENT_ID` and `STUDENT_TELEGRAM_CLIENT_SECRET`.
   `STUDENT_TELEGRAM_BOT_TOKEN` is separate and must identify that client for optional direct messages.
+  To offer bot pairing, also set `STUDENT_TELEGRAM_BOT_USERNAME` (without @) and
+  `STUDENT_TELEGRAM_WEBHOOK_SECRET` (32–256 letters, digits, underscores or hyphens);
+  register the dedicated bot webhook per the [learner pilot runbook](../operations/learner-pilot.md).

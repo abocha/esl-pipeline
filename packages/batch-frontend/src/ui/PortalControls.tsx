@@ -126,11 +126,19 @@ type Account = {
   homeworkAvailable: boolean;
   scheduleAvailable: boolean;
 };
+type Pairing =
+  | { state: 'idle' | 'pending' }
+  | { state: 'confirm'; account: string; pairing: string };
+
 export function StudentAccount({ en }: { en: boolean }) {
   const t = (ru: string, eng: string) => (en ? eng : ru);
   const [account, setAccount] = useState<Account>(),
     [pending, setPending] = useState(false),
-    [error, fail] = useState(new URLSearchParams(location.search).has('error'));
+    [error, fail] = useState(new URLSearchParams(location.search).has('error')),
+    [pairing, setPairing] = useState<Pairing>({ state: 'idle' }),
+    [botUrl, setBotUrl] = useState('');
+  const canPair = !!(account?.linked && account.canMessage && !account.messages);
+  const waitingForBot = pairing.state === 'pending';
   useEffect(() => {
     const c = new AbortController();
     portalRequest<Account>('account', 'GET', undefined, c.signal)
@@ -140,18 +148,51 @@ export function StudentAccount({ en }: { en: boolean }) {
       });
     return () => c.abort();
   }, []);
-  async function update(mode: 'link' | 'messages' | 'unlink' | 'mute' | 'homework' | 'schedule') {
+  useEffect(() => {
+    if (!canPair) return;
+    const c = new AbortController();
+    const refresh = () => {
+      void portalRequest<Pairing>('auth/telegram/pairing', 'GET', undefined, c.signal)
+        .then((next) => {
+          if (c.signal.aborted) return;
+          setPairing(next);
+          if (next.state === 'idle') setBotUrl('');
+        })
+        .catch(() => {});
+    };
+    refresh();
+    const interval = waitingForBot ? window.setInterval(refresh, 3000) : undefined;
+    return () => {
+      c.abort();
+      if (interval !== undefined) window.clearInterval(interval);
+    };
+  }, [canPair, waitingForBot]);
+  async function update(
+    mode: 'link' | 'messages' | 'confirm' | 'unlink' | 'mute' | 'homework' | 'schedule',
+  ) {
     if (!account) return;
     setPending(true);
     fail(false);
     try {
-      if (mode === 'link' || mode === 'messages') {
+      if (mode === 'messages') {
+        const { url } = await portalRequest<{ url: string }>('auth/telegram/pairing', 'POST', {});
+        setBotUrl(url);
+        setPairing({ state: 'pending' });
+      } else if (mode === 'confirm') {
+        if (pairing.state !== 'confirm') return;
+        await portalRequest('auth/telegram/pairing/confirm', 'POST', { pairing: pairing.pairing });
+        setAccount(await portalRequest<Account>('account'));
+        setPairing({ state: 'idle' });
+        setBotUrl('');
+      } else if (mode === 'link') {
         const { url } = await portalRequest<{ url: string }>('auth/telegram/link', 'POST', {
           mode,
         });
         window.location.assign(url);
       } else if (mode === 'unlink' || mode === 'mute') {
         await portalRequest('auth/telegram/remove', 'POST', { messagesOnly: mode === 'mute' });
+        setPairing({ state: 'idle' });
+        setBotUrl('');
         setAccount(await portalRequest<Account>('account'));
       } else {
         setAccount(
@@ -200,15 +241,43 @@ export function StudentAccount({ en }: { en: boolean }) {
                   ? t('Отвязать Telegram', 'Disconnect Telegram')
                   : t('Подключить вход через Telegram', 'Connect Telegram sign-in')}
               </button>
-              {account.linked && (account.canMessage || account.messages) && (
-                <button
-                  disabled={pending}
-                  onClick={() => void update(account.messages ? 'mute' : 'messages')}
-                >
-                  {account.messages
-                    ? t('Не писать в Telegram', 'Stop bot messages')
-                    : t('Разрешить сообщения от бота', 'Allow bot messages')}
+              {account.messages && (
+                <button disabled={pending} onClick={() => void update('mute')}>
+                  {t('Не писать в Telegram', 'Stop bot messages')}
                 </button>
+              )}
+              {canPair && (
+                <>
+                  {pairing.state === 'confirm' && (
+                    <div role="status">
+                      <p>
+                        {t('Отправлять уведомления сюда?', 'Send notifications to this account?')}{' '}
+                        <bdi>{pairing.account}</bdi>
+                      </p>
+                      <button disabled={pending} onClick={() => void update('confirm')}>
+                        {t('Подтвердить Telegram', 'Confirm Telegram')}
+                      </button>
+                    </div>
+                  )}
+                  {pairing.state === 'pending' && botUrl && (
+                    <>
+                      <a href={botUrl} target="_blank" rel="noopener noreferrer">
+                        {t('Открыть бота', 'Open bot')}
+                      </a>
+                      <small role="status">
+                        {t(
+                          'Нажмите «Старт» в Telegram и вернитесь сюда.',
+                          'Tap Start in Telegram, then return here.',
+                        )}
+                      </small>
+                    </>
+                  )}
+                  <button disabled={pending} onClick={() => void update('messages')}>
+                    {pairing.state === 'idle'
+                      ? t('Подключить уведомления Telegram', 'Connect Telegram notifications')
+                      : t('Создать новую ссылку', 'Create a new link')}
+                  </button>
+                </>
               )}
             </div>
           )}

@@ -2191,6 +2191,17 @@ CREATE TABLE public.student_portal_telegram_attempts (
     CONSTRAINT student_portal_telegram_attempts_mode_check CHECK ((mode = ANY (ARRAY['login'::text, 'link'::text, 'messages'::text])))
 );
 
+CREATE TABLE public.student_portal_telegram_pairings (
+    enrollment_id uuid NOT NULL,
+    session_hash text NOT NULL,
+    proof_hash text NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    chat_id bigint,
+    display_name text,
+    CONSTRAINT student_portal_telegram_pairings_chat_id_check CHECK ((chat_id > 0)),
+    CONSTRAINT student_portal_telegram_pairings_check CHECK (((chat_id IS NULL) = (display_name IS NULL)))
+);
+
 CREATE TABLE public.student_profile_candidate_draft_revisions (
     candidate_id uuid NOT NULL,
     revision_id uuid NOT NULL,
@@ -2746,6 +2757,12 @@ ALTER TABLE ONLY public.student_portal_sessions
 
 ALTER TABLE ONLY public.student_portal_telegram_attempts
     ADD CONSTRAINT student_portal_telegram_attempts_pkey PRIMARY KEY (state_hash);
+
+ALTER TABLE ONLY public.student_portal_telegram_pairings
+    ADD CONSTRAINT student_portal_telegram_pairings_pkey PRIMARY KEY (enrollment_id);
+
+ALTER TABLE ONLY public.student_portal_telegram_pairings
+    ADD CONSTRAINT student_portal_telegram_pairings_proof_hash_key UNIQUE (proof_hash);
 
 ALTER TABLE ONLY public.legacy_student_profile_bindings
     ADD CONSTRAINT student_profile_bindings_pkey PRIMARY KEY (id);
@@ -3718,6 +3735,12 @@ ALTER TABLE ONLY public.student_portal_sessions
 ALTER TABLE ONLY public.student_portal_telegram_attempts
     ADD CONSTRAINT student_portal_telegram_attempts_session_hash_fkey FOREIGN KEY (session_hash) REFERENCES public.student_portal_sessions(token_hash) ON DELETE CASCADE;
 
+ALTER TABLE ONLY public.student_portal_telegram_pairings
+    ADD CONSTRAINT student_portal_telegram_pairings_enrollment_id_fkey FOREIGN KEY (enrollment_id) REFERENCES public.student_portal_enrollments(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.student_portal_telegram_pairings
+    ADD CONSTRAINT student_portal_telegram_pairings_session_hash_fkey FOREIGN KEY (session_hash) REFERENCES public.student_portal_sessions(token_hash) ON DELETE CASCADE;
+
 ALTER TABLE ONLY public.legacy_student_profile_bindings
     ADD CONSTRAINT student_profile_bindings_changed_by_fkey FOREIGN KEY (changed_by) REFERENCES public.users(id) ON DELETE SET NULL;
 
@@ -4035,5 +4058,6 @@ VALUES
   ('0089_homework_email', '8c1939fc58ae0baff6f9d0d3a09901125dd49a89aec095aea18fa12254005cd9', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0090_learner_access', 'b836f339981293d28146812a0bb413fac7f6ae7d2d071e7cc0accb166f6473a0', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0091_learner_booking', '386d7ada944d5050e6e556dd2a4918fcfffe268186616665e1ff4ea3dd34e0a3', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
-  ('0092_learner_pilot_stability', '3ea34377a8662d5d8451a411edfaa6a1685673118c7fda6a88b72b735ecaac12', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
+  ('0092_learner_pilot_stability', '3ea34377a8662d5d8451a411edfaa6a1685673118c7fda6a88b72b735ecaac12', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
+  ('0093_learner_telegram_pairing', '5e46bf2af33657dfd03e3468d29cd82e51ac687b53909a743149022ee1e45f4d', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
 ON CONFLICT (id) DO NOTHING;

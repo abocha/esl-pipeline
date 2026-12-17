@@ -18,6 +18,11 @@ import {
   sessionToken,
 } from './student-account-routes.js';
 import { portalLimits } from './student-portal-rate.js';
+import {
+  registerTelegramPairing,
+  registerTelegramPairingWebhook,
+  telegramPairingConfig,
+} from './student-telegram-pairing.js';
 import { registerTelegram } from './student-telegram-routes.js';
 
 const attemptCookie = '__Host-esl_student_google';
@@ -32,6 +37,16 @@ export function registerStudentPortal(
   rateLimit: preHandlerHookHandler,
   db: typeof portalStore = portalStore,
 ) {
+  const pairing = telegramPairingConfig();
+  if (pairing) {
+    app.register(
+      async (webhook) => {
+        webhook.setErrorHandler((_error, _req, reply) => reply.code(500).send());
+        registerTelegramPairingWebhook(webhook, pairing, host);
+      },
+      { prefix: '/student' },
+    );
+  }
   app.register(
     async (portal) => {
       portal.setErrorHandler((_error, _request, reply) => {
@@ -61,8 +76,9 @@ export function registerStudentPortal(
             return reply.clearCookie(sessionCookie, cookieOptions).code(401).send();
         });
       const telegram = telegramProvider(host);
-      if (telegram) registerTelegram(portal, telegram);
-      registerStudentAccount(portal, !!telegram);
+      if (telegram) registerTelegram(portal, telegram, !!pairing);
+      if (pairing) registerTelegramPairing(portal, pairing);
+      registerStudentAccount(portal, !!telegram, undefined, !!pairing);
       registerPortalBooking(portal);
       portal.get('/auth/google', async (_request, reply) => {
         const attempt = {

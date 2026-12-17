@@ -82,33 +82,21 @@ Resend acceptance is not proof of receipt.
   for `https://learner.eslpipeline.com` and `https://learner.eslpipeline.com/api/student/auth/telegram/callback`.
   Keep the operations bot untouched. Verify OIDC with a test account first. Check that signed
   nonce, subject and audience match. A verified learner links an identity before Telegram login.
-  A second consent with `profile telegram:bot_access` is needed for direct messages. Test revocation,
-  relinking and a mismatched identity. An OIDC subject is not a bot chat ID.
+  Connect direct messages separately using [Telegram notification pairing](#telegram-notification-pairing-0093).
+  An OIDC subject is not a bot chat ID.
 - Booking notices are separately gated; they apply to successful portal bookings, moves and
   cancellations. Homework uses the existing publication outbox. Each event uses at most one channel.
   Bot sends are not idempotent: persist an attempt before sending and do not retry or fall back
   after an uncertain response. No live bots, Calendar writes or deliveries are tested by CI.
   Payment alerts, general reminders and legacy bot retirement are separate work.
 
-## Next pilot: Telegram consent diagnosis
+## Telegram OAuth consent diagnosis (v25.16.0)
 
-The previous closed pilot verified Telegram sign-in, but message consent did not persist. A failure
-shown at the consent screen does not establish the source. After an approved build with diagnostics
-is running, use the already linked synthetic learner and try **Allow bot messages** once in the same
-browser. Read the one backend log event named `learner_telegram_callback` at that time and share only
-the `mode` and `stage` fields. Do not copy the callback URL, cookies, codes, ID token or provider
-response. The browser continues to show generic errors.
-
-- `callback_*`, `attempt_*` or `session_mismatch`: check the same-browser, still-active attempt before
-  investigating Telegram claims. Declining leaves settings unchanged.
-- `token_exchange`, `token_response`, `token_*`: check the token exchange or verified token validation.
-  `profile_id_missing/type/range` distinguishes a missing, wrongly typed or invalid signed profile ID.
-  `bot_scope_missing` indicates the provider explicitly reported a scope without bot access.
-- `binding_unavailable`, `mailbox_unverified`, `subject_mismatch`, `bot_unavailable`, `persist`:
-  check the linked account, dedicated bot configuration and storage boundary, not the outbound sender.
-- `saved` means the storage transaction committed. Check the Settings toggle after reloading. Only
-  after separate approval, trigger one test notification and confirm one Telegram copy and no
-  email. Neither a token audit nor simulated provider checks establish live delivery.
+In the closed pilot, Telegram sign-in and linking succeeded. Four attempts to grant bot
+access returned `learner_telegram_callback` with `mode=messages` and
+`stage=bot_scope_missing`: the provider explicitly returned scopes without bot access.
+The replacement uses the bot chat, not another login. Share only diagnostic mode and stage,
+not callback URLs, cookies, codes, tokens, or provider responses.
 
 Migration 0092 adds policy and consent fences; do not switch to an old worker that would ignore
 the selected calendars. Preflight rejects duplicate learner feature keys before loading settings,
@@ -121,3 +109,23 @@ changing worker versions. Revoke the pilot enrollment, stop the learner listener
 the recorded learner DNS target if still healthy. Do not reverse additive migrations by hand,
 re-expose an old session or downgrade a worker across unreviewed booking intents. Keep teacher
 login, Calendar OAuth, existing published links and the operations bot independent.
+
+## Telegram notification pairing (0093)
+
+Telegram sign-in is unchanged. A verified learner with Telegram sign-in linked can
+request a single-use Start link. Starting the bot records the responding private Telegram
+chat as a pending destination, without enabling notifications. The same signed-in browser
+session must confirm the displayed account before it receives learner content. The bot
+only returns a generic prompt to finish in the portal. A new link replaces the old one;
+links expire after ten minutes. Disconnecting invalidates pending links.
+
+Deploy the code and verify the closed learner pilot before configuring inbound Telegram.
+Set both `STUDENT_TELEGRAM_BOT_USERNAME` (verified against Bot API getMe by the operator)
+and `STUDENT_TELEGRAM_WEBHOOK_SECRET` (generate a dedicated random secret; never use the
+bot token). Register `https://learner.eslpipeline.com/api/student/telegram/webhook` with
+Telegram Bot API setWebhook using the same secret_token and allowed_updates set to message.
+Do not drop pending updates or replace a webhook shared with a different service; inspect
+getWebhookInfo first. Without both pairing settings, the portal does not offer new pairing; existing
+consents and Telegram login are not removed. Verify an unauthenticated POST receives 404,
+then use only the synthetic pilot account to start the bot and confirm the named account.
+Never put the bot token, webhook secret, or the Start link in logs or issue comments.
