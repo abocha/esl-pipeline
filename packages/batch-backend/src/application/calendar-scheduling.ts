@@ -134,119 +134,129 @@ export async function createCalendarSetup(
   key: string,
   input: CalendarSetupRequestDto,
 ): Promise<CalendarSetupDto> {
+  return calendarTransaction((client) =>
+    saveCalendarSetup(client, workspaceId, studentId, userId, key, input),
+  );
+}
+export async function saveCalendarSetup(
+  client: PoolClient,
+  workspaceId: string,
+  studentId: string,
+  userId: string,
+  key: string,
+  input: CalendarSetupRequestDto,
+) {
   const request = calendarSetupRequestSchema.parse(input);
   if (!key || key.length > 150) throw new CalendarError('invalid_idempotency_key', 400);
-  return calendarTransaction(async (client) => {
-    await assertWorkspaceCalendarRole(client, workspaceId, userId);
-    const student = await assertCalendarStudent(client, workspaceId, studentId);
-    // Normalize invitation choice into the immutable payload; student email is captured once.
-    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
-      `${workspaceId}:setup:${key}`,
-    ]);
-    const prior = await client.query<CalendarOperation>(
-      "SELECT * FROM calendar_operations WHERE workspace_id=$1 AND kind='setup' AND idempotency_key=$2",
-      [workspaceId, key],
-    );
-    if (prior.rows[0]) {
-      // Student contact changes cannot alter a previously accepted request.
-      const old = prior.rows[0];
-      const accepted = old.request_payload.request as CalendarSetupRequestDto;
-      if (
-        hashCalendarRequest({
-          studentId,
-          request: {
-            ...request,
-            sendInvitation: request.sendInvitation ?? accepted.sendInvitation,
-          },
-        }) !== hashCalendarRequest({ studentId: old.request_payload.studentId, request: accepted })
-      )
-        throw new CalendarError('idempotency_conflict');
-      return loadSetup(client, workspaceId, old.id);
-    }
-    // Recovery above compares the original immutable payload before today's settings.
-    // A fresh stale form must be resubmitted in the authoritative tutor clock.
-    const timezone = await readWorkspaceTimezone(client, workspaceId);
-    let submittedTimezone: string;
-    try {
-      submittedTimezone = normalizeWorkspaceTimezone(request.timezone);
-    } catch {
-      throw new CalendarError('invalid_timezone', 400);
-    }
-    if (submittedTimezone !== timezone) throw new CalendarError('workspace_timezone_changed');
-    const invite = request.sendInvitation ?? Boolean(student.email);
-    if (invite && !student.email) throw new CalendarError('invitation_email_required', 400);
-    const payload = {
-      studentId,
-      request: { ...request, sendInvitation: invite },
-      recipient: invite ? student.email : null,
-    };
-    const hash = hashCalendarRequest(payload);
-    const connectionRows = await client.query<{ id: string }>(
-      "SELECT id FROM workspace_calendar_connections WHERE workspace_id=$1 AND status='connected' ORDER BY id LIMIT 1",
-      [workspaceId],
-    );
-    if (!connectionRows.rows[0]) throw new CalendarError('calendar_required');
-    const connection = await lockCalendarConnection(client, connectionRows.rows[0].id);
-    const setupId = randomUUID();
-    // Validate every child before storing any intent.
-    const children = request.slots.map((slot, index) => {
-      const id = randomUUID(),
-        eventId = newCalendarEventId(),
-        marker = randomUUID(),
-        childHash = hashCalendarRequest({ hash, index });
-      return {
-        id,
+  await assertWorkspaceCalendarRole(client, workspaceId, userId);
+  const student = await assertCalendarStudent(client, workspaceId, studentId);
+  // Normalize invitation choice into the immutable payload; student email is captured once.
+  await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
+    `${workspaceId}:setup:${key}`,
+  ]);
+  const prior = await client.query<CalendarOperation>(
+    "SELECT * FROM calendar_operations WHERE workspace_id=$1 AND kind='setup' AND idempotency_key=$2",
+    [workspaceId, key],
+  );
+  if (prior.rows[0]) {
+    // Student contact changes cannot alter a previously accepted request.
+    const old = prior.rows[0];
+    const accepted = old.request_payload.request as CalendarSetupRequestDto;
+    if (
+      hashCalendarRequest({
+        studentId,
+        request: {
+          ...request,
+          sendInvitation: request.sendInvitation ?? accepted.sendInvitation,
+        },
+      }) !== hashCalendarRequest({ studentId: old.request_payload.studentId, request: accepted })
+    )
+      throw new CalendarError('idempotency_conflict');
+    return loadSetup(client, workspaceId, old.id);
+  }
+  // Recovery above compares the original immutable payload before today's settings.
+  // A fresh stale form must be resubmitted in the authoritative tutor clock.
+  const timezone = await readWorkspaceTimezone(client, workspaceId);
+  let submittedTimezone: string;
+  try {
+    submittedTimezone = normalizeWorkspaceTimezone(request.timezone);
+  } catch {
+    throw new CalendarError('invalid_timezone', 400);
+  }
+  if (submittedTimezone !== timezone) throw new CalendarError('workspace_timezone_changed');
+  const invite = request.sendInvitation ?? Boolean(student.email);
+  if (invite && !student.email) throw new CalendarError('invitation_email_required', 400);
+  const payload = {
+    studentId,
+    request: { ...request, sendInvitation: invite },
+    recipient: invite ? student.email : null,
+  };
+  const hash = hashCalendarRequest(payload);
+  const connectionRows = await client.query<{ id: string }>(
+    "SELECT id FROM workspace_calendar_connections WHERE workspace_id=$1 AND status='connected' ORDER BY id LIMIT 1",
+    [workspaceId],
+  );
+  if (!connectionRows.rows[0]) throw new CalendarError('calendar_required');
+  const connection = await lockCalendarConnection(client, connectionRows.rows[0].id);
+  const setupId = randomUUID();
+  // Validate every child before storing any intent.
+  const children = request.slots.map((slot, index) => {
+    const id = randomUUID(),
+      eventId = newCalendarEventId(),
+      marker = randomUUID(),
+      childHash = hashCalendarRequest({ hash, index });
+    return {
+      id,
+      eventId,
+      marker,
+      index,
+      event: calendarEventProjection(
+        { ...request, timezone },
+        slot,
         eventId,
         marker,
-        index,
-        event: calendarEventProjection(
-          { ...request, timezone },
-          slot,
-          eventId,
-          marker,
-          childHash,
-          payload.recipient,
-        ),
         childHash,
-      };
-    });
-    await client.query(
-      `INSERT INTO calendar_operations(id,workspace_id,connection_id,connection_generation,student_id,initiating_user_id,authority_policy,kind,idempotency_key,request_hash,request_payload,state)
+        payload.recipient,
+      ),
+      childHash,
+    };
+  });
+  await client.query(
+    `INSERT INTO calendar_operations(id,workspace_id,connection_id,connection_generation,student_id,initiating_user_id,authority_policy,kind,idempotency_key,request_hash,request_payload,state)
       VALUES($1,$2,$3,$4,$5,$6,'initiator','setup',$7,$8,$9,'succeeded')`,
+    [
+      setupId,
+      workspaceId,
+      connection.id,
+      connection.generation,
+      studentId,
+      userId,
+      key,
+      hash,
+      JSON.stringify(payload),
+    ],
+  );
+  for (const child of children)
+    await client.query(
+      `INSERT INTO calendar_operations(id,workspace_id,connection_id,connection_generation,student_id,initiating_user_id,authority_policy,parent_id,kind,idempotency_key,request_hash,request_payload,provider_event_id,association_marker,slot_index)
+      VALUES($1,$2,$3,$4,$5,$6,'initiator',$7,'create',$8,$9,$10,$11,$12,$13)`,
       [
-        setupId,
+        child.id,
         workspaceId,
         connection.id,
         connection.generation,
         studentId,
         userId,
-        key,
-        hash,
-        JSON.stringify(payload),
+        setupId,
+        `${key}:${child.index}`,
+        child.childHash,
+        JSON.stringify({ event: child.event, invite }),
+        child.eventId,
+        child.marker,
+        child.index,
       ],
     );
-    for (const child of children)
-      await client.query(
-        `INSERT INTO calendar_operations(id,workspace_id,connection_id,connection_generation,student_id,initiating_user_id,authority_policy,parent_id,kind,idempotency_key,request_hash,request_payload,provider_event_id,association_marker,slot_index)
-      VALUES($1,$2,$3,$4,$5,$6,'initiator',$7,'create',$8,$9,$10,$11,$12,$13)`,
-        [
-          child.id,
-          workspaceId,
-          connection.id,
-          connection.generation,
-          studentId,
-          userId,
-          setupId,
-          `${key}:${child.index}`,
-          child.childHash,
-          JSON.stringify({ event: child.event, invite }),
-          child.eventId,
-          child.marker,
-          child.index,
-        ],
-      );
-    return loadSetup(client, workspaceId, setupId);
-  });
+  return loadSetup(client, workspaceId, setupId);
 }
 async function loadSetup(
   client: PoolClient,

@@ -5,7 +5,7 @@
 - Audience: AI agents and maintainers coordinating backend/frontend delivery.
 - Read Time: 3 minutes.
 - Authority Level: Canonical status tracker.
-- Last Verified Against: 2026-10-11 deterministic candidate application and promotion feedback (ESL-47).
+- Last Verified Against: 2026-12-17 learner access, notification and scheduling boundary (ESL-129).
 - Owner: backend/frontend maintainers + automation agents.
 - Review Cadence: weekly while alpha work continues.
 - Status: `active`.
@@ -325,3 +325,13 @@ reservation group; they are not paid spend. Defaults are 2.25M efficient / 225k 
 Profile refresh and candidate promotion preserve typed quota refusals as HTTP 429, with actionable
 nonsecret messages displayed by the existing frontend API error path. Refusal saves no draft.
 See [generation policy and compatible rollout](../reference/GENERATION_PROVIDER_POLICY.md#openai-model-group-daily-budgets-esl-45).
+
+## Learner access and private scheduling (ESL-129)
+
+On the learner host, `/api/student` is a separate session boundary. Authentication options,
+email requests, Telegram linking, notification preferences and booking never accept a workspace
+or student ID supplied by the learner. Schedule reads take an optional owned lesson ID for moves;
+writes use a stable request key and an expected start time for existing lessons. HTTP 202 is
+acceptance, not proof of a Calendar change. Teacher Overview uses guarded `portal-access` and
+`portal-booking` subroutes of the student card. Booking and all deliveries default off.
+See [controlled rollout](../operations/learner-pilot.md).

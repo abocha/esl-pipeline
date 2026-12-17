@@ -202,6 +202,10 @@ load_edge_env_from_application_env_file() {
     value="$(read_env_file_value "$env_file" CADDY_TRANSITION_MODE || true)"
     export CADDY_TRANSITION_MODE="${value:-disabled}"
   fi
+  if [[ ! -v CADDY_LEARNER_MODE ]]; then
+    value="$(read_env_file_value "$env_file" CADDY_LEARNER_MODE || true)"
+    export CADDY_LEARNER_MODE="${value:-disabled}"
+  fi
   if [[ ! -v CADDY_HOMEWORK_MODE ]]; then
     value="$(read_env_file_value "$env_file" CADDY_HOMEWORK_MODE || true)"
     export CADDY_HOMEWORK_MODE="${value:-disabled}"
@@ -431,9 +435,9 @@ caddy_config_digest() {
   [[ -f "$caddyfile" ]] || die "Caddyfile not found: ${caddyfile}"
   # Include effective interpolation values, including shell overrides.
   printf 'sha256:%s' "$(
-    { cat "$caddyfile"; printf '\0%s\0%s\0%s\0%s\0%s' \
+    { cat "$caddyfile"; printf '\0%s\0%s\0%s\0%s\0%s\0%s' \
         "${CADDY_PUBLIC_HOSTNAME:-}" "${CADDY_ACME_EMAIL:-}" \
-        "${CADDY_TRANSITION_HOSTNAME:-}" "${CADDY_TRANSITION_MODE:-disabled}" "${CADDY_HOMEWORK_MODE:-disabled}"; } \
+        "${CADDY_TRANSITION_HOSTNAME:-}" "${CADDY_TRANSITION_MODE:-disabled}" "${CADDY_HOMEWORK_MODE:-disabled}" "${CADDY_LEARNER_MODE:-disabled}"; } \
       | sha256sum | awk '{ print $1 }'
   )"
 }

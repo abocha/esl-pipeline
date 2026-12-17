@@ -17,6 +17,7 @@ import { timezoneName } from '../../utils/timezones';
 import { formatPlainDate, formatTutorTime } from '../../utils/tutor-time';
 import { useStudioV2 } from '../studio-v2/StudioV2Context';
 import { PageLoading } from '../system/LoadingPlaceholder';
+import { StudentAccess } from './StudentAccess';
 import { useStudentAreaContext } from './StudentAreaContext';
 import { StudentRecentAssignments } from './StudentRecentAssignments';
 import './StudentOverviewPage.css';
@@ -565,6 +566,7 @@ export const StudentOverviewPage: React.FC = () => {
           </Link>
         </header>
         {(studentError || overviewError) && <p role="alert">{studentError ?? overviewError}</p>}
+        <StudentAccess studentId={studentId} key={studentId} />
         <div className="student-v2-overview-composition">
           <section className="student-v2-overview-story" aria-label="Learner profile">
             <h3>What we are working toward</h3>
@@ -699,6 +701,7 @@ export const StudentOverviewPage: React.FC = () => {
           </p>
         ) : null}
 
+        <StudentAccess studentId={studentId} key={studentId} />
         <div className="student-overview-control-row">
           <article
             className="student-overview-status-panel"

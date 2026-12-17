@@ -3,19 +3,25 @@ import type { FastifyInstance, preHandlerHookHandler } from 'fastify';
 import { z } from 'zod';
 
 import { readPortalTranscript } from '../application/confirmed-lesson-transcript.js';
+import { calendarTransaction } from '../domain/calendar-repository.js';
+import { getEnrollment, rollout } from '../domain/portal-access.js';
 import { fileTypes } from '../domain/student-materials.js';
 import { portalStore, portalToken, readMaterialFile } from '../domain/student-portal-store.js';
 import { StudentGoogleSignIn } from '../infrastructure/student-google-sign-in.js';
+import { telegramProvider } from '../infrastructure/student-telegram.js';
+import { registerPortalBooking } from './portal-booking-routes.js';
+import {
+  cookieOptions,
+  randomToken,
+  registerStudentAccount,
+  sessionCookie,
+  sessionToken,
+} from './student-account-routes.js';
+import { portalLimits } from './student-portal-rate.js';
+import { registerTelegram } from './student-telegram-routes.js';
 
 const attemptCookie = '__Host-esl_student_google';
-const sessionCookie = '__Host-esl_student';
-const cookieOptions = {
-  secure: true,
-  httpOnly: true,
-  path: '/' as const,
-  sameSite: 'lax' as const,
-};
-const randomToken = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+
 const callbackQuery = z.object({ state: randomToken, code: z.string().min(1).max(4096) });
 const callbackPath = '/api/student/auth/google/callback';
 
@@ -34,9 +40,31 @@ export function registerStudentPortal(
       portal.addHook('onRequest', async (request, reply) => {
         reply.header('Cache-Control', 'private, no-store').header('Referrer-Policy', 'no-referrer');
         if (request.hostname !== host) return reply.code(404).send();
+        if (
+          !['GET', 'HEAD'].includes(request.method) &&
+          request.headers.origin !== 'https://' + host
+        )
+          return reply.code(403).send();
       });
 
-      portal.get('/auth/google', { preHandler: rateLimit }, async (_request, reply) => {
+      portal.addHook('preHandler', rateLimit);
+      const pilot = rollout();
+      if (pilot)
+        portal.addHook('preHandler', async (req, reply) => {
+          const token = sessionToken(req);
+          if (
+            token &&
+            !req.url.startsWith('/student/auth/') &&
+            req.routeOptions.url !== '/student/logout' &&
+            !(await calendarTransaction((db) => getEnrollment(db, token)))
+          )
+            return reply.clearCookie(sessionCookie, cookieOptions).code(401).send();
+        });
+      const telegram = telegramProvider(host);
+      if (telegram) registerTelegram(portal, telegram);
+      registerStudentAccount(portal, !!telegram);
+      registerPortalBooking(portal);
+      portal.get('/auth/google', async (_request, reply) => {
         const attempt = {
           state: portalToken(),
           browser: portalToken(),
@@ -50,7 +78,7 @@ export function registerStudentPortal(
           .redirect(oauth.authorizationUrl(attempt.state, attempt.nonce, challenge));
       });
 
-      portal.get('/auth/google/callback', { preHandler: rateLimit }, async (request, reply) => {
+      portal.get('/auth/google/callback', async (request, reply) => {
         const query = callbackQuery.safeParse(request.query);
         const browser = randomToken.safeParse(request.cookies[attemptCookie]);
         if (!query.success || !browser.success) return reply.redirect('/portal?login=failed');
@@ -66,7 +94,11 @@ export function registerStudentPortal(
           return reply.redirect('/portal?login=failed');
         }
         const token = portalToken();
-        if (!(await db.startSession(identity, token)))
+        if (
+          (pilot &&
+            (!identity.googleControlsMailbox || identity.email.toLowerCase() !== pilot.email)) ||
+          !(await db.startSession(identity, token, pilot?.student))
+        )
           return reply.redirect('/portal?login=not-enrolled');
         return reply
           .setCookie(sessionCookie, token, { ...cookieOptions, maxAge: 8 * 3600 })
@@ -79,7 +111,7 @@ export function registerStudentPortal(
         return home ? reply.send(home) : reply.code(401).send({ error: 'sign_in_required' });
       });
 
-      portal.get('/materials/:id/file', { preHandler: rateLimit }, async (request, reply) => {
+      portal.get('/materials/:id/file', async (request, reply) => {
         const token = randomToken.safeParse(request.cookies[sessionCookie]);
         if (!token.success) return reply.code(401).send({ error: 'sign_in_required' });
         const params = z.object({ id: z.guid() }).safeParse(request.params);
@@ -124,19 +156,15 @@ export function registerStudentPortal(
           .send(file.content);
       });
 
-      portal.get(
-        '/lessons/:lessonId/transcript',
-        { preHandler: rateLimit },
-        async (request, reply) => {
-          const token = randomToken.safeParse(request.cookies[sessionCookie]);
-          if (!token.success) return reply.code(401).send({ error: 'sign_in_required' });
-          const params = z.object({ lessonId: z.guid() }).safeParse(request.params);
-          const result = params.success
-            ? await readPortalTranscript(token.data, params.data.lessonId)
-            : null;
-          return result ? reply.send(result) : reply.code(404).send({ error: 'not_found' });
-        },
-      );
+      portal.get('/lessons/:lessonId/transcript', async (request, reply) => {
+        const token = randomToken.safeParse(request.cookies[sessionCookie]);
+        if (!token.success) return reply.code(401).send({ error: 'sign_in_required' });
+        const params = z.object({ lessonId: z.guid() }).safeParse(request.params);
+        const result = params.success
+          ? await readPortalTranscript(token.data, params.data.lessonId)
+          : null;
+        return result ? reply.send(result) : reply.code(404).send({ error: 'not_found' });
+      });
 
       portal.post(
         '/logout',
@@ -161,7 +189,7 @@ export function registerStudentPortal(
 
 export function registerConfiguredStudentPortal(
   app: FastifyInstance,
-  rateLimit: preHandlerHookHandler,
+  rateLimit?: preHandlerHookHandler,
   db: typeof portalStore = portalStore,
 ) {
   if (process.env.STUDENT_PORTAL_ENABLED !== 'true') return;
@@ -172,6 +200,7 @@ export function registerConfiguredStudentPortal(
     throw new Error('Student portal Google credentials are missing');
   const target = new URL(redirectUri);
   if (
+    (process.env.NODE_ENV === 'production' && target.hostname !== 'learner.eslpipeline.com') ||
     target.protocol !== 'https:' ||
     target.pathname !== callbackPath ||
     target.search ||
@@ -185,7 +214,7 @@ export function registerConfiguredStudentPortal(
     app,
     new StudentGoogleSignIn({ clientId, clientSecret, redirectUri }),
     target.hostname,
-    rateLimit,
+    rateLimit ?? portalLimits(),
     db,
   );
 }

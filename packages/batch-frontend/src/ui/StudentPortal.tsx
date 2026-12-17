@@ -23,6 +23,8 @@ import {
   useSearchParams,
 } from 'react-router-dom';
 
+import { PortalBooking } from './PortalBooking';
+import { StudentAccount, StudentSignIn } from './PortalControls';
 import { LessonMaterials, PortalMaterials } from './PortalMaterials';
 import type { Home, Lesson, loadStudentPortal } from './studentPortalData';
 import './StudentPortal.css';
@@ -226,6 +228,14 @@ export function StudentPortal() {
   const day = query.get('day') ?? '';
   const tab = query.get('tab') || 'home';
   const view = portalSection(tab);
+  useEffect(() => {
+    if (state === 'signed-out' && view === 'schedule')
+      sessionStorage.setItem('portal-after-login', 'schedule');
+    if (typeof state === 'object' && sessionStorage.getItem('portal-after-login') === 'schedule') {
+      sessionStorage.removeItem('portal-after-login');
+      setQuery({ tab: 'schedule' }, { replace: true });
+    }
+  }, [state, view, setQuery]);
   const onlyHomework = tab === 'homework';
   function filterLessons(date: string, withHomework: boolean) {
     setQuery(
@@ -466,15 +476,7 @@ export function StudentPortal() {
               </Link>
               {list(upcoming())}
             </section>
-            <section className="sp-planned">
-              <h2>{copy('Запись и перенос', 'Booking and rescheduling')}</h2>
-              <p>
-                {copy(
-                  'Самостоятельная запись и перенос уроков появятся позже.',
-                  'Booking and rescheduling will be available here later.',
-                )}
-              </p>
-            </section>
+            <PortalBooking en={en} zone={timeZone} />
           </>
         );
       case 'materials':
@@ -530,24 +532,7 @@ export function StudentPortal() {
                 )}
               </small>
             </section>
-            <section className="sp-planned">
-              <h2>{copy('Аккаунт и вход', 'Account and sign-in')}</h2>
-              <p>
-                {copy(
-                  'Смена почты и управление способами входа появятся позже.',
-                  'Changing your email and managing sign-in methods will be available later.',
-                )}
-              </p>
-            </section>
-            <section className="sp-planned">
-              <h2>{copy('Уведомления', 'Notifications')}</h2>
-              <p>
-                {copy(
-                  'Позже можно будет выбрать, какие уведомления получать по почте или в Telegram.',
-                  'Later you’ll be able to choose which notifications to receive by email or Telegram.',
-                )}
-              </p>
-            </section>
+            <StudentAccount en={en} />
           </>
         );
       case 'payments':
@@ -632,9 +617,7 @@ export function StudentPortal() {
               )}
             </p>
           )}
-          <a className="sp-sheet" href="/api/student/auth/google">
-            {copy('Войти через Google', 'Sign in with Google')}
-          </a>
+          <StudentSignIn en={en} />
         </section>
       )}
       {typeof state === 'object' && (

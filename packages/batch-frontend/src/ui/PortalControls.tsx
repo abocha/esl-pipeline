@@ -1,0 +1,258 @@
+import { useEffect, useState } from 'react';
+import './PortalControls.css';
+
+import { portalRequest } from './portalRequest';
+
+export function StudentSignIn({ en }: { en: boolean }) {
+  const t = (ru: string, eng: string) => (en ? eng : ru);
+  const [options, setOptions] = useState<{ email: boolean; telegram: boolean }>(),
+    [email, setEmail] = useState(''),
+    [sent, setSent] = useState(false),
+    [code, setCode] = useState(''),
+    [pending, setPending] = useState(false),
+    [error, setError] = useState('');
+  useEffect(() => {
+    const c = new AbortController();
+    portalRequest<{ email: boolean; telegram: boolean }>('auth/options', 'GET', undefined, c.signal)
+      .then(setOptions)
+      .catch(() => {});
+    return () => c.abort();
+  }, []);
+  async function submit() {
+    setPending(true);
+    setError('');
+    try {
+      if (sent) {
+        await portalRequest('auth/email/verify', 'POST', { email, code });
+        window.location.replace('/portal');
+      } else {
+        await portalRequest('auth/email/request', 'POST', { email });
+        setSent(true);
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error && err.message === '429'
+          ? t('Слишком много попыток. Подождите минуту.', 'Too many attempts. Wait one minute.')
+          : sent
+            ? t('Неверный или просроченный код.', 'Invalid or expired code.')
+            : t('Не удалось запросить код.', 'Could not request a code.'),
+      );
+    } finally {
+      setPending(false);
+    }
+  }
+  return (
+    <div className="sp-controls">
+      <a className="sp-sheet" href="/api/student/auth/google">
+        {t('Войти через Google', 'Sign in with Google')}
+      </a>
+      {options?.telegram && (
+        <a href="/api/student/auth/telegram">
+          {t('Войти через Telegram', 'Sign in with Telegram')}
+        </a>
+      )}
+      {options?.email && (
+        <form
+          className="sp-code"
+          onSubmit={(ev) => {
+            ev.preventDefault();
+            void submit();
+          }}
+        >
+          {sent ? (
+            <>
+              <p>
+                {t(
+                  'Если преподаватель открыл доступ для этого адреса, код придёт на почту. Введите его здесь в течение 10 минут.',
+                  'If your teacher approved this email, a code is on its way. Enter it here within 10 minutes.',
+                )}
+              </p>
+              <label>
+                {t('Код из письма', 'Email code')}
+                <input
+                  autoComplete="one-time-code"
+                  inputMode="numeric"
+                  required
+                  pattern="[0-9]{8}"
+                  maxLength={8}
+                  value={code}
+                  onChange={(ev) => setCode(ev.target.value.replace(/[^0-9]/g, ''))}
+                />
+              </label>
+            </>
+          ) : (
+            <label>
+              {t('Электронная почта', 'Email address')}
+              <input
+                type="email"
+                autoComplete="email"
+                required
+                value={email}
+                onChange={(ev) => setEmail(ev.target.value)}
+              />
+            </label>
+          )}
+          <button type="submit" className="sp-action" disabled={pending}>
+            {sent ? t('Войти', 'Sign in') : t('Получить код', 'Email me a code')}
+          </button>
+          {sent && (
+            <button
+              type="button"
+              disabled={pending}
+              onClick={() => {
+                setSent(false);
+                setCode('');
+                setError('');
+              }}
+            >
+              {t('Запросить новый код', 'Request another code')}
+            </button>
+          )}
+          {error && <p role="alert">{error}</p>}
+        </form>
+      )}
+    </div>
+  );
+}
+
+type Account = {
+  verified: boolean;
+  linked: boolean;
+  telegram: boolean;
+  messages: boolean;
+  canMessage: boolean;
+  homework: boolean;
+  schedule: boolean;
+  homeworkAvailable: boolean;
+  scheduleAvailable: boolean;
+};
+export function StudentAccount({ en }: { en: boolean }) {
+  const t = (ru: string, eng: string) => (en ? eng : ru);
+  const [account, setAccount] = useState<Account>(),
+    [pending, setPending] = useState(false),
+    [error, fail] = useState(new URLSearchParams(location.search).has('error'));
+  useEffect(() => {
+    const c = new AbortController();
+    portalRequest<Account>('account', 'GET', undefined, c.signal)
+      .then(setAccount)
+      .catch(() => {
+        if (!c.signal.aborted) fail(true);
+      });
+    return () => c.abort();
+  }, []);
+  async function update(mode: 'link' | 'messages' | 'unlink' | 'mute' | 'homework' | 'schedule') {
+    if (!account) return;
+    setPending(true);
+    fail(false);
+    try {
+      if (mode === 'link' || mode === 'messages') {
+        const { url } = await portalRequest<{ url: string }>('auth/telegram/link', 'POST', {
+          mode,
+        });
+        window.location.assign(url);
+      } else if (mode === 'unlink' || mode === 'mute') {
+        await portalRequest('auth/telegram/remove', 'POST', { messagesOnly: mode === 'mute' });
+        setAccount(await portalRequest<Account>('account'));
+      } else {
+        setAccount(
+          await portalRequest<Account>('account', 'PUT', {
+            homework: account.homework,
+            schedule: account.schedule,
+            [mode]: !account[mode],
+          }),
+        );
+      }
+    } catch {
+      fail(true);
+    } finally {
+      setPending(false);
+    }
+  }
+  return (
+    <section className="sp-controls" aria-busy={pending}>
+      <h2>{t('Вход и уведомления', 'Sign-in and notifications')}</h2>
+      {error && (
+        <p role="alert">
+          {t(
+            'Не получилось сохранить изменения. Обновите страницу.',
+            'Could not update settings. Refresh this page.',
+          )}
+        </p>
+      )}
+      {account && (
+        <>
+          {!account.verified && (
+            <p>
+              {t(
+                'Подтвердите почту, войдя по коду.',
+                'Verify your email by signing in with a code.',
+              )}
+            </p>
+          )}
+          {account.telegram && (
+            <div className="sp-choice">
+              <button
+                className="sp-action"
+                disabled={pending || (!account.verified && !account.linked)}
+                onClick={() => void update(account.linked ? 'unlink' : 'link')}
+              >
+                {account.linked
+                  ? t('Отвязать Telegram', 'Disconnect Telegram')
+                  : t('Подключить вход через Telegram', 'Connect Telegram sign-in')}
+              </button>
+              {account.linked && (account.canMessage || account.messages) && (
+                <button
+                  disabled={pending}
+                  onClick={() => void update(account.messages ? 'mute' : 'messages')}
+                >
+                  {account.messages
+                    ? t('Не писать в Telegram', 'Stop bot messages')
+                    : t('Разрешить сообщения от бота', 'Allow bot messages')}
+                </button>
+              )}
+            </div>
+          )}
+          {account.homeworkAvailable || account.scheduleAvailable ? (
+            <>
+              <small>
+                {account.messages
+                  ? t(
+                      'Уведомления приходят в Telegram, без копии на почту.',
+                      'Notifications go to Telegram instead of email.',
+                    )
+                  : t(
+                      'Уведомления приходят на подтверждённую почту.',
+                      'Notifications go to your verified email.',
+                    )}
+              </small>
+              {account.homeworkAvailable && (
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={account.homework}
+                    disabled={pending || !account.verified}
+                    onChange={() => void update('homework')}
+                  />{' '}
+                  {t('Новая домашняя работа', 'New homework')}
+                </label>
+              )}
+              {account.scheduleAvailable && (
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={account.schedule}
+                    disabled={pending || !account.verified}
+                    onChange={() => void update('schedule')}
+                  />{' '}
+                  {t('Подтверждение записи и изменений', 'Booking and change confirmations')}
+                </label>
+              )}
+            </>
+          ) : (
+            <small>{t('Уведомления отключены.', 'Notifications are turned off.')}</small>
+          )}
+        </>
+      )}
+    </section>
+  );
+}

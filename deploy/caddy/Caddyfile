@@ -89,3 +89,53 @@ import transition-{$CADDY_TRANSITION_MODE:disabled}
 }
 
 import homework-{$CADDY_HOMEWORK_MODE:disabled}
+
+# Separate from the worksheet reader. Keep the old DNS until this origin passes probes.
+(learner-disabled) {
+}
+
+(learner-serve) {
+	learner.eslpipeline.com {
+		header {
+			Cache-Control "private, no-store"
+			Referrer-Policy "no-referrer"
+			X-Robots-Tag "noindex, nofollow"
+			X-Content-Type-Options "nosniff"
+			Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+		}
+		@root {
+			method GET HEAD
+			path /
+		}
+		redir @root /portal 302
+		@page {
+			method GET HEAD
+			path_regexp page ^/(portal(/lessons/[0-9a-fA-F-]+)?|assets/[\w.-]+\.(js|mjs|css))$
+		}
+		@api {
+			method GET HEAD POST PUT DELETE
+			path_regexp api ^/api/student/[a-zA-Z0-9_/-]+$
+		}
+		handle @page {
+			reverse_proxy batch-frontend:8080 {
+				header_up -Cookie
+				header_up -Authorization
+			}
+		}
+		handle @api {
+			request_body {
+				max_size 32KB
+			}
+			reverse_proxy batch-frontend:8080 {
+				header_up -Authorization
+				header_up X-ESL-Peer {remote_host}
+				header_up X-Forwarded-Proto {scheme}
+			}
+		}
+		handle {
+			respond 404
+		}
+	}
+}
+
+import learner-{$CADDY_LEARNER_MODE:disabled}

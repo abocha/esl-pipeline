@@ -29,6 +29,15 @@ export function validateEdgeEnv(env = process.env) {
     throw new Error('CADDY_TRANSITION_HOSTNAME must be a distinct plain public DNS hostname.');
   }
 
+  const learnerMode = env.CADDY_LEARNER_MODE?.trim() || 'disabled';
+  if (!['disabled', 'serve'].includes(learnerMode))
+    throw new Error('CADDY_LEARNER_MODE must be disabled or serve.');
+  if (
+    [hostname, transitionHostname].some(
+      (value) => value.toLowerCase() === 'learner.eslpipeline.com',
+    )
+  )
+    throw new Error('Reserve learner.eslpipeline.com for learner routes only.');
   const homeworkMode = env.CADDY_HOMEWORK_MODE?.trim() || 'disabled';
   if (!['disabled', 'serve'].includes(homeworkMode)) {
     throw new Error('CADDY_HOMEWORK_MODE must be disabled or serve.');

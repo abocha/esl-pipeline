@@ -12,6 +12,7 @@ export const googleCalendarEventSchema = z.object({
   etag: z.string().optional(),
   updated: z.string().datetime({ offset: true }).optional(),
   status: z.string().optional(),
+  transparency: z.string().optional(),
   summary: z.string().optional(),
   htmlLink: z.string().optional(),
   recurringEventId: z.string().optional(),
@@ -70,6 +71,18 @@ export interface CalendarProvider {
     generation: string,
     query: { syncToken?: string; pageToken?: string },
   ): Promise<GoogleCalendarPage>;
+  busyEvents?(
+    c: string,
+    g: string,
+    q: { timeMin: string; timeMax: string; pageToken?: string },
+  ): Promise<GoogleCalendarPage>;
+  move?(
+    c: string,
+    g: string,
+    id: string,
+    version: string,
+    body: Record<string, unknown>,
+  ): Promise<GoogleCalendarEvent>;
   listEvents(
     connectionId: string,
     generation: string,
@@ -132,7 +145,7 @@ export class GoogleCalendarClient implements CalendarProvider {
     let response: Response;
     try {
       response = await this.fetcher(url, {
-        method: deleteVersion ? 'DELETE' : body ? 'POST' : 'GET',
+        method: deleteVersion ? (body ? 'PATCH' : 'DELETE') : body ? 'POST' : 'GET',
         headers: {
           Authorization: `Bearer ${access.accessToken}`,
           ...(body ? { 'Content-Type': 'application/json' } : {}),
@@ -173,7 +186,7 @@ export class GoogleCalendarClient implements CalendarProvider {
                           : 'invalid_request';
       throw new GoogleCalendarError(code, quotaLimited || response.status >= 500);
     }
-    if (deleteVersion) return;
+    if (deleteVersion && !body) return;
     try {
       return await response.json();
     } catch {
@@ -242,6 +255,29 @@ export class GoogleCalendarClient implements CalendarProvider {
       maxResults: '250',
       ...q,
     });
+  }
+  busyEvents(c: string, g: string, q: { timeMin: string; timeMax: string; pageToken?: string }) {
+    const { pageToken, ...range } = q;
+    return this.page(c, g, 'events', {
+      singleEvents: 'true',
+      showDeleted: 'false',
+      maxResults: '250',
+      fields: 'timeZone,nextPageToken,items(id,status,start,end,transparency)',
+      ...range,
+      ...(pageToken ? { pageToken } : {}),
+    });
+  }
+  async move(c: string, g: string, id: string, version: string, body: Record<string, unknown>) {
+    return googleCalendarEventSchema.parse(
+      await this.request(
+        c,
+        g,
+        'events/' + encodeURIComponent(id),
+        { sendUpdates: 'all' },
+        body,
+        version,
+      ),
+    );
   }
   listEvents(c: string, g: string, q: { timeMin: string; timeMax: string; pageToken?: string }) {
     return this.page(c, g, 'events', { singleEvents: 'false', maxResults: '250', ...q });

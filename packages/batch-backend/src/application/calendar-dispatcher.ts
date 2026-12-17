@@ -31,6 +31,9 @@ import {
   projectCalendarObservation,
   safeCalendarEventUrl,
 } from './calendar-sync.js';
+import { checkPortalDispatch } from './portal-booking.js';
+import { processPortalMove } from './portal-move.js';
+import { enqueueBookingNotice } from './portal-notices.js';
 
 async function mayWrite(client: PoolClient, op: CalendarOperation): Promise<void> {
   if (!op.student_id || !(op.adopted_by ?? op.initiating_user_id))
@@ -98,6 +101,7 @@ async function acceptCalendarCreate(
       "UPDATE calendar_operations SET state='succeeded',event_url=$3,error_code=NULL,lease_token=NULL,lease_expires_at=NULL,updated_at=now() WHERE id=$1 AND lease_token=$2",
       [op.id, op.lease_token, safeCalendarEventUrl(event.htmlLink)],
     );
+    await enqueueBookingNotice(client, op.id);
   });
 }
 export async function processCalendarCreate(
@@ -119,6 +123,7 @@ export async function processCalendarCreate(
       return;
     }
   }
+  if (op.idempotency_key.startsWith('portal:')) await checkPortalDispatch(op, provider);
   await calendarTransaction(async (client) => {
     // Match authority lock ordering: initiator first, authorizer/grant/connection, operation.
     await mayWrite(client, op);
@@ -308,6 +313,10 @@ export async function dispatchCalendarWork(
       }
       if (op.kind === 'bind') {
         await processCalendarBind(op, provider);
+        continue;
+      }
+      if (op.kind === 'move_lesson') {
+        await processPortalMove(op, provider, signal);
         continue;
       }
       if (op.kind === 'cancel_lesson') {

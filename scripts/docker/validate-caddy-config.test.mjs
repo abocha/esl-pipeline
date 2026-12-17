@@ -19,7 +19,7 @@ test('builds caddy validate docker args with an absolute Caddyfile bind mount', 
   assert.match(args[3], /deploy[\\/]caddy[\\/]Caddyfile:\/etc\/caddy\/Caddyfile:ro$/);
   assert.doesNotMatch(args[3], /\$\{PWD\}/);
   assert.equal(path.isAbsolute(args[3].split(':/etc/caddy/Caddyfile:ro')[0]), true);
-  const image = productionCompose.match(/^  caddy-edge:\s*\n    image: (\S+)$/mu)?.[1];
+  const image = productionCompose.match(/^ {2}caddy-edge:\s*\n {4}image: (\S+)$/mu)?.[1];
   assert.ok(image);
   assert.deepEqual(args.slice(-5), [
     image,
@@ -38,4 +38,15 @@ test('automatic redirects have an HTTP/1.1 listener and TLS offers HTTP/2', () =
   assert.match(caddyfile, /^\s*servers :443 \{\s+protocols h1 h2\s+\}/mu);
   assert.match(caddyfile, /^\s*servers :80 \{\s+protocols h1\s+\}/mu);
   assert.match(caddyfile, /^http:\/\/ \{\s+\}$/mu);
+});
+
+test('passes a separate opt-in listener to validation and strips teacher credentials', () => {
+  const args = buildCaddyValidateArgs();
+  assert.ok(args.includes('CADDY_LEARNER_MODE'));
+  assert.match(productionCompose, /CADDY_LEARNER_MODE.*:-disabled/);
+  const learner = caddyfile.slice(caddyfile.indexOf('(learner-serve)'));
+  assert.match(learner, /path_regexp api .*api\/student\//);
+  assert.match(learner, /header_up -Authorization/);
+  assert.match(learner, /header_up X-ESL-Peer \{remote_host\}/);
+  assert.doesNotMatch(learner, /import application/);
 });

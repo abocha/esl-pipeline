@@ -31,6 +31,9 @@ import {
   processCalendarSync,
   projectCalendarObservation,
 } from '../src/application/calendar-sync.js';
+import { defaultRules } from '../src/application/portal-availability.js';
+import { bookingView, submitBooking } from '../src/application/portal-booking.js';
+import { dispatchBookingNotice } from '../src/application/portal-notices.js';
 import { getStudentActivity } from '../src/application/student-activity.js';
 import {
   getStudentLesson,
@@ -45,6 +48,7 @@ import {
   calendarTransaction,
   lockCalendarOperation,
 } from '../src/domain/calendar-repository.js';
+import { portalStore, portalToken } from '../src/domain/student-portal-store.js';
 import { closePgPool, withPgClient } from '../src/infrastructure/db.js';
 import {
   type CalendarProvider,
@@ -248,6 +252,156 @@ describePg('Calendar durable runtime with PostgreSQL and a controlled provider',
   });
   afterAll(async () => {
     await closePgPool();
+  });
+
+  it('serializes concurrent claims, survives a lost move response, and leaves late changes and credits to the teacher', async ({
+    onTestFinished,
+  }) => {
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    vi.stubEnv('STUDENT_PORTAL_ENABLED', 'true');
+    vi.stubEnv('STUDENT_BOOKING_ENABLED', 'true');
+    vi.stubEnv('STUDENT_BOOKING_NOTICES_ENABLED', 'true');
+    const other = randomUUID();
+    await q("INSERT INTO students(id,student,workspace_id) VALUES($1,'Another learner',$2)", [
+      other,
+      workspace,
+    ]);
+    const login = async (id: string) => {
+      const token = portalToken(),
+        email = id + '@example.test';
+      await q(
+        'INSERT INTO student_portal_enrollments(student_id,workspace_id,email,booking_enabled,schedule_notifications) VALUES($1,$2,$3,true,true)',
+        [id, workspace, email],
+      );
+      await portalStore.startSession({ subject: id, email, googleControlsMailbox: true }, token);
+      return token;
+    };
+    const tokens = [await login(student), await login(other)];
+    const rules = {
+      ...defaultRules,
+      horizon: 4,
+      weekly: Array.from({ length: 7 }, (_, weekday) => ({
+        weekday,
+        start: '09:00',
+        end: '17:00',
+      })),
+    };
+    await q('INSERT INTO portal_booking_rules(workspace_id,approved_by,rules) VALUES($1,$2,$3)', [
+      workspace,
+      owner,
+      rules,
+    ]);
+    const f = providerFixture();
+    const move = vi.fn(
+      async (
+        _c: string,
+        _g: string,
+        id: string,
+        version: string,
+        patch: Record<string, unknown>,
+      ) => {
+        expect(version).toBe('v1');
+        f.events.set(id, confirmed({ ...f.events.get(id), ...patch }, { etag: 'v2' }));
+        throw new GoogleCalendarError('provider_unavailable', true);
+      },
+    );
+    const provider = {
+      ...f.provider,
+      busyEvents: async () => ({ items: [...f.events.values()] }),
+      move,
+    };
+    const view = await bookingView(tokens[0]!, undefined, provider);
+    const startsAt = view.slots[0]!;
+    expect(startsAt).toBeTruthy();
+    const action = { action: 'book' as const, key: randomUUID(), startsAt };
+    const race = await Promise.allSettled(tokens.map((t) => submitBooking(t, action, provider)));
+    expect(race.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    const winner = race.findIndex((r) => r.status === 'fulfilled'),
+      token = tokens[winner]!,
+      loser = tokens[1 - winner]!;
+    const repeat = await submitBooking(token, action, provider);
+    expect(repeat.state).toBe('pending');
+    await dispatchCalendarWork(provider, 4);
+    expect(f.insert).toHaveBeenCalledTimes(1);
+    expect((await submitBooking(token, action, provider)).state).toBe('succeeded');
+    const after = await bookingView(token, undefined, provider);
+    expect(after.lessons).toHaveLength(1);
+    const lesson = after.lessons[0]!;
+    await expect(bookingView(loser, lesson.id, provider)).rejects.toThrow('lesson_unavailable');
+    expect((await bookingView(loser, undefined, provider)).slots).not.toContain(startsAt);
+    const to = after.slots[0]!;
+    const reschedule = {
+      action: 'move' as const,
+      key: randomUUID(),
+      lessonId: lesson.id,
+      expectedStartsAt: lesson.startsAt,
+      startsAt: to,
+    };
+    await submitBooking(token, reschedule, provider);
+    await dispatchCalendarWork(provider, 4);
+    await q(
+      "UPDATE calendar_operations SET due_at=now() WHERE workspace_id=$1 AND kind='move_lesson'",
+      [workspace],
+    );
+    await dispatchCalendarWork(provider, 4);
+    expect(move).toHaveBeenCalledTimes(1);
+    expect((await bookingView(token, undefined, provider)).lessons[0]?.startsAt).toBe(to);
+    expect(
+      (
+        await q(
+          'SELECT n.request_id FROM portal_booking_notices n JOIN portal_booking_requests r ON r.id=n.request_id JOIN calendar_operations o ON o.id=r.operation_id WHERE o.workspace_id=$1',
+          [workspace],
+        )
+      ).rowCount,
+    ).toBe(2);
+    const mail = vi.fn<typeof fetch>().mockImplementation(async () => new Response('{}'));
+    vi.stubGlobal('fetch', mail);
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+
+    await Promise.all([dispatchBookingNotice('fake'), dispatchBookingNotice('fake')]);
+    await dispatchBookingNotice('fake');
+    expect(mail).toHaveBeenCalledTimes(2);
+    expect(
+      new Set(mail.mock.calls.map(([, init]) => new Headers(init?.headers).get('Idempotency-Key')))
+        .size,
+    ).toBe(2);
+    await q('UPDATE portal_booking_rules SET rules=$1 WHERE workspace_id=$2', [
+      { ...rules, cancel: 168 },
+      workspace,
+    ]);
+    const cancel = {
+      action: 'cancel' as const,
+      key: randomUUID(),
+      lessonId: lesson.id,
+      expectedStartsAt: to,
+    };
+    await expect(submitBooking(loser, cancel, provider)).rejects.toThrow('lesson_changed');
+    expect((await submitBooking(token, cancel, provider)).state).toBe('review');
+    expect(f.cancel).not.toHaveBeenCalled();
+    expect(
+      (await q('SELECT status,consumes_credit FROM student_lessons WHERE id=$1', [lesson.id]))
+        .rows[0],
+    ).toEqual({ status: 'scheduled', consumes_credit: false });
+    expect(
+      (await q('SELECT * FROM student_credit_events WHERE source_lesson_id=$1', [lesson.id]))
+        .rowCount,
+    ).toBe(0);
+    await q(
+      'UPDATE portal_booking_requests SET resolved_at=now() WHERE lesson_id=$1 AND operation_id IS NULL',
+      [lesson.id],
+    );
+    await q('UPDATE portal_booking_rules SET rules=$1 WHERE workspace_id=$2', [rules, workspace]);
+    await submitBooking(token, { ...cancel, key: randomUUID() }, provider);
+    await dispatchCalendarWork(provider, 4);
+    expect(f.cancel).toHaveBeenCalledTimes(1);
+    expect(
+      (await q('SELECT status,consumes_credit FROM student_lessons WHERE id=$1', [lesson.id]))
+        .rows[0],
+    ).toEqual({ status: 'canceled', consumes_credit: false });
   });
 
   it('shows the frozen assignment title for a completed Calendar lesson', async ({

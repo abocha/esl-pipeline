@@ -105,7 +105,7 @@ export const portalStore = {
       }),
     );
   },
-  startSession(identity: Identity, token: string) {
+  startSession(identity: Identity, token: string, pilotStudent?: string) {
     return withSanitizedPgLogging(() =>
       withPgClient(async (db) => {
         await db.query('DELETE FROM student_portal_sessions WHERE expires_at <= now()');
@@ -114,7 +114,7 @@ export const portalStore = {
           `WITH candidate AS (
            SELECT e.id FROM student_portal_enrollments e
            JOIN students s ON (s.id, s.workspace_id) = (e.student_id, e.workspace_id)
-           WHERE e.revoked_at IS NULL
+           WHERE e.revoked_at IS NULL AND ($5::uuid IS NULL OR (e.student_id=$5 AND e.email=$2))
              AND (e.google_subject = $1 OR
                ($3::boolean AND e.google_subject IS NULL AND e.email = $2))
            ORDER BY (e.google_subject = $1) DESC NULLS LAST LIMIT 1
@@ -122,7 +122,7 @@ export const portalStore = {
            UPDATE student_portal_enrollments e SET google_subject = $1,
              verified_email = CASE WHEN $3::boolean AND e.email = $2 THEN e.email END
            FROM candidate
-           WHERE e.id = candidate.id AND e.revoked_at IS NULL
+           WHERE e.id = candidate.id AND e.revoked_at IS NULL AND ($5::uuid IS NULL OR (e.student_id=$5 AND e.email=$2))
              AND (e.google_subject = $1 OR ($3::boolean AND e.google_subject IS NULL AND e.email = $2))
            RETURNING e.id
          )
@@ -133,6 +133,7 @@ export const portalStore = {
             identity.email.trim().toLowerCase(),
             identity.googleControlsMailbox,
             portalTokenHash(token),
+            pilotStudent ?? null,
           ],
         );
         return rowCount === 1;

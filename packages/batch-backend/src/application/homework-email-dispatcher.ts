@@ -1,5 +1,7 @@
 import { dispatchHomeworkEmail, type SendHomeworkEmail } from '../domain/homework-email.js';
 import { logger } from '../infrastructure/logger.js';
+import { botAvailable } from '../infrastructure/student-telegram.js';
+import { dispatchBookingNotice } from './portal-notices.js';
 
 export function resendHomeworkEmail(apiKey: string, request = fetch): SendHomeworkEmail {
   return async (jobId, email) => {
@@ -26,18 +28,21 @@ export function resendHomeworkEmail(apiKey: string, request = fetch): SendHomewo
 }
 
 export function startHomeworkEmailDispatcher() {
-  if (process.env.STUDENT_HOMEWORK_EMAIL_ENABLED !== 'true') return;
+  const homework = process.env.STUDENT_HOMEWORK_EMAIL_ENABLED === 'true';
+  const schedule = process.env.STUDENT_BOOKING_NOTICES_ENABLED === 'true';
+  if (!homework && !schedule) return;
   const key = process.env.RESEND_API_KEY?.trim();
-  if (!key) {
+  if (!key && !botAvailable()) {
     logger.warn('Homework email delivery paused because Resend is not configured');
     return;
   }
-  const send = resendHomeworkEmail(key);
+  const send: SendHomeworkEmail = key ? resendHomeworkEmail(key) : async () => 'failed';
   let timer: NodeJS.Timeout | undefined;
   let closed = false;
   async function tick() {
     try {
-      await dispatchHomeworkEmail(send);
+      if (homework) await dispatchHomeworkEmail(send);
+      if (schedule) await dispatchBookingNotice(key);
     } catch {
       logger.warn('Homework email dispatch failed. Pending work will be retried.');
     }

@@ -122,3 +122,25 @@ test('CLI exits non-zero when required edge env is missing', () => {
   assert.equal(result.status, 1);
   assert.match(result.stderr, /CADDY_PUBLIC_HOSTNAME/);
 });
+
+test('reserves the learner host, and fails closed on unknown learner modes', () => {
+  const env = { CADDY_PUBLIC_HOSTNAME: 'app.example.test', CADDY_ACME_EMAIL: 'admin@example.test' };
+  assert.doesNotThrow(() => validateEdgeEnv({ ...env, CADDY_LEARNER_MODE: 'serve' }));
+  assert.throws(
+    () => validateEdgeEnv({ ...env, CADDY_LEARNER_MODE: 'open' }),
+    /CADDY_LEARNER_MODE/,
+  );
+  assert.throws(
+    () => validateEdgeEnv({ ...env, CADDY_PUBLIC_HOSTNAME: 'learner.eslpipeline.com' }),
+    /learner/,
+  );
+  assert.throws(
+    () =>
+      validateEdgeEnv({
+        ...env,
+        CADDY_TRANSITION_HOSTNAME: 'learner.eslpipeline.com',
+        CADDY_TRANSITION_MODE: 'serve',
+      }),
+    /learner/,
+  );
+});

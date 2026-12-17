@@ -17,6 +17,8 @@ import {
 } from '../infrastructure/google-calendar-client.js';
 import { assertCalendarStudent, calendarOperationDto } from './calendar-scheduling.js';
 import { calendarEventTiming, cancelCalendarLesson, type LessonBinding } from './calendar-sync.js';
+import { checkPortalDispatch } from './portal-booking.js';
+import { enqueueBookingNotice } from './portal-notices.js';
 
 interface CancellationTarget extends LessonBinding {
   schedule_binding_id: string;
@@ -67,62 +69,66 @@ export async function requestCalendarLessonCancellation(
   userId: string,
   expectedStartsAt: string,
 ) {
-  return calendarTransaction(async (client) => {
-    await assertWorkspaceCalendarRole(client, workspaceId, userId);
-    await assertCalendarStudent(client, workspaceId, studentId);
-    const selected = (
-      await client.query<{ id: string }>(
-        "SELECT id FROM workspace_calendar_connections WHERE workspace_id=$1 AND status='connected'",
-        [workspaceId],
-      )
-    ).rows[0];
-    if (!selected) throw new CalendarError('calendar_required');
-    const connection = await lockCalendarConnection(client, selected.id);
-    const target = await getCancellationTarget(
-      client,
-      workspaceId,
-      studentId,
-      lessonId,
-      selected.id,
-    );
-    requireUpcoming(target, expectedStartsAt);
-    const existing = (
-      await client.query<CalendarOperation>(
-        `SELECT * FROM calendar_operations
+  return calendarTransaction((client) =>
+    saveCancellation(client, workspaceId, studentId, lessonId, userId, expectedStartsAt),
+  );
+}
+export async function saveCancellation(
+  client: PoolClient,
+  workspaceId: string,
+  studentId: string,
+  lessonId: string,
+  userId: string,
+  expectedStartsAt: string,
+) {
+  await assertWorkspaceCalendarRole(client, workspaceId, userId);
+  await assertCalendarStudent(client, workspaceId, studentId);
+  const selected = (
+    await client.query<{ id: string }>(
+      "SELECT id FROM workspace_calendar_connections WHERE workspace_id=$1 AND status='connected'",
+      [workspaceId],
+    )
+  ).rows[0];
+  if (!selected) throw new CalendarError('calendar_required');
+  const connection = await lockCalendarConnection(client, selected.id);
+  const target = await getCancellationTarget(client, workspaceId, studentId, lessonId, selected.id);
+  requireUpcoming(target, expectedStartsAt);
+  const existing = (
+    await client.query<CalendarOperation>(
+      `SELECT * FROM calendar_operations
          WHERE connection_id=$1 AND connection_generation=$2 AND kind='cancel_lesson'
            AND request_payload->>'lessonId'=$3 AND state IN ('pending','running','retry_wait')
          ORDER BY created_at DESC LIMIT 1`,
-        [connection.id, connection.generation, lessonId],
-      )
-    ).rows[0];
-    if (existing) return calendarOperationDto(existing);
-    const payload = { lessonId, expectedStartsAt };
-    const id = randomUUID();
-    await client.query(
-      `UPDATE calendar_operations SET state='superseded',updated_at=now()
+      [connection.id, connection.generation, lessonId],
+    )
+  ).rows[0];
+  if (existing) return calendarOperationDto(existing);
+  const payload = { lessonId, expectedStartsAt };
+  const id = randomUUID();
+  await client.query(
+    `UPDATE calendar_operations SET state='superseded',updated_at=now()
        WHERE connection_id=$1 AND connection_generation=$2 AND kind='cancel_lesson'
          AND request_payload->>'lessonId'=$3 AND state='needs_review'`,
-      [connection.id, connection.generation, lessonId],
-    );
-    const { rows } = await client.query<CalendarOperation>(
-      `INSERT INTO calendar_operations
+    [connection.id, connection.generation, lessonId],
+  );
+  const { rows } = await client.query<CalendarOperation>(
+    `INSERT INTO calendar_operations
          (id,workspace_id,connection_id,connection_generation,student_id,initiating_user_id,
           authority_policy,kind,idempotency_key,request_hash,request_payload,provider_event_id)
        VALUES ($1,$2,$3,$4,$5,$6,'initiator','cancel_lesson',$1::uuid::text,$7,$8,$9) RETURNING *`,
-      [
-        id,
-        workspaceId,
-        connection.id,
-        connection.generation,
-        studentId,
-        userId,
-        hashCalendarRequest(payload),
-        JSON.stringify(payload),
-        target.provider_event_id,
-      ],
-    );
-    return calendarOperationDto(rows[0]!);
-  });
+    [
+      id,
+      workspaceId,
+      connection.id,
+      connection.generation,
+      studentId,
+      userId,
+      hashCalendarRequest(payload),
+      JSON.stringify(payload),
+      target.provider_event_id,
+    ],
+  );
+  return calendarOperationDto(rows[0]!);
 }
 
 export async function processCalendarLessonCancellation(
@@ -153,6 +159,7 @@ export async function processCalendarLessonCancellation(
   if (!confirmation) {
     if (!observed?.etag) throw new CalendarError('lesson_cancellation_changed');
     const version = observed.etag;
+    await checkPortalDispatch(op, provider);
     await calendarTransaction(async (client) => {
       await assertWorkspaceCalendarRole(client, op.workspace_id, op.initiating_user_id!);
       await assertCalendarStudent(client, op.workspace_id, op.student_id!);
@@ -216,5 +223,6 @@ export async function processCalendarLessonCancellation(
         applied ? null : 'lesson_cancellation_review',
       ],
     );
+    if (applied) await enqueueBookingNotice(client, op.id);
   });
 }
