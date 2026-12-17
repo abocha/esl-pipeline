@@ -73,8 +73,8 @@ if (scenario.healthFail || (scenario.healthRetry && attempts === 1)) {
       'reverse_proxy batch-frontend:8080\n' +
         '\0' +
         (scenario.edge
-          ? 'app.eslpipeline.com\0ops@example.com\0esl-pipeline.run.place\0serve\0disabled'
-          : '\0\0disabled\0disabled'),
+          ? 'app.eslpipeline.com\0ops@example.com\0esl-pipeline.run.place\0serve\0disabled\0disabled'
+          : '\0\0disabled\0disabled\0disabled'),
     );
     const applicationDigest = digest(
       [
@@ -175,6 +175,7 @@ echo schema > "\${prefix}_schema.sql"
           CADDY_TRANSITION_HOSTNAME: scenario.edge ? 'esl-pipeline.run.place' : '',
           CADDY_TRANSITION_MODE: scenario.edge ? 'serve' : 'disabled',
           CADDY_HOMEWORK_MODE: 'disabled',
+          CADDY_LEARNER_MODE: scenario.learnerMode ?? 'disabled',
           BACKUP_FAIL: String(Boolean(scenario.backupFail)),
           BACKUP_INTEGRITY_FAIL: String(Boolean(scenario.backupIntegrityFail)),
         },
@@ -285,6 +286,16 @@ test('Caddy environment-only change recreates edge even when image and applicati
   assert.ok(result.events.find(recreate).includes('caddy-edge'));
   // Release-SHA aliases can change Compose's dependency config despite equal image digests.
   assert.ok(result.events.find(recreate).includes('--no-deps'));
+  assert.equal(index(result, migration), -1);
+});
+
+test('changing only learner routing recreates Caddy, not the application', () => {
+  const result = deploy({ aliasOnly: true, edge: true, learnerMode: 'serve' });
+  assert.equal(result.status, 0, result.output);
+  const updates = result.events.filter(recreate);
+  assert.equal(updates.length, 1);
+  assert.ok(updates[0].includes('caddy-edge'));
+  assert.ok(updates[0].includes('--no-deps'));
   assert.equal(index(result, migration), -1);
 });
 
