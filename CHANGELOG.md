@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.16.0] - 2026-12-17
+
+### Changed
+
+- Automated release from PR #558: feat(portal): stabilize the closed learner pilot (https://github.com/abocha/esl-pipeline/pull/558)
+
 ## [25.15.0] - 2026-12-17
 
 ### Changed
