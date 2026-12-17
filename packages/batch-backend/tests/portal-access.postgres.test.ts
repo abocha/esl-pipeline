@@ -1,0 +1,309 @@
+import './support/bootstrap-pg-test-env.js';
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import cookie from '@fastify/cookie';
+import Fastify from 'fastify';
+import { afterAll, afterEach, expect, it, vi } from 'vitest';
+
+import { calendarTransaction } from '../src/domain/calendar-repository.js';
+import { issueCode, manageEnrollment, verifyCode } from '../src/domain/portal-access.js';
+import { portalStore, portalToken, portalTokenHash } from '../src/domain/student-portal-store.js';
+import { closePgPool, withPgClient } from '../src/infrastructure/db.js';
+import { registerStudentAccess } from '../src/transport/extended-routes/student-access-routes.js';
+import { registerStudentPortal } from '../src/transport/student-portal-routes.js';
+import { registerTelegram } from '../src/transport/student-telegram-routes.js';
+import { seedPortalPair } from './support/student-portal-fixture.js';
+
+afterAll(closePgPool);
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
+const seed = async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'learn-'));
+  return seedPortalPair(dir).finally(() => rm(dir, { recursive: true, force: true }));
+};
+it('checks code ownership, browser, expiry, failures and concurrent replay; revoke and regrant never restore a session', async () => {
+  const [a, b] = await seed();
+  const browser = portalToken();
+  const first = await issueCode(a.identity.email, browser);
+  expect(first).toMatch(/^[0-9]{8}$/);
+  expect(await issueCode(a.identity.email, portalToken())).toBeNull();
+  expect(await verifyCode(portalToken(), first!, portalToken())).toBe(false);
+  const token = portalToken();
+  expect(
+    (
+      await Promise.all([verifyCode(browser, first!, token), verifyCode(browser, first!, token)])
+    ).sort(),
+  ).toEqual([false, true]);
+  expect((await portalStore.readHome(token))?.lessons.map((l) => l.id)).toContain(a.lesson);
+  const other = portalToken(),
+    second = (await issueCode(b.identity.email, other))!;
+  for (let i = 0; i < 5; i++) expect(await verifyCode(other, 'not-the-code', token)).toBe(false);
+  expect(await verifyCode(other, second, portalToken())).toBe(false);
+  const sql = (q: string, values: unknown[]) => withPgClient((db) => db.query(q, values));
+  const id = (
+    await sql('SELECT id FROM student_portal_enrollments WHERE student_id=$1', [a.student])
+  ).rows[0].id;
+  await sql(
+    "UPDATE student_portal_codes SET sent_at=now()-interval '11 minutes',failures=0 WHERE enrollment_id=$1",
+    [id],
+  );
+  expect(await verifyCode(browser, first!, portalToken())).toBe(false);
+  const fresh = (await issueCode(a.identity.email, browser))!;
+  expect(
+    await calendarTransaction((db) =>
+      manageEnrollment(db, a.student, randomUUID(), { action: 'revoke', id }),
+    ),
+  ).toBe(false);
+  expect(
+    await calendarTransaction((db) =>
+      manageEnrollment(db, a.student, a.workspace, { action: 'revoke', id }),
+    ),
+  ).toBe(true);
+  expect(
+    await calendarTransaction((db) =>
+      manageEnrollment(db, a.student, a.workspace, { action: 'grant', email: a.identity.email }),
+    ),
+  ).toBe(true);
+  expect(await verifyCode(browser, fresh, portalToken())).toBe(false);
+  expect(await portalStore.readHome(token)).toBeNull();
+});
+
+it('gives no account oracle, checks origin and restricts the pilot to the exact approved pair', async () => {
+  const [a, b] = await seed();
+  vi.stubEnv('STUDENT_PORTAL_PILOT_EMAIL', a.identity.email);
+  vi.stubEnv('STUDENT_PORTAL_PILOT_STUDENT_ID', a.student);
+  vi.stubEnv('STUDENT_EMAIL_CODE_ENABLED', 'true');
+  vi.stubEnv('RESEND_API_KEY', 'fixture');
+  const send = vi.fn<typeof fetch>().mockResolvedValue(new Response('{}'));
+  vi.stubGlobal('fetch', send);
+  const app = Fastify();
+  await app.register(cookie);
+  const host = 'learner.example.test';
+  registerStudentPortal(
+    app,
+    { authorizationUrl: () => '', verify: async () => a.identity },
+    host,
+    async () => {},
+  );
+  const request = (email: string, origin = 'https://' + host) =>
+    app.inject({
+      method: 'POST',
+      url: '/student/auth/email/request',
+      headers: { host, origin },
+      payload: { email },
+    });
+  try {
+    expect((await request(a.identity.email, 'https://teacher.example.test')).statusCode).toBe(403);
+    const unknown = await request('unknown@example.test'),
+      denied = await request(b.identity.email);
+    expect(send).not.toHaveBeenCalled();
+    const accepted = await request(a.identity.email);
+    for (const r of [unknown, denied, accepted]) {
+      expect(r.statusCode).toBe(202);
+      expect(r.body).toBe(accepted.body);
+      expect(r.cookies[0]).toMatchObject({ httpOnly: true, secure: true });
+    }
+    expect(send).toHaveBeenCalledTimes(1);
+    const retried = await app.inject({
+      method: 'POST',
+      url: '/student/auth/email/request',
+      headers: {
+        host,
+        origin: 'https://' + host,
+        cookie: accepted.headers['set-cookie']!.toString().split(';')[0],
+      },
+      payload: { email: a.identity.email },
+    });
+    expect(retried.cookies[0]!.value).toBe(accepted.cookies[0]!.value);
+    expect(send).toHaveBeenCalledTimes(1);
+    const code = JSON.parse(String(send.mock.calls[0]![1]?.body)).text.slice(0, 8);
+    const result = await app.inject({
+      method: 'POST',
+      url: '/student/auth/email/verify',
+      headers: {
+        host,
+        origin: 'https://' + host,
+        cookie: accepted.headers['set-cookie']!.toString().split(';')[0],
+      },
+      payload: { email: a.identity.email, code },
+    });
+    expect(result.statusCode).toBe(204);
+    const cookieValue = result.cookies.find((c) => c.name === '__Host-esl_student')!.value;
+    const session = '__Host-esl_student=' + cookieValue;
+    expect(
+      (await app.inject({ url: '/student/home', headers: { host, cookie: session } })).statusCode,
+    ).toBe(200);
+    expect(
+      (
+        await app.inject({
+          method: 'PUT',
+          url: '/student/account',
+          headers: { host, origin: 'https://' + host, cookie: session },
+          payload: { homework: true, schedule: false },
+        })
+      ).json().homework,
+    ).toBe(true);
+    const wrong = portalToken();
+    expect(await portalStore.startSession(b.identity, wrong, a.student)).toBe(false);
+    await portalStore.startSession(b.identity, wrong);
+    expect(
+      (
+        await app.inject({
+          url: '/student/home',
+          headers: { host, cookie: '__Host-esl_student=' + wrong },
+        })
+      ).statusCode,
+    ).toBe(401);
+  } finally {
+    await app.close();
+  }
+});
+
+it('requires verified linking, independent bot consent for the same identity, single-use state and a revocable session', async () => {
+  const [a, b] = await seed(),
+    token = portalToken(),
+    other = portalToken();
+  await portalStore.startSession(a.identity, token);
+  await portalStore.startSession(b.identity, other);
+  vi.stubEnv('STUDENT_TELEGRAM_ENABLED', 'true');
+  vi.stubEnv('STUDENT_TELEGRAM_CLIENT_ID', '123');
+  vi.stubEnv('STUDENT_TELEGRAM_BOT_TOKEN', '123:fixture');
+  const app = Fastify();
+  await app.register(cookie);
+  const subject = randomUUID();
+  registerTelegram(app, {
+    url: (state) => '/login?state=' + state,
+    verify: async (code, _verifier, _nonce, mode) => ({
+      subject: code === 'same' ? subject : 'other',
+      chatId: mode === 'messages' ? '123456' : null,
+    }),
+  });
+  const start = async (mode: string, owner = token) =>
+    app.inject({
+      method: 'POST',
+      url: '/auth/telegram/link',
+      headers: { cookie: '__Host-esl_student=' + owner },
+      payload: { mode },
+    });
+  const callback = (res: Awaited<ReturnType<typeof start>>, code = 'same', owner = token) =>
+    app.inject({
+      url:
+        '/auth/telegram/callback?' +
+        (res.headers.location ?? res.json().url).toString().split('?')[1] +
+        '&code=' +
+        code,
+      headers: {
+        cookie:
+          '__Host-esl_student=' + owner + '; ' + res.cookies[0]!.name + '=' + res.cookies[0]!.value,
+      },
+    });
+  try {
+    const link = await start('link');
+    expect((await callback(link)).headers.location).toBe('/portal?tab=settings');
+    expect((await callback(link)).headers.location).toContain('failed');
+    expect((await callback(await start('messages'), 'different')).headers.location).toContain(
+      'error',
+    );
+    expect((await callback(await start('messages'), 'same', other)).headers.location).toContain(
+      'error',
+    );
+    const status = async () =>
+      (
+        await withPgClient((db) =>
+          db.query('SELECT telegram_messages FROM student_portal_enrollments WHERE student_id=$1', [
+            a.student,
+          ]),
+        )
+      ).rows[0].telegram_messages;
+    expect(await status()).toBe(false);
+    expect((await callback(await start('messages'))).headers.location).toBe('/portal?tab=settings');
+    expect(await status()).toBe(true);
+    const login = await callback(await app.inject({ url: '/auth/telegram' }));
+    const session = login.cookies.find((c) => c.name === '__Host-esl_student')!.value;
+    expect((await portalStore.readHome(session))?.balance).toBe(a.credits);
+    await app.inject({
+      method: 'POST',
+      url: '/auth/telegram/remove',
+      headers: { cookie: '__Host-esl_student=' + token },
+      payload: { messagesOnly: false },
+    });
+    expect(await portalStore.readHome(session)).toBeNull();
+    expect(await status()).toBe(false);
+    expect(
+      (await callback(await app.inject({ url: '/auth/telegram' }))).headers.location,
+    ).toContain('failed');
+    expect(
+      await withPgClient((db) =>
+        db
+          .query('SELECT 1 FROM student_portal_sessions WHERE token_hash=$1', [
+            portalTokenHash(token),
+          ])
+          .then((r) => r.rowCount),
+      ),
+    ).toBe(1);
+  } finally {
+    await app.close();
+  }
+});
+
+it('only permits a current owner/admin to issue a reviewed grant and protects workspace rules against stale forms', async () => {
+  const [a, b] = await seed(),
+    admin = randomUUID(),
+    peer = randomUUID();
+  const q = (sql: string, values: unknown[]) => withPgClient((db) => db.query(sql, values));
+  await q("INSERT INTO users(id,email,password_hash) VALUES($1,$2,'disabled'),($3,$4,'disabled')", [
+    admin,
+    admin + '@example.test',
+    peer,
+    peer + '@example.test',
+  ]);
+  await q(
+    "INSERT INTO workspace_memberships(workspace_id,user_id,role) VALUES($1,$2,'admin'),($1,$3,'member')",
+    [a.workspace, admin, peer],
+  );
+  vi.stubEnv('STUDENT_PORTAL_ENABLED', 'true');
+  vi.stubEnv('STUDENT_BOOKING_ENABLED', 'true');
+  const app = Fastify();
+  registerStudentAccess(
+    app,
+    [
+      async (req) => {
+        Object.assign(req, { user: { id: req.headers.authorization === admin ? admin : peer } });
+      },
+    ],
+    async () => a.workspace,
+  );
+  const request = (user: string, action?: object, path = 'portal-access') =>
+    app.inject({
+      method: action ? 'POST' : 'GET',
+      url: '/students/' + a.student + '/' + path,
+      headers: { authorization: user },
+      payload: action,
+    });
+  try {
+    expect((await request(peer)).statusCode).toBe(403);
+    const old = (await request(admin)).json().enrollment;
+    expect((await request(peer, { action: 'revoke', id: old.id })).statusCode).toBe(403);
+    expect((await request(admin, { action: 'revoke', id: old.id })).json().enrollment).toBeNull();
+    expect((await request(admin, { action: 'grant', email: b.identity.email })).statusCode).toBe(
+      409,
+    );
+    const active = (await request(admin, { action: 'grant', email: 'Student@Example.test' })).json()
+      .enrollment;
+    expect(active).toMatchObject({
+      email: 'student@example.test',
+      verified: false,
+      booking: false,
+    });
+    expect((await request(admin, { action: 'revoke', id: old.id })).statusCode).toBe(409);
+    const rules = (await request(admin, undefined, 'portal-booking')).json().rules;
+    expect((await request(admin, { version: null, rules }, 'portal-booking')).statusCode).toBe(200);
+    expect((await request(admin, { version: null, rules }, 'portal-booking')).statusCode).toBe(409);
+  } finally {
+    await app.close();
+  }
+});

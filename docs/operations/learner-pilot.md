@@ -1,0 +1,91 @@
+# Learner host: controlled rollout
+
+## Meta
+
+- Audience: operators and maintainers preparing the learner portal.
+- Authority Level: operations runbook.
+- Last Verified Against: 2026-12-17 isolated PostgreSQL and loopback ingress exercises; no production change.
+- Owner: founder-maintainer + automation agents.
+- Review Cadence: before any learner rollout or routing change.
+- Status: `runbook`.
+
+These gates are independent. A merge, a successful test or a working DNS record does not
+authorize opening access to real learners or sending messages. No automatic enrollment.
+
+## 1. One synthetic learner; all outbound delivery off
+
+- Use the production deployment runbook and an immutable CI release. Take a
+  verified backup first. Migrations 0090 and 0091 introduce authentication state and booking
+  intents. Quiesce old workers for 0091: older workers cannot handle a `move_lesson` operation.
+- Prepare a dedicated synthetic student in a test workspace. Never select an existing real student
+  or import a learner list. Supply the exact normalized test mailbox and synthetic student UUID as
+  `STUDENT_PORTAL_PILOT_EMAIL` and `STUDENT_PORTAL_PILOT_STUDENT_ID`. Keep both values identical
+  on backend and worker. Do not set the broader rollout switch. Pilot scope applies to session
+  reads, grant UI, booking and notice dispatch.
+- Set the [learner environment](../reference/env.md#learner-portal), leaving code, booking, Telegram
+  and notification flags off. A separate Google **web** client must have the only callback
+  `https://learner.eslpipeline.com/api/student/auth/google/callback`. No Calendar credential reuse.
+- Check the current learner DNS target before cutover. Ensure certificate issuance is possible
+  for the new route; do not switch an existing tunnel to an origin without a valid certificate.
+  Use the approved edge bootstrap, validate the Caddy file in both modes, and test the origin with
+  the learner Host and TLS SNI. Do not disable certificate verification in a production check.
+  Check `/portal`, anonymous `/api/student/home` (401), and teacher, admin, OAuth, MCP, preview and
+  arbitrary paths (404). Verify the app and homework hosts still work. The independent Redis
+  namespaces use the address Caddy observes; behind Cloudflare, clients can share an edge IP.
+  Never trust an arbitrary forwarded header. Keep cache bypass on the learner host.
+- Change **only** the learner route when the approved origin is ready. Grant the approved
+  synthetic address in Student → Overview → Learner portal. Sign in, open a synthetic material
+  from its lesson, navigate back and revoke access in another tab. Confirm that refreshing or
+  requesting the file directly now fails, while an independently published worksheet still opens.
+  Re-grant and make sure the old session cannot be reused. The old pilot's sessions and test
+  worksheet tokens are not migrated.
+
+## 2. Individual access and optional sign-in codes
+
+Only workspace owners and admins grant or revoke. The grant does not send an invitation.
+Use a new grant, not an in-place mailbox edit. With explicit test-send approval, enable email
+codes using a dedicated Resend key and the verified sender `notifications@eslpipeline.com`.
+The same browser needs both the short-lived private cookie and the eight-digit code. One
+code per minute and five per hour per grant; five guesses and ten minutes per code.
+Unknown addresses receive the same HTTP response. Check expiry, replay and revocation.
+
+Leave homework delivery off until a separate approval for the target mailbox. Turn on the
+feature, then opt in from the synthetic learner's Settings. Publishing changed homework should
+notify once. An unchanged republication, revoked account, or unverified address must not send.
+Resend acceptance is not proof of receipt.
+
+## 3. Calendar and Telegram
+
+- Use a separate selected **test calendar**. Enable booking, set workspace hours and overrides
+  in the teacher card, then allow that learner to book. Empty hours mean no slots. The workspace
+  clock defines days; the portal shows times in the learner's clock. A date override with zero
+  windows closes the day. A recurring window that crosses an ambiguous DST transition is skipped.
+- An explicit request key, a connection lock and pending reservations serialize ESL claims.
+  Google remains an external calendar: its event insertion is not atomic with a free/busy query.
+  Check availability at acceptance and again before the write. Unconfirmed work is shown as pending;
+  do not create another event to repair a lost response. Reconcile using the operation ID, provider
+  event ID and Calendar review UI. A move patches one exact occurrence using its saved ETag; never
+  cancel the original first. An external change can require teacher review.
+- Default self-service cutoff is 12 hours, inclusive. Inside the cutoff, an unchanged lesson and a
+  pending teacher request are saved. The teacher arranges the change, uses Schedule/Billing to
+  make any separate decision, then marks the request handled. Neither a late request nor a
+  recommendation deducts a credit. The booking flow never writes the billing ledger.
+- Configure a **separate** learner bot in [BotFather](https://core.telegram.org/bots/telegram-login)
+  for `https://learner.eslpipeline.com` and `https://learner.eslpipeline.com/api/student/auth/telegram/callback`.
+  Keep the operations bot untouched. Verify OIDC with a test account first. Check that signed
+  nonce, subject and audience match. A verified learner links an identity before Telegram login.
+  A second consent with `profile telegram:bot_access` is needed for direct messages. Test revocation,
+  relinking and a mismatched identity. An OIDC subject is not a bot chat ID.
+- Booking notices are separately gated; they apply to successful portal bookings, moves and
+  cancellations. Homework uses the existing publication outbox. Each event uses at most one channel.
+  Bot sends are not idempotent: persist an attempt before sending and do not retry or fall back
+  after an uncertain response. No live bots, Calendar writes or deliveries are tested by CI.
+  Payment alerts, general reminders and legacy bot retirement are separate work.
+
+## Stop / roll back
+
+Disable the outbound flags first, then disable booking. Check pending Calendar operations before
+changing worker versions. Revoke the pilot enrollment, stop the learner listener and restore only
+the recorded learner DNS target if still healthy. Do not reverse additive migrations by hand,
+re-expose an old session or downgrade a worker across unreviewed booking intents. Keep teacher
+login, Calendar OAuth, existing published links and the operations bot independent.

@@ -16,6 +16,8 @@ export function buildCaddyValidateArgs({ repoRoot = process.cwd() } = {}) {
     '-e',
     'CADDY_TRANSITION_MODE',
     '-e',
+    'CADDY_LEARNER_MODE',
+    '-e',
     'CADDY_HOMEWORK_MODE',
     '-e',
     'CADDY_ACME_EMAIL',

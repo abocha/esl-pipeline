@@ -5,7 +5,7 @@
 - Audience: maintainers and implementing agents.
 - Read Time: 5 minutes.
 - Authority Level: environment contract reference.
-- Last Verified Against: 2026-10-10 ESL-41 provider migration.
+- Last Verified Against: 2026-12-17 ESL-129 opt-in learner host, access and delivery flags.
 - Owner: founder-maintainer + automation agents.
 - Review Cadence: biweekly or after environment contract changes.
 - Status: `reference`.
@@ -360,3 +360,20 @@ cannot enable runtime DDL. Remove both obsolete settings when reconciling enviro
 - Configure the key in the API environment and verify a real captioned video separately before
   claiming live provider evidence. Mock tests do not verify account credit or provider availability.
   Protocol: [TranscriptAPI reference](https://transcriptapi.com/docs/api/).
+
+### Learner portal
+
+All feature switches are opt-in (literal `true`). See [controlled rollout](../operations/learner-pilot.md).
+
+- `CADDY_LEARNER_MODE`: `disabled` (default) or `serve` for the dedicated learner host. Never reuse the app or transition host.
+- `STUDENT_PORTAL_ENABLED`, `STUDENT_GOOGLE_CLIENT_ID`, `STUDENT_GOOGLE_CLIENT_SECRET`, `STUDENT_GOOGLE_REDIRECT_URI`:
+  dedicated identity-only client, not Calendar credentials.
+- For a single synthetic profile, set **both** `STUDENT_PORTAL_PILOT_EMAIL` and `STUDENT_PORTAL_PILOT_STUDENT_ID`.
+  Production without that pair fails closed unless `STUDENT_PORTAL_ROLLOUT=approved` is set deliberately after rollout approval.
+  Set the same scope on API and workers. That switch does not grant individual access.
+- `STUDENT_EMAIL_CODE_ENABLED` and `RESEND_API_KEY` for sign-in codes. `STUDENT_HOMEWORK_EMAIL_ENABLED`
+  controls homework notification creation and dispatch; `STUDENT_BOOKING_NOTICES_ENABLED` controls booking notifications.
+  Both still require learner opt-in. Keep secrets outside version control.
+- `STUDENT_BOOKING_ENABLED` requires a connected selected Calendar, workspace rules and a learner-specific opt-in by the teacher.
+- `STUDENT_TELEGRAM_ENABLED` requires dedicated `STUDENT_TELEGRAM_CLIENT_ID` and `STUDENT_TELEGRAM_CLIENT_SECRET`.
+  `STUDENT_TELEGRAM_BOT_TOKEN` is separate and must identify that client for optional direct messages.

@@ -1301,7 +1301,7 @@ CREATE TABLE public.calendar_operations (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT calendar_operations_authority_policy_check CHECK ((authority_policy = ANY (ARRAY['initiator'::text, 'workspace_service'::text]))),
-    CONSTRAINT calendar_operations_kind_check CHECK ((kind = ANY (ARRAY['setup'::text, 'create'::text, 'bind'::text, 'sync'::text, 'refresh'::text, 'cancel_lesson'::text]))),
+    CONSTRAINT calendar_operations_kind_check CHECK ((kind = ANY (ARRAY['setup'::text, 'create'::text, 'bind'::text, 'sync'::text, 'refresh'::text, 'cancel_lesson'::text, 'move_lesson'::text]))),
     CONSTRAINT calendar_operations_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'running'::text, 'retry_wait'::text, 'succeeded'::text, 'needs_review'::text, 'superseded'::text])))
 );
 
@@ -1399,6 +1399,7 @@ CREATE TABLE public.homework_email_outbox (
     first_attempt_at timestamp with time zone,
     attempts integer DEFAULT 0 NOT NULL,
     accepted_at timestamp with time zone,
+    telegram_recipient_hash text,
     CONSTRAINT homework_email_outbox_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'accepted'::text, 'suppressed'::text, 'expired'::text, 'failed'::text])))
 );
 
@@ -1703,6 +1704,42 @@ CREATE TABLE public.ops_actions (
     CONSTRAINT ops_actions_finished_at_order_check CHECK (((finished_at IS NULL) OR (finished_at >= requested_at))),
     CONSTRAINT ops_actions_started_at_order_check CHECK (((started_at IS NULL) OR (started_at >= requested_at))),
     CONSTRAINT ops_actions_state_check CHECK ((state = ANY (ARRAY['queued'::text, 'running'::text, 'succeeded'::text, 'failed'::text])))
+);
+
+CREATE TABLE public.portal_booking_notices (
+    request_id uuid NOT NULL,
+    channel text NOT NULL,
+    recipient_hash text NOT NULL,
+    status text DEFAULT 'pending'::text NOT NULL,
+    due_at timestamp with time zone DEFAULT now() NOT NULL,
+    first_attempt_at timestamp with time zone,
+    CONSTRAINT portal_booking_notices_channel_check CHECK ((channel = ANY (ARRAY['email'::text, 'telegram'::text]))),
+    CONSTRAINT portal_booking_notices_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'accepted'::text, 'failed'::text, 'suppressed'::text, 'unknown'::text])))
+);
+
+CREATE TABLE public.portal_booking_requests (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    enrollment_id uuid NOT NULL,
+    request_key uuid NOT NULL,
+    payload_hash text NOT NULL,
+    action text NOT NULL,
+    lesson_id uuid,
+    original_start timestamp with time zone,
+    starts_at timestamp with time zone,
+    duration_minutes integer NOT NULL,
+    operation_id uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    resolved_at timestamp with time zone,
+    CONSTRAINT portal_booking_requests_action_check CHECK ((action = ANY (ARRAY['book'::text, 'move'::text, 'cancel'::text]))),
+    CONSTRAINT portal_booking_requests_check CHECK ((((action = 'book'::text) = (lesson_id IS NULL)) AND ((action = 'cancel'::text) = (starts_at IS NULL)))),
+    CONSTRAINT portal_booking_requests_duration_minutes_check CHECK ((duration_minutes > 0))
+);
+
+CREATE TABLE public.portal_booking_rules (
+    workspace_id uuid NOT NULL,
+    approved_by uuid NOT NULL,
+    rules jsonb NOT NULL,
+    version uuid DEFAULT gen_random_uuid() NOT NULL
 );
 
 CREATE TABLE public.profile_initial_enrichment_operations (
@@ -2092,6 +2129,17 @@ CREATE TABLE public.student_payment_records (
     CONSTRAINT student_payment_records_receipt_reference_check CHECK (((receipt_reference IS NULL) OR (receipt_reference ~ '^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$'::text)))
 );
 
+CREATE TABLE public.student_portal_codes (
+    enrollment_id uuid NOT NULL,
+    browser_hash text NOT NULL,
+    proof text NOT NULL,
+    mailbox_hash text NOT NULL,
+    sent_at timestamp with time zone NOT NULL,
+    hour_started timestamp with time zone NOT NULL,
+    sent_count integer NOT NULL,
+    failures integer DEFAULT 0 NOT NULL
+);
+
 CREATE TABLE public.student_portal_enrollments (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     student_id uuid NOT NULL,
@@ -2101,8 +2149,15 @@ CREATE TABLE public.student_portal_enrollments (
     revoked_at timestamp with time zone,
     verified_email text,
     homework_email_enabled boolean DEFAULT false NOT NULL,
+    code_verified_at timestamp with time zone,
+    booking_enabled boolean DEFAULT false NOT NULL,
+    telegram_subject text,
+    telegram_chat_id bigint,
+    telegram_messages boolean DEFAULT false NOT NULL,
+    schedule_notifications boolean DEFAULT false NOT NULL,
+    CONSTRAINT linked_telegram_account CHECK ((((telegram_chat_id IS NULL) OR ((telegram_chat_id > 0) AND (telegram_subject IS NOT NULL))) AND ((NOT telegram_messages) OR (telegram_chat_id IS NOT NULL)))),
     CONSTRAINT student_portal_enrollments_email_check CHECK (((email = lower(btrim(email))) AND (email <> ''::text))),
-    CONSTRAINT verified_portal_mailbox CHECK (((verified_email IS NULL) OR ((verified_email = email) AND (google_subject IS NOT NULL))))
+    CONSTRAINT verified_portal_mailbox CHECK (((verified_email IS NULL) OR ((verified_email = email) AND ((google_subject IS NOT NULL) OR (code_verified_at IS NOT NULL)))))
 );
 
 CREATE TABLE public.student_portal_google_attempts (
@@ -2117,6 +2172,18 @@ CREATE TABLE public.student_portal_sessions (
     token_hash text NOT NULL,
     enrollment_id uuid NOT NULL,
     expires_at timestamp with time zone NOT NULL
+);
+
+CREATE TABLE public.student_portal_telegram_attempts (
+    state_hash text NOT NULL,
+    browser_hash text NOT NULL,
+    verifier text NOT NULL,
+    nonce text NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    session_hash text,
+    mode text NOT NULL,
+    CONSTRAINT student_portal_telegram_attempts_check CHECK (((mode = 'login'::text) = (session_hash IS NULL))),
+    CONSTRAINT student_portal_telegram_attempts_mode_check CHECK ((mode = ANY (ARRAY['login'::text, 'link'::text, 'messages'::text])))
 );
 
 CREATE TABLE public.student_profile_candidate_draft_revisions (
@@ -2570,6 +2637,21 @@ ALTER TABLE ONLY public.mcp_profile_identities
 ALTER TABLE ONLY public.ops_actions
     ADD CONSTRAINT ops_actions_pkey PRIMARY KEY (operation_id);
 
+ALTER TABLE ONLY public.portal_booking_notices
+    ADD CONSTRAINT portal_booking_notices_pkey PRIMARY KEY (request_id);
+
+ALTER TABLE ONLY public.portal_booking_requests
+    ADD CONSTRAINT portal_booking_requests_enrollment_id_request_key_key UNIQUE (enrollment_id, request_key);
+
+ALTER TABLE ONLY public.portal_booking_requests
+    ADD CONSTRAINT portal_booking_requests_operation_id_key UNIQUE (operation_id);
+
+ALTER TABLE ONLY public.portal_booking_requests
+    ADD CONSTRAINT portal_booking_requests_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY public.portal_booking_rules
+    ADD CONSTRAINT portal_booking_rules_pkey PRIMARY KEY (workspace_id);
+
 ALTER TABLE ONLY public.profile_initial_enrichment_operations
     ADD CONSTRAINT profile_initial_enrichment_operations_pkey PRIMARY KEY (id);
 
@@ -2642,6 +2724,12 @@ ALTER TABLE ONLY public.student_memory_snapshots
 ALTER TABLE ONLY public.student_payment_records
     ADD CONSTRAINT student_payment_records_pkey PRIMARY KEY (id);
 
+ALTER TABLE ONLY public.student_portal_codes
+    ADD CONSTRAINT student_portal_codes_browser_hash_key UNIQUE (browser_hash);
+
+ALTER TABLE ONLY public.student_portal_codes
+    ADD CONSTRAINT student_portal_codes_pkey PRIMARY KEY (enrollment_id);
+
 ALTER TABLE ONLY public.student_portal_enrollments
     ADD CONSTRAINT student_portal_enrollments_pkey PRIMARY KEY (id);
 
@@ -2650,6 +2738,9 @@ ALTER TABLE ONLY public.student_portal_google_attempts
 
 ALTER TABLE ONLY public.student_portal_sessions
     ADD CONSTRAINT student_portal_sessions_pkey PRIMARY KEY (token_hash);
+
+ALTER TABLE ONLY public.student_portal_telegram_attempts
+    ADD CONSTRAINT student_portal_telegram_attempts_pkey PRIMARY KEY (state_hash);
 
 ALTER TABLE ONLY public.legacy_student_profile_bindings
     ADD CONSTRAINT student_profile_bindings_pkey PRIMARY KEY (id);
@@ -3018,6 +3109,12 @@ CREATE INDEX mcp_oauth_artifacts_uid_idx ON public.mcp_oauth_artifacts USING btr
 
 CREATE INDEX mcp_oauth_grants_user_idx ON public.mcp_oauth_grants USING btree (user_id);
 
+CREATE INDEX portal_booking_holds ON public.portal_booking_requests USING btree (starts_at) WHERE (operation_id IS NOT NULL);
+
+CREATE INDEX portal_notice_due ON public.portal_booking_notices USING btree (due_at) WHERE (status = 'pending'::text);
+
+CREATE UNIQUE INDEX portal_pending_review ON public.portal_booking_requests USING btree (lesson_id) WHERE ((operation_id IS NULL) AND (resolved_at IS NULL));
+
 CREATE INDEX profile_initial_enrichment_exact_source_idx ON public.profile_initial_enrichment_operations USING btree (student_id, assignment_session_id, transcript_id, transcript_hash);
 
 CREATE UNIQUE INDEX profile_initial_enrichment_live_student_idx ON public.profile_initial_enrichment_operations USING btree (student_id) WHERE (state = ANY (ARRAY['waiting_evidence'::text, 'queued'::text, 'submitting'::text, 'result_ready'::text, 'uncertain'::text]));
@@ -3044,7 +3141,11 @@ CREATE UNIQUE INDEX student_portal_active_subject ON public.student_portal_enrol
 
 CREATE INDEX student_portal_attempt_expiration ON public.student_portal_google_attempts USING btree (expires_at);
 
+CREATE UNIQUE INDEX student_portal_bot_unique ON public.student_portal_enrollments USING btree (telegram_chat_id) WHERE ((revoked_at IS NULL) AND (telegram_chat_id IS NOT NULL));
+
 CREATE INDEX student_portal_session_expiration ON public.student_portal_sessions USING btree (expires_at);
+
+CREATE UNIQUE INDEX student_portal_telegram_unique ON public.student_portal_enrollments USING btree (telegram_subject) WHERE ((revoked_at IS NULL) AND (telegram_subject IS NOT NULL));
 
 CREATE INDEX student_profile_maintenance_changes_page ON public.student_profile_maintenance_changes USING btree (student_id, applied_at DESC, id DESC);
 
@@ -3405,6 +3506,24 @@ ALTER TABLE ONLY public.mcp_profile_identities
 ALTER TABLE ONLY public.mcp_profile_identities
     ADD CONSTRAINT mcp_profile_identities_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
 
+ALTER TABLE ONLY public.portal_booking_notices
+    ADD CONSTRAINT portal_booking_notices_request_id_fkey FOREIGN KEY (request_id) REFERENCES public.portal_booking_requests(id);
+
+ALTER TABLE ONLY public.portal_booking_requests
+    ADD CONSTRAINT portal_booking_requests_enrollment_id_fkey FOREIGN KEY (enrollment_id) REFERENCES public.student_portal_enrollments(id);
+
+ALTER TABLE ONLY public.portal_booking_requests
+    ADD CONSTRAINT portal_booking_requests_lesson_id_fkey FOREIGN KEY (lesson_id) REFERENCES public.student_lessons(id);
+
+ALTER TABLE ONLY public.portal_booking_requests
+    ADD CONSTRAINT portal_booking_requests_operation_id_fkey FOREIGN KEY (operation_id) REFERENCES public.calendar_operations(id);
+
+ALTER TABLE ONLY public.portal_booking_rules
+    ADD CONSTRAINT portal_booking_rules_approved_by_fkey FOREIGN KEY (approved_by) REFERENCES public.users(id);
+
+ALTER TABLE ONLY public.portal_booking_rules
+    ADD CONSTRAINT portal_booking_rules_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
+
 ALTER TABLE ONLY public.profile_initial_enrichment_operations
     ADD CONSTRAINT profile_initial_enrichment_op_student_id_result_revision_i_fkey FOREIGN KEY (student_id, result_revision_id) REFERENCES public.student_profile_revisions(student_id, id) ON DELETE RESTRICT;
 
@@ -3579,11 +3698,17 @@ ALTER TABLE ONLY public.student_payment_records
 ALTER TABLE ONLY public.student_payment_records
     ADD CONSTRAINT student_payment_records_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE SET NULL;
 
+ALTER TABLE ONLY public.student_portal_codes
+    ADD CONSTRAINT student_portal_codes_enrollment_id_fkey FOREIGN KEY (enrollment_id) REFERENCES public.student_portal_enrollments(id) ON DELETE CASCADE;
+
 ALTER TABLE ONLY public.student_portal_enrollments
     ADD CONSTRAINT student_portal_enrollments_student_id_workspace_id_fkey FOREIGN KEY (student_id, workspace_id) REFERENCES public.students(id, workspace_id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.student_portal_sessions
     ADD CONSTRAINT student_portal_sessions_enrollment_id_fkey FOREIGN KEY (enrollment_id) REFERENCES public.student_portal_enrollments(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.student_portal_telegram_attempts
+    ADD CONSTRAINT student_portal_telegram_attempts_session_hash_fkey FOREIGN KEY (session_hash) REFERENCES public.student_portal_sessions(token_hash) ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.legacy_student_profile_bindings
     ADD CONSTRAINT student_profile_bindings_changed_by_fkey FOREIGN KEY (changed_by) REFERENCES public.users(id) ON DELETE SET NULL;
@@ -3899,5 +4024,7 @@ VALUES
   ('0086_homework_generation', '3f0a0b423eb0cc57e08cfbad5173bf2dfe4510a16b5af2a0cddfe982eefe6d24', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0087_student_portal', 'deefcfa6da5c7fd02f5442c637eca104190d102f3380e4f908c3bd876bf6837b', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0088_student_materials', 'f8cde91338bf01659dd40a5000dee639eb816c917abf41b3ec49c26ba078e73e', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
-  ('0089_homework_email', '8c1939fc58ae0baff6f9d0d3a09901125dd49a89aec095aea18fa12254005cd9', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
+  ('0089_homework_email', '8c1939fc58ae0baff6f9d0d3a09901125dd49a89aec095aea18fa12254005cd9', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
+  ('0090_learner_access', 'b836f339981293d28146812a0bb413fac7f6ae7d2d071e7cc0accb166f6473a0', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
+  ('0091_learner_booking', '386d7ada944d5050e6e556dd2a4918fcfffe268186616665e1ff4ea3dd34e0a3', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
 ON CONFLICT (id) DO NOTHING;

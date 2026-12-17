@@ -1,0 +1,83 @@
+.sa-access {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-width: 0;
+  margin: 0.75rem 0;
+}
+.sa-access details,
+.sa-access .sa-review {
+  border: 1px solid var(--border-color, #cfdae2);
+  padding: 0.85rem 1rem;
+  border-radius: 0.8rem;
+}
+.sa-access summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.sa-access summary span {
+  font-weight: 400;
+  margin-left: 0.7rem;
+  font-size: 0.9rem;
+}
+.sa-access .sa-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+.sa-access .sa-body,
+.sa-access form,
+.sa-access .sa-review {
+  display: grid;
+  gap: 0.8rem;
+  justify-items: start;
+  min-width: 0;
+  margin-top: 0.8rem;
+}
+.sa-access .sa-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
+  gap: 0.75rem;
+  width: 100%;
+}
+.sa-access label {
+  font-weight: 500;
+  max-width: 100%;
+}
+.sa-access input:not([type="checkbox"]),
+.sa-access select {
+  display: block;
+  font: inherit;
+  border: 1px solid var(--border-color, #c4d1dd);
+  background: inherit;
+  color: inherit;
+  border-radius: 0.5rem;
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 0.45rem;
+}
+.sa-access button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  border: 1px solid var(--border-color, #c4d1dd);
+  padding: 0.45rem 0.72rem;
+  border-radius: 0.55rem;
+  background: transparent;
+}
+.sa-access button[type="submit"] {
+  color: white;
+  background: #185953;
+  border-color: #185953;
+}
+.sa-access button:disabled {
+  opacity: 0.65;
+}
+.sa-access small {
+  font-size: 0.89rem;
+  line-height: 1.5;
+}
+.sa-access .sa-review {
+  border-color: #ad8031;
+}

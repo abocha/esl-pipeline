@@ -40,7 +40,7 @@ export type CalendarOperationState =
 export interface CalendarOperationDto {
   id: string;
   parentId: string | null;
-  kind: 'setup' | 'create' | 'bind' | 'sync' | 'refresh' | 'cancel_lesson';
+  kind: 'setup' | 'create' | 'bind' | 'sync' | 'refresh' | 'cancel_lesson' | 'move_lesson';
   state: CalendarOperationState;
   errorCode: string | null;
   slotIndex: number | null;

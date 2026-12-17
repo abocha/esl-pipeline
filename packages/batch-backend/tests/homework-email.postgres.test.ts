@@ -194,3 +194,30 @@ it('keeps lesson materials and the published worksheet together after a simulate
   expect(await readMaterialFile(studentToken, material.id)).toMatchObject({ content });
   expect(await readMaterialFile(otherToken, material.id)).toBeUndefined();
 });
+
+it('chooses a single verified bot recipient and never retries a lost bot response over email', async () => {
+  const { a, draft, optIn, verify, sql } = await fixture();
+  vi.stubEnv('STUDENT_TELEGRAM_ENABLED', 'true');
+  vi.stubEnv('STUDENT_TELEGRAM_CLIENT_ID', '123');
+  vi.stubEnv('STUDENT_TELEGRAM_BOT_TOKEN', '123:synthetic');
+  await verify();
+  await optIn();
+  await sql(
+    `UPDATE student_portal_enrollments SET telegram_subject=$2,telegram_chat_id=$3,telegram_messages=true
+     WHERE student_id=$1`,
+    [a.student, randomUUID(), Math.floor(Math.random() * 1000000000) + 1],
+  );
+  const first = await draft('f');
+  await first.publish();
+  const bot = vi.fn<typeof fetch>().mockRejectedValueOnce(new Error('response lost'));
+  vi.stubGlobal('fetch', bot);
+  const mail = vi.fn().mockResolvedValue('accepted');
+  await expect(dispatchHomeworkEmail(mail)).rejects.toThrow();
+  await sql('UPDATE homework_email_outbox SET due_at=now() WHERE job_id=$1', [first.id]);
+  await dispatchHomeworkEmail(mail);
+  expect(bot).toHaveBeenCalledTimes(1);
+  expect(mail).not.toHaveBeenCalled();
+  const message = JSON.parse(String(bot.mock.calls[0]![1]?.body));
+  expect(message.text).toContain('learner.eslpipeline.com/portal');
+  expect(message.text).not.toContain(a.identity.email);
+});

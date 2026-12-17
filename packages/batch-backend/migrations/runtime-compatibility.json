@@ -89,6 +89,8 @@
     "0086_homework_generation": "compatible",
     "0087_student_portal": "compatible",
     "0088_student_materials": "compatible",
-    "0089_homework_email": "compatible"
+    "0089_homework_email": "compatible",
+    "0090_learner_access": "compatible",
+    "0091_learner_booking": "incompatible"
   }
 }

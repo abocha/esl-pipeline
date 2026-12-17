@@ -10,7 +10,7 @@ remains operator-owned. See [the memory runbook](../../docs/operations/student-m
 
 - Audience: maintainers and implementing agents.
 - Authority Level: package entrypoint and operational usage guide.
-- Last Verified Against: 2026-10-07 no-homework transcript UI and student-history placement (ESL-35).
+- Last Verified Against: 2026-12-17 learner controls, private booking UI and edge routing (ESL-129).
 - Owner: batch-frontend maintainers + automation agents.
 - Review Cadence: monthly or after major UI/workflow changes.
 - Status: `active`.
@@ -508,7 +508,7 @@ where durable session linking owns automatic completion. Native requests carry t
 and status. If another writer changes them, the saved link remains available, no credit is consumed,
 and a fresh review is required before retry. The request ID/revision recovery path is preserved.
 
-## Read-only learner pilot
+## Private learner portal
 
 `/portal` and `/portal/lessons/:lessonId` use student sessions separately from operator routes.
 The portal defaults to Russian and the device time zone. Language and time zone overrides are local
@@ -518,7 +518,10 @@ two-profile preview and access checks.
 
 The desktop sidebar and mobile bottom navigation share the same destinations. On mobile, More
 contains Materials, Payments and Progress. Settings keeps the language and time zone in this
-browser only. Booking, progress, account changes and notifications are placeholders.
+browser only. Booking is available only to eligible learners. Notification preferences and optional Telegram
+linking live in Settings. Owners and admins grant or revoke access and manage workspace hours in
+Student Overview. Progress and email changes are not implemented. The learner host uses a separate
+generated HTML entry with no third-party fonts. See [controlled rollout](../../docs/operations/learner-pilot.md).
 
 Teachers use /students/:studentId/materials next to Billing to attach a file or an external HTTPS
 link immediately and edit its lesson links. Learners use /portal?tab=materials to search, sort and

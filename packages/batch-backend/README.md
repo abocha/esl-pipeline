@@ -4,7 +4,7 @@
 
 - Audience: maintainers and implementing agents.
 - Authority Level: package entrypoint and operational usage guide.
-- Last Verified Against: 2026-10-05 ESL-7 historical Markdown retirement.
+- Last Verified Against: 2026-12-17 portal boundaries and migrations through 0091 (ESL-129).
 - Owner: batch-backend maintainers + automation agents.
 - Review Cadence: monthly or after major API/worker changes.
 - Status: `active`.
@@ -1138,7 +1138,7 @@ after new charge choices are saved. Local migration evidence does not authorize 
 
 ### Student portal pilot
 
-The read-only learner portal is at `/portal` on the canonical frontend origin. It is disabled unless
+The private learner portal is at `/portal` on `learner.eslpipeline.com`. It is disabled unless
 `STUDENT_PORTAL_ENABLED=true`. Configure a dedicated web Google client via
 `STUDENT_GOOGLE_CLIENT_ID`, `STUDENT_GOOGLE_CLIENT_SECRET`, and
 `STUDENT_GOOGLE_REDIRECT_URI` (the canonical HTTPS origin plus
@@ -1154,7 +1154,8 @@ grant access to teacher routes. No enrollment is created by the migration.
 
 Before enabling on a live installation, verify the single-use callback and signed-out/unenrolled
 states with a non-admin account, and check that two synthetic learners see only their own schedule
-and published homework. This pilot does not yet have a teacher enrollment UI or email-code fallback.
+and published homework. Owners and admins manage access in the student Overview. Sign-in codes, Telegram and booking have
+separate switches. See [controlled rollout](../../docs/operations/learner-pilot.md).
 
 The portal reads timetable, lesson history, linked worksheets and billing in one session-scoped
 query. The lesson route loads only verified confirmed transcript text and rechecks authorization
@@ -1232,12 +1233,12 @@ new pair. Stop it with Ctrl+C. For automated coverage, run the PostgreSQL projec
 
 Migration 0089 adds a PostgreSQL outbox and enrollment fields. No backfill. The batch worker
 requires `STUDENT_HOMEWORK_EMAIL_ENABLED=true` to enqueue and dispatch. Without a configured
-`RESEND_API_KEY` dispatch stays paused. The portal must be available at
+`RESEND_API_KEY` or dedicated learner bot, delivery stays paused. The portal must be available at
 `https://learner.eslpipeline.com/portal` before any future rollout. The isolated closed-pilot
 worksheet server uses its own URL scheme and is excluded.
 
-Delivery requires an active enrollment, explicit `homework_email_enabled` (default false, no
-settings UI in this slice), and a matching Google-authoritative sign-in after migration.
+Delivery requires an active enrollment, explicit `homework_email_enabled` (default false, managed
+in learner Settings), and a matching authoritative Google sign-in or successful email code.
 An approved address or bound subject alone is insufficient. Changing the enrollment email
 requires clearing `verified_email` and resetting consent. Recheck the same enrollment, mailbox,
 permission and portal visibility before each attempt.
@@ -1246,7 +1247,7 @@ The existing successful HTML transition compares content with the preceding visi
 under the assignment root lock. It commits the outbox row with the job. A return from A to B
 to A counts as a change. No network call occurs inside publication. The worker leases a row
 for two minutes and uses the job UUID for a stable Resend key. A timeout, 408, 409, 429 or 5xx
-retries with backoff (1–64 minutes). After 23 hours from first claim, unresolved attempts
+retries with backoff (1â€“64 minutes). After 23 hours from first claim, unresolved attempts
 expire to avoid replay outside [Resend's 24-hour window](https://resend.com/docs/dashboard/emails/idempotency-keys).
 An uncertain outcome can therefore leave a message undelivered. Terminal rows remain while
 the job and enrollment exist. `accepted` means provider acceptance only.

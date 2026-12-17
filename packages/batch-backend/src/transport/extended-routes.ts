@@ -35,7 +35,7 @@ export function registerExtendedRoutes(
   registerTemplateRoutes(app, context);
   registerRecordingRoutes(app, context);
   registerAuthUserRoutes(app, context);
-  registerConfiguredStudentPortal(app, context.uploadRateLimitMiddleware);
+  registerConfiguredStudentPortal(app);
   registerGoogleCalendarConnectionRoutes(app, context);
   registerOpsRoutes(app, context);
 }

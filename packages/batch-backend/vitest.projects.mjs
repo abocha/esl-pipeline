@@ -21,6 +21,7 @@ const postgresFiles = [
   'transport.mcp-oauth.postgres.test.ts',
   'transport.student-portal.postgres.test.ts',
   'homework-email.postgres.test.ts',
+  'portal-access.postgres.test.ts',
   'domain.job-repository.test.ts',
   'domain.generation-budget-repository.test.ts',
   'domain.homework-generations.test.ts',

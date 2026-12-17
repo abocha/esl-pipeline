@@ -1,0 +1,103 @@
+.student-portal .sp-controls,
+.student-portal .sp-code {
+  display: grid;
+  gap: 0.85rem;
+  min-width: 0;
+}
+.student-portal .sp-controls h2,
+.student-portal .sp-controls p {
+  margin: 0;
+}
+.student-portal .sp-controls h3 {
+  font-size: 1.03rem;
+  margin: 0.5rem 0;
+}
+.student-portal .sp-code {
+  padding: 1rem 0 0;
+  border-top: 1px solid #dce4ec;
+  text-align: left;
+}
+.student-portal .sp-code input {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 0.35rem;
+  font: inherit;
+  padding: 0.7rem;
+  border-radius: 0.6rem;
+  border: 1px solid #b7c4d1;
+  min-width: 0;
+}
+.student-portal .sp-code input[inputmode="numeric"] {
+  letter-spacing: 0.18em;
+  font-size: 1.2rem;
+  font-variant-numeric: tabular-nums;
+}
+.student-portal .sp-controls button {
+  padding: 0.5rem 0.8rem;
+  min-height: 2.55rem;
+  background: white;
+  color: #244964;
+  border: 1px solid #c6d5df;
+  border-radius: 0.62rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.student-portal .sp-controls button:hover {
+  background: #e9f0f4;
+}
+.student-portal .sp-controls button:is(.sp-action, [aria-pressed="true"]) {
+  color: white;
+  border-color: #195954;
+  background: #195954;
+}
+.student-portal .sp-controls button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+.student-portal .sp-controls .sp-sheet {
+  margin: 0;
+}
+.student-portal .sp-controls [role="alert"] {
+  color: #993b2b;
+}
+.student-portal .sp-controls [role="status"] {
+  background: #edf6f2;
+  color: #205844;
+  padding: 0.8rem;
+  border-radius: 0.6rem;
+}
+.student-portal .sp-choice,
+.student-portal .sp-days {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  min-width: 0;
+}
+.student-portal .sp-choice {
+  margin: 0.4rem 0;
+}
+.student-portal .sp-choice > strong,
+.student-portal .sp-choice > h2 {
+  margin-right: auto;
+}
+.student-portal .sp-days {
+  overflow-x: auto;
+  flex-wrap: nowrap;
+  padding: 0.3rem 0 0.6rem;
+  scrollbar-width: thin;
+}
+.student-portal .sp-days button {
+  flex-shrink: 0;
+  font-size: 0.93rem;
+}
+.student-portal .sp-controls input[type="checkbox"] {
+  accent-color: #195954;
+  width: 1rem;
+  height: 1rem;
+  vertical-align: middle;
+}
+.student-portal .sp-booking {
+  grid-template-columns: minmax(0, 1fr);
+}
