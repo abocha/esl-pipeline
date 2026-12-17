@@ -1,5 +1,5 @@
 // Standalone synthetic pilot only. Never mount the preview chooser or teacher application here.
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { HOMEWORK_SHARE_TOKEN } from '@esl-pipeline/orchestrator';
 import cookie from '@fastify/cookie';
@@ -10,6 +10,7 @@ import { withPgClient, withSanitizedPgLogging } from '../infrastructure/db.js';
 import { registerConfiguredStudentPortal } from '../transport/student-portal-routes.js';
 
 const host = 'learner.eslpipeline.com';
+const port = process.env.CLOSED_PILOT_PRECHECK === 'true' ? 43143 : 43141;
 const target = new URL(process.env.PG_CONNECTION_STRING ?? '');
 if (
   target.protocol !== 'postgresql:' ||
@@ -65,7 +66,7 @@ app.addHook('onRequest', async (req, reply) => {
     .header('X-Content-Type-Options', 'nosniff')
     .header(
       'Content-Security-Policy',
-      "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+      "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
     );
   if (req.headers.host !== host || req.headers['x-forwarded-proto'] !== 'https')
     return reply.code(404).send();
@@ -73,12 +74,15 @@ app.addHook('onRequest', async (req, reply) => {
 app.setNotFoundHandler(async (_, reply) => reply.code(404).send());
 app.setErrorHandler(async (_error, _req, reply) => reply.code(500).send());
 await app.register(cookie);
-for (const file of assets) {
-  if (!file) throw new Error('Missing frontend asset');
-  const bytes = await readFile(join(dist, file));
-  app.get(file, async (_, reply) =>
-    reply.type(file.endsWith('.js') ? 'text/javascript' : 'text/css').send(bytes),
-  );
+const assetsDirectory = join(dist, 'assets');
+for (const entry of await readdir(assetsDirectory, { withFileTypes: true })) {
+  const ext = entry.name.split('.').at(-1);
+  if (!entry.isFile() || !/^[\w.-]+$/.test(entry.name) || !ext) continue;
+  const type =
+    ext === 'js' || ext === 'mjs' ? 'text/javascript' : ext === 'css' ? 'text/css' : undefined;
+  if (!type) continue;
+  const bytes = await readFile(join(assetsDirectory, entry.name));
+  app.get('/assets/' + entry.name, async (_, reply) => reply.type(type).send(bytes));
 }
 const shell = index
   .replace(/<link[^>]*fonts\.google[^>]*>/g, '')
@@ -136,5 +140,5 @@ app.register(
   },
   { prefix: '/api' },
 );
-await app.listen({ host: '127.0.0.1', port: 43141 });
+await app.listen({ host: '127.0.0.1', port });
 console.log('Closed learner pilot ready');
