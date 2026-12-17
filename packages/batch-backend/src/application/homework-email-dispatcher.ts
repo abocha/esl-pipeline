@@ -28,6 +28,7 @@ export function resendHomeworkEmail(apiKey: string, request = fetch): SendHomewo
 }
 
 export function startHomeworkEmailDispatcher() {
+  if (process.env.STUDENT_PORTAL_ENABLED !== 'true') return;
   const homework = process.env.STUDENT_HOMEWORK_EMAIL_ENABLED === 'true';
   const schedule = process.env.STUDENT_BOOKING_NOTICES_ENABLED === 'true';
   if (!homework && !schedule) return;
@@ -40,12 +41,20 @@ export function startHomeworkEmailDispatcher() {
   let timer: NodeJS.Timeout | undefined;
   let closed = false;
   async function tick() {
-    try {
-      if (homework) await dispatchHomeworkEmail(send);
-      if (schedule) await dispatchBookingNotice(key);
-    } catch {
-      logger.warn('Homework email dispatch failed. Pending work will be retried.');
-    }
+    if (homework)
+      await dispatchHomeworkEmail(send).catch(() => {
+        logger.warn('Learner notification check failed', {
+          event: 'learner_notification_worker_failed',
+          queue: 'homework',
+        });
+      });
+    if (schedule)
+      await dispatchBookingNotice(key).catch(() => {
+        logger.warn('Learner notification check failed', {
+          event: 'learner_notification_worker_failed',
+          queue: 'booking',
+        });
+      });
     if (!closed)
       timer = setTimeout(() => {
         running = tick();

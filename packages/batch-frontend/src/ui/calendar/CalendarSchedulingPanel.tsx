@@ -41,6 +41,7 @@ import { formatTutorTime } from '../../utils/tutor-time';
 import { useStudioV2 } from '../studio-v2/StudioV2Context';
 import { StudioV2Dialog } from '../studio-v2/StudioV2Dialog';
 import { LoadingPlaceholder } from '../system/LoadingPlaceholder';
+import { LearnerBookingSettings } from './LearnerBookingSettings';
 import './CalendarSchedulingPanel.css';
 
 interface SavedSetup {
@@ -876,12 +877,13 @@ export function CalendarSchedulingPanel({
                 </button>
               </form>
             ) : null}
-            {connected && !studioV2 ? (
-              <p className="calendar-help">
-                Google permission covers Calendar events across your calendars; ESL uses only your
-                selected lesson calendar.
-              </p>
-            ) : null}
+            {connected && connection?.canManage && connection.connection && (
+              <LearnerBookingSettings
+                key={`${workspaceId}:${connection.connection.id}:${connection.connection.generation}`}
+                workspaceId={workspaceId}
+                lessonCalendar={connection.connection.calendarName}
+              />
+            )}
             {!studioV2 && (
               <p className="calendar-help">
                 Existing appointments in other calendars remain yours to manage. Recreating them
@@ -1428,7 +1430,7 @@ export function CalendarSchedulingPanel({
           className="product-button product-button--quiet"
           onClick={(event) => {
             drawerTrigger.current = event.currentTarget;
-            setDrawerView(needsAttention || pastIssues.length ? 'settings' : 'schedule');
+            setDrawerView('settings');
             setExpanded(true);
           }}
         >
@@ -1471,7 +1473,7 @@ export function CalendarSchedulingPanel({
           onClose={closeDrawer}
         >
           <div className="calendar-v2-drawer">
-            {studentName && (canSchedule || saved) ? (
+            {studentName && activeView !== 'settings' && (canSchedule || saved) ? (
               <div className="calendar-v2-context">
                 <strong>{studentName}</strong>
                 <span>Time zone: {timezoneName(timezone)}</span>

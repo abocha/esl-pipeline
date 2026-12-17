@@ -847,6 +847,7 @@ main() {
   [[ -f "$COMPOSE_FILE" ]] || die "compose file not found: ${COMPOSE_FILE}"
   [[ -f "${ESL_PRODUCTION_ENV_FILE}" ]] || die "missing required env file: ${ESL_PRODUCTION_ENV_FILE}"
   node "${APP_DIR}/scripts/deploy/production-paths.mjs" deploy "$APP_DIR" "$DEPLOY_STATE_DIR" "$ESL_PRODUCTION_ENV_FILE" || die "unsafe production paths or checkout"
+  node "${APP_DIR}/scripts/deploy/check-learner-env-duplicates.mjs" "$ESL_PRODUCTION_ENV_FILE" || die "invalid learner environment settings"
   export PG_BACKUP_ENV_FILE="$ESL_PRODUCTION_ENV_FILE"
   load_edge_env_from_application_env_file
 

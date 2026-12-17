@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { createRemoteJWKSet, type JWTVerifyGetKey, jwtVerify } from 'jose';
+import { createRemoteJWKSet, type JWTVerifyGetKey, errors as joseErrors, jwtVerify } from 'jose';
 import { z } from 'zod';
 
 const issuer = 'https://oauth.telegram.org';
@@ -7,6 +7,24 @@ const keys = createRemoteJWKSet(new URL(issuer + '/.well-known/jwks.json'), {
   timeoutDuration: 8000,
 });
 export type TelegramPurpose = 'login' | 'link' | 'messages';
+export type TelegramVerifyFailure =
+  | 'token_exchange'
+  | 'token_response'
+  | 'token_signature'
+  | 'token_issuer'
+  | 'token_audience'
+  | 'token_age'
+  | 'token_claims'
+  | 'token_nonce'
+  | 'profile_id_missing'
+  | 'profile_id_type'
+  | 'profile_id_range'
+  | 'bot_scope_missing';
+export class TelegramVerificationError extends Error {
+  constructor(readonly stage: TelegramVerifyFailure) {
+    super(stage);
+  }
+}
 export interface TelegramIdentity {
   subject: string;
   chatId: string | null;
@@ -26,13 +44,32 @@ export async function verifyTelegramToken(
     requiredClaims: ['sub', 'exp', 'iat'],
     maxTokenAge: '10m',
     clockTolerance: 5,
+  }).catch((error: unknown) => {
+    if (error instanceof joseErrors.JWTExpired) throw new TelegramVerificationError('token_age');
+    if (error instanceof joseErrors.JWTClaimValidationFailed) {
+      const stage =
+        error.claim === 'aud'
+          ? 'token_audience'
+          : error.claim === 'iss'
+            ? 'token_issuer'
+            : error.claim === 'iat' || error.claim === 'exp'
+              ? 'token_age'
+              : 'token_claims';
+      throw new TelegramVerificationError(stage);
+    }
+    throw new TelegramVerificationError('token_signature');
   });
-  if (!payload.sub || payload.aud !== clientId || payload.nonce !== nonce || !nonce)
-    throw Error('Identity not verified');
-  // The OIDC subject is not the Telegram chat ID. Only profile.id can be used for messages.
-  const chatId =
-    mode === 'messages' ? String(z.number().int().positive().safe().parse(payload.id)) : null;
-  return { subject: payload.sub, chatId };
+  if (typeof payload.sub !== 'string' || !payload.sub)
+    throw new TelegramVerificationError('token_claims');
+  if (payload.aud !== clientId) throw new TelegramVerificationError('token_audience');
+  if (!nonce || payload.nonce !== nonce) throw new TelegramVerificationError('token_nonce');
+  // Bot API addressing is the signed, numeric profile id. Never coerce the OIDC subject.
+  if (mode !== 'messages') return { subject: payload.sub, chatId: null };
+  if (payload.id === undefined) throw new TelegramVerificationError('profile_id_missing');
+  if (typeof payload.id !== 'number') throw new TelegramVerificationError('profile_id_type');
+  if (!Number.isSafeInteger(payload.id) || payload.id <= 0)
+    throw new TelegramVerificationError('profile_id_range');
+  return { subject: payload.sub, chatId: String(payload.id) };
 }
 
 export function telegramProvider(host: string) {
@@ -70,10 +107,23 @@ export function telegramProvider(host: string) {
           redirect_uri: redirect,
           code_verifier: verifier,
         }),
+      }).catch(() => {
+        throw new TelegramVerificationError('token_exchange');
       });
-      if (!response.ok) throw Error('Identity not verified');
-      const { id_token } = z.object({ id_token: z.string() }).parse(await response.json());
-      return verifyTelegramToken(id_token, client, nonce, mode);
+      if (!response.ok) throw new TelegramVerificationError('token_exchange');
+      const responseBody = await response.json().catch(() => undefined);
+      const parsed = z
+        .object({ id_token: z.string().min(1), scope: z.string().optional() })
+        .safeParse(responseBody);
+      if (!parsed.success) throw new TelegramVerificationError('token_response');
+      // OAuth token scope may be omitted when unchanged. An explicitly reduced scope never grants consent.
+      if (
+        mode === 'messages' &&
+        parsed.data.scope !== undefined &&
+        !parsed.data.scope.split(/\s+/).includes('telegram:bot_access')
+      )
+        throw new TelegramVerificationError('bot_scope_missing');
+      return verifyTelegramToken(parsed.data.id_token, client, nonce, mode);
     },
   };
 }
@@ -87,7 +137,7 @@ export function botAvailable() {
   );
 }
 export async function sendStudentTelegram(chat: string, message: string) {
-  if (!botAvailable() || !/^[1-9][0-9]+$/.test(chat)) return false;
+  if (!botAvailable() || !/^[1-9][0-9]+$/.test(chat)) return 'failed' as const;
   const response = await fetch(
     'https://api.telegram.org/bot' + process.env.STUDENT_TELEGRAM_BOT_TOKEN + '/sendMessage',
     {
@@ -101,7 +151,11 @@ export async function sendStudentTelegram(chat: string, message: string) {
         link_preview_options: { is_disabled: true },
       }),
     },
-  );
-  if (!response.ok) return false;
-  return z.object({ ok: z.literal(true) }).safeParse(await response.json()).success;
+  ).catch(() => null);
+  if (!response || response.status >= 500 || response.status === 408) return 'unknown' as const;
+  if (!response.ok) return 'failed' as const;
+  const body: unknown = await response.json().catch(() => null);
+  return z.object({ ok: z.literal(true) }).safeParse(body).success
+    ? ('accepted' as const)
+    : ('unknown' as const);
 }

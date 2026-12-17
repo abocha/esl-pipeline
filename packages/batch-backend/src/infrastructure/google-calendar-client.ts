@@ -32,6 +32,7 @@ export interface GoogleCalendarPage {
   nextPageToken?: string;
   nextSyncToken?: string;
   timeZone?: string;
+  accessRole?: string;
 }
 export class GoogleCalendarError extends Error {
   constructor(
@@ -75,6 +76,7 @@ export interface CalendarProvider {
     c: string,
     g: string,
     q: { timeMin: string; timeMax: string; pageToken?: string },
+    readOnlyCalendar?: string,
   ): Promise<GoogleCalendarPage>;
   move?(
     c: string,
@@ -136,10 +138,13 @@ export class GoogleCalendarClient implements CalendarProvider {
     query: Record<string, string>,
     body?: Record<string, unknown>,
     deleteVersion?: string,
+    readOnlyCalendar?: string,
   ): Promise<unknown> {
+    if (readOnlyCalendar && (body || deleteVersion || path !== 'events'))
+      throw new GoogleCalendarError('invalid_request');
     const access = await getCalendarAccess(connectionId, Number(generation));
     const url = new URL(
-      `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(access.calendarId)}/${path}`,
+      `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(readOnlyCalendar ?? access.calendarId)}/${path}`,
     );
     for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value);
     let response: Response;
@@ -235,17 +240,29 @@ export class GoogleCalendarClient implements CalendarProvider {
     g: string,
     path: string,
     query: Record<string, string>,
+    readOnlyCalendar?: string,
+    strictBusyPage = false,
   ): Promise<GoogleCalendarPage> {
-    const value = await this.request(c, g, path, query);
+    const value = await this.request(c, g, path, query, undefined, undefined, readOnlyCalendar);
     const parsed = z
       .object({
         items: z.array(googleCalendarEventSchema).default([]),
         nextPageToken: z.string().optional(),
         nextSyncToken: z.string().optional(),
         timeZone: z.string().optional(),
+        accessRole: z.string().optional(),
       })
       .safeParse(value);
     if (!parsed.success) throw new GoogleCalendarError('invalid_provider_response');
+    if (strictBusyPage) {
+      const roles = readOnlyCalendar
+        ? ['owner', 'writer', 'writerWithoutPrivateAccess', 'reader']
+        : ['owner', 'writer'];
+      if (!parsed.data.accessRole || !roles.includes(parsed.data.accessRole))
+        throw new GoogleCalendarError('permission_denied');
+      if (!Array.isArray((value as { items?: unknown }).items))
+        throw new GoogleCalendarError('invalid_provider_response');
+    }
     return parsed.data;
   }
   changes(c: string, g: string, q: { syncToken?: string; pageToken?: string }) {
@@ -256,16 +273,28 @@ export class GoogleCalendarClient implements CalendarProvider {
       ...q,
     });
   }
-  busyEvents(c: string, g: string, q: { timeMin: string; timeMax: string; pageToken?: string }) {
+  busyEvents(
+    c: string,
+    g: string,
+    q: { timeMin: string; timeMax: string; pageToken?: string },
+    readOnlyCalendar?: string,
+  ) {
     const { pageToken, ...range } = q;
-    return this.page(c, g, 'events', {
-      singleEvents: 'true',
-      showDeleted: 'false',
-      maxResults: '250',
-      fields: 'timeZone,nextPageToken,items(id,status,start,end,transparency)',
-      ...range,
-      ...(pageToken ? { pageToken } : {}),
-    });
+    return this.page(
+      c,
+      g,
+      'events',
+      {
+        singleEvents: 'true',
+        showDeleted: 'false',
+        maxResults: '250',
+        fields: 'timeZone,accessRole,nextPageToken,items(id,status,start,end,transparency)',
+        ...range,
+        ...(pageToken ? { pageToken } : {}),
+      },
+      readOnlyCalendar,
+      true,
+    );
   }
   async move(c: string, g: string, id: string, version: string, body: Record<string, unknown>) {
     return googleCalendarEventSchema.parse(

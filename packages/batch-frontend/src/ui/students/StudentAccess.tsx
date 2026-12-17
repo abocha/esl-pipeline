@@ -7,27 +7,11 @@ type Access = {
   enrollment: { id: string; email: string; verified: boolean; booking: boolean } | null;
   bookingAvailable: boolean;
 };
-type Range = { start: string; end: string };
-type Rules = {
-  weekly: (Range & { weekday: number })[];
-  overrides: { date: string; ranges: Range[] }[];
-  duration: number;
-  buffer: number;
-  notice: number;
-  move: number;
-  cancel: number;
-  horizon: number;
-  limit: number;
+type Reviews = {
   lateCharge: boolean;
-  noShowCharge: boolean;
-};
-type Policy = {
-  rules: Rules;
-  version: string | null;
   timezone: string;
   reviews: { id: string; action: string; startsAt: string | null; originalStart: string }[];
 };
-
 export function StudentAccess({ studentId }: { studentId: string }) {
   const path = buildApiProxyPath('/students/' + encodeURIComponent(studentId) + '/portal-access');
   const [access, set] = useState<Access>(),
@@ -154,7 +138,7 @@ export function StudentAccess({ studentId }: { studentId: string }) {
         </div>
       </details>
       {access.bookingAvailable && (
-        <BookingPolicy
+        <BookingReviews
           path={buildApiProxyPath('/students/' + encodeURIComponent(studentId) + '/portal-booking')}
         />
       )}
@@ -162,93 +146,44 @@ export function StudentAccess({ studentId }: { studentId: string }) {
   );
 }
 
-const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-const fields = [
-  ['duration', 'Lesson length, min', 15, 180],
-  ['buffer', 'Gap between lessons, min', 0, 120],
-  ['limit', 'Daily limit', 1, 32],
-  ['horizon', 'Days ahead', 1, 60],
-  ['notice', 'Booking notice, hours', 0, 168],
-  ['move', 'Move cutoff, hours', 0, 168],
-  ['cancel', 'Cancel cutoff, hours', 0, 168],
-] as const;
-const hours = { start: '09:00', end: '17:00' };
-function TimeRange({
-  value,
-  onChange,
-  remove,
-}: {
-  value: Range;
-  onChange: (v: Range) => void;
-  remove: () => void;
-}) {
-  return (
-    <>
-      <input
-        aria-label="Start"
-        type="time"
-        required
-        value={value.start}
-        onChange={(e) => onChange({ ...value, start: e.target.value })}
-      />
-      <span>to</span>
-      <input
-        aria-label="End"
-        type="time"
-        required
-        value={value.end}
-        onChange={(e) => onChange({ ...value, end: e.target.value })}
-      />
-      <button type="button" onClick={remove}>
-        Remove
-      </button>
-    </>
-  );
-}
-function BookingPolicy({ path }: { path: string }) {
-  const [data, set] = useState<Policy>(),
-    [status, info] = useState(''),
-    [working, busy] = useState(false);
+function BookingReviews({ path }: { path: string }) {
+  const [data, set] = useState<Reviews>();
+  const [error, fail] = useState('');
+  const [saving, busy] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
     apiClient
-      .get<Policy>(path, { signal: controller.signal })
-      .then((r) => {
-        if (!controller.signal.aborted) set(r.data);
+      .get<Reviews>(path, { signal: controller.signal })
+      .then(({ data }) => {
+        if (!controller.signal.aborted && data?.reviews) set(data);
       })
-      .catch(() => {
-        if (!controller.signal.aborted) info('Booking settings unavailable.');
+      .catch((e) => {
+        if (!controller.signal.aborted && ![404, 403].includes(e?.response?.status))
+          fail('Could not load requests for this learner.');
       });
     return () => controller.abort();
   }, [path]);
-  if (!data) return <small>{status}</small>;
-  const { rules: r, version, timezone, reviews } = data;
-  function change(patch: Partial<Rules>) {
-    set((old) => old && { ...old, rules: { ...old.rules, ...patch } });
-    info('');
-  }
-  async function save(body: object) {
+  if (!data) return error ? <p role="alert">{error}</p> : null;
+  const fmt = new Intl.DateTimeFormat('en-GB', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+    timeZone: data.timezone,
+  });
+  async function handled(id: string) {
     busy(true);
+    fail('');
     try {
-      const response = (await apiClient.post<Policy>(path, body)).data;
-      if ('handled' in body) set((old) => old && { ...old, reviews: response.reviews });
-      else set(response);
-      info('Saved.');
+      set((await apiClient.post<Reviews>(path, { handled: id })).data);
     } catch {
-      info('Not saved. Check the time ranges and dates, or reload if the settings changed.');
+      fail('Could not confirm this request was marked handled. Refresh before retrying.');
     } finally {
       busy(false);
     }
   }
-  const fmt = new Intl.DateTimeFormat('en-GB', {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-    timeZone: timezone,
-  });
   return (
     <>
-      {reviews.map((item) => (
-        <div className="sa-review" key={item.id}>
+      {data.reviews.map((item) => (
+        <section className="sa-review" key={item.id}>
           <strong>
             Late {item.action === 'move' ? 'move request' : 'cancellation request'} ·{' '}
             {fmt.format(new Date(item.originalStart))}
@@ -256,153 +191,18 @@ function BookingPolicy({ path }: { path: string }) {
           <p>
             {item.startsAt
               ? 'Requested time: ' + fmt.format(new Date(item.startsAt))
-              : r.lateCharge
+              : data.lateCharge
                 ? 'Recommendation: charge one lesson.'
                 : 'Recommendation: waive the charge.'}{' '}
             Nothing has been moved or charged.
           </p>
           <small>Agree the change and update Schedule or Billing separately.</small>
-          <button type="button" disabled={working} onClick={() => void save({ handled: item.id })}>
+          <button type="button" disabled={saving} onClick={() => void handled(item.id)}>
             Mark handled
           </button>
-        </div>
+        </section>
       ))}
-      <details>
-        <summary>
-          Booking hours <span>All learners · {timezone}</span>
-        </summary>
-        <form
-          className="sa-body"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void save({ rules: r, version });
-          }}
-        >
-          <strong>Weekly hours</strong>
-          {r.weekly.map((slot, i) => (
-            <div className="sa-row" key={i}>
-              <select
-                aria-label="Weekday"
-                value={slot.weekday}
-                onChange={(e) =>
-                  change({
-                    weekly: r.weekly.map((s, k) =>
-                      i === k ? { ...s, weekday: Number(e.target.value) } : s,
-                    ),
-                  })
-                }
-              >
-                {days.map((day, d) => (
-                  <option value={d} key={day}>
-                    {day}
-                  </option>
-                ))}
-              </select>
-              <TimeRange
-                value={slot}
-                onChange={(v) =>
-                  change({ weekly: r.weekly.map((s, k) => (i === k ? { ...s, ...v } : s)) })
-                }
-                remove={() => change({ weekly: r.weekly.filter((_, k) => k !== i) })}
-              />
-            </div>
-          ))}
-          <button
-            type="button"
-            onClick={() => change({ weekly: [...r.weekly, { ...hours, weekday: 1 }] })}
-          >
-            Add hours
-          </button>
-          <strong>Date overrides</strong>
-          {r.overrides.map((o, i) => {
-            const replace = (ranges: Range[]) =>
-              change({ overrides: r.overrides.map((v, k) => (i === k ? { ...v, ranges } : v)) });
-            return (
-              <div key={i}>
-                <div className="sa-row">
-                  <input
-                    aria-label="Override date"
-                    type="date"
-                    required
-                    value={o.date}
-                    onChange={(e) =>
-                      change({
-                        overrides: r.overrides.map((v, k) =>
-                          i === k ? { ...v, date: e.target.value } : v,
-                        ),
-                      })
-                    }
-                  />
-                  {!o.ranges.length && <span>Day off</span>}
-                  <button type="button" onClick={() => replace([...o.ranges, hours])}>
-                    Add hours
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => change({ overrides: r.overrides.filter((_, k) => i !== k) })}
-                  >
-                    Use weekly hours
-                  </button>
-                </div>
-                {o.ranges.map((range, j) => (
-                  <div className="sa-row" key={j}>
-                    <TimeRange
-                      value={range}
-                      onChange={(v) => replace(o.ranges.map((s, k) => (k === j ? v : s)))}
-                      remove={() => replace(o.ranges.filter((_, k) => k !== j))}
-                    />
-                  </div>
-                ))}
-              </div>
-            );
-          })}
-          <button
-            type="button"
-            onClick={() => change({ overrides: [...r.overrides, { date: '', ranges: [] }] })}
-          >
-            Add override
-          </button>
-          <div className="sa-fields">
-            {fields.map(([id, title, min, max]) => (
-              <label key={id}>
-                {title}
-                <input
-                  type="number"
-                  required
-                  min={min}
-                  max={max}
-                  value={Number.isNaN(r[id]) ? '' : r[id]}
-                  onChange={(e) => change({ [id]: e.target.valueAsNumber })}
-                />
-              </label>
-            ))}
-          </div>
-          <label>
-            <input
-              type="checkbox"
-              checked={r.lateCharge}
-              onChange={(e) => change({ lateCharge: e.target.checked })}
-            />{' '}
-            Recommend a full lesson charge for late cancellations
-          </label>
-          <label>
-            <input
-              type="checkbox"
-              checked={r.noShowCharge}
-              onChange={(e) => change({ noShowCharge: e.target.checked })}
-            />{' '}
-            Recommend a full lesson charge for no-shows
-          </label>
-          <small>
-            Recommendations never deduct credit. Saving changes availability for everyone who can
-            book.
-          </small>
-          <button type="submit" disabled={working}>
-            Save workspace rules
-          </button>
-        </form>
-      </details>
-      {status && <span role="status">{status}</span>}
+      {error && <p role="alert">{error}</p>}
     </>
   );
 }

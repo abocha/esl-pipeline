@@ -11,6 +11,8 @@ import { calendarTransaction } from '../src/domain/calendar-repository.js';
 import { issueCode, manageEnrollment, verifyCode } from '../src/domain/portal-access.js';
 import { portalStore, portalToken, portalTokenHash } from '../src/domain/student-portal-store.js';
 import { closePgPool, withPgClient } from '../src/infrastructure/db.js';
+import { logger } from '../src/infrastructure/logger.js';
+import { TelegramVerificationError } from '../src/infrastructure/student-telegram.js';
 import { registerStudentAccess } from '../src/transport/extended-routes/student-access-routes.js';
 import { registerStudentPortal } from '../src/transport/student-portal-routes.js';
 import { registerTelegram } from '../src/transport/student-telegram-routes.js';
@@ -175,13 +177,32 @@ it('requires verified linking, independent bot consent for the same identity, si
   const app = Fastify();
   await app.register(cookie);
   const subject = randomUUID();
-  registerTelegram(app, {
-    url: (state) => '/login?state=' + state,
-    verify: async (code, _verifier, _nonce, mode) => ({
-      subject: code === 'same' ? subject : 'other',
-      chatId: mode === 'messages' ? '123456' : null,
-    }),
+  let resume = () => {},
+    entered = () => {};
+  const paused = new Promise<void>((resolve) => {
+    resume = resolve;
   });
+  const awaiting = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const diagnostics = vi.spyOn(logger, 'info').mockImplementation(() => undefined);
+  const verify: Parameters<typeof registerTelegram>[1]['verify'] = async (
+    code,
+    _verifier,
+    _nonce,
+    mode,
+  ) => {
+    if (code === 'paused') {
+      entered();
+      await paused;
+    }
+    if (code === 'failed-exchange') throw new TelegramVerificationError('token_exchange');
+    return {
+      subject: code === 'different' ? 'other' : subject,
+      chatId: mode === 'messages' ? '123456' : null,
+    };
+  };
+  registerTelegram(app, { url: (state) => '/login?state=' + state, verify });
   const start = async (mode: string, owner = token) =>
     app.inject({
       method: 'POST',
@@ -194,8 +215,7 @@ it('requires verified linking, independent bot consent for the same identity, si
       url:
         '/auth/telegram/callback?' +
         (res.headers.location ?? res.json().url).toString().split('?')[1] +
-        '&code=' +
-        code,
+        (code === 'declined' ? '&error=access_denied' : '&code=' + code),
       headers: {
         cookie:
           '__Host-esl_student=' + owner + '; ' + res.cookies[0]!.name + '=' + res.cookies[0]!.value,
@@ -220,6 +240,42 @@ it('requires verified linking, independent bot consent for the same identity, si
         )
       ).rows[0].telegram_messages;
     expect(await status()).toBe(false);
+    expect((await callback(await start('messages'), 'declined')).headers.location).toBe(
+      '/portal?tab=settings',
+    );
+    expect((await callback(await start('messages'), 'failed-exchange')).headers.location).toContain(
+      'error',
+    );
+    const pending = callback(await start('messages'), 'paused');
+    await awaiting;
+    await app.inject({
+      method: 'POST',
+      url: '/auth/telegram/remove',
+      headers: { cookie: '__Host-esl_student=' + token },
+      payload: { messagesOnly: true },
+    });
+    resume();
+    expect((await pending).headers.location).toContain('error');
+    expect(await status()).toBe(false);
+    expect(diagnostics.mock.calls).toEqual(
+      expect.arrayContaining([
+        [
+          'Learner Telegram callback',
+          { event: 'learner_telegram_callback', mode: 'messages', stage: 'declined' },
+        ],
+        [
+          'Learner Telegram callback',
+          { event: 'learner_telegram_callback', mode: 'messages', stage: 'token_exchange' },
+        ],
+        [
+          'Learner Telegram callback',
+          { event: 'learner_telegram_callback', mode: 'messages', stage: 'attempt_invalidated' },
+        ],
+      ]),
+    );
+    expect(JSON.stringify(diagnostics.mock.calls)).not.toContain(subject);
+    expect(JSON.stringify(diagnostics.mock.calls)).not.toContain(token);
+    expect(JSON.stringify(diagnostics.mock.calls)).not.toContain(a.identity.email);
     expect((await callback(await start('messages'))).headers.location).toBe('/portal?tab=settings');
     expect(await status()).toBe(true);
     const login = await callback(await app.inject({ url: '/auth/telegram' }));
@@ -246,11 +302,12 @@ it('requires verified linking, independent bot consent for the same identity, si
       ),
     ).toBe(1);
   } finally {
+    diagnostics.mockRestore();
     await app.close();
   }
 });
 
-it('only permits a current owner/admin to issue a reviewed grant and protects workspace rules against stale forms', async () => {
+it('permits a current owner/admin to issue a reviewed grant and keeps workspace settings out of the student endpoint', async () => {
   const [a, b] = await seed(),
     admin = randomUUID(),
     peer = randomUUID();
@@ -300,9 +357,13 @@ it('only permits a current owner/admin to issue a reviewed grant and protects wo
       booking: false,
     });
     expect((await request(admin, { action: 'revoke', id: old.id })).statusCode).toBe(409);
-    const rules = (await request(admin, undefined, 'portal-booking')).json().rules;
-    expect((await request(admin, { version: null, rules }, 'portal-booking')).statusCode).toBe(200);
-    expect((await request(admin, { version: null, rules }, 'portal-booking')).statusCode).toBe(409);
+    const booking = await request(admin, undefined, 'portal-booking');
+    expect(booking.statusCode).toBe(200);
+    expect(booking.json()).toMatchObject({ reviews: [], lateCharge: true });
+    expect(booking.json()).not.toHaveProperty('rules');
+    expect((await request(admin, { version: null, rules: {} }, 'portal-booking')).statusCode).toBe(
+      400,
+    );
   } finally {
     await app.close();
   }

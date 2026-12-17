@@ -1400,7 +1400,7 @@ CREATE TABLE public.homework_email_outbox (
     attempts integer DEFAULT 0 NOT NULL,
     accepted_at timestamp with time zone,
     telegram_recipient_hash text,
-    CONSTRAINT homework_email_outbox_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'accepted'::text, 'suppressed'::text, 'expired'::text, 'failed'::text])))
+    CONSTRAINT homework_email_outbox_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'accepted'::text, 'suppressed'::text, 'expired'::text, 'failed'::text, 'unknown'::text])))
 );
 
 CREATE TABLE public.homework_generation_settings (
@@ -1730,6 +1730,7 @@ CREATE TABLE public.portal_booking_requests (
     operation_id uuid,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     resolved_at timestamp with time zone,
+    policy_version uuid,
     CONSTRAINT portal_booking_requests_action_check CHECK ((action = ANY (ARRAY['book'::text, 'move'::text, 'cancel'::text]))),
     CONSTRAINT portal_booking_requests_check CHECK ((((action = 'book'::text) = (lesson_id IS NULL)) AND ((action = 'cancel'::text) = (starts_at IS NULL)))),
     CONSTRAINT portal_booking_requests_duration_minutes_check CHECK ((duration_minutes > 0))
@@ -1739,7 +1740,10 @@ CREATE TABLE public.portal_booking_rules (
     workspace_id uuid NOT NULL,
     approved_by uuid NOT NULL,
     rules jsonb NOT NULL,
-    version uuid DEFAULT gen_random_uuid() NOT NULL
+    version uuid DEFAULT gen_random_uuid() NOT NULL,
+    conflict_calendar_ids text[] DEFAULT '{}'::text[] NOT NULL,
+    conflict_connection_id uuid,
+    CONSTRAINT portal_booking_conflict_sources CHECK (((cardinality(conflict_calendar_ids) <= 8) AND ((cardinality(conflict_calendar_ids) = 0) = (conflict_connection_id IS NULL))))
 );
 
 CREATE TABLE public.profile_initial_enrichment_operations (
@@ -2182,6 +2186,7 @@ CREATE TABLE public.student_portal_telegram_attempts (
     expires_at timestamp with time zone NOT NULL,
     session_hash text,
     mode text NOT NULL,
+    claimed_at timestamp with time zone,
     CONSTRAINT student_portal_telegram_attempts_check CHECK (((mode = 'login'::text) = (session_hash IS NULL))),
     CONSTRAINT student_portal_telegram_attempts_mode_check CHECK ((mode = ANY (ARRAY['login'::text, 'link'::text, 'messages'::text])))
 );
@@ -3522,6 +3527,9 @@ ALTER TABLE ONLY public.portal_booking_rules
     ADD CONSTRAINT portal_booking_rules_approved_by_fkey FOREIGN KEY (approved_by) REFERENCES public.users(id);
 
 ALTER TABLE ONLY public.portal_booking_rules
+    ADD CONSTRAINT portal_booking_rules_conflict_connection_id_fkey FOREIGN KEY (conflict_connection_id) REFERENCES public.workspace_calendar_connections(id);
+
+ALTER TABLE ONLY public.portal_booking_rules
     ADD CONSTRAINT portal_booking_rules_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.profile_initial_enrichment_operations
@@ -4026,5 +4034,6 @@ VALUES
   ('0088_student_materials', 'f8cde91338bf01659dd40a5000dee639eb816c917abf41b3ec49c26ba078e73e', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0089_homework_email', '8c1939fc58ae0baff6f9d0d3a09901125dd49a89aec095aea18fa12254005cd9', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0090_learner_access', 'b836f339981293d28146812a0bb413fac7f6ae7d2d071e7cc0accb166f6473a0', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
-  ('0091_learner_booking', '386d7ada944d5050e6e556dd2a4918fcfffe268186616665e1ff4ea3dd34e0a3', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
+  ('0091_learner_booking', '386d7ada944d5050e6e556dd2a4918fcfffe268186616665e1ff4ea3dd34e0a3', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
+  ('0092_learner_pilot_stability', '3ea34377a8662d5d8451a411edfaa6a1685673118c7fda6a88b72b735ecaac12', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
 ON CONFLICT (id) DO NOTHING;

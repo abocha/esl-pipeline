@@ -31,7 +31,7 @@ import {
   projectCalendarObservation,
   safeCalendarEventUrl,
 } from './calendar-sync.js';
-import { checkPortalDispatch } from './portal-booking.js';
+import { assertPortalDispatch, checkPortalDispatch } from './portal-booking.js';
 import { processPortalMove } from './portal-move.js';
 import { enqueueBookingNotice } from './portal-notices.js';
 
@@ -123,8 +123,10 @@ export async function processCalendarCreate(
       return;
     }
   }
-  if (op.idempotency_key.startsWith('portal:')) await checkPortalDispatch(op, provider);
+  const learner = op.idempotency_key.startsWith('portal:');
+  const policy = learner ? await checkPortalDispatch(op, provider) : undefined;
   await calendarTransaction(async (client) => {
+    if (learner) await assertPortalDispatch(client, op, policy);
     // Match authority lock ordering: initiator first, authorizer/grant/connection, operation.
     await mayWrite(client, op);
     await lockCalendarOperation(client, op);

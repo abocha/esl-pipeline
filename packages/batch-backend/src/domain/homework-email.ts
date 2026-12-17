@@ -90,24 +90,24 @@ export async function dispatchHomeworkEmail(send: SendHomeworkEmail) {
     )
       outcome = 'suppressed';
     else {
-      // Commit a terminal claim before an unrepeatable bot call. Never fall back on an ambiguous delivery.
+      // Persist the uncertain terminal claim before any bot I/O. A timeout is not a refusal.
       const claimed = await withPgClient((db) =>
         db.query(
-          `UPDATE homework_email_outbox SET status='failed' WHERE job_id=$1 AND attempts=$2 AND status='pending'`,
+          `UPDATE homework_email_outbox SET status='unknown' WHERE job_id=$1 AND attempts=$2 AND status='pending'`,
           [job_id, attempts],
         ),
       );
       if (!claimed.rowCount) return;
-      if (
-        await sendStudentTelegram(
-          target.chat,
-          'Домашнее задание опубликовано. Открыть кабинет: https://learner.eslpipeline.com/portal',
-        )
-      )
+      const delivery = await sendStudentTelegram(
+        target.chat,
+        'Домашнее задание опубликовано. Открыть кабинет: https://learner.eslpipeline.com/portal',
+      );
+      if (delivery !== 'unknown')
         await withPgClient((db) =>
           db.query(
-            `UPDATE homework_email_outbox SET status='accepted',accepted_at=now() WHERE job_id=$1 AND attempts=$2 AND status='failed'`,
-            [job_id, attempts],
+            `UPDATE homework_email_outbox SET status=$3,accepted_at=CASE WHEN $3='accepted' THEN now() END
+            WHERE job_id=$1 AND attempts=$2 AND status='unknown'`,
+            [job_id, attempts, delivery],
           ),
         );
       return;

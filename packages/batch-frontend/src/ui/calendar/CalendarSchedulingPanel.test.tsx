@@ -30,6 +30,9 @@ const api = vi.hoisted(() => ({
   adoptCalendarOperation: vi.fn(),
 }));
 vi.mock('../../utils/api', () => api);
+vi.mock('./LearnerBookingSettings', () => ({
+  LearnerBookingSettings: () => <p>Learner booking settings</p>,
+}));
 const refreshLedger = vi.fn().mockResolvedValue(undefined);
 const child = (id: string, slotIndex: number, state = 'succeeded') => ({
   id,
@@ -171,6 +174,9 @@ describe('Google Calendar scheduling panel', () => {
     fireEvent.click(screen.getByRole('button', { name: /Close/ }));
     expect(screen.queryByLabelText('Invitation title')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /Manage/ }));
+    expect(screen.getByRole('dialog', { name: 'Calendar settings' })).toBeTruthy();
+    expect(screen.queryByLabelText('Invitation title')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Schedule lesson' }));
     expect((screen.getByLabelText('Invitation title') as HTMLInputElement).value).toBe(
       'Friday practice',
     );

@@ -17,7 +17,7 @@ import {
 } from '../infrastructure/google-calendar-client.js';
 import { assertCalendarStudent, calendarOperationDto } from './calendar-scheduling.js';
 import { calendarEventTiming, cancelCalendarLesson, type LessonBinding } from './calendar-sync.js';
-import { checkPortalDispatch } from './portal-booking.js';
+import { assertPortalDispatch } from './portal-booking.js';
 import { enqueueBookingNotice } from './portal-notices.js';
 
 interface CancellationTarget extends LessonBinding {
@@ -159,10 +159,10 @@ export async function processCalendarLessonCancellation(
   if (!confirmation) {
     if (!observed?.etag) throw new CalendarError('lesson_cancellation_changed');
     const version = observed.etag;
-    await checkPortalDispatch(op, provider);
     await calendarTransaction(async (client) => {
       await assertWorkspaceCalendarRole(client, op.workspace_id, op.initiating_user_id!);
       await assertCalendarStudent(client, op.workspace_id, op.student_id!);
+      await assertPortalDispatch(client, op);
       const connection = await lockCalendarOperation(client, op);
       const target = await readTarget(client);
       requireUpcoming(target, op.request_payload.expectedStartsAt as string);

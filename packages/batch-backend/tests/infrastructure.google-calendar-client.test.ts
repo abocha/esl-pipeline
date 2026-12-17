@@ -65,6 +65,33 @@ describe('Google Calendar concrete adapter', () => {
     expect(access).toHaveBeenNthCalledWith(2, 'connection', 3);
     expect((fetcher.mock.calls[1]![0] as URL).pathname).toContain('opaque%2Fid');
   });
+  it('reads only times from explicit conflict calendars and fails closed on an incomplete or downgraded page', async () => {
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ accessRole: 'reader', items: [event] }))
+      .mockResolvedValueOnce(Response.json({ accessRole: 'reader' }))
+      .mockResolvedValueOnce(Response.json({ accessRole: 'freeBusyReader', items: [] }));
+    const client = new GoogleCalendarClient(fetcher);
+    const range = { timeMin: '2030-01-07T00:00:00Z', timeMax: '2030-01-08T00:00:00Z' };
+    await expect(
+      client.busyEvents('c', '1', range, 'conflict@example.test'),
+    ).resolves.toMatchObject({ items: [event] });
+    const [url, req] = fetcher.mock.calls[0]!;
+    expect(decodeURIComponent((url as URL).pathname)).toBe(
+      '/calendar/v3/calendars/conflict@example.test/events',
+    );
+    expect((url as URL).searchParams.get('singleEvents')).toBe('true');
+    expect((url as URL).searchParams.get('fields')).toBe(
+      'timeZone,accessRole,nextPageToken,items(id,status,start,end,transparency)',
+    );
+    expect(req).toMatchObject({ method: 'GET', body: undefined });
+    await expect(client.busyEvents('c', '1', range, 'conflict@example.test')).rejects.toMatchObject(
+      { code: 'invalid_provider_response' },
+    );
+    await expect(client.busyEvents('c', '1', range, 'conflict@example.test')).rejects.toMatchObject(
+      { code: 'permission_denied' },
+    );
+  });
   it.each([
     [true, 'all'],
     [false, 'none'],

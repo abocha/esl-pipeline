@@ -50,6 +50,8 @@ type Settings = {
   connection: string;
   generation: string;
   calendar_timezone: string;
+  conflict_calendar_ids: string[];
+  conflict_connection_id: string | null;
 };
 type Context = Settings & { e: Enrollment; timezone: string };
 type Existing = { id: string; payload_hash: string; state: string };
@@ -61,7 +63,7 @@ async function context(db: PoolClient, token: string): Promise<Context> {
   if (!e.booking_enabled) throw new CalendarError('not_available', 404);
   const row = (
     await db.query<Settings>(
-      `SELECT r.version,r.approved_by,r.rules,c.id AS connection,c.generation,c.calendar_timezone
+      `SELECT r.version,r.approved_by,r.rules,c.id AS connection,c.generation,c.calendar_timezone,r.conflict_calendar_ids,r.conflict_connection_id
    FROM portal_booking_rules r JOIN workspace_calendar_connections c ON c.workspace_id=r.workspace_id
    JOIN students s ON s.workspace_id=r.workspace_id AND s.id=$2 AND s.archived_at IS NULL
    WHERE r.workspace_id=$1 AND c.status='connected' FOR SHARE OF r,s`,
@@ -76,6 +78,26 @@ async function context(db: PoolClient, token: string): Promise<Context> {
     e,
     timezone: await readWorkspaceTimezone(db, e.workspace_id),
   };
+}
+
+function conflicts(
+  settings: Pick<Settings, 'conflict_calendar_ids' | 'conflict_connection_id'>,
+  connection: string,
+) {
+  if (settings.conflict_calendar_ids.length && settings.conflict_connection_id !== connection)
+    throw new CalendarError('calendar_busy_unknown', 503);
+  return settings.conflict_calendar_ids;
+}
+async function loadBusy(provider: CalendarProvider, c: Context) {
+  return calendarBusy(
+    provider,
+    c.connection,
+    c.generation,
+    c.calendar_timezone,
+    Date.now(),
+    c.rules.horizon,
+    conflicts(c, c.connection),
+  );
 }
 
 async function ownLessons(db: PoolClient, c: Context) {
@@ -165,14 +187,8 @@ export async function bookingView(
   provider: CalendarProvider = new GoogleCalendarClient(),
 ) {
   const before = await calendarTransaction((db) => context(db, token));
-  const busy = await calendarBusy(
-    provider,
-    before.connection,
-    before.generation,
-    before.calendar_timezone,
-    Date.now(),
-    before.rules.horizon,
-  );
+  // Keep the learner's own lesson actions available if read-only conflict data is incomplete.
+  const busy = await loadBusy(provider, before).catch(() => null);
   return calendarTransaction(async (db) => {
     const c = await context(db, token);
     ensureCurrent(c, before);
@@ -191,7 +207,8 @@ export async function bookingView(
       )
     ).rows;
     return {
-      slots: await available(db, c, busy, Date.now(), source),
+      slots: busy ? await available(db, c, busy, Date.now(), source) : [],
+      availability: busy ? 'known' : 'unavailable',
       lessons: lessons.map((l) => ({
         id: l.id,
         startsAt: l.starts_at.toISOString(),
@@ -238,14 +255,9 @@ export async function submitBooking(
   const busy =
     action.action === 'cancel' || initial.late
       ? []
-      : await calendarBusy(
-          provider,
-          before.connection,
-          before.generation,
-          before.calendar_timezone,
-          Date.now(),
-          before.rules.horizon,
-        );
+      : await loadBusy(provider, before).catch(() => {
+          throw new CalendarError('calendar_busy_unknown', 503);
+        });
   return calendarTransaction(async (db) => {
     const c = await context(db, token);
     ensureCurrent(c, before);
@@ -350,7 +362,7 @@ export async function submitBooking(
     }
     const inserted = await db.query<{ id: string }>(
       `INSERT INTO portal_booking_requests(enrollment_id,request_key,payload_hash,
-    action,lesson_id,original_start,starts_at,duration_minutes,operation_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+    action,lesson_id,original_start,starts_at,duration_minutes,operation_id,policy_version) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
       [
         e.id,
         action.key,
@@ -361,6 +373,7 @@ export async function submitBooking(
         action.action === 'cancel' ? null : action.startsAt,
         duration,
         operationId,
+        c.version,
       ],
     );
     return { id: inserted.rows[0]!.id, state: late ? 'review' : 'pending' };
@@ -369,34 +382,41 @@ export async function submitBooking(
 
 // The Calendar worker checks live conflicts once more immediately before writing. A lost response
 // is first reconciled against the provider identity, never treated as a second booking.
-export async function checkPortalDispatch(op: CalendarOperation, provider: CalendarProvider) {
-  const data = await calendarTransaction(
-    async (db) =>
-      (
-        await db.query<{
-          student_id: string;
-          email: string;
-          booking_enabled: boolean;
-          revoked_at: Date | null;
-          starts_at: Date | null;
-          duration_minutes: number;
-          rules: Rules;
-          source: string | null;
-          calendar_timezone: string;
-        }>(
-          `SELECT e.student_id,e.email,e.booking_enabled,e.revoked_at,r.starts_at,r.duration_minutes,p.rules,b.provider_event_id AS source,c.calendar_timezone
-   FROM portal_booking_requests r JOIN student_portal_enrollments e ON e.id=r.enrollment_id
-   JOIN workspace_calendar_connections c ON c.id=$2
-   LEFT JOIN portal_booking_rules p ON p.workspace_id=e.workspace_id
-   LEFT JOIN calendar_lesson_bindings b ON b.lesson_id=r.lesson_id WHERE r.operation_id=$1`,
-          [op.id, op.connection_id],
-        )
-      ).rows[0],
-  );
+type DispatchPolicy = Pick<
+  Settings,
+  'version' | 'rules' | 'calendar_timezone' | 'conflict_calendar_ids' | 'conflict_connection_id'
+> & {
+  student_id: string;
+  email: string;
+  booking_enabled: boolean;
+  revoked_at: Date | null;
+  starts_at: Date | null;
+  duration_minutes: number;
+  source: string | null;
+  policy_version: string | null;
+};
+
+export async function assertPortalDispatch(
+  db: PoolClient,
+  op: CalendarOperation,
+  expectedVersion?: string,
+) {
+  const data = (
+    await db.query<DispatchPolicy>(
+      `SELECT e.student_id,e.email,e.booking_enabled,e.revoked_at,r.starts_at,r.duration_minutes,r.policy_version,
+      p.rules,p.version,p.conflict_calendar_ids,p.conflict_connection_id,b.provider_event_id AS source,c.calendar_timezone
+      FROM portal_booking_requests r JOIN student_portal_enrollments e ON e.id=r.enrollment_id
+      JOIN workspace_calendar_connections c ON c.id=$2
+      LEFT JOIN portal_booking_rules p ON p.workspace_id=e.workspace_id
+      LEFT JOIN calendar_lesson_bindings b ON b.lesson_id=r.lesson_id AND b.connection_id=c.id WHERE r.operation_id=$1
+      FOR SHARE OF e`,
+      [op.id, op.connection_id],
+    )
+  ).rows[0];
   if (!data) {
     if (op.kind === 'move_lesson' || op.idempotency_key.startsWith('portal:'))
       throw new CalendarError('booking_access_changed');
-    return;
+    return null;
   }
   if (
     process.env.STUDENT_BOOKING_ENABLED !== 'true' ||
@@ -407,7 +427,26 @@ export async function checkPortalDispatch(op: CalendarOperation, provider: Calen
     !permitted(data.student_id, data.email)
   )
     throw new CalendarError('booking_access_changed');
-  if (!data.starts_at) return;
+  if (expectedVersion && data.starts_at) {
+    // Final fence in the brief DB transaction that marks a write. No provider call holds a row lock.
+    const lock = await db.query(
+      'SELECT version FROM portal_booking_rules WHERE workspace_id=$1 AND version=$2 FOR SHARE',
+      [op.workspace_id, expectedVersion],
+    );
+    if (!lock.rowCount) throw new CalendarError('settings_changed');
+  }
+  if (
+    data.starts_at &&
+    ((data.policy_version && data.policy_version !== data.version) ||
+      (expectedVersion && expectedVersion !== data.version))
+  )
+    throw new CalendarError('settings_changed');
+  return data;
+}
+
+export async function checkPortalDispatch(op: CalendarOperation, provider: CalendarProvider) {
+  const data = await calendarTransaction((db) => assertPortalDispatch(db, op));
+  if (!data?.starts_at) return undefined;
   const start = data.starts_at.getTime();
   const rules = ruleSchema.parse(data.rules);
   const busy = await calendarBusy(
@@ -417,15 +456,17 @@ export async function checkPortalDispatch(op: CalendarOperation, provider: Calen
     data.calendar_timezone,
     start,
     1,
+    conflicts(data, op.connection_id),
   );
   if (
     start <= Date.now() ||
     busy.some(
       (b) =>
-        b.event !== data.source &&
+        !(data.source && b.event === data.source) &&
         b.start < start + (data.duration_minutes + rules.buffer) * 60000 &&
         b.end > start - rules.buffer * 60000,
     )
   )
     throw new CalendarError('slot_unavailable');
+  return data.version;
 }

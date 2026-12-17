@@ -1,0 +1,71 @@
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { createMemoryRouter, RouterProvider } from 'react-router-dom';
+import { afterEach, expect, it, vi } from 'vitest';
+
+import { PortalBooking } from './PortalBooking';
+
+const view = {
+  availability: 'known',
+  slots: [],
+  lessons: [{ id: 'fixture', startsAt: '2030-01-08T12:00:00Z', duration: 50 }],
+  pending: [],
+  duration: 50,
+  notice: 12,
+  move: 12,
+  cancel: 12,
+  lateCharge: false,
+  noShowCharge: false,
+};
+function open() {
+  return render(
+    <RouterProvider
+      router={createMemoryRouter([
+        {
+          path: '/',
+          element: <PortalBooking en zone="Asia/Ho_Chi_Minh" />,
+        },
+      ])}
+    />,
+  );
+}
+afterEach(() => vi.unstubAllGlobals());
+it('does not flash booking while capability is unknown, or after a disabled response', async () => {
+  let resolve = (_result: Response) => {};
+  const response = new Promise<Response>((done) => {
+    resolve = done;
+  });
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(() => response),
+  );
+  open();
+  expect(screen.queryByRole('heading', { name: 'Book a lesson' })).toBeNull();
+  await act(async () => resolve(new Response('', { status: 404 })));
+  expect(screen.queryByRole('heading', { name: 'Book a lesson' })).toBeNull();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+it('tells the learner when availability was not read, but leaves cancellation and safe retry available', async () => {
+  let commits = 0;
+  const fetcher = vi.fn(async (_path: string, init?: RequestInit) => {
+    if (init?.method === 'POST') {
+      if (++commits === 1) throw Error('lost response');
+      return Response.json({ state: 'succeeded' });
+    }
+    return Response.json({ ...view, availability: 'unavailable' });
+  });
+  vi.stubGlobal('fetch', fetcher);
+  open();
+  expect(await screen.findByText(/Availability could not be confirmed/)).toBeTruthy();
+  expect(screen.queryByText(/No slots available/)).toBeNull();
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Move' }).disabled).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Confirm cancellation' }));
+  const recheck = await screen.findByRole('button', { name: 'Check the same request' });
+  expect(screen.getByText(/Result uncertain/)).toBeTruthy();
+  fireEvent.click(recheck);
+  await waitFor(() => expect(commits).toBe(2));
+  const writes = fetcher.mock.calls
+    .filter((c) => c[1]?.method === 'POST')
+    .map((c) => JSON.parse(String(c[1]!.body)));
+  expect(writes[0]).toEqual(writes[1]);
+});
