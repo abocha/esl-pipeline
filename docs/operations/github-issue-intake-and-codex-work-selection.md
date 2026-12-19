@@ -108,6 +108,18 @@ A GitHub execution issue should contain only the detail useful beside the reposi
 
 Do not copy a full roadmap or planning history into GitHub merely for symmetry.
 
+### Example handoff
+
+Put the product decision and acceptance criteria in Linear. Give Codex the ticket link,
+the outcome for this pass and the stopping point.
+
+**Linear** — A teacher planning a follow-up lesson needs the saved Teacher notes.
+Show them separately from learner-facing text. Keep them out of learner pages. Verify with a
+fictional published assignment that a teacher sees the notes and a different workspace cannot.
+
+**Codex** — Implement [ESL-132](https://linear.app/abocha/issue/ESL-132) through a tested local
+commit. Stop before opening a PR.
+
 ## Work selection
 
 Select work from Linear rather than GitHub status labels.
