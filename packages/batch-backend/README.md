@@ -687,7 +687,7 @@ without internal provenance or personal facts. The MCP layer does not cache lear
   without inventing notes. Only on explicit request repeat the call with
   `fullHomeworkPublicationId` set to the returned `homework.publicationId` for the same learner and
   lesson. This selects the frozen AssignmentV1 and its original URL even after a later publication.
-  The server validates the stored file for both reads. Only the second returns `homework.assignment`.
+  Both reads verify the HTML publication sequence, published hash and stored file. Only the second returns `homework.assignment`.
   Keep Teacher notes and teacher follow-up private. Never send the raw assignment to learners.
 - Use `search_student_lessons` for “When did we cover X?” or “Which homework covered X?” after
   resolving one learner. Search a literal topic or phrase, optionally within inclusive

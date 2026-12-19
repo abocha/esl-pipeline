@@ -520,7 +520,8 @@ async function readPublishedAssignment(
      JOIN users u ON u.id = m.user_id AND u.is_active
      WHERE j.id = $1 AND j.student_id = $2 AND j.lesson_id = $3
        AND r.workspace_id = $4 AND r.id = $6 AND ${publishedHomeworkActivityPredicate}
-       AND j.assignment_artifact IS NOT NULL
+       AND j.publish_target = 'html' AND j.publication_sequence > 0
+       AND j.published_content_hash = j.assignment_artifact ->> 'contentHash'
        AND m.role IN ('owner','admin','member') AND u.role IN ('admin','user')`,
       [publicationId, input.studentId, input.lessonId, workspaceId, userId, authority.recordingId],
     ),

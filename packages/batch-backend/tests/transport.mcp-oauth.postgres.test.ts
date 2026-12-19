@@ -4083,12 +4083,33 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
             VALUES ($1,$2,$3,$4,2,$5,'assignment_v1')`,
             [draftId, prompt, studentId, draft.storageUri, draft.contentHash],
           );
-          await db.query(
-            `INSERT INTO jobs (id,student_id,lesson_id,prompt_package_id,draft_id,state,html_url,assignment_artifact,assignment_renderer_version,finished_at)
-            VALUES ($1,$2,$3,$4,$5,'succeeded',$6,$7,2,now())`,
-            [selected, studentId, regular, prompt, draftId, url, frozen],
-          );
         });
+        const publish = (
+          id: string,
+          link: string,
+          artifact: typeof frozen,
+          hash = artifact.contentHash,
+        ) =>
+          withPgClient((db) =>
+            db.query(
+              `INSERT INTO jobs (id, student_id, lesson_id, prompt_package_id, draft_id, state,
+              html_url, assignment_artifact, assignment_renderer_version, finished_at,
+              publish_target, publication_sequence, published_content_hash)
+             VALUES ($1,$2,$3,$4,$5,'succeeded',$6,$7,2,clock_timestamp(),'html',$8,$9)`,
+              [
+                id,
+                studentId,
+                regular,
+                prompt,
+                draftId,
+                link,
+                artifact,
+                artifact.workingVersion,
+                hash,
+              ],
+            ),
+          );
+        await publish(selected, url, frozen);
         const detail = { studentId, lessonId: regular };
         const full = { ...detail, fullHomeworkPublicationId: selected };
         const notes = (await read('get_student_lesson', detail)).homework;
@@ -4108,13 +4129,7 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
             /teacherRationale|publicationId|ESL24_TEACHER_ONLY|learnerRationale/,
           );
         }
-        await withPgClient((db) =>
-          db.query(
-            `INSERT INTO jobs (id,student_id,lesson_id,prompt_package_id,draft_id,state,html_url,assignment_artifact,assignment_renderer_version,finished_at)
-            VALUES ($1,$2,$3,$4,$5,'succeeded','https://example.test/next',$6,2,now()+interval '1 second')`,
-            [randomUUID(), studentId, regular, prompt, draftId, draft],
-          ),
-        );
+        await publish(randomUUID(), 'https://example.test/next', draft);
         expect((await read('get_student_lesson', detail)).homework).toMatchObject({
           teacherNotesStatus: 'not_saved',
           teacherRationale: null,
@@ -4144,6 +4159,17 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
           teacherNotesStatus: 'unavailable',
           teacherRationale: null,
         });
+        const mismatch = randomUUID();
+        await publish(mismatch, 'https://example.test/mismatch', frozen, draft.contentHash);
+        const unverified = (
+          await read('get_student_lesson', { ...detail, fullHomeworkPublicationId: mismatch })
+        ).homework;
+        expect(unverified).toMatchObject({
+          url: 'https://example.test/mismatch',
+          teacherNotesStatus: 'unavailable',
+          teacherRationale: null,
+        });
+        expect(unverified).not.toHaveProperty('assignment');
         await withPgClient((db) =>
           db.query(
             "UPDATE workspace_memberships SET role='viewer' WHERE user_id=$1 AND workspace_id=$2",
