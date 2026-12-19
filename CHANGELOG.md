@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.17.0] - 2026-12-19
+
+### Changed
+
+- Automated release from PR #561: feat(mcp): expose teacher notes and selected published homework (https://github.com/abocha/esl-pipeline/pull/561)
+
 ## [25.16.1] - 2026-12-17
 
 ### Changed
