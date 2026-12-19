@@ -65,7 +65,11 @@ export function AssignmentMaterialForm({
     setReplacementPending(false);
     const token = Symbol('transcript');
     request.current = token;
-    const snapshot = JSON.stringify(material);
+    const sameSource = (value: AssignmentMaterial) =>
+      value.mode === material.mode &&
+      value.sourceUrl === material.sourceUrl &&
+      value.sourceText === material.sourceText &&
+      value.sourceTextUrl === material.sourceTextUrl;
     setFetching(true);
     setFetchError(null);
     try {
@@ -77,15 +81,19 @@ export function AssignmentMaterialForm({
         current.readOnly ||
         current.sessionId !== sessionId ||
         current.fetchEpoch !== fetchEpoch ||
-        JSON.stringify(current.material) !== snapshot
+        !sameSource(current.material)
       )
         return;
-      onChange({ ...material, sourceText: result.sourceText, sourceTextUrl: material.sourceUrl });
+      onChange({
+        ...current.material,
+        sourceText: result.sourceText,
+        sourceTextUrl: material.sourceUrl,
+      });
     } catch (error) {
       if (
         request.current === token &&
         latest.current.sessionId === sessionId &&
-        JSON.stringify(latest.current.material) === snapshot
+        sameSource(latest.current.material)
       ) {
         setFetchError(
           error instanceof Error

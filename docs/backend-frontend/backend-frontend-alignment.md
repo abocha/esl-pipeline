@@ -43,6 +43,12 @@ OAuth scope contract changes. Deployment and Google Auth Platform publication re
 | Audio regeneration                     | Live                          | Family selection and clip reuse follow orchestrator and speech-performance contracts; the frontend exposes capability-gated actions.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | Telegram operations                    | Live internal surface         | The separate bot package provides allowlisted status, browsing, share, backup, drill, and approval operations over backend APIs. It is not a batch-frontend feature.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 
+### Assignment support language
+
+Step 3 saves and confirms `material.supportLanguage` (`en` or `ru`) independently of Lesson guidance.
+Auto omits the field. Both Generated and Authentic carry an explicit choice into the prompt and
+fresh draft language check. Changing it requires reconfirming Context. Target English is unchanged.
+
 ### Ordinary memory replay
 
 ESL-40 retains the existing diagnostic field shapes while making snapshot byte/token metrics and

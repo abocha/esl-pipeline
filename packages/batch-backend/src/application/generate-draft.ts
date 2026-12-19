@@ -242,6 +242,11 @@ export async function generateDraft(
       throw new Error('AssignmentV1 response must contain direct JSON without wrappers or fences');
     }
     assignment = validateFreshAssignmentV1(output, envelope.assignmentContext);
+    const language = envelope.assignmentContext.supportLanguage;
+    if (language && assignment.metadata.instructionLanguage !== language)
+      throw new Error(
+        `metadata.instructionLanguage must match the selected support language (${language})`,
+      );
     text = JSON.stringify(assignment, null, 2);
   } catch (error) {
     throw new GenerateDraftProviderError({

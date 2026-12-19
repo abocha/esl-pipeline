@@ -304,6 +304,10 @@ workflow components, including the footer. It also supports long names, readines
 learner/session switches and editable guidance. This standalone development entry uses props only;
 it makes no API/provider calls and is not backend or full application persistence evidence.
 
+Step 3 offers Auto, English or Russian for Support language in both material modes. Auto follows
+the usual guidance and learner evidence. An explicit choice applies to this assignment's instructions
+and explanations, while the study text, practice prompts and answers stay in English.
+
 Fresh assignments select Generated. Authentic requires a public HTTP(S) source link and editable
 source text; articles use pasted excerpts. YouTube retrieval runs only after Fetch transcript,
 through the authenticated backend. Missing configuration or provider failures retain the manual
