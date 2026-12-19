@@ -276,7 +276,11 @@ function createServer(config: McpOAuthConfig, grant: McpOAuthCredential | null):
     description: string,
     inputSchema: Schema,
     outputSchema: z.ZodObject,
-    read: (workspaceId: string, input: z.output<Schema>) => Promise<Record<string, unknown> | null>,
+    read: (
+      workspaceId: string,
+      input: z.output<Schema>,
+      userId: string,
+    ) => Promise<Record<string, unknown> | null>,
   ) {
     const descriptor = {
       title,
@@ -289,7 +293,7 @@ function createServer(config: McpOAuthConfig, grant: McpOAuthCredential | null):
     server.registerTool<z.ZodObject, z.ZodObject>(name, descriptor, async (input) => {
       if (!grant) return authError(config);
       try {
-        const result = await read(grant.workspaceId, input as z.output<Schema>);
+        const result = await read(grant.workspaceId, input as z.output<Schema>, grant.userId);
         if (result) {
           return {
             structuredContent: result,
@@ -340,7 +344,7 @@ function createServer(config: McpOAuthConfig, grant: McpOAuthCredential | null):
   registerTeachingRead(
     'get_student_lesson',
     'Get saved student lesson',
-    'Open one past occurrence using its studentId and lessonId from a dated lesson lookup or search. Read its saved teaching analysis and published homework link when available. For explicit historical review only, includeArchivedAnalysis returns separately labeled archive evidence, never a confirmed analysis.',
+    'Open one past occurrence using its studentId and lessonId from a dated lesson lookup or search. Read saved analysis, the published homework link and Teacher notes when available. Keep Teacher notes and raw assignments private to teachers. Never substitute Lesson guidance or learner rationale for missing notes. Report missing or unavailable notes. Only for explicit full homework requests, repeat with fullHomeworkPublicationId from homework.publicationId. For explicit historical review only, includeArchivedAnalysis returns separately labeled archive evidence, never a confirmed analysis.',
     mcpLessonDetailInputSchema,
     mcpLessonDetailSchema,
     readMcpStudentLesson,

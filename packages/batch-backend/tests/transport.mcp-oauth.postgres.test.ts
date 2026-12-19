@@ -2,7 +2,7 @@ import './support/bootstrap-pg-test-env.js';
 
 import { createHash, generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { GetObjectCommand, S3Client } from '@aws-sdk/client-s3';
@@ -12,8 +12,14 @@ import Fastify from 'fastify';
 import { Client as PgClient } from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { mcpLessonHistorySchema, mcpLessonTranscriptSchema } from '@esl-pipeline/contracts';
+import {
+  serializeAssignmentV1,
+  mcpLessonHistorySchema,
+  mcpLessonTranscriptSchema,
+} from '@esl-pipeline/contracts';
 
+import { freshAssignmentFixture, promptPackageFixture } from './assignment-v1.test-harness.js';
+import { assignmentHash } from '../src/application/assignment-artifact.js';
 import { recordStudentPayment } from '../src/application/student-schedule-billing.js';
 import { loadConfig } from '../src/config/env.js';
 import type { McpOAuthConfig } from '../src/config/mcp-oauth.js';
@@ -4028,6 +4034,159 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
         homework: { url: scheduledHomeworkUrl },
       });
 
+      const dir = await mkdtemp(join(tmpdir(), 'mcp-homework-'));
+      vi.stubEnv('FILESYSTEM_UPLOAD_DIR', dir);
+      vi.stubEnv('STORAGE_PROVIDER', 'filesystem');
+      try {
+        await mkdir(join(dir, 'drafts/content'), { recursive: true });
+        const published = freshAssignmentFixture();
+        const newer = {
+          ...published,
+          teacherRationale: null,
+          learnerRationale: 'Newer draft benefit.',
+        };
+        const save = async (assignment: typeof published, workingVersion: number) => {
+          const contentHash = assignmentHash(assignment);
+          await writeFile(
+            join(dir, 'drafts/content', contentHash + '.json'),
+            serializeAssignmentV1(assignment),
+          );
+          return {
+            format: 'assignment_v1',
+            schemaVersion: 1,
+            serializationVersion: 1,
+            workingVersion,
+            contentHash,
+            storageUri: `local://drafts/content/${contentHash}.json`,
+          };
+        };
+        const frozen = await save(published, 1);
+        const draft = await save(newer, 2);
+        const prompt = randomUUID();
+        const draftId = randomUUID();
+        const selected = randomUUID();
+        const url = 'https://example.test/published/frozen';
+        await withPgClient(async (db) => {
+          await db.query(
+            `INSERT INTO prompt_packages (id, recording_id, transcript_id, student_id, template_version, storage_uri, request_envelope)
+            VALUES ($1,$2,$3,$4,'v1','local://prompts/homework',$5)`,
+            [
+              prompt,
+              archivedRecording,
+              archivedTranscript,
+              studentId,
+              promptPackageFixture().requestEnvelope,
+            ],
+          );
+          await db.query(
+            `INSERT INTO drafts (id,prompt_package_id,student_id,storage_uri,working_version,content_hash,format)
+            VALUES ($1,$2,$3,$4,2,$5,'assignment_v1')`,
+            [draftId, prompt, studentId, draft.storageUri, draft.contentHash],
+          );
+        });
+        const publish = (
+          id: string,
+          link: string,
+          artifact: typeof frozen,
+          hash = artifact.contentHash,
+        ) =>
+          withPgClient((db) =>
+            db.query(
+              `INSERT INTO jobs (id, student_id, lesson_id, prompt_package_id, draft_id, state,
+              html_url, assignment_artifact, assignment_renderer_version, finished_at,
+              publish_target, publication_sequence, published_content_hash)
+             VALUES ($1,$2,$3,$4,$5,'succeeded',$6,$7,2,clock_timestamp(),'html',$8,$9)`,
+              [
+                id,
+                studentId,
+                regular,
+                prompt,
+                draftId,
+                link,
+                artifact,
+                artifact.workingVersion,
+                hash,
+              ],
+            ),
+          );
+        await publish(selected, url, frozen);
+        const detail = { studentId, lessonId: regular };
+        const full = { ...detail, fullHomeworkPublicationId: selected };
+        const notes = (await read('get_student_lesson', detail)).homework;
+        expect(notes).toMatchObject({
+          url,
+          publicationId: selected,
+          teacherNotesStatus: 'available',
+          teacherRationale: published.teacherRationale,
+        });
+        expect(notes).not.toHaveProperty('assignment');
+        expect(JSON.stringify(notes)).not.toContain(published.learnerRationale);
+        for (const result of [
+          await read('list_student_lessons', day),
+          await read(search, { studentId, query: 'Past tense' }),
+        ]) {
+          expect(JSON.stringify(result)).not.toMatch(
+            /teacherRationale|publicationId|ESL24_TEACHER_ONLY|learnerRationale/,
+          );
+        }
+        await publish(randomUUID(), 'https://example.test/next', draft);
+        expect((await read('get_student_lesson', detail)).homework).toMatchObject({
+          teacherNotesStatus: 'not_saved',
+          teacherRationale: null,
+        });
+        const saved = (await read('get_student_lesson', full)).homework;
+        expect(saved.url).toBe(url);
+        expect(saved.assignment).toEqual(published);
+        for (const args of [
+          { ...full, studentId: other.id },
+          { ...full, lessonId: scheduledLesson },
+          { ...full, studentId: foreign.id, lessonId: foreignLesson },
+        ]) {
+          expect(rpcBody(await call('get_student_lesson', args)).result).toEqual(notFound);
+        }
+        const foreignAccess = (await issue(new Browser(testApp.app, foreignUser.refreshCookie)))
+          .access_token;
+        expect(rpcBody(await call('get_student_lesson', full, foreignAccess)).result).toEqual(
+          notFound,
+        );
+        await writeFile(
+          join(dir, 'drafts/content', draft.contentHash + '.json'),
+          serializeAssignmentV1(published),
+        );
+        const unavailable = (await read('get_student_lesson', detail)).homework;
+        expect(unavailable).toMatchObject({
+          url: 'https://example.test/next',
+          teacherNotesStatus: 'unavailable',
+          teacherRationale: null,
+        });
+        const mismatch = randomUUID();
+        await publish(mismatch, 'https://example.test/mismatch', frozen, draft.contentHash);
+        const unverified = (
+          await read('get_student_lesson', { ...detail, fullHomeworkPublicationId: mismatch })
+        ).homework;
+        expect(unverified).toMatchObject({
+          url: 'https://example.test/mismatch',
+          teacherNotesStatus: 'unavailable',
+          teacherRationale: null,
+        });
+        expect(unverified).not.toHaveProperty('assignment');
+        await withPgClient((db) =>
+          db.query(
+            "UPDATE workspace_memberships SET role='viewer' WHERE user_id=$1 AND workspace_id=$2",
+            [user.userId, workspaceId],
+          ),
+        );
+        const restricted = (await read('get_student_lesson', full)).homework;
+        expect(restricted).toMatchObject({
+          teacherNotesStatus: 'unavailable',
+          teacherRationale: null,
+        });
+        expect(restricted).not.toHaveProperty('assignment');
+        expect((await read('get_student_lesson', detail)).homework.teacherRationale).toBeNull();
+      } finally {
+        vi.unstubAllEnvs();
+        await rm(dir, { recursive: true, force: true });
+      }
       const legacyLesson = randomUUID();
       const afterClockChange = randomUUID();
       await withPgClient(async (db) => {

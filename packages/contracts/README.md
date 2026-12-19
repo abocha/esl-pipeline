@@ -27,6 +27,9 @@ Shared cross-package TypeScript contracts for the ESL monorepo.
   `get_student_teaching_context` adds required result-level `availability` alongside `context`;
   the nested `mcp_teaching_context.v1` payload/allowlist is unchanged. Existing consumers may ignore
   the additive result field; new frontend readers tolerate its absence on older API responses.
+- MCP `get_student_lesson` distinguishes saved, missing and unavailable Teacher notes.
+  Only an explicit `fullHomeworkPublicationId` selects the matching published `AssignmentV1`
+  for teacher use. Lesson list, search and transcript contracts are unchanged.
 - Student activity DTOs (`StudentActivityItem`, `StudentActivityResponse`) for the additive
   student-authorized pageable feed, with explicit recorded/retained/legacy evidence,
   factual details and related effects. The legacy timeline DTO remains available. API 11.4 /

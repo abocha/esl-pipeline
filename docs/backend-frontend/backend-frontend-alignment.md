@@ -128,7 +128,9 @@ revision content/history are preserved.
   See the [payment recording pilot](../operations/tutor-payment-recording.md).
 - Tutor's MCP lesson history supports a topic search scoped to one selected learner. It searches
   available lesson titles, saved analyses and published-homework metadata using the established
-  lesson ownership rules. Pre-cutover analysis requires explicit opt-in. See
+  lesson ownership rules. Lesson detail includes saved Teacher notes for authorized teachers.
+  Full homework requires an explicit publication ID and stays private to the teacher.
+  Pre-cutover analysis requires explicit opt-in. See
   [Tutor teaching reads](../../packages/batch-backend/README.md#tutor-teaching-reads) for coverage
   and private Tutor rollout checks.
 - Use production observations and tutor reports to select work from
