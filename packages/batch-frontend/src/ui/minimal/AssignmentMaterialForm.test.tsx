@@ -85,7 +85,9 @@ describe('assignment material input', () => {
     fireEvent.click(button);
     fireEvent.click(button);
     expect(fetchAssignmentMaterialTranscript).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('radio', { name: 'Russian' }));
     await act(async () => resolve({ sourceUrl: url, sourceText: 'Fetched text.' }));
+    expect(screen.getByRole('radio', { name: 'Russian', checked: true })).toBeTruthy();
     expect(sourceText().value).toBe('Fetched text.');
     fireEvent.change(sourceText(), { target: { value: 'Corrected fetched text.' } });
     expect(sourceText().value).toBe('Corrected fetched text.');

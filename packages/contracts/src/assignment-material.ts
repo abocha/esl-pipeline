@@ -9,6 +9,7 @@ export const AssignmentMaterialSchema = z
     sourceUrl: z.string().max(2048),
     sourceText: z.string().max(ASSIGNMENT_SOURCE_TEXT_MAX_LENGTH),
     sourceTextUrl: z.string().max(2048),
+    supportLanguage: z.enum(['en', 'ru']).optional(),
   })
   .strict();
 
@@ -100,15 +101,19 @@ export const ConfirmedAssignmentMaterialSchema = AssignmentMaterialSchema.superR
 
 /** Effective evidence canonicalizes source attribution without mutating recovery drafts. */
 export function effectiveAssignmentMaterial(material: AssignmentMaterial): AssignmentMaterial {
-  return material.mode === 'generated'
-    ? emptyAssignmentMaterial()
-    : {
-        mode: 'authentic',
-        sourceUrl: normalizeAssignmentSourceUrl(material.sourceUrl) ?? material.sourceUrl,
-        sourceText: material.sourceText,
-        sourceTextUrl:
-          normalizeAssignmentSourceUrl(material.sourceTextUrl) ?? material.sourceTextUrl,
-      };
+  const source =
+    material.mode === 'generated'
+      ? emptyAssignmentMaterial()
+      : {
+          mode: 'authentic' as const,
+          sourceUrl: normalizeAssignmentSourceUrl(material.sourceUrl) ?? material.sourceUrl,
+          sourceText: material.sourceText,
+          sourceTextUrl:
+            normalizeAssignmentSourceUrl(material.sourceTextUrl) ?? material.sourceTextUrl,
+        };
+  return material.supportLanguage
+    ? { ...source, supportLanguage: material.supportLanguage }
+    : source;
 }
 
 export function composeAssignmentMaterialNotes(
@@ -120,6 +125,7 @@ export function composeAssignmentMaterialNotes(
     effective.mode === 'generated'
       ? 'Input Type: generate'
       : `Input Type: authentic\nLink: ${effective.sourceUrl}\n\nAuthentic source text:\n${effective.sourceText}`,
+    ...(effective.supportLanguage ? [`Support language: ${effective.supportLanguage}`] : []),
     `Lesson guidance:\n${guidance?.trim() ?? ''}`,
   ].join('\n\n');
 }

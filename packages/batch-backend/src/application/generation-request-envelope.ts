@@ -38,6 +38,7 @@ export interface GenerationRequestEnvelopeV1 {
   assignmentContext?: {
     studentName: string;
     inputKind?: 'generate' | 'authentic';
+    supportLanguage?: 'en' | 'ru';
     suppliedUrls: string[];
   };
 }

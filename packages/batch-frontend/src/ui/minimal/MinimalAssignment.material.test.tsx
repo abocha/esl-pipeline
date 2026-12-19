@@ -48,6 +48,25 @@ async function ready() {
 describe('assignment material workflow', () => {
   beforeEach(setupMinimalAssignmentTest);
 
+  it('restores the support language and confirms a new choice with no lesson guidance', async () => {
+    openContext({ material: { ...emptyAssignmentMaterial(), supportLanguage: 'en' } });
+    await ready();
+    const user = createMinimalUser();
+    expect(screen.getByRole('radio', { name: 'English', checked: true })).toBeTruthy();
+    await user.click(screen.getByRole('radio', { name: 'Russian' }));
+    await user.click(screen.getByRole('button', { name: 'Continue to Create' }));
+    await waitFor(() =>
+      expect(api.confirmAssignmentSessionStep).toHaveBeenCalledWith(
+        'session-maya-material',
+        expect.objectContaining({
+          step: 'context',
+          teacherNotes: null,
+          material: { ...emptyAssignmentMaterial(), supportLanguage: 'ru' },
+        }),
+      ),
+    );
+  });
+
   it('preserves newer local material and guidance when a same-session focus read finishes', async () => {
     const { session } = openContext({ material: emptyAssignmentMaterial() });
     await ready();
@@ -163,6 +182,9 @@ describe('assignment material workflow', () => {
     openContext();
     await ready();
     const user = createMinimalUser();
+    expect(screen.getByRole('radio', { name: 'Auto', checked: true })).toBeTruthy();
+    await user.click(screen.getByRole('radio', { name: 'English' }));
+    await user.click(screen.getByRole('radio', { name: 'Auto' }));
     expect((screen.getByRole('radio', { name: /Generated/ }) as HTMLInputElement).checked).toBe(
       true,
     );

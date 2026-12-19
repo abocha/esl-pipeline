@@ -1669,6 +1669,14 @@
   cursor: pointer;
   min-height: 76px;
 }
+.assignment-language-options {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.assignment-language-options .assignment-material-option {
+  min-height: 44px;
+  align-items: center;
+  padding: var(--space-3);
+}
 .assignment-material-option.is-selected {
   border-color: var(--color-primary-600);
   background: var(--minimal-primary-tint-soft);
