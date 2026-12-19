@@ -3,6 +3,7 @@ import { type PoolClient } from 'pg';
 import { z } from 'zod';
 
 import {
+  type AssignmentArtifactReference,
   type mcpLessonDetailInputSchema,
   type mcpLessonDetailSchema,
   type mcpLessonHistoryInputSchema,
@@ -13,11 +14,13 @@ import {
 } from '@esl-pipeline/contracts';
 
 import { buildVerifiedHomeworkMemoryEvidenceSqlPredicate } from '../domain/homework-memory-repository.js';
+import { getJobWorkspaceAuthority } from '../domain/job-repository.js';
 import type { LessonMemoryRecord } from '../domain/lesson-memory-model.js';
 import { buildVerifiedLessonMemoryEvidenceSqlPredicate } from '../domain/lesson-memory-repository.js';
 import { getStudentById } from '../domain/student-repository.js';
 import { postgresWorkspaceTimezone, readWorkspaceTimezone } from '../domain/workspace-timezone.js';
 import { withPgClient } from '../infrastructure/db.js';
+import { assignmentContext, readValidatedAssignment } from './assignment-artifact.js';
 import { publishedHomeworkActivityPredicate } from './student-activity.js';
 import { loadStudentMemorySelection } from './student-memory-availability.js';
 
@@ -109,6 +112,7 @@ interface LessonRow {
 }
 
 interface LessonDetailRow extends LessonRow {
+  publication_id: string | null;
   generated_at: Date | null;
   lesson_summary: string | null;
   topics_discussed: LessonMemoryRecord['topicsDiscussed'];
@@ -248,7 +252,7 @@ async function readOccurrences(
           ? `, analysis.generated_at, analysis.lesson_summary, analysis.topics_discussed,
         analysis.mistake_patterns, analysis.grammar_watchlist, analysis.grammar_reviewed, analysis.vocabulary_focus,
         analysis.pronunciation_focus, analysis.progress_signals, analysis.follow_up_recommendations,
-        homework.homework_summary`
+        published.id AS publication_id, homework.homework_summary`
           : ''
       }
     FROM occurrences l
@@ -316,6 +320,7 @@ async function readOccurrences(
       FROM jobs j
       WHERE j.lesson_id = l.id AND j.student_id = l.student_id
         AND ${publishedHomeworkActivityPredicate}
+        ${detail ? 'AND ($10::uuid IS NULL OR j.id = $10)' : ''}
       ORDER BY published_at DESC, j.id DESC LIMIT 1
     ) published ON TRUE
     ${
@@ -353,6 +358,7 @@ async function readOccurrences(
       cursor?.id ?? null,
       detail ? input.lessonId : null,
       detail ? 1 : (input.limit ?? 10) + 1,
+      ...(detail ? [input.fullHomeworkPublicationId ?? null] : []),
       ...(search ? [pattern] : []),
     ],
   );
@@ -491,62 +497,120 @@ function projectArchivedAnalysis(row: LessonDetailRow): Detail['archivedAnalysis
   };
 }
 
+async function readPublishedAssignment(
+  workspaceId: string,
+  userId: string,
+  input: DetailInput,
+  publicationId: string,
+) {
+  const authority = await getJobWorkspaceAuthority(publicationId, workspaceId, userId);
+  if (authority?.mode !== 'recording_backed') return null;
+  const {
+    rows: [row],
+  } = await withPgClient((client) =>
+    client.query<{
+      assignment_artifact: AssignmentArtifactReference;
+      request_envelope: unknown;
+    }>(
+      `SELECT j.assignment_artifact, p.request_envelope
+     FROM jobs j
+     JOIN prompt_packages p ON p.id = j.prompt_package_id AND p.student_id = j.student_id
+     JOIN recordings r ON r.id = p.recording_id AND r.student_id = j.student_id
+     JOIN workspace_memberships m ON m.workspace_id = r.workspace_id AND m.user_id = $5
+     JOIN users u ON u.id = m.user_id AND u.is_active
+     WHERE j.id = $1 AND j.student_id = $2 AND j.lesson_id = $3
+       AND r.workspace_id = $4 AND r.id = $6 AND ${publishedHomeworkActivityPredicate}
+       AND j.assignment_artifact IS NOT NULL
+       AND m.role IN ('owner','admin','member') AND u.role IN ('admin','user')`,
+      [publicationId, input.studentId, input.lessonId, workspaceId, userId, authority.recordingId],
+    ),
+  );
+  if (!row) return null;
+  try {
+    return await readValidatedAssignment(
+      row.assignment_artifact,
+      assignmentContext({ requestEnvelope: row.request_envelope }),
+      undefined,
+      AbortSignal.timeout(5000),
+    );
+  } catch {
+    // An unreadable or invalid artifact must not erase the existing lesson and link.
+    return null;
+  }
+}
+
 export async function readMcpStudentLesson(
   workspaceId: string,
   input: DetailInput,
+  userId: string,
 ): Promise<Detail | null> {
-  return withPgClient(async (client) => {
+  const { timezone, row } = await withPgClient(async (client) => {
     const timezone = await readWorkspaceTimezone(client, workspaceId);
     const {
       rows: [row],
     } = await readOccurrences(client, workspaceId, input, timezone);
-    if (!row) return null;
-    const url = publicUrl(row.html_url);
-    const archivedAnalysis = projectArchivedAnalysis(row);
-    return {
-      timezone,
-      lesson: projectOccurrence(row),
-      sourceUrl: publicUrl(row.event_url),
-      ...(archivedAnalysis === undefined ? {} : { archivedAnalysis }),
-      analysis: row.generated_at
+    return { timezone, row };
+  });
+  if (!row || (input.fullHomeworkPublicationId && !row.publication_id)) return null;
+  const url = publicUrl(row.html_url);
+  const assignment =
+    url && row.publication_id
+      ? await readPublishedAssignment(workspaceId, userId, input, row.publication_id)
+      : null;
+  const teacherRationale =
+    assignment && 'teacherRationale' in assignment ? assignment.teacherRationale : null;
+  const archivedAnalysis = projectArchivedAnalysis(row);
+  return {
+    timezone,
+    lesson: projectOccurrence(row),
+    sourceUrl: publicUrl(row.event_url),
+    ...(archivedAnalysis === undefined ? {} : { archivedAnalysis }),
+    analysis: row.generated_at
+      ? {
+          generatedAt: row.generated_at.toISOString(),
+          summary: row.lesson_summary === null ? null : boundText(row.lesson_summary),
+          topics: row.topics_discussed
+            .slice(0, SECTION_LIMIT)
+            .map((item) => note(item.topic, item.note)),
+          mistakes: row.mistake_patterns.slice(0, SECTION_LIMIT).map((item) => ({
+            ...note(item.label, item.explanation),
+            confidence: item.confidence,
+          })),
+          grammar: row.grammar_watchlist
+            .slice(0, SECTION_LIMIT)
+            .map((item) => note(item.name, item.note)),
+          grammarReviewed: row.grammar_reviewed
+            .slice(0, SECTION_LIMIT)
+            .map((item) => note(item.name, item.note)),
+          vocabulary: row.vocabulary_focus
+            .slice(0, SECTION_LIMIT)
+            .map((item) => note(item.text, item.note)),
+          pronunciation: row.pronunciation_focus
+            .slice(0, SECTION_LIMIT)
+            .map((item) => note(item.label, item.note)),
+          progress: row.progress_signals
+            .slice(0, SECTION_LIMIT)
+            .map((item) => note(item.label, item.note)),
+          followUp: row.follow_up_recommendations
+            .slice(0, SECTION_LIMIT)
+            .map((item) => note(item.label, item.note)),
+        }
+      : null,
+    homework:
+      url && row.published_at && row.publication_id
         ? {
-            generatedAt: row.generated_at.toISOString(),
-            summary: row.lesson_summary === null ? null : boundText(row.lesson_summary),
-            topics: row.topics_discussed
-              .slice(0, SECTION_LIMIT)
-              .map((item) => note(item.topic, item.note)),
-            mistakes: row.mistake_patterns.slice(0, SECTION_LIMIT).map((item) => ({
-              ...note(item.label, item.explanation),
-              confidence: item.confidence,
-            })),
-            grammar: row.grammar_watchlist
-              .slice(0, SECTION_LIMIT)
-              .map((item) => note(item.name, item.note)),
-            grammarReviewed: row.grammar_reviewed
-              .slice(0, SECTION_LIMIT)
-              .map((item) => note(item.name, item.note)),
-            vocabulary: row.vocabulary_focus
-              .slice(0, SECTION_LIMIT)
-              .map((item) => note(item.text, item.note)),
-            pronunciation: row.pronunciation_focus
-              .slice(0, SECTION_LIMIT)
-              .map((item) => note(item.label, item.note)),
-            progress: row.progress_signals
-              .slice(0, SECTION_LIMIT)
-              .map((item) => note(item.label, item.note)),
-            followUp: row.follow_up_recommendations
-              .slice(0, SECTION_LIMIT)
-              .map((item) => note(item.label, item.note)),
+            url,
+            publishedAt: row.published_at.toISOString(),
+            publicationId: row.publication_id,
+            teacherRationale,
+            teacherNotesStatus: !assignment
+              ? 'unavailable'
+              : teacherRationale
+                ? 'available'
+                : 'not_saved',
+            ...(input.fullHomeworkPublicationId && assignment ? { assignment } : {}),
+            summary: row.homework_summary === null ? null : boundText(row.homework_summary),
           }
         : null,
-      homework:
-        url && row.published_at
-          ? {
-              url,
-              publishedAt: row.published_at.toISOString(),
-              summary: row.homework_summary === null ? null : boundText(row.homework_summary),
-            }
-          : null,
-    };
-  });
+  };
 }

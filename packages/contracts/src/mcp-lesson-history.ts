@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { AssignmentV1Schema } from './assignment-v1.js';
 import { studentMemoryAvailabilitySchema } from './student-memory-availability.js';
 
 export const mcpStudentInputSchema = z.object({ studentId: z.uuid() }).strict();
@@ -50,6 +51,12 @@ export const mcpLessonHistoryInputSchema = mcpStudentInputSchema.extend({
 export const mcpLessonDetailInputSchema = mcpStudentInputSchema.extend({
   lessonId: z.uuid(),
   includeArchivedAnalysis,
+  fullHomeworkPublicationId: z
+    .uuid()
+    .optional()
+    .describe(
+      'Only on explicit request for full homework, pass homework.publicationId from this lesson.',
+    ),
 });
 
 export const mcpLessonSearchInputSchema = mcpLessonHistoryInputSchema.extend({
@@ -143,6 +150,10 @@ export const mcpLessonDetailSchema = z
       .object({
         url: z.httpUrl(),
         publishedAt: z.iso.datetime(),
+        publicationId: z.uuid(),
+        teacherRationale: z.string().nullable(),
+        teacherNotesStatus: z.enum(['available', 'not_saved', 'unavailable']),
+        assignment: AssignmentV1Schema.optional(),
         summary: text.nullable(),
       })
       .strict()
