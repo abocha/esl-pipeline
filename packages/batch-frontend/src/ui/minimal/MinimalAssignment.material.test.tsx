@@ -48,12 +48,35 @@ async function ready() {
 describe('assignment material workflow', () => {
   beforeEach(setupMinimalAssignmentTest);
 
+  it('keeps a language change made while fetching an Authentic transcript', async () => {
+    const sourceUrl = 'https://www.youtube.com/watch?v=ESL84demo01';
+    openContext({ material: { ...emptyAssignmentMaterial(), mode: 'authentic', sourceUrl } });
+    await ready();
+    const user = createMinimalUser();
+    let finish!: (value: { sourceUrl: string; sourceText: string }) => void;
+    vi.mocked(api.fetchAssignmentMaterialTranscript).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    await user.click(screen.getByRole('button', { name: 'Fetch transcript' }));
+    const language = screen.getByRole('combobox', { name: 'Support language' });
+    await user.selectOptions(language, 'ru');
+    await act(async () => finish({ sourceUrl, sourceText: 'Fetched text.' }));
+    expect(screen.getByLabelText('Transcript or source text')).toHaveProperty(
+      'value',
+      'Fetched text.',
+    );
+    expect(language).toHaveProperty('value', 'ru');
+  });
+
   it('restores the support language and confirms a new choice with no lesson guidance', async () => {
     openContext({ material: { ...emptyAssignmentMaterial(), supportLanguage: 'en' } });
     await ready();
     const user = createMinimalUser();
-    expect(screen.getByRole('radio', { name: 'English', checked: true })).toBeTruthy();
-    await user.click(screen.getByRole('radio', { name: 'Russian' }));
+    const language = screen.getByRole('combobox', { name: 'Support language' });
+    expect(language).toHaveProperty('value', 'en');
+    await user.selectOptions(language, 'ru');
     await user.click(screen.getByRole('button', { name: 'Continue to Create' }));
     await waitFor(() =>
       expect(api.confirmAssignmentSessionStep).toHaveBeenCalledWith(
@@ -182,9 +205,10 @@ describe('assignment material workflow', () => {
     openContext();
     await ready();
     const user = createMinimalUser();
-    expect(screen.getByRole('radio', { name: 'Auto', checked: true })).toBeTruthy();
-    await user.click(screen.getByRole('radio', { name: 'English' }));
-    await user.click(screen.getByRole('radio', { name: 'Auto' }));
+    const language = screen.getByRole('combobox', { name: 'Support language' });
+    expect(language).toHaveProperty('value', 'auto');
+    await user.selectOptions(language, 'en');
+    await user.selectOptions(language, 'auto');
     expect((screen.getByRole('radio', { name: /Generated/ }) as HTMLInputElement).checked).toBe(
       true,
     );

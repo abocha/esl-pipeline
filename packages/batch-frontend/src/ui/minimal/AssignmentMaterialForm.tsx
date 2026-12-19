@@ -265,34 +265,6 @@ export function AssignmentMaterialForm({
           ) : null}
         </div>
       ) : null}
-      <fieldset className="assignment-material-choice" disabled={readOnly}>
-        <legend>Support language</legend>
-        <div className="assignment-material-options assignment-language-options">
-          {(['auto', 'en', 'ru'] as const).map((language) => {
-            const selected = (material.supportLanguage ?? 'auto') === language;
-            return (
-              <label
-                key={language}
-                className={`assignment-material-option ${selected ? 'is-selected' : ''}`}
-              >
-                <input
-                  type="radio"
-                  name="assignment-support-language"
-                  value={language}
-                  checked={selected}
-                  onChange={() =>
-                    onChange({
-                      ...material,
-                      supportLanguage: language === 'auto' ? undefined : language,
-                    })
-                  }
-                />
-                <strong>{{ auto: 'Auto', en: 'English', ru: 'Russian' }[language]}</strong>
-              </label>
-            );
-          })}
-        </div>
-      </fieldset>
     </div>
   );
 }
