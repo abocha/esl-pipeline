@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.18.0] - 2026-12-19
+
+### Changed
+
+- Automated release from PR #563: feat(assignments): choose homework support language in Step 3 (ESL-134) (https://github.com/abocha/esl-pipeline/pull/563)
+
 ## [25.17.0] - 2026-12-19
 
 ### Changed
