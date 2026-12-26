@@ -177,6 +177,12 @@ Useful indexes:
   the configured ElevenLabs mixed profile (Scribe v3 by default). An explicit trusted OBS
   declaration uses Deepgram's two-channel tutor/student path. Mixed diarization labels remain anonymous until the
   tutor confirms the speaker-role mapping in the Source review flow.
+- In development, `ESL_STT_VOICE_LAB_DIR` selects the local acoustic profile for mixed
+  ElevenLabs recordings. The worker verifies two recurring conversational voices before
+  reserving a paid request. Scribe can return any number of speaker labels. The worker uses
+  word times to reconcile those labels with two anonymous tracks and omits unsupported
+  words. Listening markers are for display only. See the
+  [transcription specification](../../docs/design/TRANSCRIPTION_PIPELINE_SPEC.md#local-acoustic-profile).
 - An optional `ESL_STT_PROVIDER_ELEVENLABS_FALLBACK_API_KEY` lets the worker retry with an
   independent ElevenLabs credential after a confirmed quota rejection. The backup request uses
   its own durable submission slot and a fresh provider submission source.

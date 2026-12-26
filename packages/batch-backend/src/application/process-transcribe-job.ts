@@ -33,6 +33,8 @@ import {
   createTranscriptionStorage,
   createTranscriptionStorageForUri,
 } from '../infrastructure/transcription-storage.js';
+import { analyzeLocalVoices, type VoicePlan } from '../infrastructure/voice-lab.js';
+import { alignMixedDialogue } from './align-mixed-dialogue.js';
 import { ensureSttProvidersRegistered } from './stt-provider-registry.js';
 import {
   classifyTranscriptionFailure,
@@ -42,7 +44,7 @@ import {
   TranscriptionExecutionLostError,
   validateTranscriptionResult,
 } from './transcription-execution.js';
-import { resolveTranscriptionRoute } from './transcription-routing.js';
+import { ACOUSTIC_ELEVENLABS_PROFILE, resolveTranscriptionRoute } from './transcription-routing.js';
 
 export interface TranscribeDependencies {
   config: BatchBackendConfig;
@@ -61,6 +63,7 @@ export interface TranscribeDependencies {
   };
   publishEvent: typeof publishRecordingEvent;
   sttTranscribe: typeof transcribeAudio;
+  analyzeVoices: typeof analyzeLocalVoices;
 }
 
 type ProcessTranscribePayload =
@@ -168,9 +171,50 @@ async function processTranscribeJobWithinFence(
     sttProvider = route.provider;
     sttRequestProfile = route.profile;
     providerModel = configuredSttModel(config, sttProvider);
+    if (
+      (claimed.requestProfile === ACOUSTIC_ELEVENLABS_PROFILE) !==
+      (route.profile === ACOUSTIC_ELEVENLABS_PROFILE)
+    ) {
+      throw new Error('The worker and the recording disagree on acoustic analysis.');
+    }
 
     if (!recording.storageUri) {
       throw new Error(`Recording has no retained audio: ${recording.id}`);
+    }
+    const storageUri = recording.storageUri;
+    const readStorage = overrides?.storage ?? createTranscriptionStorageForUri(storageUri);
+    const claimTtlMs = config.transcription.claimTtlMs ?? 10 * 60 * 1000;
+    const renew = async (submissionSlot?: number) =>
+      Boolean(
+        await renewTranscriptionRunLease({
+          runId: claimed.id,
+          claimToken,
+          claimTtlMs,
+          submissionSlot,
+        }),
+      );
+    let voicePlan: VoicePlan | undefined;
+    if (route.profile === ACOUSTIC_ELEVENLABS_PROFILE) {
+      if (!recording.sha256 || !config.stt.voiceLabDir)
+        throw new Error('Missing audio identity or voice model.');
+      // A bad recording or unavailable lab must not consume a paid submission.
+      const lease = createTranscriptionDispatchGuard({ claimTtlMs, renew });
+      lease.start();
+      try {
+        voicePlan = await (overrides?.analyzeVoices ?? analyzeLocalVoices)({
+          directory: config.stt.voiceLabDir,
+          storage: readStorage,
+          uri: storageUri,
+          sha256: recording.sha256,
+          signal: lease.signal,
+        });
+      } catch (error) {
+        if (lease.signal.aborted) throw new TranscriptionExecutionLostError();
+        throw error;
+      } finally {
+        lease.stop();
+      }
+      if (lease.signal.aborted) throw new TranscriptionExecutionLostError();
     }
     const reserved = await reserveTranscriptionSubmissionSlot({ runId: claimed.id, claimToken });
     if (!reserved) {
@@ -192,23 +236,12 @@ async function processTranscribeJobWithinFence(
       }
       return null;
     }
-    const storageUri = recording.storageUri;
-    const readStorage =
-      overrides?.storage ?? createTranscriptionStorageForUri(recording.storageUri);
     const submit = async (slot: number, elevenLabsApiKey?: string) => {
       submissionSlot = slot;
       const guard = createTranscriptionDispatchGuard({
-        claimTtlMs: config.transcription.claimTtlMs ?? 10 * 60 * 1000,
+        claimTtlMs,
         submissionSlot: slot,
-        renew: async (submissionSlot) =>
-          Boolean(
-            await renewTranscriptionRunLease({
-              runId: claimed.id,
-              claimToken,
-              claimTtlMs: config.transcription.claimTtlMs ?? 10 * 60 * 1000,
-              submissionSlot,
-            }),
-          ),
+        renew,
       });
       guard.start();
       try {
@@ -272,6 +305,15 @@ async function processTranscribeJobWithinFence(
         json: transcription.rawResponse,
       });
       rawResponseUri = rawStored.uri;
+    }
+    if (voicePlan) {
+      const words = validateTranscriptionResult(
+        transcription,
+        topology,
+        'before_acoustic_alignment',
+      );
+      if (!words.valid) throw malformedProviderResultError(words.diagnostics);
+      transcription = alignMixedDialogue(transcription, voicePlan);
     }
     const validation = validateTranscriptionResult(transcription, topology);
     if (!validation.valid) throw malformedProviderResultError(validation.diagnostics);
@@ -527,6 +569,7 @@ function buildSttProviderConfig(
     elevenlabs: {
       apiKey: elevenLabsApiKey ?? resolveElevenLabsSttApiKey(config),
       modelId: config.stt.providers.elevenlabs.model,
+      diarization: config.stt.voiceLabDir ? 'align-words' : 'legacy-pair',
     },
     google: {
       projectId: config.stt.providers.google.projectId,

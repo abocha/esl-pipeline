@@ -45,6 +45,8 @@ interface ElevenLabsClientLike {
 export interface ElevenLabsSttConfig {
   apiKey: string;
   modelId?: ElevenLabsModelId;
+  /** Only the legacy mixed profile fixes the speaker count. */
+  diarization?: 'legacy-pair' | 'align-words';
 }
 
 export interface ElevenLabsSttDependencies {
@@ -104,7 +106,7 @@ export function createElevenLabsSttProvider(
           modelId,
           useMultiChannel: false,
           diarize: true,
-          numSpeakers: 2,
+          ...(config.diarization === 'legacy-pair' ? { numSpeakers: 2 } : {}),
           timestampsGranularity: 'word',
           noVerbatim: false,
         };
@@ -119,7 +121,10 @@ export function createElevenLabsSttProvider(
         }
         throw createSafeProviderSubmissionError(error);
       }
-      const parsed = parseElevenLabsDiarizedResponse(response);
+      const parsed = parseElevenLabsDiarizedResponse(
+        response,
+        config.diarization === 'align-words',
+      );
       if (knownUrlSecretMaterials && containsKnownSecretMaterial(parsed, knownUrlSecretMaterials)) {
         throw createSafeUrlSubmissionError();
       }
@@ -338,7 +343,10 @@ function parseElevenLabsMultichannelResponse(
   return { text, segments };
 }
 
-function parseElevenLabsDiarizedResponse(response: unknown): {
+function parseElevenLabsDiarizedResponse(
+  response: unknown,
+  keepWords: boolean,
+): {
   text: string;
   segments: TranscriptSegment[];
   preMergeTiming: ElevenLabsPreMergeTiming;
@@ -346,7 +354,10 @@ function parseElevenLabsDiarizedResponse(response: unknown): {
   const text = ((response as { text?: string }).text ?? '').trim();
   const words: ElevenLabsWord[] = (response as { words?: ElevenLabsWord[] }).words ?? [];
   const preMergeTiming = inspectElevenLabsTiming(words);
-  const segments = buildElevenLabsSegments(words.map((word) => ({ word })));
+  const segments = buildElevenLabsSegments(
+    words.map((word) => ({ word })),
+    keepWords,
+  );
   return { text, segments, preMergeTiming };
 }
 
@@ -404,6 +415,7 @@ function classifyElevenLabsTiming(
 
 function buildElevenLabsSegments(
   wordsWithContext: { word: ElevenLabsWord; channelIndex?: number }[],
+  keepWords = false,
 ): TranscriptSegment[] {
   if (wordsWithContext.length === 0) {
     return [];
@@ -423,6 +435,8 @@ function buildElevenLabsSegments(
       continue;
     }
     if (tokenType === 'punctuation') {
+      // A token appended here inherits the preceding word's timestamp.
+      if (keepWords && !/^\p{P}+$/u.test(normalizedText)) continue;
       const previousLexical = segments.at(-1);
       if (previousLexical && previousLexical.kind !== 'non_speech') {
         previousLexical.text = `${previousLexical.text}${normalizedText}`;
@@ -447,6 +461,9 @@ function buildElevenLabsSegments(
     segments.push({ text: normalizedText, speaker, start, end });
   }
 
+  // The acoustic path must apply vetoes before coalescing. One provider turn
+  // can straddle playback, or contain both participants.
+  if (keepWords) return segments;
   // Use the shared turn coalescing path, but retain malformed provider timing for
   // the worker's deterministic structural validation rather than synthesizing it.
   return mergeSegments(segments, { preserveSegmentTimings: true });

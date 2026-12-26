@@ -131,7 +131,7 @@ Archived detailed version:
 
 ## Mixed and trusted recording topology
 
-Ordinary uploads persist `mixed_recording` and route to the versioned
+Ordinary uploads persist `mixed_recording` and by default route to the versioned
 `mixed-recording-elevenlabs-scribe-v2-v1` request profile with the configured Scribe model
 (Scribe v3 by default). Cache reuse checks the model separately from this stable profile ID.
 Initial diarized labels are anonymous. Source
@@ -151,3 +151,33 @@ filename. Neither path collects the whole file into a Buffer; provider SDK retri
 
 `STT_PROVIDER` is an all-topology emergency rollback override, not a per-topology selection. In the
 current topology set only `deepgram` is valid; per-request support overrides remain topology-scoped.
+
+### Local acoustic profile
+
+In development only, an explicit `ESL_STT_VOICE_LAB_DIR` selects
+`mixed-recording-elevenlabs-auto-dialogue-v1` for mixed ElevenLabs jobs. Configure the same
+profile on the API and worker. A mismatch stops the run before a provider reservation. This
+profile cannot reuse a legacy transcript cache entry. Reopening an existing assignment still
+resumes its original recording and transcript.
+
+The worker loads the trusted lab's `.venv`, `Auto/prepare.py`, `Auto/policy.py` and their
+existing v3 CPU model and FFmpeg dependencies. The current prototype requires the original
+lab layout on its development machine. For non-file storage, the worker streams the retained
+audio to a private temporary file and removes it after analysis. No signed URL, transcript or
+provider key is passed to Python. The result must match the prepared audio SHA-256 and contain
+one unambiguous pair of voices with ordered, disjoint speech and exclusion intervals. Analysis
+renews the run lease and precedes reservation. An unusable plan terminates the run without
+submitting audio or falling back to the legacy profile.
+
+The request keeps word timestamps and diarization, omitting the requested speaker count.
+Structural word validation precedes filtering. A positive-duration word must fit entirely
+in one accepted acoustic interval. As an additional veto, a label with at least two seconds
+inside listening exercises and at least three times as much speech inside as outside is
+withheld even outside them. This conservative heuristic can drop real answers. Two different
+provider labels can map to the same voice, and one label can span both voices. The worker
+coalesces words only afterwards, rechecks exactly two final tracks and stores only filtered
+speech in the transcript and speaker artifacts. Provider audio events are omitted on this
+path. The existing optional raw-response archive remains unfiltered and separate.
+The summary records aggregate counts under `dialogue` with `providerSpeakerCount`,
+`omittedWords` and `excludedIntervals`. No voice profile is stored. The source review still
+assigns Teacher and Student. Both lesson-memory inputs exclude the display-only markers.

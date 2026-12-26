@@ -96,6 +96,7 @@ export interface BatchBackendConfig {
     storeRawResponse: boolean;
   };
   stt: {
+    voiceLabDir?: string;
     defaultProvider: SttProviderId;
     trustedSplitProvider?: SttProviderId;
     providerOrder: SttProviderId[];
@@ -902,6 +903,10 @@ export function loadConfig(): BatchBackendConfig {
       storeRawResponse: sttStoreRawResponse,
     },
     stt: {
+      voiceLabDir:
+        nodeEnv === 'development'
+          ? readString('ESL_STT_VOICE_LAB_DIR')?.trim() || undefined
+          : undefined,
       defaultProvider: sttDefaultProvider,
       trustedSplitProvider: sttTrustedSplitProvider,
       providerOrder: sttProviderOrder,

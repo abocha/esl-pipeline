@@ -5,7 +5,10 @@ ElevenLabs STT adapter for `@esl-pipeline/stt-core`.
 Behavior:
 
 - `scribe_v3` by default, with explicit model overrides supported
-- one diarized request for ordinary mixed recordings (`useMultiChannel: false`, two speakers)
+- one diarized request for ordinary mixed recordings (`useMultiChannel: false`, word timing).
+  The local `align-words` profile omits `num_speakers` and returns lexical words separately
+  for acoustic matching. Only the explicit `legacy-pair` profile requests two speakers.
+  Other callers get automatic speaker count with coalesced turns.
 - S3 sources use a fresh storage-owned `sourceUrl`, serialized by the installed SDK as `source_url`
 - filesystem sources stay file-backed with their probed MIME type and filename; there is no
   whole-file Buffer collector

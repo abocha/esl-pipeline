@@ -128,6 +128,11 @@ Primary groups:
 - Worker/runtime:
   - `WORKER_CONCURRENCY`, `MAX_CONCURRENT_FFMPEG`, `FILESYSTEM_UPLOAD_DIR`, `PIPELINE_CWD`
 - Recording ingest:
+  - `ESL_STT_VOICE_LAB_DIR` is an optional absolute path to a trusted local ESL-140 lab.
+    Only development uses it. Set it on both API and transcribe worker with
+    `ESL_STT_DEFAULT_PROVIDER=elevenlabs`. The worker executes Python code from this directory.
+    This enables the [local acoustic profile](../design/TRANSCRIPTION_PIPELINE_SPEC.md#local-acoustic-profile).
+    The setting has no effect on trusted split channels or other providers.
   - `ESL_STT_PROVIDER_ELEVENLABS_MODEL` defaults to `scribe_v3` for mixed recordings.
     Update any explicit `scribe_v2` pin to `scribe_v3` or remove the override, then recreate the API
     and transcribe worker through the normal deployment flow.

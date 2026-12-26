@@ -25,7 +25,8 @@ export interface TranscriptionDispatchGuard {
 export function createTranscriptionDispatchGuard(params: {
   claimTtlMs: number;
   renew: (submissionSlot?: number) => Promise<boolean>;
-  submissionSlot: number;
+  /** Absent while local processing renews the lease before reserving a call. */
+  submissionSlot?: number;
   underlyingFetch?: typeof fetch;
   now?: () => number;
 }): TranscriptionDispatchGuard {
@@ -75,6 +76,7 @@ export function createTranscriptionDispatchGuard(params: {
   return {
     signal: controller.signal,
     async fetch(input, init) {
+      if (params.submissionSlot === undefined) throw new TranscriptionExecutionLostError();
       if (!(await renew(params.submissionSlot))) throw new TranscriptionExecutionLostError();
       if (cancelled || now() >= localDeadline || dispatched) {
         cancel();
@@ -311,6 +313,7 @@ export function classifyTranscriptionFailure(error: unknown): ClassifiedTranscri
 export function validateTranscriptionResult(
   result: SttTranscriptionResult,
   topology: AudioInputTopology,
+  stage: 'final' | 'before_acoustic_alignment' = 'final',
 ): TranscriptionStructuralValidationResult {
   // This is deliberately structural, rather than an assessment of transcription quality.
   const candidate = result as unknown as Record<string, unknown>;
@@ -370,7 +373,9 @@ export function validateTranscriptionResult(
   const speakers = new Set(lexicalSegments.map(({ segment }) => segment.speaker as number));
   const expectedSpeakers =
     topology === 'mixed_recording'
-      ? speakers.size === 2
+      ? stage === 'before_acoustic_alignment' && result.provider === 'elevenlabs'
+        ? speakers.size > 0
+        : speakers.size === 2
       : speakers.size === 2 && speakers.has(0) && speakers.has(1);
   if (!expectedSpeakers) {
     return structuralFailure('unexpected_observed_speakers', {
