@@ -13,9 +13,12 @@ import {
   validateFreshAssignmentV1,
   youtubeVideoId,
 } from '@esl-pipeline/contracts';
+import { renderAssignmentToHtml } from '@esl-pipeline/html-publisher';
 
 import { createPromptPackage } from '../src/application/create-prompt-package.js';
+import { generateDraft } from '../src/application/generate-draft.js';
 import { stitchPromptEnvelope, stitchPromptPayload } from '../src/application/prompt-assembly.js';
+import { loadConfig } from '../src/config/env.js';
 import type { AssignmentSessionRecord } from '../src/domain/assignment-session-model.js';
 import {
   createConfig,
@@ -26,7 +29,7 @@ import {
   createTemplateRevisionRepositoryStub,
   createTranscriptRecord,
 } from './application.prompt-package.test-harness.js';
-import { freshAssignmentFixture } from './assignment-v1.test-harness.js';
+import { freshAssignmentFixture, promptPackageFixture } from './assignment-v1.test-harness.js';
 
 const authentic = {
   mode: 'authentic' as const,
@@ -48,6 +51,55 @@ const options = {
 };
 
 describe('assignment material authority', () => {
+  it.each(['ru', 'en'] as const)(
+    'pins %s instructions for fresh drafts while preserving English practice',
+    async (supportLanguage) => {
+      const prompt = promptPackageFixture();
+      prompt.requestEnvelope = stitchPromptEnvelope({
+        ...options,
+        template: prompt.requestEnvelope.instructions,
+        notes: null,
+        material: { ...emptyAssignmentMaterial(), supportLanguage },
+      });
+      const language = supportLanguage === 'ru' ? 'Russian' : 'English';
+      expect(prompt.requestEnvelope.instructions).toContain(
+        `Use ${language} for homework instructions`,
+      );
+      expect(prompt.requestEnvelope.instructions).toContain(
+        'practice item prompts and answers in English',
+      );
+      const output = freshAssignmentFixture();
+      output.metadata.student = 'Student One';
+      output.metadata.instructionLanguage = supportLanguage;
+      if (supportLanguage === 'ru') output.practice[0]!.instructions = 'Дополните шаги.';
+      const execute = vi.fn(async () => ({ rawText: JSON.stringify(output) }));
+      const config = loadConfig();
+      config.generation.safetyMode = 'off';
+      const generate = () =>
+        generateDraft(
+          { promptPackageId: prompt.id },
+          {
+            config,
+            promptPackages: {
+              getById: vi.fn().mockResolvedValue(prompt),
+              isSourceCanonical: async () => true,
+            },
+            executors: { openai: execute },
+          },
+        );
+      const assignment = (await generate())?.assignment;
+      if (!assignment) throw new Error('Expected a generated assignment');
+      const html = await renderAssignmentToHtml(assignment);
+      expect(html).toContain(`<html lang="${supportLanguage}">`);
+      expect(html).toContain(supportLanguage === 'ru' ? 'Дополните шаги.' : 'Complete the steps.');
+      expect(assignment.practice[0]?.items[0]).toMatchObject({
+        prompt: 'Step 1: give a signpost.',
+        answer: 'First',
+      });
+      output.metadata.instructionLanguage = supportLanguage === 'ru' ? 'en' : 'ru';
+      await expect(generate()).rejects.toMatchObject({ category: 'provider_contract_error' });
+    },
+  );
   it.each([
     { padded: false, guidance: options.notes },
     { padded: true, guidance: options.notes },
@@ -86,7 +138,7 @@ describe('assignment material authority', () => {
             transcriptHash: createHash('sha256').update(transcriptText).digest('hex'),
           },
           context: {
-            material: packageMaterial,
+            material: { ...packageMaterial, supportLanguage: 'ru' },
             teacherNotes: guidance,
             profileRevisionId: null,
             profileRevisionHash: null,
@@ -129,7 +181,11 @@ describe('assignment material authority', () => {
       expect(result?.text).toContain(authentic.sourceText);
       expect(result?.text).not.toContain('Unconfirmed edit');
       expect(insert.mock.calls[0]?.[0].requestEnvelope).toMatchObject({
-        assignmentContext: { inputKind: 'authentic', suppliedUrls: [authentic.sourceUrl] },
+        assignmentContext: {
+          inputKind: 'authentic',
+          suppliedUrls: [authentic.sourceUrl],
+          supportLanguage: 'ru',
+        },
       });
       expect(session.confirmed.context?.teacherNotes).toBe(guidance);
     },

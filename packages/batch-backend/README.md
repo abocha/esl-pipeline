@@ -959,6 +959,13 @@ Docs-only changes use the [repo docs recipe](../../docs/reference/TESTING_GUIDEL
 
 ## Assignment material (Step 3)
 
+Optional `material.supportLanguage` (`en` or `ru`) survives both material modes. Absence means Auto
+and preserves the existing prompt. An explicit choice overrides conflicting guidance in fresh
+generation. The backend rejects a mismatched `metadata.instructionLanguage` before returning a
+generated draft. Manual editing and historical reads retain their existing validation.
+Older strict material readers reject the new field. Upgrade the backend before exposing the
+selector and retain a compatible reader when rolling back after explicit choices have been saved.
+
 Assignment recovery stores optional typed `material` in `assignment_sessions.material` (migration
 0074). Its runtime compatibility is `incompatible`: older writers cannot preserve structured material
 authority in Context snapshots, so operator rollout must replace old writers together. Context confirmation validates Authentic source URL/text/association and freezes effective

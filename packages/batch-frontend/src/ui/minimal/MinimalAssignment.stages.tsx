@@ -1172,8 +1172,28 @@ export function ContextStageSection({
           />
 
           <div className="assignment-guidance-label">
-            <label htmlFor="assignment-lesson-guidance">Lesson guidance</label>
-            <span className="minimal-muted">Optional · This assignment only</span>
+            <div>
+              <label htmlFor="assignment-lesson-guidance">Lesson guidance</label>{' '}
+              <span className="minimal-muted">Optional · This assignment only</span>
+            </div>
+            <label className="assignment-support-language">
+              Support language
+              <select
+                disabled={readOnly}
+                value={material.supportLanguage ?? 'auto'}
+                onChange={(event) => {
+                  const value = event.currentTarget.value;
+                  onMaterialChange({
+                    ...material,
+                    supportLanguage: value === 'en' || value === 'ru' ? value : undefined,
+                  });
+                }}
+              >
+                <option value="auto">Auto</option>
+                <option value="en">English</option>
+                <option value="ru">Russian</option>
+              </select>
+            </label>
           </div>
           <textarea
             id="assignment-lesson-guidance"

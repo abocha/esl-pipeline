@@ -70,3 +70,7 @@ Equivalent supported YouTube URLs share a video identity. Recovery admits incomp
 Generated confirmations omit inactive source content from effective evidence. Immutable old snapshots
 and packages remain readable without material fields. The assignment output/validator schema remains
 unchanged; typed request authority uses its existing selected-kind and supplied-URL checks.
+
+API 13.2 adds optional `AssignmentMaterial.supportLanguage` (`en` or `ru`) for both modes.
+Omission keeps automatic language selection. An explicit value pins the instruction language
+for fresh generation only. It does not change the target language or the learner profile.
