@@ -1204,6 +1204,50 @@ CREATE FUNCTION public.student_activity_actor_id() RETURNS uuid
     THEN current_setting('app.activity_actor_id',true)::uuid ELSE app_current_user_id() END
 $_$;
 
+CREATE TABLE public.acoustic_attempts (
+    id text NOT NULL,
+    transcription_run_id uuid NOT NULL,
+    attempt_number smallint NOT NULL,
+    target jsonb NOT NULL,
+    audio_sha256 text,
+    input_object text NOT NULL,
+    upload_started_at timestamp with time zone,
+    audio_bytes bigint,
+    input_generation text,
+    dispatch text,
+    dispatch_token uuid,
+    dispatch_reason text,
+    dispatched_at timestamp with time zone,
+    launch jsonb,
+    execution_name text,
+    execution_drift jsonb,
+    terminal jsonb,
+    verdict text,
+    verdict_reason text,
+    plan jsonb,
+    timings jsonb,
+    cancel_requested_at timestamp with time zone,
+    input_removed_at timestamp with time zone,
+    slot_released_at timestamp with time zone,
+    metadata_purged_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT acoustic_attempts_attempt_number_check CHECK ((attempt_number >= 1)),
+    CONSTRAINT acoustic_attempts_audio_bytes_check CHECK (((audio_bytes > 0) AND (audio_bytes <= 536870912))),
+    CONSTRAINT acoustic_attempts_audio_sha256_check CHECK ((audio_sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT acoustic_attempts_check CHECK (((audio_bytes IS NULL) = (input_generation IS NULL))),
+    CONSTRAINT acoustic_attempts_check1 CHECK (((NOT (dispatch IS DISTINCT FROM 'authorized'::text)) = (dispatched_at IS NOT NULL))),
+    CONSTRAINT acoustic_attempts_check2 CHECK (((dispatched_at IS NULL) OR (input_generation IS NOT NULL))),
+    CONSTRAINT acoustic_attempts_check3 CHECK (((audio_sha256 IS NULL) = (metadata_purged_at IS NOT NULL))),
+    CONSTRAINT acoustic_attempts_check4 CHECK (((metadata_purged_at IS NULL) OR ((plan IS NULL) AND (slot_released_at IS NOT NULL)))),
+    CONSTRAINT acoustic_attempts_check5 CHECK (((verdict IS DISTINCT FROM 'succeeded'::text) OR (plan IS NOT NULL) OR (metadata_purged_at IS NOT NULL))),
+    CONSTRAINT acoustic_attempts_dispatch_check CHECK ((dispatch = ANY (ARRAY['authorized'::text, 'refused'::text]))),
+    CONSTRAINT acoustic_attempts_id_check CHECK ((id ~ '^[0-9a-f]{40}$'::text)),
+    CONSTRAINT acoustic_attempts_input_generation_check CHECK ((input_generation ~ '^[1-9][0-9]*$'::text)),
+    CONSTRAINT acoustic_attempts_input_object_check CHECK ((input_object ~ '^[0-9a-f]{32}$'::text)),
+    CONSTRAINT acoustic_attempts_verdict_check CHECK ((verdict = ANY (ARRAY['succeeded'::text, 'abstained'::text, 'failed'::text, 'lost'::text, 'cancelled'::text])))
+);
+
 CREATE TABLE public.alpha_invites (
     id uuid NOT NULL,
     email text NOT NULL,
@@ -2392,6 +2436,12 @@ CREATE TABLE public.templates (
     is_default boolean DEFAULT false NOT NULL
 );
 
+CREATE TABLE public.transcription_run_checkpoints (
+    run_id uuid NOT NULL,
+    provider_result json NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
 CREATE TABLE public.transcription_runs (
     id uuid NOT NULL,
     recording_id uuid NOT NULL,
@@ -2544,6 +2594,15 @@ CREATE TABLE public.workspaces (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL
 );
+
+ALTER TABLE ONLY public.acoustic_attempts
+    ADD CONSTRAINT acoustic_attempts_input_object_key UNIQUE (input_object);
+
+ALTER TABLE ONLY public.acoustic_attempts
+    ADD CONSTRAINT acoustic_attempts_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY public.acoustic_attempts
+    ADD CONSTRAINT acoustic_attempts_transcription_run_id_attempt_number_key UNIQUE (transcription_run_id, attempt_number);
 
 ALTER TABLE ONLY public.alpha_invites
     ADD CONSTRAINT alpha_invites_pkey PRIMARY KEY (id);
@@ -2815,6 +2874,9 @@ ALTER TABLE ONLY public.template_revisions
 ALTER TABLE ONLY public.templates
     ADD CONSTRAINT templates_pkey PRIMARY KEY (id);
 
+ALTER TABLE ONLY public.transcription_run_checkpoints
+    ADD CONSTRAINT transcription_run_checkpoints_pkey PRIMARY KEY (run_id);
+
 ALTER TABLE ONLY public.transcription_runs
     ADD CONSTRAINT transcription_runs_pkey PRIMARY KEY (id);
 
@@ -2858,6 +2920,10 @@ CREATE INDEX google_oauth_attempts_browser_pending ON public.google_oauth_attemp
 CREATE INDEX homework_email_due ON public.homework_email_outbox USING btree (due_at) WHERE (status = 'pending'::text);
 
 CREATE UNIQUE INDEX homework_memory_replay_key ON public.homework_memory_entries USING btree (assignment_lineage_key, ((generation_notes ->> 'replayKey'::text))) WHERE (((generation_notes ->> 'replayKey'::text) IS NOT NULL) AND ((generation_notes ->> 'pendingEntryId'::text) IS NULL));
+
+CREATE INDEX idx_acoustic_attempts_dispatched_at ON public.acoustic_attempts USING btree (dispatched_at) WHERE (dispatched_at IS NOT NULL);
+
+CREATE UNIQUE INDEX idx_acoustic_attempts_one_open_slot ON public.acoustic_attempts USING btree ((true)) WHERE (slot_released_at IS NULL);
 
 CREATE UNIQUE INDEX idx_alpha_invites_pending_email_normalized ON public.alpha_invites USING btree (email_normalized) WHERE (status = 'pending'::text);
 
@@ -3846,6 +3912,9 @@ ALTER TABLE ONLY public.template_revisions
 ALTER TABLE ONLY public.templates
     ADD CONSTRAINT templates_active_revision_id_fkey FOREIGN KEY (active_revision_id) REFERENCES public.template_revisions(id) ON DELETE SET NULL;
 
+ALTER TABLE ONLY public.transcription_run_checkpoints
+    ADD CONSTRAINT transcription_run_checkpoints_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.transcription_runs(id) ON DELETE CASCADE;
+
 ALTER TABLE ONLY public.transcription_runs
     ADD CONSTRAINT transcription_runs_recording_workspace_fkey FOREIGN KEY (recording_id, workspace_id) REFERENCES public.recordings(id, workspace_id) ON DELETE CASCADE;
 
@@ -4059,5 +4128,6 @@ VALUES
   ('0090_learner_access', 'b836f339981293d28146812a0bb413fac7f6ae7d2d071e7cc0accb166f6473a0', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0091_learner_booking', '386d7ada944d5050e6e556dd2a4918fcfffe268186616665e1ff4ea3dd34e0a3', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0092_learner_pilot_stability', '3ea34377a8662d5d8451a411edfaa6a1685673118c7fda6a88b72b735ecaac12', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
-  ('0093_learner_telegram_pairing', '5e46bf2af33657dfd03e3468d29cd82e51ac687b53909a743149022ee1e45f4d', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
+  ('0093_learner_telegram_pairing', '5e46bf2af33657dfd03e3468d29cd82e51ac687b53909a743149022ee1e45f4d', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
+  ('0094_acoustic_attempts', '5dbc6f5254638a880b4560d9d13116f3d3133929a5221d7ac786d9d90c872491', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
 ON CONFLICT (id) DO NOTHING;

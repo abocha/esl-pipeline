@@ -5,6 +5,7 @@ import multipart, { type MultipartFile } from '@fastify/multipart';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 
+import { acousticInputProblem } from '../../application/acoustic-job-contract.js';
 import { AssignmentArtifactValidationError } from '../../application/assignment-artifact.js';
 import { toAssignmentSessionDto } from '../../application/assignment-sessions.js';
 import { createDraft } from '../../application/create-draft.js';
@@ -39,6 +40,7 @@ import {
 } from '../../application/retry-recording-transcription.js';
 import { ValidationError } from '../../application/submit-job.js';
 import {
+  ACOUSTIC_JOB_ELEVENLABS_PROFILE,
   resolveTranscriptionRoute,
   TranscriptionRouteError,
 } from '../../application/transcription-routing.js';
@@ -452,6 +454,22 @@ export function registerRecordingRoutes(
               candidateTranscripts: transcriptCandidates,
               providerMatches,
               providerUnknown,
+            });
+          }
+
+          // Nothing has left this server yet. An existing transcript was still reused above.
+          const problem =
+            route.profile === ACOUSTIC_JOB_ELEVENLABS_PROFILE
+              ? acousticInputProblem({
+                  bytes: prepared.bytes,
+                  durationSeconds: prepared.facts.durationSeconds,
+                })
+              : null;
+          if (problem) {
+            return reply.code(problem.status).send({
+              error: 'validation_failed',
+              message: problem.message,
+              code: problem.code,
             });
           }
 

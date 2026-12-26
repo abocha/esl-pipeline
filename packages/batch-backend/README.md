@@ -183,6 +183,13 @@ Useful indexes:
   word times to reconcile those labels with two anonymous tracks and omits unsupported
   words. Listening markers are for display only. See the
   [transcription specification](../../docs/design/TRANSCRIPTION_PIPELINE_SPEC.md#local-acoustic-profile).
+- `ESL_STT_ACOUSTIC_BACKEND=cloud_run_job` computes the same voice plan in a private Cloud Run Job
+  before the Scribe request. Attempts, the single GPU slot and the launch limit are stored in
+  `acoustic_attempts`; `pnpm --filter @esl-pipeline/batch-backend acoustic:attempts list` shows the
+  open ones. A received Scribe result is checkpointed, and a later storage failure stores it again
+  without another Scribe request. See the
+  [specification](../../docs/design/TRANSCRIPTION_PIPELINE_SPEC.md#cloud-run-job-acoustic-profile)
+  and the [runbook](../../docs/operations/acoustic-cloud-run-job.md).
 - An optional `ESL_STT_PROVIDER_ELEVENLABS_FALLBACK_API_KEY` lets the worker retry with an
   independent ElevenLabs credential after a confirmed quota rejection. The backup request uses
   its own durable submission slot and a fresh provider submission source.

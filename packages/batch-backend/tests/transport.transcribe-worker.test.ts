@@ -17,7 +17,10 @@ const config = {
     connectionTimeoutMs: 5_000,
   },
   transcription: { reconciliationBatchSize: 5, reconciliationIntervalMs: 30_000 },
-  stt: { storeRawResponse: false },
+  stt: { storeRawResponse: false } as {
+    storeRawResponse: boolean;
+    acousticJob?: { credentialsFile: string; target: { project: string } };
+  },
   recordings: { audioCleanupEnabled: false, audioRecoveryTtlDays: 7 },
 };
 
@@ -41,6 +44,12 @@ vi.mock('../src/application/reconcile-upload-candidates.js', () => ({
 vi.mock('../src/application/process-transcribe-job.js', () => ({
   processTranscribeJob: vi.fn(async () => undefined),
 }));
+vi.mock('../src/application/acoustic-job-analysis.js', () => ({
+  reconcileAcousticAttempts: vi.fn(async () => undefined),
+}));
+vi.mock('../src/infrastructure/acoustic-job-api.js', () => ({
+  checkAcousticIdentity: vi.fn(async () => undefined),
+}));
 vi.mock('../src/application/sweep-recording-audio.js', () => ({
   sweepRecordingAudio: vi.fn(async () => ({ claimed: 0, deleted: 0, failed: 0 })),
 }));
@@ -52,7 +61,9 @@ vi.mock('../src/infrastructure/logger.js', () => ({
 }));
 
 import { sweepRecordingAudio } from '../src/application/sweep-recording-audio.js';
+import { checkAcousticIdentity } from '../src/infrastructure/acoustic-job-api.js';
 import { logger } from '../src/infrastructure/logger.js';
+import { createTranscribeWorker } from '../src/infrastructure/transcribe-queue.js';
 import { startTranscribeWorker } from '../src/transport/transcribe-worker.js';
 
 describe('transport/transcribe-worker recording audio cleanup', () => {
@@ -60,6 +71,7 @@ describe('transport/transcribe-worker recording audio cleanup', () => {
     vi.clearAllMocks();
     vi.useFakeTimers();
     config.recordings.audioCleanupEnabled = false;
+    config.stt.acousticJob = undefined;
   });
 
   afterEach(() => {
@@ -95,6 +107,31 @@ describe('transport/transcribe-worker recording audio cleanup', () => {
         expect.any(Error),
         expect.objectContaining({ message: 'Recording audio cleanup sweep failed' }),
       );
+    } finally {
+      processOn.mockRestore();
+    }
+  });
+
+  it('reports the acoustic identity at startup and serves other work without it', async () => {
+    const processOn = vi.spyOn(process, 'on').mockImplementation(() => process);
+    try {
+      await startTranscribeWorker();
+      expect(checkAcousticIdentity).not.toHaveBeenCalled();
+
+      config.stt.acousticJob = { credentialsFile: '/identity.json', target: { project: 'fake' } };
+      await startTranscribeWorker();
+      expect(checkAcousticIdentity).toHaveBeenCalledWith('/identity.json', 'fake');
+      expect(logger.info).toHaveBeenCalledWith(expect.any(String), {
+        event: 'acoustic_identity_ready',
+      });
+
+      vi.mocked(checkAcousticIdentity).mockRejectedValueOnce(new Error('not readable'));
+      await expect(startTranscribeWorker()).resolves.toBeUndefined();
+      expect(logger.error).toHaveBeenCalledWith(expect.any(String), {
+        event: 'acoustic_identity_invalid',
+        error: 'not readable',
+      });
+      expect(createTranscribeWorker).toHaveBeenCalledTimes(3);
     } finally {
       processOn.mockRestore();
     }

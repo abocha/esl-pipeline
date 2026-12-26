@@ -1,6 +1,8 @@
 import type { AudioInputTopology } from '@esl-pipeline/contracts';
 import type { SttTranscriptionResult } from '@esl-pipeline/stt-core';
 
+import { neverConnected } from '../infrastructure/fetch-errors.js';
+
 export class TranscriptionExecutionLostError extends Error {
   constructor() {
     super('Transcription execution authority was lost before provider dispatch.');
@@ -12,6 +14,8 @@ export class TranscriptionExecutionLostError extends Error {
 export interface TranscriptionDispatchGuard {
   readonly signal: AbortSignal;
   readonly fetch: typeof fetch;
+  /** The provider may have received the request. False only while that is impossible. */
+  readonly requestSent: boolean;
   start(): void;
   stop(): void;
   cancel(): void;
@@ -35,6 +39,7 @@ export function createTranscriptionDispatchGuard(params: {
   const underlyingFetch = params.underlyingFetch ?? globalThis.fetch;
   let cancelled = false;
   let dispatched = false;
+  let connectionRefused = false;
   let localDeadline = now() + params.claimTtlMs;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -92,9 +97,15 @@ export function createTranscriptionDispatchGuard(params: {
       dispatched = true;
       try {
         return await underlyingFetch(input, { ...init, signal: composedSignal.signal });
+      } catch (error) {
+        connectionRefused = neverConnected(error);
+        throw error;
       } finally {
         composedSignal.dispose();
       }
+    },
+    get requestSent() {
+      return dispatched && !connectionRefused;
     },
     start() {
       scheduleRenewal();
@@ -308,6 +319,15 @@ export function classifyTranscriptionFailure(error: unknown): ClassifiedTranscri
     };
   }
   return { category: 'permanent', errorCode: 'transcription_permanent_failure', retryable: false };
+}
+
+/**
+ * True when repeating a sent request could pay twice. Scribe accepts no idempotency key and offers
+ * no lookup of an earlier request, so a timeout, a broken connection, 408 or 5xx leaves the first
+ * one unknown. Of the retryable answers only 429 is a refusal before any work.
+ */
+export function mayHaveBeenProcessed(error: unknown): boolean {
+  return classifyTranscriptionFailure(error).retryable && readStatus(error) !== 429;
 }
 
 export function validateTranscriptionResult(

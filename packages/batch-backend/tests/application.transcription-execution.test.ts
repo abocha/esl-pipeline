@@ -4,6 +4,7 @@ import {
   classifyTranscriptionFailure,
   createTranscriptionDispatchGuard,
   malformedProviderResultError,
+  mayHaveBeenProcessed,
   readStructuralValidationDiagnostics,
   TranscriptionExecutionLostError,
   validateTranscriptionResult,
@@ -412,5 +413,36 @@ describe('transcription execution contract', () => {
       TranscriptionExecutionLostError,
     );
     expect(underlyingFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['the lease is lost', false, undefined, false],
+    ['the connection is refused', true, 'ECONNREFUSED', false],
+    ['the connection breaks', true, 'ECONNRESET', true],
+  ] as const)('reports whether the request was sent when %s', async (_name, owned, code, sent) => {
+    const guard = createTranscriptionDispatchGuard({
+      claimTtlMs: 1_000,
+      submissionSlot: 1,
+      renew: async () => owned,
+      underlyingFetch: async () => {
+        throw new TypeError('fetch failed', { cause: { code } });
+      },
+    });
+    expect(guard.requestSent).toBe(false);
+    await expect(guard.fetch('https://provider.example.test/transcribe')).rejects.toThrow();
+    expect(guard.requestSent).toBe(sent);
+  });
+
+  it('treats only 429 as a retryable answer that did no work', () => {
+    const mayRepeat = (error: object) => !mayHaveBeenProcessed(error);
+    expect(mayRepeat({ status: 429 })).toBe(true);
+    for (const error of [
+      { status: 408 },
+      { status: 503 },
+      { code: 'PROVIDER_TRANSPORT_ERROR' },
+      { code: 'PROVIDER_TIMEOUT' },
+    ]) {
+      expect(mayRepeat(error)).toBe(false);
+    }
   });
 });

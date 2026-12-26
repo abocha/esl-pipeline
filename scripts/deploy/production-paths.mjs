@@ -82,6 +82,25 @@ export function assertRuntimeSecrets(root) {
       );
     assertTrustedPath(`${directory}/${name}`, { gid: 1000, mode: 0o640 });
   }
+  assertAcousticSecrets(`${root}/.secrets-acoustic`);
+}
+
+/** Mounted into the transcribe worker only. Docker creates it empty on a host that has no Job. */
+function assertAcousticSecrets(directory) {
+  const entry = lstatSync(directory, { throwIfNoEntry: false });
+  if (!entry) return;
+  const names = entry.isDirectory() ? readdirSync(directory) : [];
+  assertTrustedPath(
+    directory,
+    names.length > 0
+      ? { directory: true, gid: 1000, mode: 0o750 }
+      : { directory: true, gid: entry.gid },
+  );
+  for (const name of names) {
+    if (name !== 'google-federation.json' && name !== 'aws-credentials.json')
+      throw new Error(`Unexpected runtime secret entry: ${directory}/${name}`);
+    assertTrustedPath(`${directory}/${name}`, { gid: 1000, mode: 0o640 });
+  }
 }
 
 export function assertDeployPaths(root, state, env = productionEnv) {

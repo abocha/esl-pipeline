@@ -4,6 +4,10 @@ import type { PoolClient } from 'pg';
 import type { SttProviderId } from '@esl-pipeline/contracts';
 
 import { withPgClient } from '../infrastructure/db.js';
+import {
+  ACOUSTIC_JOB_ELEVENLABS_PROFILE,
+  TRANSCRIPTION_RESULT_PENDING,
+} from './acoustic-job-profile.js';
 import { lockMutableTranscriptSource } from './completed-transcript-source-guard.js';
 import type { RecordingStatus } from './recording-model.js';
 import { type InsertTranscriptParams, insertTranscript } from './transcript-repository.js';
@@ -24,6 +28,7 @@ export interface TranscriptionRun {
   currentSubmissionSlot: number | null;
   lastSubmissionOutcome: 'known_success' | 'known_failure' | 'ambiguous' | null;
   errorCode: string | null;
+  createdAt: Date;
 }
 
 export async function createQueuedTranscriptionRun(params: {
@@ -168,7 +173,13 @@ export async function markTranscriptionRunRetryWait(params: {
   runId: string;
   claimToken: string;
   errorCode: string;
-  outcome: 'known_failure' | 'ambiguous';
+  /** Absent when no submission was made: the outcome of an earlier one is kept. */
+  outcome?: 'known_failure' | 'ambiguous';
+  /**
+   * The slot's request is settled. Otherwise a later crash before the next request would still
+   * look like an unanswered one.
+   */
+  clearSubmissionSlot?: boolean;
 }): Promise<TranscriptionRun | null> {
   return transitionRunAndRecording({
     ...params,
@@ -200,14 +211,18 @@ async function transitionRunAndRecording(params: {
   recordingStatus: RecordingStatus;
   errorCode: string | null;
   recordingErrorCode?: string | null;
-  outcome: 'known_failure' | 'ambiguous';
+  outcome?: 'known_failure' | 'ambiguous';
+  clearSubmissionSlot?: boolean;
 }): Promise<TranscriptionRun | null> {
   return withPgClient(async (client) => {
     await client.query('BEGIN');
     try {
       const result = await client.query(
         `UPDATE transcription_runs
-         SET state = $3, error_code = $4, last_submission_outcome = $5,
+         SET state = $3, error_code = $4,
+             last_submission_outcome = COALESCE($5, last_submission_outcome),
+             current_submission_slot = CASE WHEN $6::boolean THEN NULL
+                                            ELSE current_submission_slot END,
              claim_token = NULL, claimed_at = NULL, claim_expires_at = NULL,
              completed_at = CASE WHEN $3 = 'failed' THEN now() ELSE NULL END, updated_at = now()
          WHERE id = $1 AND state = 'submitting'
@@ -219,7 +234,8 @@ async function transitionRunAndRecording(params: {
           params.claimToken ?? null,
           params.nextState,
           params.errorCode,
-          params.outcome,
+          params.outcome ?? null,
+          params.clearSubmissionSlot ?? false,
         ],
       );
       if (!result.rows[0]) {
@@ -227,6 +243,7 @@ async function transitionRunAndRecording(params: {
         return null;
       }
       const run = mapRun(result.rows[0]);
+      if (params.nextState === 'failed') await deleteCheckpoint(client, run);
       await client.query(
         `UPDATE recordings SET status = $2, error = $3, updated_at = now() WHERE id = $1`,
         [
@@ -276,6 +293,7 @@ export async function completeTranscriptionRun(params: {
         `UPDATE recordings SET status = 'transcribed', error = NULL, updated_at = now() WHERE id = $1`,
         [run.recordingId],
       );
+      await deleteCheckpoint(client, run);
       await client.query('COMMIT');
       return { run: mapRun(updated.rows[0]), transcriptId: transcript.id };
     } catch (error) {
@@ -283,6 +301,66 @@ export async function completeTranscriptionRun(params: {
       throw error;
     }
   });
+}
+
+/**
+ * Keep a received, paid provider result until its transcript is stored. The first result wins and
+ * is returned; null means that this worker no longer owns the run. The run row is locked, so a
+ * takeover happens either before the check or after the commit. The row is removed together with
+ * the run's terminal transition.
+ */
+export async function saveTranscriptionRunCheckpoint(params: {
+  runId: string;
+  claimToken: string;
+  result: unknown;
+}): Promise<{ result: unknown } | null> {
+  return withPgClient(async (client) => {
+    await client.query('BEGIN');
+    try {
+      const owned = await client.query(
+        `SELECT id FROM transcription_runs
+         WHERE id = $1 AND state = 'submitting' AND claim_token = $2 AND claim_expires_at > now()
+         FOR UPDATE`,
+        [params.runId, params.claimToken],
+      );
+      if (!owned.rows[0]) {
+        await client.query('ROLLBACK');
+        return null;
+      }
+      await client.query(
+        `INSERT INTO transcription_run_checkpoints (run_id, provider_result)
+         VALUES ($1, $2::json) ON CONFLICT (run_id) DO NOTHING`,
+        [params.runId, JSON.stringify(params.result)],
+      );
+      const stored = await client.query(
+        'SELECT provider_result FROM transcription_run_checkpoints WHERE run_id = $1',
+        [params.runId],
+      );
+      await client.query('COMMIT');
+      return { result: stored.rows[0]?.provider_result };
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    }
+  });
+}
+
+export async function getTranscriptionRunCheckpoint(
+  runId: string,
+): Promise<{ result: unknown; createdAt: Date } | null> {
+  return withPgClient(async (client) => {
+    const stored = await client.query(
+      'SELECT provider_result, created_at FROM transcription_run_checkpoints WHERE run_id = $1',
+      [runId],
+    );
+    const row = stored.rows[0];
+    return row ? { result: row.provider_result, createdAt: row.created_at as Date } : null;
+  });
+}
+
+async function deleteCheckpoint(client: PoolClient, run: TranscriptionRun): Promise<void> {
+  if (run.requestProfile !== ACOUSTIC_JOB_ELEVENLABS_PROFILE) return;
+  await client.query('DELETE FROM transcription_run_checkpoints WHERE run_id = $1', [run.id]);
 }
 
 export async function getTranscriptionRunById(runId: string): Promise<TranscriptionRun | null> {
@@ -325,7 +403,11 @@ export async function listLatestTranscriptionRunsForRecordings(
   });
 }
 
-/** Nonterminal durable work that needs a BullMQ delivery restored. */
+/**
+ * Nonterminal durable work that needs a BullMQ delivery restored. A run that could not store its
+ * paid result rests for five minutes after its last attempt, because it may retry for days. The
+ * quick retries of a delivery that already exists are not affected.
+ */
 export async function listTranscriptionRunsRequiringDelivery(
   limit: number,
 ): Promise<Pick<TranscriptionRun, 'id' | 'recordingId'>[]> {
@@ -333,11 +415,13 @@ export async function listTranscriptionRunsRequiringDelivery(
     const result = await client.query(
       `SELECT id, recording_id
        FROM transcription_runs
-       WHERE state IN ('queued', 'retry_wait')
+       WHERE state = 'queued'
+          OR (state = 'retry_wait' AND (error_code IS DISTINCT FROM $2
+                                        OR updated_at < now() - interval '5 minutes'))
           OR (state = 'submitting' AND claim_expires_at < now())
        ORDER BY updated_at ASC
        LIMIT $1`,
-      [limit],
+      [limit, TRANSCRIPTION_RESULT_PENDING],
     );
     return result.rows.map((row) => ({
       id: String(row.id),
@@ -362,5 +446,6 @@ function mapRun(row: Record<string, unknown>): TranscriptionRun {
       typeof row.current_submission_slot === 'number' ? row.current_submission_slot : null,
     lastSubmissionOutcome: row.last_submission_outcome as TranscriptionRun['lastSubmissionOutcome'],
     errorCode: typeof row.error_code === 'string' ? row.error_code : null,
+    createdAt: row.created_at as Date,
   };
 }
