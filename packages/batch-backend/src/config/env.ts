@@ -36,6 +36,20 @@ export interface GoogleCalendarConfig {
   encryptionKeys: Record<string, string>;
 }
 
+export interface AcousticJobConfig {
+  target: {
+    project: string;
+    projectNumber: string;
+    region: string;
+    job: string;
+    bucket: string;
+    image: string;
+    serviceAccount: string;
+  };
+  credentialsFile: string;
+  dailyLaunchLimit: number;
+}
+
 export interface BatchBackendConfig {
   materialTranscript?: { apiKey?: string; timeoutMs: number };
   googleCalendar?: GoogleCalendarConfig;
@@ -96,6 +110,11 @@ export interface BatchBackendConfig {
     storeRawResponse: boolean;
   };
   stt: {
+    voiceLabDir?: string;
+    /** Selects the acoustic Cloud Run Job for new mixed ElevenLabs recordings. */
+    acousticBackend?: 'cloud_run_job';
+    /** Lets this process run and settle Job attempts, also after the backend is deselected. */
+    acousticJob?: AcousticJobConfig;
     defaultProvider: SttProviderId;
     trustedSplitProvider?: SttProviderId;
     providerOrder: SttProviderId[];
@@ -341,6 +360,63 @@ function readStrictInteger(name: string, fallback: number): number {
   const value = Number(raw);
   if (!Number.isSafeInteger(value)) throw new Error(`${name} must be an integer`);
   return value;
+}
+
+/** The accepted Service experiment image. It speaks another protocol and must not be the Job. */
+const ACOUSTIC_SERVICE_IMAGE_DIGEST =
+  'sha256:b134cf4ef4c7fd43d26b2b50745a9dce7f58df9c3c78f4caa5425e067e047cd4';
+
+function readAcousticJob(): Pick<BatchBackendConfig['stt'], 'acousticBackend' | 'acousticJob'> {
+  const prefix = 'ESL_STT_ACOUSTIC_JOB_';
+  const patterns = {
+    PROJECT_ID: /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/,
+    PROJECT_NUMBER: /^[1-9]\d*$/,
+    REGION: /^[a-z]+-[a-z]+\d+$/,
+    NAME: /^[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/,
+    BUCKET: /^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$/,
+    IMAGE: /^[a-z0-9][\w./-]*@sha256:[0-9a-f]{64}$/,
+    SERVICE_ACCOUNT: /^[a-z][a-z0-9-]+@[a-z][a-z0-9-]+\.iam\.gserviceaccount\.com$/,
+    CREDENTIALS_FILE: /\S/,
+  };
+  type Setting = keyof typeof patterns;
+  const names = Object.keys(patterns) as Setting[];
+  const read = (name: string) => process.env[prefix + name]?.trim() ?? '';
+  const backend = process.env.ESL_STT_ACOUSTIC_BACKEND?.trim();
+  if (backend && backend !== 'cloud_run_job') {
+    throw new Error('ESL_STT_ACOUSTIC_BACKEND must be cloud_run_job or empty');
+  }
+  // A partly configured Job must not silently fall back to another transcription mode.
+  if (!backend && [...names, 'DAILY_LAUNCH_LIMIT'].every((name) => !read(name))) return {};
+  const invalid = names.filter((name) => !patterns[name].test(read(name)));
+  if (invalid.length > 0) {
+    throw new Error(
+      `Missing or invalid acoustic Job settings: ${invalid.map((name) => prefix + name).join(', ')}`,
+    );
+  }
+  if (read('IMAGE').endsWith(ACOUSTIC_SERVICE_IMAGE_DIGEST)) {
+    throw new Error(`${prefix}IMAGE names the Service image, not the Job image`);
+  }
+  // Required on purpose: it is a spending limit, so there is no silent default.
+  const dailyLaunchLimit = readStrictInteger(`${prefix}DAILY_LAUNCH_LIMIT`, 0);
+  if (dailyLaunchLimit < 1 || dailyLaunchLimit > 200) {
+    throw new Error(`${prefix}DAILY_LAUNCH_LIMIT must be set between 1 and 200`);
+  }
+  return {
+    ...(backend ? { acousticBackend: 'cloud_run_job' as const } : {}),
+    acousticJob: {
+      target: {
+        project: read('PROJECT_ID'),
+        projectNumber: read('PROJECT_NUMBER'),
+        region: read('REGION'),
+        job: read('NAME'),
+        bucket: read('BUCKET'),
+        image: read('IMAGE'),
+        serviceAccount: read('SERVICE_ACCOUNT'),
+      },
+      credentialsFile: read('CREDENTIALS_FILE'),
+      dailyLaunchLimit,
+    },
+  };
 }
 
 // loadConfig.declaration()
@@ -837,6 +913,15 @@ export function loadConfig(): BatchBackendConfig {
     assertSupportedGenerationTarget({ provider: 'openai', model });
   }
 
+  const voiceLabDir =
+    nodeEnv === 'development'
+      ? readString('ESL_STT_VOICE_LAB_DIR')?.trim() || undefined
+      : undefined;
+  const acoustic = readAcousticJob();
+  if (voiceLabDir && acoustic.acousticBackend) {
+    throw new Error('Set only one of ESL_STT_VOICE_LAB_DIR and ESL_STT_ACOUSTIC_BACKEND');
+  }
+
   return {
     materialTranscript: {
       apiKey: readString('ESL_MATERIAL_TRANSCRIPT_API_KEY')?.trim() || undefined,
@@ -902,6 +987,8 @@ export function loadConfig(): BatchBackendConfig {
       storeRawResponse: sttStoreRawResponse,
     },
     stt: {
+      voiceLabDir,
+      ...acoustic,
       defaultProvider: sttDefaultProvider,
       trustedSplitProvider: sttTrustedSplitProvider,
       providerOrder: sttProviderOrder,

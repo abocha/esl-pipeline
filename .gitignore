@@ -55,6 +55,7 @@ skills-lock.json
 # Kept ignored only for the one-release direct-tool migration bridge.
 .env.batch-backend
 .secrets
+.secrets-acoustic
 *.pem
 .env.audio-benchmark.local
 

@@ -85,7 +85,9 @@ create production bind mounts. `pnpm docker:prod` runs `pnpm docker:prepare`, so
 Backend, batch-worker, transcribe-worker, and student-memory-worker mount `./uploads` at
 `/app/uploads` as writable storage. Those services also mount `./.secrets` at `/app/secrets` with
 `create_host_path: false` and read-only access; create the server-local directory and credentials
-outside git as described in [`DEPLOYMENT.md`](../backend-frontend/DEPLOYMENT.md).
+outside git as described in [`DEPLOYMENT.md`](../backend-frontend/DEPLOYMENT.md). Only
+transcribe-worker also mounts `./.secrets-acoustic`, read-only at `/app/secrets-acoustic`. Docker
+creates that directory empty when it is absent.
 
 Production `batch-worker` also mounts the Docker named volume `tts_cache` at
 `/app/tmp/tts-cache`. The volume survives ordinary container recreation and deployment while

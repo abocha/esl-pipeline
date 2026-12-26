@@ -27,6 +27,18 @@ const composeService = (serviceName) => {
   return compose.slice(start, end);
 };
 
+test('host credentials never enter the Docker build context', () => {
+  const ignored = read('.dockerignore').split(/\r?\n/u);
+  for (const entry of ['.env', '.env.*', '.secrets', '.secrets-acoustic']) {
+    assert.ok(ignored.includes(entry), entry);
+  }
+  // A later exception could bring an ignored path back.
+  assert.deepEqual(
+    ignored.filter((line) => line.startsWith('!')),
+    [],
+  );
+});
+
 test('production application Node stages share the pinned Debian 13 slim base', () => {
   const nodeBase = /^FROM (node:([\d.]+)-trixie-slim@sha256:[\da-f]{64}) AS build$/mu;
   const sharedBase = nodeBase.exec(dockerfiles.get('backend'))?.[1];

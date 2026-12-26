@@ -128,6 +128,27 @@ Primary groups:
 - Worker/runtime:
   - `WORKER_CONCURRENCY`, `MAX_CONCURRENT_FFMPEG`, `FILESYSTEM_UPLOAD_DIR`, `PIPELINE_CWD`
 - Recording ingest:
+  - `ESL_STT_VOICE_LAB_DIR` is an optional absolute path to a trusted local ESL-140 lab.
+    Only development uses it. Set it on both API and transcribe worker with
+    `ESL_STT_DEFAULT_PROVIDER=elevenlabs`. The worker executes Python code from this directory.
+    This enables the [local acoustic profile](../design/TRANSCRIPTION_PIPELINE_SPEC.md#local-acoustic-profile).
+    The setting has no effect on trusted split channels or other providers.
+  - `ESL_STT_ACOUSTIC_BACKEND=cloud_run_job` selects the
+    [Cloud Run Job acoustic profile](../design/TRANSCRIPTION_PIPELINE_SPEC.md#cloud-run-job-acoustic-profile)
+    for new mixed ElevenLabs recordings. It cannot be combined with `ESL_STT_VOICE_LAB_DIR`.
+    Unset means the previous behaviour.
+  - `ESL_STT_ACOUSTIC_JOB_PROJECT_ID`, `_PROJECT_NUMBER`, `_REGION`, `_NAME`, `_BUCKET`, `_IMAGE`
+    (pinned by `@sha256:` digest) and `_SERVICE_ACCOUNT` (the identity of the Job, not of the
+    caller) describe the reviewed Job. `_CREDENTIALS_FILE` is an AWS workload identity federation
+    file; service-account keys and Application Default Credentials are not used. In production it
+    must be `/app/secrets-acoustic/google-federation.json`, which only the transcribe worker mounts,
+    and its `credential_source` must name the dedicated AWS identity. The worker rejects any other
+    file, so the shared `AWS_*` variables are never used; see the
+    [Job runbook](../operations/acoustic-cloud-run-job.md#prerequisites).
+    `_DAILY_LAUNCH_LIMIT` (1-200) limits paid launches in any 24 hours. Set all of them or none:
+    a partial configuration stops the service at startup.
+  - Keep the `ESL_STT_ACOUSTIC_JOB_*` settings after removing the backend setting until all Job runs
+    are finished. See the [Job runbook](../operations/acoustic-cloud-run-job.md).
   - `ESL_STT_PROVIDER_ELEVENLABS_MODEL` defaults to `scribe_v3` for mixed recordings.
     Update any explicit `scribe_v2` pin to `scribe_v3` or remove the override, then recreate the API
     and transcribe worker through the normal deployment flow.

@@ -2,6 +2,7 @@
 // Worker entrypoint wiring BullMQ to the transcription processor.
 import { fileURLToPath } from 'node:url';
 
+import { reconcileAcousticAttempts } from '../application/acoustic-job-analysis.js';
 import { processTranscribeJob } from '../application/process-transcribe-job.js';
 import { reconcileTranscriptionDelivery } from '../application/reconcile-transcription-delivery.js';
 import { reconcileUploadCandidates } from '../application/reconcile-upload-candidates.js';
@@ -9,6 +10,7 @@ import { sweepRecordingAudio } from '../application/sweep-recording-audio.js';
 import { validateTranscriptionConfig } from '../application/validate-transcription-config.js';
 import { loadBatchBackendEnv } from '../bootstrap/env.js';
 import { loadConfig } from '../config/env.js';
+import { checkAcousticIdentity } from '../infrastructure/acoustic-job-api.js';
 import { runMigrationsIfConfigured } from '../infrastructure/migrations.js';
 import { enableRedisRecordingEventBridge } from '../infrastructure/recording-event-redis-bridge.js';
 import { createTranscribeWorker } from '../infrastructure/transcribe-queue.js';
@@ -32,6 +34,8 @@ export async function startTranscribeWorker(): Promise<void> {
     idleTimeoutMs: config.pg.idleTimeoutMs,
     connectionTimeoutMs: config.pg.connectionTimeoutMs,
     sttStoreRawResponse: config.stt.storeRawResponse,
+    acousticBackend: config.stt.acousticBackend ?? null,
+    acousticJobConfigured: Boolean(config.stt.acousticJob),
     recordingAudioCleanupEnabled: config.recordings.audioCleanupEnabled,
     recordingAudioRecoveryTtlDays: config.recordings.audioRecoveryTtlDays,
   });
@@ -60,6 +64,43 @@ export async function startTranscribeWorker(): Promise<void> {
     }
   };
   await runRecordingAudioCleanup();
+  if (config.stt.acousticJob) {
+    const { credentialsFile, target } = config.stt.acousticJob;
+    // Later failures only say that there is no token. Other recordings do not need this identity,
+    // so a problem is reported and does not stop the worker.
+    try {
+      await checkAcousticIdentity(credentialsFile, target.project);
+      logger.info('Acoustic Job identity files are valid', { event: 'acoustic_identity_ready' });
+    } catch (error) {
+      logger.error('Acoustic Job identity files are not usable', {
+        event: 'acoustic_identity_invalid',
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+  let acousticRunning = false;
+  // Runs whenever the Job is configured, also after the backend is deselected, so that a rollback
+  // still confirms running executions and removes audio copies.
+  const runAcousticReconciliation = async () => {
+    const settings = config.stt.acousticJob;
+    if (acousticRunning || !settings) return;
+    acousticRunning = true;
+    try {
+      await reconcileAcousticAttempts({
+        settings,
+        limit: config.transcription.reconciliationBatchSize,
+      });
+    } catch (error) {
+      logger.error(error as Error, {
+        component: 'transcribe-worker',
+        message: 'Acoustic attempt reconciliation failed',
+      });
+    } finally {
+      acousticRunning = false;
+    }
+  };
+  // Not awaited: a slow cloud answer must not delay the start of the worker.
+  void runAcousticReconciliation();
   const reconciliationTimer = setInterval(() => {
     void reconcileTranscriptionDelivery({
       limit: config.transcription.reconciliationBatchSize,
@@ -78,6 +119,7 @@ export async function startTranscribeWorker(): Promise<void> {
       },
     );
     void runRecordingAudioCleanup();
+    void runAcousticReconciliation();
   }, config.transcription.reconciliationIntervalMs);
   reconciliationTimer.unref();
   const worker = createTranscribeWorker(async (bullJob) => {

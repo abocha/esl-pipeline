@@ -245,6 +245,14 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      # Identity of the acoustic Job caller. No other service may mount it. A host without it gets
+      # an empty directory, so the worker starts while the Job is not configured.
+      - type: bind
+        source: ./.secrets-acoustic
+        target: /app/secrets-acoustic
+        read_only: true
+        bind:
+          create_host_path: true
     environment:
       NODE_ENV: production
       PIPELINE_CWD: /app

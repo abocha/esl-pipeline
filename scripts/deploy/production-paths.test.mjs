@@ -162,6 +162,25 @@ test(
     writeFileSync(`${geminiConfig}.backup`, 'fixture-only\n');
     assert.throws(() => assertRuntimeSecrets(root), /Unexpected runtime secret/);
     rmSync(`${geminiConfig}.backup`);
+
+    // Absent and Docker-created directories pass; provisioned files need the exact permissions.
+    const acoustic = join(root, '.secrets-acoustic');
+    mkdirSync(acoustic, { mode: 0o755 });
+    assertRuntimeSecrets(root);
+    const identity = join(acoustic, 'aws-credentials.json');
+    writeFileSync(identity, '{}', { mode: 0o640 });
+    chownSync(identity, 0, 1000);
+    assert.throws(() => assertRuntimeSecrets(root), /Unexpected ownership or permissions/);
+    chownSync(acoustic, 0, 1000);
+    chmodSync(acoustic, 0o750);
+    assertRuntimeSecrets(root);
+    chmodSync(identity, 0o644);
+    assert.throws(() => assertRuntimeSecrets(root), /Unexpected ownership or permissions/);
+    chmodSync(identity, 0o640);
+    writeFileSync(join(acoustic, 'service-account-key.json'), '{}');
+    assert.throws(() => assertRuntimeSecrets(root), /Unexpected runtime secret/);
+    rmSync(join(acoustic, 'service-account-key.json'));
+
     rmSync(key);
     symlinkSync('/etc/passwd', key);
     assert.throws(() => assertRuntimeSecrets(root), /Unsafe path type/);

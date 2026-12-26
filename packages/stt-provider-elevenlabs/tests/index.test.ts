@@ -12,6 +12,47 @@ import { createElevenLabsSttProvider } from '../src/index.js';
 const TEST_MODULE_PATH = fileURLToPath(import.meta.url);
 
 describe('stt-provider-elevenlabs', () => {
+  it.each(['align-words', 'legacy-pair'] as const)(
+    'serializes the %s request with the installed SDK',
+    async (diarization) => {
+      const forms: FormData[] = [];
+      const send: typeof fetch = async (input, init) => {
+        forms.push(await new Request(input, init).formData());
+        return new Response(
+          JSON.stringify({
+            language_code: 'eng',
+            language_probability: 1,
+            text: 'same turn',
+            words: ['same', 'turn'].map((text, i) => ({
+              text,
+              start: i,
+              end: i + 0.8,
+              type: 'word',
+              speaker_id: 'speaker_5',
+              logprob: 0,
+            })),
+          }),
+          { headers: { 'Content-Type': 'application/json' } },
+        );
+      };
+      const result = await createElevenLabsSttProvider().transcribe({
+        context: {
+          recordingId: 'test',
+          storageUri: 'local://test',
+          getStream: async () => Readable.from(['test']),
+          getSubmissionSource: async () => ({ kind: 'url', url: 'https://example.test/test.wav' }),
+          providerTransport: { fetch: send, signal: new AbortController().signal },
+        },
+        config: { apiKey: 'fake', diarization },
+      });
+      expect(forms).toHaveLength(1);
+      expect(forms[0]!.get('num_speakers')).toBe(diarization === 'align-words' ? null : '2');
+      expect(forms[0]!.get('diarize')).toBe('true');
+      expect(forms[0]!.get('timestamps_granularity')).toBe('word');
+      expect(result.segments).toHaveLength(diarization === 'align-words' ? 2 : 1);
+    },
+  );
+
   it.each([
     [undefined, 2, 'missing_start'],
     [null, 2, 'missing_start'],
@@ -454,11 +495,11 @@ describe('stt-provider-elevenlabs', () => {
       modelId: 'scribe_v3',
       useMultiChannel: false,
       diarize: true,
-      numSpeakers: 2,
       timestampsGranularity: 'word',
       noVerbatim: false,
     });
     expect(convert.mock.calls[0]?.[0]).not.toHaveProperty('file');
+    expect(convert.mock.calls[0]?.[0]).not.toHaveProperty('numSpeakers');
   });
 
   it('preserves audio events while coalescing only the surrounding Scribe speech turns', async () => {
@@ -696,11 +737,11 @@ describe('stt-provider-elevenlabs', () => {
       modelId: 'scribe_v3',
       useMultiChannel: false,
       diarize: true,
-      numSpeakers: 2,
       timestampsGranularity: 'word',
       noVerbatim: false,
     });
     expect(request).not.toHaveProperty('sourceUrl');
+    expect(request).not.toHaveProperty('numSpeakers');
     expect(request).not.toHaveProperty('file.path');
     expect(request.file).toMatchObject({ data: expect.any(Blob) });
     expect((request.file as { data: Blob }).data.type).toBe('audio/wav');

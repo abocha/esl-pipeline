@@ -12,6 +12,8 @@
     "schema.sql"
   ],
   "scripts": {
+    "acoustic:attempts": "tsx --tsconfig tsconfig.json src/tools/acoustic-attempts.ts",
+    "acoustic:attempts:dist": "node dist/tools/acoustic-attempts.js",
     "assignment-source:remap": "tsx --tsconfig tsconfig.json src/tools/remap-assignment-source.ts",
     "build": "tsc -p tsconfig.build.json",
     "calendar:cutover": "tsx --tsconfig tsconfig.json src/tools/calendar-cutover.ts",

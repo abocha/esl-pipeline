@@ -29,9 +29,14 @@ describe('recording product state', () => {
 
   it('maps every stable backend error and fails safely for unknown diagnostics', () => {
     const codes = Object.keys(RECORDING_ERROR_ACTIONS) as RecordingErrorCode[];
-    expect(codes).toHaveLength(11);
+    expect(codes).toHaveLength(13);
     for (const code of codes) expect(getRecordingErrorAction(code)).toBeTruthy();
     expect(getRecordingErrorAction('raw-provider-stack')).toBe(GENERIC_RECORDING_TERMINAL_ACTION);
+  });
+
+  it('names the voice-separation limits instead of the general upload limits', () => {
+    expect(getRecordingErrorAction('voice_analysis_file_too_large')).toContain('512 MiB');
+    expect(getRecordingErrorAction('voice_analysis_recording_too_long')).toContain('90 minutes');
   });
 
   it('gives account-unavailable recordings the approved operator guidance', () => {

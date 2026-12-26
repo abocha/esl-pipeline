@@ -9,6 +9,10 @@ export const RECORDING_ERROR_ACTIONS: Record<RecordingErrorCode, string> = {
   insufficient_upload_capacity:
     'The server is temporarily short of upload capacity. Try again later.',
   recording_too_long: 'Choose a lesson no longer than 100 minutes.',
+  voice_analysis_file_too_large:
+    'The lesson audio is larger than 512 MiB, the limit for automatic voice separation. Export it as MP3 or M4A and upload it again.',
+  voice_analysis_recording_too_long:
+    'The recording is longer than 90 minutes, the limit for automatic voice separation. Trim it to 90 minutes or less and upload it again.',
   no_audio: 'This file has no usable audio. Choose the lesson recording with sound.',
   corrupt_media: 'The recording appears damaged. Play or export it again, then re-upload it.',
   unsupported_media:

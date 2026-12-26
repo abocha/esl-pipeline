@@ -13,7 +13,14 @@ export interface BuildLessonMemoryPromptParams {
 }
 
 export function buildLessonMemoryEnvelope(params: BuildLessonMemoryPromptParams) {
-  const transcriptText = params.transcriptText.trim();
+  // Display-only listening markers must not become evidence in either source.
+  // Stack format groups unattributed events under its own heading.
+  const transcriptText = params.transcriptText
+    .replace(
+      /^(?:Non-speech:\r?\n)?\[\d{2,}:\d{2}\] \[(?:Listening|Uncertain speech) excluded until \d{2,}:\d{2}\]\r?$/gm,
+      '',
+    )
+    .trim();
   const studentOnlyTranscript = extractStudentOnlyTranscript(transcriptText);
   const notes = params.teacherNotes?.trim() ?? '';
   const transcriptId = params.transcriptId?.trim() || 'unknown';

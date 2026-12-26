@@ -60,6 +60,10 @@ Ordinary lesson-recording rollout uses
 runtime media verification, run/reservation inspection, and staged enablement, plus
 [`recording-audio-cleanup.md`](recording-audio-cleanup.md) for the disabled-first deletion rehearsal.
 
+The optional GPU analysis of mixed recordings uses
+[`acoustic-cloud-run-job.md`](acoustic-cloud-run-job.md) for prerequisites, enablement, a blocked GPU
+slot, and rollback.
+
 ## Dated Evidence and Incidents
 
 Dated evidence records what a bounded run, rehearsal, evaluation, or incident observed. It may

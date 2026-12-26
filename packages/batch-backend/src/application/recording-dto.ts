@@ -95,6 +95,8 @@ const STABLE_RECORDING_ERROR_CODES = new Set<RecordingErrorCode>([
   'file_too_large',
   'insufficient_upload_capacity',
   'recording_too_long',
+  'voice_analysis_file_too_large',
+  'voice_analysis_recording_too_long',
   'no_audio',
   'corrupt_media',
   'unsupported_media',

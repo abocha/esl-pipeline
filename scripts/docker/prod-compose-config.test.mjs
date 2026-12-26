@@ -109,6 +109,17 @@ test('production backend-image services mount Google credentials read-only', () 
   }
 });
 
+test('only the transcribe worker can read the identity of the acoustic Job caller', () => {
+  const isIdentity = (volume) =>
+    /\/\.secrets-acoustic$/u.test(String(volume.source ?? '').replaceAll('\\', '/')) ||
+    volume.target === '/app/secrets-acoustic';
+  for (const [serviceName, service] of Object.entries(config.services)) {
+    const mounts = (service.volumes ?? []).filter(isIdentity);
+    assert.equal(mounts.length, serviceName === 'transcribe-worker' ? 1 : 0, serviceName);
+    for (const mount of mounts) assert.equal(mount.read_only, true, serviceName);
+  }
+});
+
 test('production batch-worker mounts the dedicated named TTS cache volume', () => {
   const worker = config.services['batch-worker'];
 

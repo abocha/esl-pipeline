@@ -13,6 +13,7 @@ const deterministicHttpFiles = discoveredFiles.filter((file) =>
 const postgresMigrationsFiles = ['integration.migrations.test.ts'];
 
 const postgresFiles = [
+  'application.acoustic-job.postgres.test.ts',
   'application.calendar-cutover.test.ts',
   'application.calendar-runtime.test.ts',
   'transport.google-calendar-connection.postgres.test.ts',

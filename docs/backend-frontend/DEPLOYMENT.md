@@ -438,6 +438,12 @@ Google tokens. Restrict the AWS provider to the worker's verified AWS identity a
 subject impersonation only on the Gemini inference service account. Do not commit `.secrets`
 or replace it from git during deploys.
 
+The identity of the acoustic Cloud Run Job caller is separate. Only `transcribe-worker` mounts
+`/opt/esl-pipeline/.secrets-acoustic` read-only at `/app/secrets-acoustic`. Docker creates the
+directory empty when it is absent. The deployment guard accepts only `google-federation.json` and
+`aws-credentials.json` there, as **root:1000** `0640` in a **root:1000** `0750` directory. See the
+[Job runbook](../operations/acoustic-cloud-run-job.md#prerequisites).
+
 ### Frontend response delivery
 
 Caddy negotiates `zstd` or gzip for compressible public responses. Frontend nginx owns cache

@@ -38,6 +38,7 @@
 | `BATCH_TTS_CACHE_MAX_BYTES` | `.env.example` | misc | `docs/reference/env.md` |
 | `BCRYPT_ROUNDS` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
 | `CADDY_ACME_EMAIL` | `.env.example` | misc | `docs/reference/env.md` |
+| `CADDY_HOMEWORK_MODE` | `.env.example` | misc | `docs/reference/env.md` |
 | `CADDY_PUBLIC_HOSTNAME` | `.env.example` | misc | `docs/reference/env.md` |
 | `CADDY_TRANSITION_HOSTNAME` | `.env.example` | misc | `docs/reference/env.md` |
 | `CADDY_TRANSITION_MODE` | `.env.example` | misc | `docs/reference/env.md` |
@@ -53,6 +54,7 @@
 | `ENABLE_MULTIPART_UPLOADS` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
 | `ENABLE_RATE_LIMITING` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
 | `ENABLE_SECURITY_LOGGING` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
+| `ESL_HOMEWORK_SHARE_BUCKET` | `.env.example` | misc | `docs/reference/env.md` |
 | `ESL_HOST_HEALTH_ALERT_COOLDOWN_MINUTES` | `.env.example` | misc | `docs/reference/env.md` |
 | `ESL_HOST_HEALTH_COMPOSE_PROJECT` | `.env.example` | misc | `docs/reference/env.md` |
 | `ESL_HOST_HEALTH_CPU_PSI_SOME_CRITICAL_PERCENT` | `.env.example` | misc | `docs/reference/env.md` |
@@ -81,6 +83,16 @@
 | `ESL_PIPELINE_MANIFEST_PREFIX` | `.env.example` | shared_runtime | `docs/reference/env.md` |
 | `ESL_PIPELINE_MANIFEST_ROOT` | `.env.example` | shared_runtime | `docs/reference/env.md` |
 | `ESL_PIPELINE_MANIFEST_STORE` | `.env.example` | shared_runtime | `docs/reference/env.md` |
+| `ESL_STT_ACOUSTIC_BACKEND` | `.env.example` | speech_runtime | `docs/reference/env.md` |
+| `ESL_STT_ACOUSTIC_JOB_BUCKET` | `.env.example` | speech_runtime | `docs/reference/env.md` |
+| `ESL_STT_ACOUSTIC_JOB_CREDENTIALS_FILE` | `.env.example` | speech_runtime | `docs/reference/env.md` |
+| `ESL_STT_ACOUSTIC_JOB_DAILY_LAUNCH_LIMIT` | `.env.example` | speech_runtime | `docs/reference/env.md` |
+| `ESL_STT_ACOUSTIC_JOB_IMAGE` | `.env.example` | speech_runtime | `docs/reference/env.md` |
+| `ESL_STT_ACOUSTIC_JOB_NAME` | `.env.example` | speech_runtime | `docs/reference/env.md` |
+| `ESL_STT_ACOUSTIC_JOB_PROJECT_ID` | `.env.example` | speech_runtime | `docs/reference/env.md` |
+| `ESL_STT_ACOUSTIC_JOB_PROJECT_NUMBER` | `.env.example` | speech_runtime | `docs/reference/env.md` |
+| `ESL_STT_ACOUSTIC_JOB_REGION` | `.env.example` | speech_runtime | `docs/reference/env.md` |
+| `ESL_STT_ACOUSTIC_JOB_SERVICE_ACCOUNT` | `.env.example` | speech_runtime | `docs/reference/env.md` |
 | `ESL_STT_DEFAULT_PROVIDER` | `.env.example` | speech_runtime | `docs/reference/env.md` |
 | `ESL_STT_PROVIDER_DEEPGRAM_ACCESS_TOKEN` | `.env.example` | speech_runtime | `docs/reference/env.md` |
 | `ESL_STT_PROVIDER_DEEPGRAM_API_KEY` | `.env.example` | speech_runtime | `docs/reference/env.md` |
@@ -93,6 +105,7 @@
 | `ESL_STT_PROVIDER_ORDER` | `.env.example` | speech_runtime | `docs/reference/env.md` |
 | `ESL_STT_STORE_RAW_RESPONSE` | `.env.example` | speech_runtime | `docs/reference/env.md` |
 | `ESL_STT_TRUSTED_SPLIT_PROVIDER` | `.env.example` | speech_runtime | `docs/reference/env.md` |
+| `ESL_STT_VOICE_LAB_DIR` | `.env.example` | speech_runtime | `docs/reference/env.md` |
 | `ESL_TTS_DEBUG` | `.env.example` | speech_runtime | `docs/reference/env.md` |
 | `ESL_TTS_DEFAULT_PROVIDER` | `.env.example` | speech_runtime | `docs/reference/env.md` |
 | `ESL_TTS_PROVIDER_ELEVENLABS_API_KEY` | `.env.example` | speech_runtime | `docs/reference/env.md` |
@@ -197,6 +210,7 @@
 | `MCP_OAUTH_JWKS` | `.env.example` | misc | `docs/reference/env.md` |
 | `MCP_OAUTH_RESOURCE` | `.env.example` | misc | `docs/reference/env.md` |
 | `NODE_ENV` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
+| `OPENAI_ADMIN_KEY` | `.env.example` | misc | `docs/reference/env.md` |
 | `OPENAI_API_KEY` | `.env.example` | generation_runtime | `docs/reference/GENERATION_PROVIDER_POLICY.md` |
 | `PG_APPLICATION_NAME` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
 | `PG_AUTO_MIGRATE_ON_BOOT` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |

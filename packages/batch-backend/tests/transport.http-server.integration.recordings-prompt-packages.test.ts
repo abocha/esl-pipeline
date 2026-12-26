@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { beforeEach } from 'vitest';
 
 import { AssignmentArtifactValidationError } from '../src/application/assignment-artifact.js';
+import * as routing from '../src/application/transcription-routing.js';
 import * as draftRepository from '../src/domain/draft-repository.js';
 import * as promptRepository from '../src/domain/prompt-package-repository.js';
 import type { InsertRecordingParams } from '../src/domain/recording-repository.js';
@@ -601,6 +602,76 @@ describeHttpServerIntegrationSuite(
       expect(putAudio).not.toHaveBeenCalled();
       expect(insertRecording).not.toHaveBeenCalled();
     });
+
+    it.each([
+      [
+        routing.ACOUSTIC_JOB_ELEVENLABS_PROFILE,
+        { durationSeconds: 5_401 },
+        400,
+        'voice_analysis_recording_too_long',
+      ],
+      [
+        routing.ACOUSTIC_JOB_ELEVENLABS_PROFILE,
+        { bytes: 512 * 1024 * 1024 + 1 },
+        413,
+        'voice_analysis_file_too_large',
+      ],
+      // The previous profile has no such limits: the upload continues to storage, which fails here.
+      [routing.MIXED_ELEVENLABS_PROFILE, { durationSeconds: 5_401 }, 500, undefined],
+    ])(
+      'POST /recordings/upload applies the voice-analysis limits to %s with %j (%i)',
+      async (profile: string, limits: {
+        durationSeconds?: number;
+        bytes?: number;
+      }, status: number, code: string | undefined) => {
+        const { durationSeconds = 1, ...size } = limits;
+        const media = await import('../src/infrastructure/recording-media.js');
+        const prepare = vi.mocked(media.prepareRecordingMedia);
+        prepare.mockImplementationOnce(
+          async (params: Parameters<typeof media.prepareRecordingMedia>[0]) => {
+            const prepared = await media.prepareRecordingMedia(params);
+            return { ...prepared, ...size, facts: { ...prepared.facts, durationSeconds } };
+          },
+        );
+        const resolveRoute = vi
+          .spyOn(routing, 'resolveTranscriptionRoute')
+          .mockReturnValueOnce({ provider: 'elevenlabs', profile });
+        const listRecordingsBySha256 = vi
+          .spyOn(recordingRepositoryModule, 'listRecordingsBySha256ForWorkspace')
+          .mockResolvedValueOnce([]);
+        const putAudio = vi
+          .spyOn(transcriptionStorageModule.FilesystemTranscriptionStorage.prototype, 'putAudio')
+          .mockRejectedValue(new Error('storage unavailable'));
+        putAudio.mockClear();
+        const boundary = '----voice-limit-boundary';
+        const payload = Buffer.concat([
+          Buffer.from(
+            `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="lesson.mp3"\r\n\r\n`,
+          ),
+          Buffer.from('synthetic'),
+          Buffer.from(`\r\n--${boundary}--\r\n`),
+        ]);
+        try {
+          const response = await injectRecordingUpload({
+            method: 'POST',
+            url: `/recordings/upload?studentId=${deriveStudentId('Anna')}`,
+            headers: { 'content-type': `multipart/form-data; boundary=${boundary}` },
+            payload,
+          });
+
+          expect(response.statusCode).toBe(status);
+          // A reusable transcript is looked for first; rejected audio never leaves this server.
+          expect(listRecordingsBySha256).toHaveBeenCalled();
+          expect(putAudio).toHaveBeenCalledTimes(status === 500 ? 1 : 0);
+          expect(response.json().code).toBe(code);
+        } finally {
+          // Later tests in this file expect untouched functions.
+          resolveRoute.mockRestore();
+          listRecordingsBySha256.mockRestore();
+          putAudio.mockRestore();
+        }
+      },
+    );
 
     it('POST /recordings/upload rejects insufficient disk capacity before multipart media work', async () => {
       const media = await import('../src/infrastructure/recording-media.js');
