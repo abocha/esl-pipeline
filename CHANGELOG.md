@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.19.0] - 2026-12-26
+
+### Changed
+
+- Automated release from PR #572: feat(stt): bounded Cloud Run acoustic Job and production hardening (https://github.com/abocha/esl-pipeline/pull/572)
+
 ## [25.18.0] - 2026-12-19
 
 ### Changed
