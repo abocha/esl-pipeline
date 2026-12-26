@@ -17,7 +17,9 @@ sys.path.insert(0, str(Path(sys.argv[1]) / "Auto"))
 from prepare import analyze, local
 from policy import plan
 with contextlib.redirect_stdout(sys.stderr):
-    result = plan(analyze(local(Path(sys.argv[2]))))
+    run = analyze(local(Path(sys.argv[2])))
+    result = plan(run)
+    result["unknown"] = [[a,b] for a,b,k in run["rows"] if k=="?"]
 print(json.dumps(result, allow_nan=False))
 `;
 
@@ -27,6 +29,7 @@ const schema = z.object({
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
   state: z.literal('ok'),
   duration: seconds.positive(),
+  unknown: z.array(z.tuple([seconds, seconds])).optional(),
   speech: z.array(z.tuple([seconds, seconds, z.string().regex(/^V[1-9]\d*$/)])),
   exclusions: z.array(
     z.object({
@@ -48,6 +51,12 @@ export function parseVoicePlan(value: unknown, sha256: string): VoicePlan {
   // Both timelines must be ordered and mutually disjoint. In particular,
   // never give a word permission to cross an explicit veto.
   let last = 0;
+  for (const [a, b] of plan.unknown ?? []) {
+    if (a < last || a >= b || b > plan.duration + 0.0005)
+      throw new Error('Invalid unknown voice intervals.');
+    last = b;
+  }
+  last = 0;
   for (const { start, end } of plan.exclusions) {
     if (start < last || start >= end || end > plan.duration)
       throw new Error('Invalid local exclusions.');

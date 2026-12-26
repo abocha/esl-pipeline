@@ -72,12 +72,12 @@ import { parseVoicePlan } from '../src/infrastructure/voice-lab.js';
 
 describe('application/process-transcribe-job', () => {
   describe('local mixed-recording dialogue', () => {
-    function acousticClaim(id: string) {
+    function acousticClaim(id: string, profile = ACOUSTIC_ELEVENLABS_PROFILE) {
       transcriptionRuns.claim.mockResolvedValueOnce({
         id,
         recordingId: id,
         provider: 'elevenlabs',
-        requestProfile: ACOUSTIC_ELEVENLABS_PROFILE,
+        requestProfile: profile,
         claimToken: 'claim-token',
         submissionSlotsReserved: 0,
       });
@@ -96,6 +96,73 @@ describe('application/process-transcribe-job', () => {
       ],
       exclusions: [{ start: 8, end: 19, reason: 'extra' }],
     };
+
+    function hybrid(unknown: number[][] | undefined, guestSeconds = 0) {
+      const speech = Array.from({ length: 6 }, (_, i) => [i * 6, i * 6 + 5, i % 2 ? 'V2' : 'V1']);
+      const map = parseVoicePlan(
+        {
+          ...plan,
+          duration: 90,
+          unknown,
+          speech: [...speech, [36, 40, 'V1'], [41, 48, 'V1'], [48, 65, 'V2'], [82, 87, 'V1']],
+          exclusions: [{ start: 66, end: 81, reason: 'extra' }],
+        },
+        sha256,
+      );
+      const word = (speaker: number, start: number, end: number, text: string) => ({
+        speaker,
+        start,
+        end,
+        text,
+      });
+      const segments = [
+        ...speech.map((_, i) => word(i % 2, i * 6, i * 6 + 5, 'live')),
+        word(0, 35.9, 36.3, 'edge'),
+        word(0, 38, 38, 'point'),
+        word(0, 40.3, 40.6, 'pause'),
+        word(0, 47.9, 48.1, 'BAD-cross'),
+        word(1, 48, 48, 'BAD-point'),
+        word(0, 48.1, 48.5, 'BAD-conflict'),
+        word(9, 49, 49 + guestSeconds, 'BAD-actor'),
+        word(2, 66, 70, 'BAD-video'),
+        word(3, 70, 76, 'BAD-video'),
+        word(4, 76, 80, 'BAD-narrator'),
+        word(0, 80, 80, 'BAD-shared'),
+        word(4, 82, 82.5, 'BAD-tail'),
+        word(0, 83, 84, 'return'),
+      ];
+      return alignMixedDialogue(
+        {
+          provider: 'elevenlabs',
+          model: 'scribe_v3',
+          language: 'auto',
+          text: 'raw',
+          fallbackUsed: false,
+          rawResponse: null,
+          segments,
+        },
+        map,
+      );
+    }
+
+    it('recovers corroborated boundaries but excludes a multi-actor video and role conflicts', () => {
+      const result = hybrid([]);
+      expect(result.text).toContain('edge point pause');
+      expect(result.text).toContain('return');
+      expect(result.text).not.toContain('BAD');
+      expect(result.summary?.dialogue).toMatchObject({ paired: true, recovered: 3 });
+    });
+    it('does not interpolate through unknown speech or when the old plan lacks unknown intervals', () => {
+      expect(hybrid([[40.7, 40.9]]).text).not.toContain('pause');
+      expect(hybrid([[35.8, 36]]).text).not.toContain('edge');
+      expect(hybrid(undefined).summary?.dialogue).toMatchObject({ recovered: 0 });
+    });
+    it('keeps vetoes when a long additional actor makes the reverse mapping uncertain', () => {
+      const result = hybrid([], 12);
+      expect(result.summary?.dialogue).toMatchObject({ paired: false, recovered: 0 });
+      expect(result.text).not.toContain('BAD');
+      expect(result.text).toContain('return');
+    });
 
     it.each([
       [0, 1, 2, 3],
@@ -291,24 +358,27 @@ describe('application/process-transcribe-job', () => {
       }
     });
 
-    it('does not downgrade a queued acoustic request after a worker configuration change', async () => {
-      const recording = createRecording('restarted');
-      acousticClaim(recording.id);
-      transcriptionRuns.reserve.mockClear();
-      const submit = vi.fn();
-      await processTranscribeJob(
-        { recordingId: recording.id },
-        {
-          config: createConfig(),
-          storage: createStorageStub(),
-          sttTranscribe: submit,
-          recordings: { getById: async () => recording, updateStatus: vi.fn() },
-          publishEvent: vi.fn(),
-        },
-      );
-      expect(transcriptionRuns.reserve).not.toHaveBeenCalled();
-      expect(submit).not.toHaveBeenCalled();
-    });
+    it.each([ACOUSTIC_ELEVENLABS_PROFILE, 'mixed-recording-elevenlabs-auto-dialogue-v1'])(
+      'does not downgrade a queued %s request after a worker configuration change',
+      async (profile) => {
+        const recording = createRecording('restarted');
+        acousticClaim(recording.id, profile);
+        transcriptionRuns.reserve.mockClear();
+        const submit = vi.fn();
+        await processTranscribeJob(
+          { recordingId: recording.id },
+          {
+            config: createConfig(),
+            storage: createStorageStub(),
+            sttTranscribe: submit,
+            recordings: { getById: async () => recording, updateStatus: vi.fn() },
+            publishEvent: vi.fn(),
+          },
+        );
+        expect(transcriptionRuns.reserve).not.toHaveBeenCalled();
+        expect(submit).not.toHaveBeenCalled();
+      },
+    );
   });
 
   it('projects a committed terminal failure after all three submission slots are exhausted', async () => {

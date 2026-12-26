@@ -155,7 +155,7 @@ current topology set only `deepgram` is valid; per-request support overrides rem
 ### Local acoustic profile
 
 In development only, an explicit `ESL_STT_VOICE_LAB_DIR` selects
-`mixed-recording-elevenlabs-auto-dialogue-v1` for mixed ElevenLabs jobs. Configure the same
+`mixed-recording-elevenlabs-auto-dialogue-v2` for mixed ElevenLabs jobs. Configure the same
 profile on the API and worker. A mismatch stops the run before a provider reservation. This
 profile cannot reuse a legacy transcript cache entry. Reopening an existing assignment still
 resumes its original recording and transcript.
@@ -170,12 +170,27 @@ renews the run lease and precedes reservation. An unusable plan terminates the r
 submitting audio or falling back to the legacy profile.
 
 The request keeps word timestamps and diarization, omitting the requested speaker count.
-Structural word validation precedes filtering. A positive-duration word must fit entirely
-in one accepted acoustic interval. As an additional veto, a label with at least two seconds
+Structural word validation precedes filtering. A positive-duration word fully contained
+in one accepted acoustic interval supplies evidence. As an additional veto, a label with at least two seconds
 inside listening exercises and at least three times as much speech inside as outside is
-withheld even outside them. This conservative heuristic can drop real answers. Two different
-provider labels can map to the same voice, and one label can span both voices. The worker
-coalesces words only afterwards, rechecks exactly two final tracks and stores only filtered
+withheld even outside them. This conservative heuristic can drop real answers.
+
+Each Scribe label needs at least ten seconds of evidence across three conversational turns,
+with at least 90% of its supported time on one voice. Multiple labels may support one voice.
+Contradictions with an established label are omitted. Once both voices have established
+labels, unconfirmed labels are suppressed even if confidence drops. Otherwise the fallback
+requires full containment. Neither path assumes a label number identifies a role.
+
+Only when established labels explain at least 80% of supported word time for **each**
+participant may a matching label recover a point inside a single voice, a word at least
+half covered by one voice, or a short pause between matching spans (at most 1.5 seconds,
+at most 0.75 seconds from either edge). Unknown speech and excluded exercises veto recovery.
+Older lab plans without the unknown timeline cannot recover words. The acoustic plan schema
+remains `auto-dialogue-v1` with an optional `unknown` list. The request profile version
+prevents reuse of previous strict results. Summary diagnostics include `paired`,
+`corroboratedLabels`, `conflicts` and `recovered`.
+
+The worker coalesces words after arbitration, rechecks exactly two final tracks and stores only filtered
 speech in the transcript and speaker artifacts. Provider audio events are omitted on this
 path. The existing optional raw-response archive remains unfiltered and separate.
 The summary records aggregate counts under `dialogue` with `providerSpeakerCount`,

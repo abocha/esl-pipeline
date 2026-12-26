@@ -172,8 +172,9 @@ async function processTranscribeJobWithinFence(
     sttRequestProfile = route.profile;
     providerModel = configuredSttModel(config, sttProvider);
     if (
-      (claimed.requestProfile === ACOUSTIC_ELEVENLABS_PROFILE) !==
-      (route.profile === ACOUSTIC_ELEVENLABS_PROFILE)
+      claimed.requestProfile !== route.profile &&
+      (claimed.requestProfile.startsWith('mixed-recording-elevenlabs-auto-dialogue-') ||
+        route.profile === ACOUSTIC_ELEVENLABS_PROFILE)
     ) {
       throw new Error('The worker and the recording disagree on acoustic analysis.');
     }
