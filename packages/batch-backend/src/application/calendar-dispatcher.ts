@@ -97,6 +97,19 @@ async function acceptCalendarCreate(
         await lockCalendarConnection(client, op.connection_id, op.connection_generation),
         binding.id,
       );
+    if (op.idempotency_key.startsWith('portal:')) {
+      // A recovered event can retain its markers even when no booked lesson was projected.
+      const projected = await client.query(
+        `SELECT 1 FROM portal_booking_requests r
+         JOIN calendar_lesson_bindings b ON b.schedule_binding_id=$2
+         JOIN student_lessons l ON l.id=b.lesson_id
+         WHERE r.operation_id=$1 AND l.workspace_id=$3 AND l.student_id=$4
+           AND l.status='scheduled' AND l.schedule_hidden_at IS NULL
+           AND l.starts_at=r.starts_at AND l.duration_minutes=r.duration_minutes`,
+        [op.id, binding.id, op.workspace_id, op.student_id],
+      );
+      if (!projected.rowCount) throw new CalendarError('booking_confirmation_unavailable');
+    }
     await client.query(
       "UPDATE calendar_operations SET state='succeeded',event_url=$3,error_code=NULL,lease_token=NULL,lease_expires_at=NULL,updated_at=now() WHERE id=$1 AND lease_token=$2",
       [op.id, op.lease_token, safeCalendarEventUrl(event.htmlLink)],

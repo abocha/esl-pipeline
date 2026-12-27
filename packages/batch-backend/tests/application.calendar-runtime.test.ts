@@ -255,6 +255,76 @@ describePg('Calendar durable runtime with PostgreSQL and a controlled provider',
     await closePgPool();
   });
 
+  for (const scenario of ['cancelled', 'past', 'resized']) {
+    it(`holds a ${scenario} booking for review after recovery`, async ({ onTestFinished }) => {
+      onTestFinished(() => {
+        vi.useRealTimers();
+        vi.unstubAllEnvs();
+      });
+      vi.stubEnv('STUDENT_PORTAL_ENABLED', 'true');
+      vi.stubEnv('STUDENT_BOOKING_ENABLED', 'true');
+      vi.stubEnv('STUDENT_BOOKING_NOTICES_ENABLED', 'true');
+      const token = portalToken();
+      const email = student + '@example.test';
+      await q(
+        'INSERT INTO student_portal_enrollments(student_id,workspace_id,email,booking_enabled,schedule_notifications) VALUES($1,$2,$3,true,true)',
+        [student, workspace, email],
+      );
+      const identity = { subject: student, email, googleControlsMailbox: true };
+      await portalStore.startSession(identity, token);
+      await q('INSERT INTO portal_booking_rules(workspace_id,approved_by,rules) VALUES($1,$2,$3)', [
+        workspace,
+        owner,
+        {
+          ...defaultRules,
+          horizon: 4,
+          weekly: Array.from({ length: 7 }, (_, weekday) => ({
+            weekday,
+            start: '09:00',
+            end: '17:00',
+          })),
+        },
+      ]);
+      const f = providerFixture();
+      const provider = { ...f.provider, busyEvents: async () => ({ items: [] }) };
+      const startsAt = (await bookingView(token, undefined, provider)).slots[0]!;
+      const action = { action: 'book' as const, key: randomUUID(), startsAt };
+      const request = await submitBooking(token, action, provider);
+      f.insert.mockImplementationOnce(async (_c, _g, event) => {
+        const recovered = confirmed(event, {
+          status: scenario === 'cancelled' ? 'cancelled' : 'confirmed',
+          etag: 'v2',
+        });
+        if (scenario === 'resized') {
+          const dateTime = new Date(Date.parse(startsAt) + 30 * 60000).toISOString();
+          recovered.end = { dateTime };
+        }
+        f.events.set(recovered.id, recovered);
+        throw new GoogleCalendarError('provider_unavailable', true);
+      });
+      await dispatchCalendarWork(provider, 1);
+      if (scenario === 'past') {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(Date.parse(startsAt) + 60000);
+      }
+      await q('UPDATE calendar_operations SET due_at=now() WHERE workspace_id=$1', [workspace]);
+      await dispatchCalendarWork(provider, 1);
+      expect(f.get).toHaveBeenCalledTimes(1);
+      expect(f.insert).toHaveBeenCalledTimes(1);
+      expect((await submitBooking(token, action, provider)).state).toBe('needs_review');
+      const lessons = await q('SELECT id FROM student_lessons WHERE workspace_id=$1', [workspace]);
+      expect(lessons.rowCount).toBe(0);
+      const bindings = await q('SELECT id FROM calendar_schedule_bindings WHERE workspace_id=$1', [
+        workspace,
+      ]);
+      expect(bindings.rowCount).toBe(0);
+      const notices = await q('SELECT request_id FROM portal_booking_notices WHERE request_id=$1', [
+        request.id,
+      ]);
+      expect(notices.rowCount).toBe(0);
+    });
+  }
+
   it('serializes concurrent claims, survives a lost move response, and leaves late changes and credits to the teacher', async ({
     onTestFinished,
   }) => {
