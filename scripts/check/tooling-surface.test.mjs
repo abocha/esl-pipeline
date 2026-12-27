@@ -157,8 +157,8 @@ test('Biome config keeps the intentional React, hook, and test protections', () 
   });
   assert.equal(biomeConfig.linter.rules.suspicious.noFocusedTests, 'error');
   assert.equal(biomeConfig.linter.rules.suspicious.noSkippedTests, 'warn');
-  assert.equal(biomeConfig.linter.rules.nursery.noConditionalExpect, 'warn');
-  assert.equal(biomeConfig.linter.rules.nursery.noIdenticalTestTitle, 'error');
+  assert.equal(biomeConfig.linter.rules.suspicious.noConditionalExpect, 'warn');
+  assert.equal(biomeConfig.linter.rules.suspicious.noIdenticalTestTitle, 'error');
   assert.equal(
     biomeConfig.overrides.find((override) =>
       override.includes.includes('packages/batch-frontend/src/context/**/*.{ts,tsx}'),

@@ -28,7 +28,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@deepgram/sdk": "^5.14.0",
+    "@deepgram/sdk": "^5.24.0",
     "@esl-pipeline/stt-core": "workspace:*"
   },
   "devDependencies": {

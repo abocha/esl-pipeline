@@ -39,8 +39,8 @@
     "@esl-pipeline/contracts": "workspace:*",
     "@esl-pipeline/provider-runtime": "workspace:*",
     "@esl-pipeline/tts-core": "workspace:*",
-    "@google-cloud/text-to-speech": "^7.1.1",
-    "js-yaml": "^5.6.0"
+    "@google-cloud/text-to-speech": "^7.3.1",
+    "js-yaml": "^5.6.1"
   },
   "devDependencies": {
     "@types/node": "^24.19.2",

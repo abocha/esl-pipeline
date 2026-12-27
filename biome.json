@@ -1,5 +1,5 @@
 {
-  "$schema": "https://biomejs.dev/schemas/2.5.15/schema.json",
+  "$schema": "https://biomejs.dev/schemas/2.6.12/schema.json",
   "vcs": {
     "enabled": true,
     "clientKind": "git",
@@ -63,14 +63,12 @@
       "suspicious": {
         "noArrayIndexKey": "off",
         "noAssignInExpressions": "off",
+        "noConditionalExpect": "warn",
         "noFocusedTests": "error",
+        "noIdenticalTestTitle": "error",
         "noImplicitAnyLet": "off",
         "noMisleadingCharacterClass": "off",
         "noSkippedTests": "warn"
-      },
-      "nursery": {
-        "noConditionalExpect": "warn",
-        "noIdenticalTestTitle": "error"
       }
     }
   },
@@ -84,6 +82,7 @@
       "linter": {
         "rules": {
           "correctness": {
+            "noComponentHookFactories": "warn",
             "noUnusedFunctionParameters": "off"
           },
           "style": {
