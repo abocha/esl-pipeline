@@ -12,6 +12,7 @@ export function formatTutorTime(
     hour: 'numeric',
     minute: '2-digit',
   },
+  locale = 'en-US',
 ): string {
   if (!value || !timezone) return '—';
 
@@ -19,7 +20,7 @@ export function formatTutorTime(
 
   if (Number.isNaN(date.getTime())) return '—';
 
-  return new Intl.DateTimeFormat('en-US', {
+  return new Intl.DateTimeFormat(locale, {
     ...options,
     timeZone: normalizeTimezone(timezone) ?? timezone,
   }).format(date);
