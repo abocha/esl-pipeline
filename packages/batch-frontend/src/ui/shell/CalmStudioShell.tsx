@@ -21,6 +21,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { flushSync } from 'react-dom';
 import {
   Link,
   NavLink,
@@ -134,10 +135,33 @@ export function CalmStudioShell({
     return () => media.removeEventListener('change', respond);
   }, []);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
-  const closeMenu = () => {
-    setMenuOpen(false);
-    menuButtonRef.current?.focus();
+  const menuCloseRef = useRef<HTMLButtonElement>(null);
+  // Commit first: focus cannot enter the drawer or the page behind it while either is inert/hidden.
+  const openMenu = () => {
+    flushSync(() => setMenuOpen(true));
+    menuCloseRef.current?.focus();
   };
+  const closeMenu = useCallback(() => {
+    flushSync(() => setMenuOpen(false));
+    menuButtonRef.current?.focus();
+  }, []);
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') closeMenu();
+    };
+    // The drawer exists only at this width; leaving it open would keep the wider page inert.
+    const media = window.matchMedia?.('(max-width: 720px)');
+    const onWidthChange = () => {
+      if (!media?.matches) setMenuOpen(false);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    media?.addEventListener('change', onWidthChange);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      media?.removeEventListener('change', onWidthChange);
+    };
+  }, [menuOpen, closeMenu]);
   const navigate = useNavigate();
   const dataRouterContext = useContext(UNSAFE_DataRouterContext);
   const navigationGuardRef = useRef<NavigationGuard | null>(null);
@@ -150,7 +174,7 @@ export function CalmStudioShell({
   );
   const handleWorkspaceNavigation = useCallback(
     (event: MouseEvent<HTMLAnchorElement>, to: string) => {
-      setMenuOpen(false);
+      if (menuOpen) closeMenu();
       if (
         event.defaultPrevented ||
         event.button !== 0 ||
@@ -169,10 +193,11 @@ export function CalmStudioShell({
         if (allowed) navigate(to);
       });
     },
-    [dataRouterContext, navigate],
+    [closeMenu, dataRouterContext, menuOpen, navigate],
   );
 
   const handleLogout = useCallback(() => {
+    if (menuOpen) closeMenu();
     const guard = navigationGuardRef.current;
     if (!guard) {
       onLogout();
@@ -181,7 +206,7 @@ export function CalmStudioShell({
     void guard().then((allowed) => {
       if (allowed) onLogout();
     });
-  }, [onLogout]);
+  }, [closeMenu, menuOpen, onLogout]);
 
   const brandContents = (
     <>
@@ -212,6 +237,7 @@ export function CalmStudioShell({
         <a
           className="calm-shell__skip"
           href="#main-content"
+          inert={menuOpen}
           onClick={(event) => {
             event.preventDefault();
             document.getElementById('main-content')?.focus();
@@ -220,31 +246,26 @@ export function CalmStudioShell({
           Skip to main content
         </a>
 
-        <header className="calm-shell__topbar">
+        <header className="calm-shell__topbar" inert={menuOpen}>
           <button
             ref={menuButtonRef}
             className="calm-shell__menu-button"
             type="button"
-            aria-label={menuOpen ? 'Close workspace menu' : 'Open workspace menu'}
+            aria-label="Open workspace menu"
             aria-expanded={menuOpen}
             aria-controls="workspace-navigation"
-            onClick={() => setMenuOpen((open) => !open)}
+            onClick={openMenu}
           >
-            {menuOpen ? <X aria-hidden="true" /> : <Menu aria-hidden="true" />}
+            <Menu aria-hidden="true" />
           </button>
           <div className="calm-shell__mobile-brand">{brand}</div>
         </header>
 
-        <aside
-          className="calm-shell__rail"
-          id="workspace-navigation"
-          onKeyDown={(event) => {
-            if (event.key === 'Escape' && menuOpen) closeMenu();
-          }}
-        >
+        <aside className="calm-shell__rail" id="workspace-navigation">
           <div className="calm-shell__brand">
             {brand}
             <button
+              ref={menuCloseRef}
               className="calm-shell__rail-toggle"
               type="button"
               aria-label={
@@ -261,7 +282,7 @@ export function CalmStudioShell({
                     ? 'Collapse main navigation'
                     : 'Expand main navigation'
               }
-              aria-expanded={railExpanded}
+              aria-expanded={menuOpen ? undefined : railExpanded}
               onClick={menuOpen ? closeMenu : toggleRail}
             >
               {menuOpen ? (
@@ -349,11 +370,12 @@ export function CalmStudioShell({
             type="button"
             className="calm-shell__scrim"
             aria-label="Close workspace menu"
+            tabIndex={-1}
             onClick={closeMenu}
           />
         ) : null}
 
-        <main id="main-content" className="calm-shell__main" tabIndex={-1}>
+        <main id="main-content" className="calm-shell__main" tabIndex={-1} inert={menuOpen}>
           {logoutError && (
             <p role="alert" className="calm-shell__logout-error">
               {logoutError}

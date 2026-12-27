@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import {
   createMemoryRouter,
   MemoryRouter,
@@ -169,5 +169,92 @@ describe('CalmStudioShell', () => {
     await Promise.resolve();
 
     expect(onLogout).not.toHaveBeenCalled();
+  });
+
+  describe('mobile workspace menu', () => {
+    function renderShell(props: { onLogout?: () => void; allow?: boolean } = {}) {
+      const { container } = render(
+        <MemoryRouter>
+          <CalmStudioShell
+            user={{ id: 'teacher-1', email: 'teacher@example.com', role: 'user', isActive: true }}
+            onLogout={props.onLogout ?? vi.fn()}
+          >
+            <GuardedAssignment allow={props.allow ?? true} />
+          </CalmStudioShell>
+        </MemoryRouter>,
+      );
+      const opener = screen.getByRole('button', { name: 'Open workspace menu' });
+      return {
+        opener,
+        main: container.querySelector('main') as HTMLElement,
+        topbar: container.querySelector('header') as HTMLElement,
+      };
+    }
+
+    it('moves focus into the menu, inerts the page and restores both on Escape', () => {
+      const { opener, main, topbar } = renderShell();
+      fireEvent.click(opener);
+
+      expect(opener.getAttribute('aria-expanded')).toBe('true');
+      expect(document.activeElement?.getAttribute('aria-label')).toBe('Close workspace menu');
+      expect(main.hasAttribute('inert')).toBe(true);
+      expect(topbar.hasAttribute('inert')).toBe(true);
+
+      // Tapping blank drawer space leaves focus on the body; Escape must still work.
+      (document.activeElement as HTMLElement).blur();
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+
+      expect(opener.getAttribute('aria-expanded')).toBe('false');
+      expect(document.activeElement).toBe(opener);
+      expect(main.hasAttribute('inert')).toBe(false);
+      expect(topbar.hasAttribute('inert')).toBe(false);
+    });
+
+    it('returns focus to the opener when a guard keeps the teacher on the page', async () => {
+      const { opener, main } = renderShell({ allow: false });
+      fireEvent.click(opener);
+      fireEvent.click(screen.getByRole('link', { name: 'Students' }));
+      await Promise.resolve();
+
+      expect(screen.getByTestId('route').textContent).toBe('/');
+      expect(document.activeElement).toBe(opener);
+      expect(main.hasAttribute('inert')).toBe(false);
+    });
+
+    it('closes before logout so its guard and errors are reachable on the page', () => {
+      const onLogout = vi.fn();
+      const { opener, main } = renderShell({ onLogout, allow: false });
+      fireEvent.click(opener);
+      fireEvent.click(screen.getByRole('button', { name: 'Logout' }));
+
+      expect(opener.getAttribute('aria-expanded')).toBe('false');
+      expect(main.hasAttribute('inert')).toBe(false);
+      expect(onLogout).not.toHaveBeenCalled();
+    });
+
+    it('closes when the viewport outgrows the drawer', () => {
+      let matches = true;
+      const listeners = new Set<() => void>();
+      vi.stubGlobal('matchMedia', () => ({
+        get matches() {
+          return matches;
+        },
+        addEventListener: (_: string, listener: () => void) => listeners.add(listener),
+        removeEventListener: (_: string, listener: () => void) => listeners.delete(listener),
+      }));
+      try {
+        const { opener, main } = renderShell();
+        fireEvent.click(opener);
+        matches = false;
+        act(() => {
+          for (const listener of [...listeners]) listener();
+        });
+
+        expect(opener.getAttribute('aria-expanded')).toBe('false');
+        expect(main.hasAttribute('inert')).toBe(false);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
   });
 });

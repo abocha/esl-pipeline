@@ -57,13 +57,15 @@
 .calm-shell--v2 .minimal-preview-attention:not(:disabled) {
   animation: none;
 }
-.calm-shell--v2.calm-shell--collapsed {
-  --rail-width: 72px;
-  grid-template-columns: 72px minmax(0, 1fr);
-}
-.calm-shell--v2.calm-shell--collapsed .calm-shell__nav-link {
-  justify-content: center;
-  padding: 12px;
+@media (width > 720px) {
+  .calm-shell--v2.calm-shell--collapsed {
+    --rail-width: 72px;
+    grid-template-columns: 72px minmax(0, 1fr);
+  }
+  .calm-shell--v2.calm-shell--collapsed .calm-shell__nav-link {
+    justify-content: center;
+    padding: 12px;
+  }
 }
 .calm-shell--v2 .business-dashboard-header h1 {
   font-size: 30px;
@@ -183,17 +185,8 @@
   font-size: 16px;
   font-weight: 650;
 }
-.calm-shell--v2.calm-shell--collapsed .calm-shell__rail .calm-shell__brand-home {
-  display: none;
-}
-@media (max-width: 720px) {
-  .calm-shell--v2 .calm-shell__rail {
-    visibility: hidden;
-  }
-  .calm-shell--v2.calm-shell--menu-open .calm-shell__rail {
-    visibility: visible;
-  }
-  .calm-shell--v2.calm-shell--menu-open .calm-shell__rail .calm-shell__brand-home {
-    display: inline-flex;
+@media (width > 720px) {
+  .calm-shell--v2.calm-shell--collapsed .calm-shell__rail .calm-shell__brand-home {
+    display: none;
   }
 }
