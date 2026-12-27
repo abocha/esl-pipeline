@@ -44,6 +44,23 @@ describe('AssignmentWorkflow responsive contract', () => {
     expect(css).toContain('min-height: var(--cs-control-primary)');
   });
 
+  it('fits every progress step without a forced scrolling width', () => {
+    const css = readFileSync(
+      join(process.cwd(), 'src/ui/assignments/AssignmentWorkflow.css'),
+      'utf8',
+    );
+    const progressRules = [...css.matchAll(/__progress[^{}]*\{([^}]*)\}/g)].map(([, body]) => body);
+
+    expect(progressRules.length).toBeGreaterThan(0);
+    for (const body of progressRules) {
+      expect(body).not.toMatch(/min-width:\s*\d+px/);
+      expect(body).not.toContain('overflow-x');
+    }
+    // Compact steps follow the strip's own width, so an expanded rail cannot squeeze the labels.
+    expect(css).toContain('container: assignment-progress / inline-size');
+    expect(css).toMatch(/@container assignment-progress[\s\S]*?flex: 0 0 44px/);
+  });
+
   it('does not use off-screen positioning to hide inactive workflow steps', () => {
     const cssPath = join(process.cwd(), 'src/ui/assignments/AssignmentWorkflow.css');
     const css = readFileSync(cssPath, 'utf8');

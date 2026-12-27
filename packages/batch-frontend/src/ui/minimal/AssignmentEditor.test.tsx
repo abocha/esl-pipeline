@@ -1,4 +1,5 @@
 import { act, createEvent, fireEvent, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -123,6 +124,153 @@ describe('current AssignmentV1 workbook editor', () => {
     expect(screen.getByRole('button', { name: 'Practice' }).getAttribute('aria-current')).toBe(
       'page',
     );
+  });
+
+  describe('on-demand section outline', () => {
+    const toggle = () => screen.getByRole('button', { name: /^(Section: |Jump to section)/ });
+    const expanded = () => toggle().getAttribute('aria-expanded');
+    const frame = () =>
+      act(async () => {
+        await new Promise(requestAnimationFrame);
+      });
+
+    it('names the current section and controls the one shared outline', () => {
+      setup(editorFixture(), false, 'Your goal');
+      const nav = screen.getByRole('navigation', { name: 'Assignment sections' });
+      expect(toggle().getAttribute('aria-controls')).toBe(nav.id);
+      expect(toggle().getAttribute('aria-label')).toBe('Section: Your goal');
+      expect(expanded()).toBe('false');
+      click('Make it natural');
+      expect(toggle().getAttribute('aria-label')).toBe('Section: Practice · Make it natural');
+      click('Teacher notes');
+      expect(toggle().getAttribute('aria-label')).toBe('Section: Teacher notes');
+    });
+
+    it('closes after a choice and returns focus to the toggle without losing edits', async () => {
+      const h = setup(editorFixture(), false, 'Your goal');
+      edit('Goal', 'A revised goal.');
+      fireEvent.click(toggle());
+      expect(expanded()).toBe('true');
+      click('Listen and read');
+      await frame();
+      expect(expanded()).toBe('false');
+      expect(document.activeElement).toBe(toggle());
+      expect(screen.getByRole('heading', { name: 'Listen and read' })).toBeTruthy();
+      expect(h.current().mission.goal).toBe('A revised goal.');
+    });
+
+    it('closes on Escape, an outside press, or focus moving into the workbook', () => {
+      setup(editorFixture(), false, 'Your goal');
+      const nav = screen.getByRole('navigation', { name: 'Assignment sections' });
+      const lastSection = within(nav).getAllByRole('button').at(-1)!;
+
+      fireEvent.click(toggle());
+      act(() => lastSection.focus());
+      fireEvent.keyDown(lastSection, { key: 'Escape' });
+      expect(expanded()).toBe('false');
+      expect(document.activeElement).toBe(toggle());
+
+      fireEvent.click(toggle());
+      fireEvent.pointerDown(lastSection);
+      expect(expanded()).toBe('true');
+      fireEvent.pointerDown(screen.getByRole('heading', { name: 'Your goal' }));
+      expect(expanded()).toBe('false');
+
+      fireEvent.click(toggle());
+      act(() => lastSection.focus());
+      const goal = screen.getByRole('textbox', { name: 'Goal' });
+      act(() => goal.focus());
+      expect(expanded()).toBe('false');
+      expect(document.activeElement).toBe(goal);
+    });
+
+    it('jumps within the learner preview and leaves it for tutor-only sections', async () => {
+      setup(editorFixture(), false, 'Your goal');
+      click('Learner view');
+      expect(toggle().textContent).toBe('Jump to section');
+      fireEvent.click(toggle());
+      click('Your task');
+      await frame();
+      expect(expanded()).toBe('false');
+      expect(screen.queryByRole('textbox')).toBeNull();
+      fireEvent.click(toggle());
+      click('Assignment details');
+      await frame();
+      expect(screen.getByRole('heading', { name: 'Assignment details' })).toBeTruthy();
+      expect(toggle().getAttribute('aria-label')).toBe('Section: Assignment details');
+    });
+
+    it('tabs from the toggle into the outline and closes when the view changes', async () => {
+      const user = userEvent.setup();
+      setup(editorFixture(), false, 'Your goal');
+      const nav = screen.getByRole('navigation', { name: 'Assignment sections' });
+      await user.click(toggle());
+      await user.tab();
+      expect(document.activeElement).toBe(within(nav).getAllByRole('button')[0]);
+      expect(expanded()).toBe('true');
+      await user.tab({ shift: true });
+      expect(document.activeElement).toBe(toggle());
+
+      act(() => screen.getByRole('button', { name: 'Learner view' }).focus());
+      await user.keyboard('{Enter}');
+      expect(expanded()).toBe('false');
+      expect(toggle().textContent).toBe('Jump to section');
+    });
+
+    it('offsets by the taller first-row block and closes once the phone layout ends', () => {
+      let resize = () => {};
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          constructor(callback: () => void) {
+            resize = callback;
+          }
+          observe() {}
+          disconnect() {}
+        },
+      );
+      try {
+        const { container } = render(
+          <AssignmentEditor
+            text={JSON.stringify(editorFixture())}
+            onChange={vi.fn()}
+            validationContext={context}
+            saveStatus="Saved"
+            toolbarActions={<button type="button">Generate</button>}
+          />,
+        );
+        const place = (selector: string, height: number) =>
+          Object.defineProperties(container.querySelector(selector)!, {
+            offsetTop: { value: 8 },
+            offsetHeight: { value: height },
+          });
+        const lead = () =>
+          container
+            .querySelector<HTMLElement>('.assignment-editor')!
+            .style.getPropertyValue('--assignment-editor-toolbar-lead');
+        const renderToggle = (rendered: boolean) =>
+          Object.defineProperty(toggle(), 'offsetParent', {
+            configurable: true,
+            value: rendered ? document.body : null,
+          });
+        place('.assignment-editor-title', 40);
+        place('.assignment-editor-toolbar-actions', 44);
+
+        renderToggle(true);
+        act(() => resize());
+        expect(lead()).toBe('52px');
+        fireEvent.click(toggle());
+        act(() => resize());
+        expect(expanded()).toBe('true');
+
+        renderToggle(false);
+        act(() => resize());
+        expect(lead()).toBe('0px');
+        expect(expanded()).toBe('false');
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
   });
 
   it('toggles whole-node boundary selections repeatedly and preserves markup through Undo/Redo', () => {

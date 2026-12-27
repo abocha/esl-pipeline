@@ -3,6 +3,7 @@ import {
   ArrowRight,
   ArrowUp,
   Check,
+  ChevronDown,
   GripVertical,
   Headphones,
   Highlighter,
@@ -23,6 +24,7 @@ import React, {
   createContext,
   useContext,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -583,6 +585,10 @@ const pathRoute = (path: EditorPath) =>
         teacherRationale: 'notes',
         teacherFollowUp: 'notes',
       }[String(path[0])] ?? 'goal');
+const practiceLabel = (assignment: EditableAssignmentV1, index: number) => {
+  const title = assignment.practice[index]?.title;
+  return title ? assignmentPlainText(title) : `Part ${index + 1}`;
+};
 export function AssignmentEditor({
   text,
   onChange,
@@ -602,17 +608,25 @@ export function AssignmentEditor({
     [history, setHistory] = useState<History>({ past: [], future: [] }),
     [floating, setFloating] = useState<EditorSelection | null>(null),
     [notice, setNotice] = useState<string | null>(null),
+    [sectionsOpen, setSectionsOpen] = useState(false),
     [drag, setDrag] = useState<Drag | null>(null);
+  const outlineId = useId();
   const typing = useRef<{ key: string; time: number } | null>(null),
     fields = useRef(new Map<string, EditorTextHandle>()),
     focus = useRef<Focus | null>(null),
     focusFrame = useRef<number | null>(null),
     root = useRef<HTMLDivElement>(null),
     toolbar = useRef<HTMLElement>(null),
+    titleBlock = useRef<HTMLDivElement>(null),
+    actionsBlock = useRef<HTMLDivElement>(null),
+    sectionsToggle = useRef<HTMLButtonElement>(null),
+    outline = useRef<HTMLElement>(null),
+    content = useRef<HTMLDivElement>(null),
     formatButton = useRef<HTMLButtonElement>(null),
     dragging = useRef<{ x: number; y: number; moved: boolean; state: Drag } | null>(null),
     suppressClick = useRef(false),
     dragCleanup = useRef<(() => void) | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: switching views resizes the toolbar; remeasure before the preview scrolls to its section.
   useLayoutEffect(() => {
     const host = root.current;
     const bar = toolbar.current;
@@ -622,6 +636,14 @@ export function AssignmentEditor({
         '--assignment-editor-toolbar-height',
         `${bar.getBoundingClientRect().height}px`,
       );
+      // Only the phone layout renders the section toggle. Its first row (title and actions)
+      // scrolls away; the row gap below it stays as the stuck toolbar's top padding.
+      const phone = Boolean(sectionsToggle.current?.offsetParent);
+      const bottom = (block: HTMLElement | null) =>
+        block ? block.offsetTop + block.offsetHeight : 0;
+      const lead = phone ? Math.max(bottom(titleBlock.current), bottom(actionsBlock.current)) : 0;
+      host.style.setProperty('--assignment-editor-toolbar-lead', `${lead}px`);
+      if (!phone) setSectionsOpen(false);
     };
     measure();
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
@@ -629,8 +651,19 @@ export function AssignmentEditor({
     return () => {
       observer?.disconnect();
       host.style.removeProperty('--assignment-editor-toolbar-height');
+      host.style.removeProperty('--assignment-editor-toolbar-lead');
     };
-  }, [hasAssignment]);
+  }, [hasAssignment, learnerView]);
+  useEffect(() => {
+    if (!sectionsOpen) return;
+    const close = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (!outline.current?.contains(target) && !sectionsToggle.current?.contains(target))
+        setSectionsOpen(false);
+    };
+    document.addEventListener('pointerdown', close);
+    return () => document.removeEventListener('pointerdown', close);
+  }, [sectionsOpen]);
   const scheduleFocus = (work: () => void) => {
     if (focusFrame.current !== null) cancelAnimationFrame(focusFrame.current);
     focusFrame.current = requestAnimationFrame(() => {
@@ -807,16 +840,24 @@ export function AssignmentEditor({
     select(null);
     typing.current = null;
     window.getSelection()?.removeAllRanges();
-    if (learnerView) {
-      if (next === 'metadata' || next === 'notes') setLearnerView(false);
-      else scheduleFocus(() => scrollPreview(next));
-    }
+    const staysInPreview = learnerView && next !== 'metadata' && next !== 'notes';
+    if (learnerView && !staysInPreview) setLearnerView(false);
+    if (sectionsOpen) {
+      // Closing hides the pressed button, so hand focus to the toggle that names the new section.
+      setSectionsOpen(false);
+      scheduleFocus(() => {
+        sectionsToggle.current?.focus({ preventScroll: true });
+        if (staysInPreview) scrollPreview(next);
+        else content.current?.scrollIntoView?.({ block: 'start' });
+      });
+    } else if (staysInPreview) scheduleFocus(() => scrollPreview(next));
   };
   const toggleView = () => {
     const next = !learnerView;
     if (next && problem) return;
     setFloating(null);
     select(null);
+    setSectionsOpen(false);
     setLearnerView(next);
     scheduleFocus(() => {
       if (next) scrollPreview(route);
@@ -889,6 +930,14 @@ export function AssignmentEditor({
     startDrag,
   };
   const practiceIndex = Number(route.split('.')[1] ?? 0);
+  const currentSection =
+    route === 'metadata'
+      ? 'Assignment details'
+      : route === 'notes'
+        ? 'Teacher notes'
+        : route.startsWith('practice.')
+          ? `Practice · ${practiceLabel(assignment, practiceIndex)}`
+          : sections.find(([id]) => id === route)?.[1];
   return (
     <Context.Provider value={context}>
       <div
@@ -916,6 +965,10 @@ export function AssignmentEditor({
             setFloating(null);
             select(null);
             dragCleanup.current?.();
+            if (sectionsOpen) {
+              setSectionsOpen(false);
+              sectionsToggle.current?.focus({ preventScroll: true });
+            }
           }
           if (
             event.key === 'Tab' &&
@@ -934,7 +987,7 @@ export function AssignmentEditor({
           className="assignment-editor-toolbar"
           aria-label="Assignment editor tools"
         >
-          <div className="assignment-editor-title">
+          <div ref={titleBlock} className="assignment-editor-title">
             {learnerView ? (
               <strong>
                 <InlineText value={assignment.metadata.title} />
@@ -972,7 +1025,9 @@ export function AssignmentEditor({
             </div>
           )}
           {!readOnly && toolbarActions && (
-            <div className="assignment-editor-toolbar-actions">{toolbarActions}</div>
+            <div ref={actionsBlock} className="assignment-editor-toolbar-actions">
+              {toolbarActions}
+            </div>
           )}
           <div className="assignment-editor-view-switch">
             <button
@@ -993,7 +1048,9 @@ export function AssignmentEditor({
                 if (!learnerView) toggleView();
               }}
             >
-              Learner preview
+              <span className="assignment-editor-preview-label">
+                <span className="assignment-editor-label-detail">Learner </span>preview
+              </span>
             </button>
           </div>
           {onContinue && !readOnly && (
@@ -1004,13 +1061,33 @@ export function AssignmentEditor({
               disabled={continueDisabled || disabled}
               onClick={onContinue}
             >
-              Continue to review
+              <span>
+                Continue<span className="assignment-editor-label-detail"> to review</span>
+              </span>
               <ArrowRight size={15} />
             </button>
           )}
+          {/* Last in the toolbar so Tab goes straight from here into the open outline. */}
+          <button
+            ref={sectionsToggle}
+            type="button"
+            className="assignment-editor-sections-toggle"
+            aria-label={learnerView ? undefined : `Section: ${currentSection}`}
+            aria-expanded={sectionsOpen}
+            aria-controls={outlineId}
+            onClick={() => setSectionsOpen(!sectionsOpen)}
+          >
+            <span>{learnerView ? 'Jump to section' : currentSection}</span>
+            <ChevronDown size={16} aria-hidden="true" />
+          </button>
         </header>
         <div className="assignment-editor-layout">
-          <nav className="assignment-editor-outline" aria-label="Assignment sections">
+          <nav
+            ref={outline}
+            id={outlineId}
+            className={`assignment-editor-outline${sectionsOpen ? ' is-open' : ''}`}
+            aria-label="Assignment sections"
+          >
             {sections.map(([id, label, Icon]) => (
               <React.Fragment key={id}>
                 {(id !== 'pronunciation' || assignment.pronunciation) && (
@@ -1029,14 +1106,14 @@ export function AssignmentEditor({
                 )}
                 {id === 'practice' && (
                   <div className="assignment-editor-parts">
-                    {assignment.practice.map((group, i) => (
+                    {assignment.practice.map((_, i) => (
                       <button
                         type="button"
                         key={i}
                         aria-current={route === `practice.${i}` ? 'page' : undefined}
                         onClick={() => navigate(`practice.${i}`)}
                       >
-                        {group.title ? assignmentPlainText(group.title) : `Part ${i + 1}`}
+                        {practiceLabel(assignment, i)}
                       </button>
                     ))}
                   </div>
@@ -1064,7 +1141,12 @@ export function AssignmentEditor({
               </button>
             </div>
           </nav>
-          <div className="assignment-editor-content">
+          {/* The open outline covers this area, so focus arriving here must uncover it. */}
+          <div
+            ref={content}
+            className="assignment-editor-content"
+            onFocus={() => setSectionsOpen(false)}
+          >
             {learnerView && !problem ? (
               <LearnerHandout assignment={assignment} presentation={{ preview: true }} />
             ) : (
