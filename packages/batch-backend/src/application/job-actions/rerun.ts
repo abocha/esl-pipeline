@@ -237,12 +237,14 @@ export async function rerun(jobId: string, action: RerunAction): Promise<JobActi
   }
 
   // For typed jobs this is a manifest identity, never editable content authority.
+  // A first Share names its manifest `<job>.<attempt>`; the job row says which attempt won.
+  const manifestStem = path.basename(job.manifestPath ?? '', '.manifest.json');
   const manifestMd =
     job.md ??
     path.resolve(
       process.env.FILESYSTEM_UPLOAD_DIR || './uploads',
       job.sourceJobId ? 'corrections' : 'assignments',
-      `${job.id}.md`,
+      `${manifestStem.startsWith(`${job.id}.`) ? manifestStem : job.id}.md`,
     );
 
   const parsed = rerunSchema.safeParse(action.payload ?? {});

@@ -83,6 +83,78 @@ describe('application/process-queue-job', () => {
     }
   });
 
+  it('keeps the winning Share manifest when a stale attempt writes its own later', async () => {
+    const uploadDir = await fs.mkdtemp(path.join(tmpdir(), 'esl-share-manifest-'));
+    vi.stubEnv('FILESYSTEM_UPLOAD_DIR', uploadDir);
+    const initial = makeJob({ md: null });
+    getJobByIdSpy.mockResolvedValue(initial);
+    h.advanceShareAttemptSpy.mockResolvedValue(undefined);
+    const claims = ['attempt-old', 'attempt-new'];
+    const published: (string | null | undefined)[] = [];
+    updateJobStateAndResultSpy.mockImplementation(async (args) => {
+      if (args.nextState === 'running')
+        return { ...initial, state: 'running', shareAttempt: claims.shift()! };
+      if (args.shareAttempt !== 'attempt-new') return null;
+      published.push(args.manifestPath);
+      return { ...initial, state: 'succeeded' };
+    });
+    let markOldStarted!: () => void;
+    const oldStarted = new Promise<void>((resolve) => {
+      markOldStarted = resolve;
+    });
+    let releaseOld!: () => void;
+    const oldReleased = new Promise<void>((resolve) => {
+      releaseOld = resolve;
+    });
+    runAssignmentJobSpy.mockImplementation(async (payload) => {
+      if (payload.shareAttempt === 'attempt-old') {
+        markOldStarted();
+        await oldReleased;
+      }
+      const manifestPath = manifestPathFor(payload.md);
+      await fs.mkdir(path.dirname(manifestPath), { recursive: true });
+      await fs.writeFile(manifestPath, payload.shareAttempt!, 'utf8');
+      return { manifestPath };
+    });
+    try {
+      const stale = processQueueJob({ jobId: initial.id });
+      await oldStarted;
+      await processQueueJob({ jobId: initial.id });
+      releaseOld();
+      await stale;
+      expect(published).toEqual([
+        path.join(uploadDir, 'assignments', `${initial.id}.attempt-new.manifest.json`),
+      ]);
+      expect(await fs.readFile(published[0]!, 'utf8')).toBe('attempt-new');
+    } finally {
+      updateJobStateAndResultSpy.mockReset();
+      vi.unstubAllEnvs();
+      await fs.rm(uploadDir, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses a stored Share without its private bucket before running the pipeline', async () => {
+    vi.stubEnv('ESL_HOMEWORK_SHARE_BUCKET', '');
+    const token = 'A'.repeat(22);
+    const initial = makeJob({ md: null });
+    getJobByIdSpy.mockResolvedValue(initial);
+    h.advanceShareAttemptSpy.mockResolvedValue(token);
+    updateJobStateAndResultSpy
+      .mockResolvedValueOnce({ ...initial, state: 'running', shareAttempt: 'attempt' })
+      .mockResolvedValueOnce({ ...initial, state: 'failed' });
+    try {
+      const error = await processQueueJob({ jobId: initial.id }).catch((error_: unknown) => error_);
+      expect(String(error)).toContain('Homework bucket configuration does not match');
+      expect(String(error)).not.toContain(token);
+      expect(runAssignmentJobSpy).not.toHaveBeenCalled();
+      expect(updateJobStateAndResultSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({ nextState: 'failed', shareAttempt: 'attempt' }),
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('publishes frozen typed JSON with a canonical assignment hash and child-owned correction identity', async () => {
     const assignment = assignmentFixture();
     const hash = assignmentHash(assignment);

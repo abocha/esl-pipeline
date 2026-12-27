@@ -4,6 +4,7 @@ import { access, readFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
 import {
+  ConfigurationError,
   FfmpegNotFoundError,
   InfrastructureError,
   ManifestError,
@@ -56,7 +57,11 @@ import {
   resolveAudioArtifactsFromManifest,
   resolveStudentFacingAudioMetadata,
 } from './runtime/audio-artifacts.js';
-import { getHomeworkShareBucket, publishPrivateHomework } from './runtime/homework-share.js';
+import {
+  createHomeworkShareToken,
+  getHomeworkShareBucket,
+  publishPrivateHomework,
+} from './runtime/homework-share.js';
 import { synthesizePronunciationAudio } from './runtime/pronunciation-audio.js';
 import { resolveHeadingTheme } from './runtime/publish-utils.js';
 import { resolveSpeechPerformancePlan } from './runtime/speech-performance.js';
@@ -915,12 +920,24 @@ export async function newAssignment(
           );
         }
 
+        const checkpoint = dependencies.htmlPublicationCheckpoint;
+        const shareToken = await checkpoint?.(
+          assignmentHash,
+          shareBucket ? createHomeworkShareToken() : undefined,
+        );
+        if (checkpoint && Boolean(shareToken) !== Boolean(shareBucket)) {
+          throw new ConfigurationError(
+            'Homework bucket configuration does not match this publication.',
+          );
+        }
+        throwIfCancelled(signal, 'add-audio');
         const publishResult = shareBucket
           ? await publishPrivateHomework(
               shareBucket,
               { assignment, headingTheme },
               audioArtifacts,
               flags.upload === 's3' && !('skipUpload' in flags && flags.skipUpload),
+              shareToken ? { token: shareToken, assignmentHash } : undefined,
             )
           : await renderAndPublishAssignmentToS3({
               assignment,
@@ -929,6 +946,11 @@ export async function newAssignment(
               pronunciationAudioUrl,
               pronunciationAudio: audioArtifacts.pronunciation,
             });
+        if (shareToken && !audioArtifacts.studyText?.hash) {
+          // The kept audio came from an earlier attempt; this attempt's plans do not describe it.
+          studyTextVoicePlan = undefined;
+          studyTextSpeechPlan = undefined;
+        }
         throwIfCancelled(signal, 'add-audio');
         htmlUrl = publishResult.url;
         htmlHash = publishResult.renderHash;

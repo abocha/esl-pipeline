@@ -94,6 +94,19 @@ describe('post-share assignment correction model', () => {
     const failedRoot = { ...published, state: 'failed' as const, htmlUrl: null };
     expect(isValidAssignmentPublicationParent(session, failedRoot)).toBe(false);
     expect(canRetryAssignmentPublication(session, failedRoot)).toBe(true);
+    for (const error of [
+      'review_required: Share predates publication checkpoints',
+      'cancelled: stop',
+      'Cancelled',
+    ]) {
+      expect(canRetryAssignmentPublication(session, { ...failedRoot, error })).toBe(false);
+    }
+    expect(
+      canRetryAssignmentPublication(session, {
+        ...failedRoot,
+        error: 'Share interrupted: cancelled: Share lease lost',
+      }),
+    ).toBe(true);
     expect(canRetryAssignmentPublication(session, { ...failedRoot, jobId: 'child-1' })).toBe(false);
     expect(
       isValidAssignmentPublicationParent(session, { ...published, assignmentSessionId: 'other' }),

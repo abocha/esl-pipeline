@@ -15,6 +15,11 @@ vi.mock('../src/application/process-queue-job.js', () => ({
   processQueueJob: vi.fn().mockResolvedValue(undefined),
 }));
 
+vi.mock('../src/domain/job-repository.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/domain/job-repository.js')>()),
+  failExpiredShareAttempts: vi.fn().mockResolvedValue([]),
+}));
+
 vi.mock('../src/bootstrap/env.js', () => ({
   loadBatchBackendEnv: vi.fn(),
 }));
@@ -55,6 +60,9 @@ vi.mock('../src/infrastructure/queue-bullmq.js', () => ({
 }));
 
 import { processQueueJob } from '../src/application/process-queue-job.js';
+import { type JobEvent, subscribeJobEvents } from '../src/domain/job-events.js';
+import type { JobRecord } from '../src/domain/job-model.js';
+import { failExpiredShareAttempts } from '../src/domain/job-repository.js';
 import { createJobWorker } from '../src/infrastructure/queue-bullmq.js';
 import { startWorker } from '../src/transport/worker-runner.js';
 
@@ -90,6 +98,23 @@ describe('transport/worker-runner', () => {
 
       expect(processQueueJob).toHaveBeenCalledWith(payload);
     } finally {
+      processOnSpy.mockRestore();
+    }
+  });
+
+  it('publishes a state event for every expired Share attempt it closes', async () => {
+    const processOnSpy = vi
+      .spyOn(process, 'on')
+      .mockImplementation((() => process) as typeof process.on);
+    const job = { id: 'expired-share', state: 'failed' } as JobRecord;
+    vi.mocked(failExpiredShareAttempts).mockResolvedValueOnce([job]);
+    const events: JobEvent[] = [];
+    const unsubscribe = subscribeJobEvents((event) => events.push(event));
+    try {
+      await startWorker();
+      await vi.waitFor(() => expect(events).toEqual([{ type: 'job_state_changed', job }]));
+    } finally {
+      unsubscribe();
       processOnSpy.mockRestore();
     }
   });

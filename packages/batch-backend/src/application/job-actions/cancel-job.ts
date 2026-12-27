@@ -65,6 +65,7 @@ export async function cancelJob(jobId: string, action: CancelJobAction): Promise
     id: jobId,
     expectedState: job.state,
     nextState: 'failed',
+    cancellation: true,
     error: buildCancelError(reason),
     finishedAt: new Date(),
   });

@@ -13,6 +13,8 @@ export interface UploadOpts {
   key?: string; // explicit object key (overrides filename strategy)
   sha256?: string; // content hash used for idempotent upload checks
   skipIfExists?: boolean; // defaults to true unless disabled globally
+  createOnlyIdentity?: string; // never overwrite; accept an existing object only with this identity
+  createOnlyProvenance?: string; // stored with a create-only object; the stored value is returned
   public?: boolean; // request public-read (will auto-fallback if ACLs disabled)
   presign?: number; // seconds (only if your s3 helper supports presign)
   region?: string; // optional; defaults to env AWS_REGION
@@ -31,6 +33,7 @@ export async function uploadFile(
   reused?: boolean;
   sizeBytes?: number;
   sha256?: string;
+  provenance?: string;
   isPresigned?: boolean;
   presignExpiresIn?: number;
 }> {
@@ -61,6 +64,8 @@ export async function uploadFile(
       key: explicitKey,
       sha256: opts.sha256,
       skipIfExists: opts.skipIfExists,
+      createOnlyIdentity: opts.createOnlyIdentity,
+      createOnlyProvenance: opts.createOnlyProvenance,
       publicRead: !!opts.public,
       logger: opts.logger,
       // If your s3 helper supports presign, uncomment/forward it:

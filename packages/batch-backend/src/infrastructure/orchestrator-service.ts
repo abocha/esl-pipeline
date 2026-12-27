@@ -142,6 +142,7 @@ export function getPipeline(configOverride?: ReturnType<typeof loadConfig>) {
 }
 
 export interface RunAssignmentPayload {
+  shareAttempt?: string;
   jobId: string;
   md: string;
   assignment: import('@esl-pipeline/contracts').AssignmentV1;
@@ -263,6 +264,17 @@ async function runPipelineWorker(
     const child = fork(workerPath);
 
     let resolved = false;
+    // A live parent alone must not keep a stopped Share child leased forever.
+    const watchdog =
+      'shareAttempt' in payload && payload.shareAttempt
+        ? setTimeout(() => {
+            if (resolved) return;
+            resolved = true;
+            finalize();
+            reject(new Error('Share child heartbeat lost'));
+            child.kill('SIGKILL');
+          }, 60_000)
+        : undefined;
     let abortFallbackTimer: NodeJS.Timeout | null = null;
 
     const clearAbortFallbackTimer = () => {
@@ -283,6 +295,7 @@ async function runPipelineWorker(
       const reason = abortReasonFromSignal();
       resolved = true;
       clearAbortFallbackTimer();
+      clearTimeout(watchdog);
       const cancellationError = makeCancellationError(reason);
       reject(cancellationError);
 
@@ -310,6 +323,7 @@ async function runPipelineWorker(
     }
 
     const finalize = () => {
+      clearTimeout(watchdog);
       clearAbortFallbackTimer();
       if (signal) {
         signal.removeEventListener('abort', abortHandler);
@@ -326,6 +340,7 @@ async function runPipelineWorker(
         error?: { message?: string; stack?: string; name?: string };
       };
 
+      if (message.type === 'heartbeat' && !resolved) watchdog?.refresh();
       if (message.type === 'success') {
         if (resolved) return;
         resolved = true;
@@ -362,8 +377,9 @@ async function runPipelineWorker(
 
     child.on('exit', (code) => {
       finalize();
-      if (code !== 0 && !resolved) {
-        const err = new Error(`Pipeline worker exited with code ${code}`);
+      if (!resolved) {
+        resolved = true;
+        const err = new Error(`Pipeline worker exited with code ${code} without an IPC result`);
         log.error(err, { message: 'Pipeline worker exited abnormally' });
         reject(err);
       }

@@ -414,11 +414,36 @@ The assignment builder separates automatic recovery from tutor-owned confirmatio
   unclassified and cannot pass the fresh-generation check. A draft-only session reference is not
   valid historical assignment provenance: migration 0044 discarded earlier editor state, and the
   current recovery/confirmation contracts require a prompt package whenever a draft is linked.
-- Share reserves one existing job row with a stable database/BullMQ ID. Retry and ambiguous-response
-  reconciliation reuse that identity. An unpublished failed/queued root is lineage-validated and
-  made runnable in PostgreSQL before its matching retained BullMQ job is reactivated in place;
-  generic queue reconciliation remains strict. An intentional rerun remains a new `source_job_id`
-  child.
+- Share reserves one job with a stable PostgreSQL/BullMQ ID. A structured HTML root is guarded
+  from reservation, including the interval before session confirmation. Each claim owns a UUID
+  and a 90-second database lease renewed every 30 seconds. The forked worker reports liveness
+  every 15 seconds and the parent rejects 60 seconds of silence or exit without an IPC result.
+  A heartbeat indicates a responsive event loop, not progress of a remote request.
+- Repeat Share checks the session, frozen artifact and publication lineage under the job lock.
+  A queued root can be dispatched again under the same ID. A live attempt or a winning cancellation
+  stays untouched. An intentional rerun remains a separate `source_job_id` child.
+- A failed or expired attempt in `claimed` or `executing` published nothing: a stale child cannot
+  authorize without its attempt and a live lease. Retry repeats TTS, including its cost.
+- The child commits `authorized` before it writes any private object or page. In the same transaction
+  it stores the private link token in `jobs.share_token`. A retry reuses that token, so it writes the
+  same create-only objects and returns the same URL. Success requires that exact URL. The token is a
+  secret: never add it to `JobRecord`, DTOs, events, logs or errors. If a token is stored but the
+  private bucket is not configured, the worker fails the attempt before starting the pipeline.
+- Without a private bucket, content-addressed audio is uploaded to standard storage before
+  `authorized`; only the page waits for it.
+- Each attempt writes its own manifest, `assignments/<job>.<attempt>.manifest.json`. The success
+  transition sets `jobs.manifest_path`, the only authority for which one counts, so a stale child
+  cannot change it. Manifests of lost attempts stay in storage unused. Reruns follow the job row.
+- `authorized` without a token (publication outside the private bucket) has an unknown outcome and
+  becomes `failed` with `share_phase = 'review_required'`. Keep review rows closed pending evidence
+  of the remote outcome; a missing manifest, empty URL, Redis state or job age is not evidence.
+- The batch worker closes expired attempts at startup and every 30 seconds so that the teacher can
+  retry them. It never retries or publishes by itself.
+- Migration 0095 quarantines every unpublished Share root that predates checkpoints. Follow the
+  [cutover gates](../../docs/backend-frontend/DEPLOYMENT.md#0095-share-cutover). Deploy matching
+  backend and orchestrator builds together. Forked Share workers need database access for
+  publication authorization. Successful publication still commits sequence, content hash, email
+  where enabled and the homework memory handoff in one transaction.
 - `confirmedStep = 'share'` is the homework completed predicate. Completed homework sessions remain immutable
   provenance for their historical jobs/handouts, are not resumable or in progress, and retain their
   canonical source binding. Job status DTOs expose the optional retained

@@ -15,13 +15,15 @@ import { HISTORICAL_ASSIGNMENT_ERROR, requireTypedAssignment } from './historica
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { manifestPathFor } from '@esl-pipeline/orchestrator';
+import { getHomeworkShareBucket, manifestPathFor } from '@esl-pipeline/orchestrator';
 import { resolvePronunciationTtsProvider } from '@esl-pipeline/tts-core';
 
 import { type BatchBackendConfig, loadConfig } from '../config/env.js';
 import { publishJobEvent } from '../domain/job-events.js';
 import {
+  advanceShareAttempt,
   getJobById,
+  renewShareLease,
   resetFailedAssignmentCorrectionJob,
   updateJobStateAndResult,
 } from '../domain/job-repository.js';
@@ -114,27 +116,51 @@ export async function processQueueJob(payload: QueueJobPayload): Promise<void> {
     return;
   }
 
-  const running = await updateJobStateAndResult({
+  const claim = await updateJobStateAndResult({
     id: jobId,
     expectedState: 'queued',
     nextState: 'running',
     startedAt: new Date(),
   });
 
-  if (!running) {
+  if (!claim) {
     log.warn('Failed to mark job running; likely race; skipping', {
       event: 'state_conflict',
     });
     return;
   }
 
+  const { shareAttempt, ...running } = claim;
   publishJobEvent({ type: 'job_state_changed', job: running });
 
   const runId = jobId;
   const cancellationController = new AbortController();
   registerRunningJob(jobId, cancellationController);
 
+  let renewing = false;
+  const renewal = shareAttempt
+    ? setInterval(async () => {
+        if (renewing || cancellationController.signal.aborted) return;
+        renewing = true;
+        try {
+          if (!(await renewShareLease(jobId, shareAttempt)))
+            cancellationController.abort('Share lease lost');
+        } catch {
+          cancellationController.abort('Share lease renewal failed');
+        } finally {
+          renewing = false;
+        }
+      }, 30_000)
+    : undefined;
+  renewal?.unref();
+
   try {
+    if (
+      shareAttempt &&
+      (payload.executionMode === 'rerun' || payload.executionMode === 'correction')
+    ) {
+      throw new Error('Invalid execution mode for initial Share');
+    }
     if (running.sourceJobId && payload.executionMode === 'rerun' && !payload.rerun) {
       throw new Error(
         'Corrupted rerun queue payload: rerun jobs must include executionMode="rerun" and rerun metadata.',
@@ -250,13 +276,26 @@ export async function processQueueJob(payload: QueueJobPayload): Promise<void> {
               ? path.resolve(
                   process.env.FILESYSTEM_UPLOAD_DIR || './uploads',
                   'assignments',
-                  `${sanitizeForFs(jobId)}.md`,
+                  // Manifest writes are not fenced. A stale child may only write its own file;
+                  // the fenced success update decides which one the job points to.
+                  `${sanitizeForFs(jobId)}${shareAttempt ? `.${shareAttempt}` : ''}.md`,
                 )
               : running.md,
             markdownInput.mdPath,
           );
 
     const executePipeline = async () => {
+      if (shareAttempt) {
+        const storedToken = await advanceShareAttempt(
+          { id: jobId, attempt: shareAttempt, contentHash: markdownInput.contentHash },
+          'executing',
+        );
+        // Without the bucket the pipeline would synthesize and upload public audio before its
+        // own checkpoint refuses this publication.
+        if (storedToken && !getHomeworkShareBucket()) {
+          throw new Error('Homework bucket configuration does not match this publication.');
+        }
+      }
       try {
         const rawResult = isRerunExecution
           ? await runRerunAssignmentJob(
@@ -329,6 +368,7 @@ export async function processQueueJob(payload: QueueJobPayload): Promise<void> {
             )
           : await runAssignmentJob(
               {
+                ...(shareAttempt ? { shareAttempt } : {}),
                 jobId,
                 md: canonicalManifestMd,
                 assignment: markdownInput.assignment,
@@ -382,6 +422,7 @@ export async function processQueueJob(payload: QueueJobPayload): Promise<void> {
 
     const succeeded = await updateJobStateAndResult({
       id: jobId,
+      ...(shareAttempt ? { shareAttempt } : {}),
       expectedState: 'running',
       nextState: 'succeeded',
       manifestPath: result.manifestPath ?? null,
@@ -444,6 +485,7 @@ export async function processQueueJob(payload: QueueJobPayload): Promise<void> {
 
     const failed = await updateJobStateAndResult({
       id: jobId,
+      ...(shareAttempt ? { shareAttempt } : {}),
       expectedState: 'running',
       nextState: 'failed',
       error: error instanceof Error ? error.message : String(error),
@@ -466,7 +508,8 @@ export async function processQueueJob(payload: QueueJobPayload): Promise<void> {
     // Propagate so BullMQ can apply retry/backoff policy.
     throw error;
   } finally {
-    unregisterRunningJob(jobId);
+    clearInterval(renewal);
+    unregisterRunningJob(jobId, cancellationController);
   }
 }
 

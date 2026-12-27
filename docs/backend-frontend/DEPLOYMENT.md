@@ -623,6 +623,88 @@ profile identities. Restoring a verified pre-`0067` backup is a separate recover
 post-backup writes and any newly provisioned profile identities; applying `0067` again generates
 new UUIDs. A backup from a deploy retry after `0067` committed cannot restore pre-`0067` compatibility.
 
+#### 0095 Share cutover
+
+`0095_share_attempt` is incompatible. An old API can reset a failed Share to a fresh-looking
+queue entry and an old worker can ignore publication authorization. The deploy script does not
+drain work, count Shares or freeze admission, so every gate below is an operator step. Stop at the
+first gate that fails.
+
+Before the maintenance window:
+
+1. Run a fresh isolated restore drill (`pnpm docker:prod:db:restore-drill`) and keep its report.
+   The deploy script checks only the backup archive and checksum. Then apply 0095 to a separate
+   isolated restored copy and record its duration and quarantine count. Never use production for
+   this rehearsal.
+2. Check create-only storage with fixture content in the private bucket, using the worker's
+   principal: the first `PutObject` with `If-None-Match: *` and `ChecksumSHA256` succeeds, the
+   second returns 412, and `HeadObject` with `ChecksumMode=ENABLED` returns the stored metadata and
+   the same `ChecksumSHA256`. A missing checksum or 403 here would block every retry that finds an
+   existing object.
+
+In the window:
+
+3. Close admission: stop the old `batch-frontend` and `batch-backend` and leave the old
+   `batch-worker` running to drain. Homework links are served by the backend, so students cannot
+   open them until the new backend is healthy.
+4. Wait for active work to finish. Never replay uncertain work to drain the queue. `queued_shares`
+   and `running_jobs` must both be zero; if they are not, stop for operator review.
+
+```sql
+SELECT count(*) FILTER (WHERE share AND state = 'queued') AS queued_shares,
+       count(*) FILTER (WHERE state = 'running') AS running_jobs,
+       count(*) FILTER (WHERE share AND state = 'failed') AS failed_shares
+FROM (
+  SELECT j.state, j.source_job_id IS NULL AND j.assignment_artifact IS NOT NULL
+    AND j.publish_target = 'html' AND j.html_url IS NULL
+    AND j.publication_sequence = 0 AND j.published_content_hash IS NULL
+    AND EXISTS (SELECT 1 FROM assignment_sessions s WHERE s.share_job_id = j.id) AS share
+  FROM jobs j
+) counted;
+```
+
+5. Stop the old `batch-worker`; its forked children stop with the container. Prove that no old
+   writer remains, including any outside this Compose project: check running containers, then
+   database sessions. Repeat the count query afterwards.
+
+```sql
+SELECT application_name, client_addr, state, count(*)
+FROM pg_stat_activity WHERE datname = current_database() GROUP BY 1, 2, 3;
+```
+
+6. Run the standard plan and apply sequence below with the matching CI release bundle. Require a
+   verified pre-boundary backup and blocked previous-image rollback. The migration waits at most
+   5 seconds for a lock and 60 seconds per statement. On a timeout it rolls back completely: find
+   the remaining writer before retrying.
+
+The migration moves every unpublished Share root in `queued`, `running` or `failed` to `failed` with
+`share_phase = 'review_required'`. Cancelled Shares keep their cancellation error. Newly failed
+jobs with a student also record `homework_failed` activity.
+
+The script starts the new frontend before its smoke checks, so admission reopens during apply. As
+soon as it finishes, check health, worker readiness, `/api/meta/version` (0095 or reviewed later
+head) and one fixture Share including its page and audio. The quarantine count must equal the last
+preflight sum of queued, running and failed Shares, excluding later reviews:
+
+```sql
+SELECT count(*) FROM jobs WHERE share_phase = 'review_required'
+  AND (error LIKE 'review_required: Share predates publication checkpoints%'
+       OR error ILIKE 'cancelled%');
+```
+
+Recovery is forward only. A previous image refuses to start once 0095 is applied; never bypass
+that check or run old code against this schema. To stop publication in an emergency, stop
+`batch-worker`; this also pauses homework email and calendar dispatch. Then ship a compatible fix.
+Restoring a pre-0095 database loses stored publication tokens while Redis deliveries and uploaded
+pages survive. It needs separate approval, isolated writers and reconciliation first.
+
+Quarantined Shares are never republished automatically. A missing manifest does not prove that
+nothing was uploaded. If a manifest with the same `assignmentHash`, or the stored page itself,
+proves the original URL, adopting it is a separately reviewed operator change. Without proof the
+Share stays closed until the owner decides.
+
+#### Schema deployment plan and recovery
+
 The pre-mutation output lists pending migrations, incompatible/unclassified boundaries, required
 quiescence, and previous-image rollback eligibility. To inspect it without backup, migration, or
 service mutation:
@@ -759,6 +841,10 @@ The production backend image includes ffmpeg and uses provider-backed pronunciat
 ElevenLabs, Google, or Inworld. It does not provision a separate pronunciation helper runtime.
 
 ## Database Migration Flow
+
+For incompatible boundaries such as 0095, follow
+[schema compatibility and recovery](#schema-compatibility-and-recovery). Standalone migration
+commands do not enforce writer quiescence, backup or rollback guards.
 
 Run before serving production traffic on existing databases:
 

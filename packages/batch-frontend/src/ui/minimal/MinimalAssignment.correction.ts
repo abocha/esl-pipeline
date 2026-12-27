@@ -28,6 +28,15 @@ export function isValidAssignmentPublicationParent(
   );
 }
 
+// The Share recovery API deliberately retains these jobs without enqueueing again.
+export function isTerminalAssignmentShareFailure(
+  job: Pick<JobStatus, 'state' | 'error'> | null | undefined,
+): boolean {
+  if (job?.state !== 'failed' && job?.state !== 'queued') return false;
+  const reason = job.error?.toLowerCase();
+  return Boolean(reason?.startsWith('review_required:') || reason?.startsWith('cancelled'));
+}
+
 export function canRetryAssignmentPublication(
   session: Pick<AssignmentSession, 'id' | 'confirmedStep' | 'shareJobId'> | null | undefined,
   job: JobStatus | null | undefined,
@@ -39,6 +48,7 @@ export function canRetryAssignmentPublication(
       job.assignmentArtifact &&
       job.jobId === session?.shareJobId &&
       (job.state === 'failed' || job.state === 'queued') &&
+      !isTerminalAssignmentShareFailure(job) &&
       !isValidAssignmentPublicationParent(session, job),
   );
 }

@@ -92,6 +92,7 @@ import {
   canRetryAssignmentPublication,
   hasSavedUnpublishedDraft,
   isCompletedAssignmentSession,
+  isTerminalAssignmentShareFailure,
   isValidAssignmentPublicationParent,
 } from './MinimalAssignment.correction';
 import type { AssignmentEntryView } from './MinimalAssignment.entry-state';
@@ -270,6 +271,9 @@ function describeJobFailureReason(job: Pick<JobStatus, 'publishTarget' | 'error'
   const reason = job.error?.trim();
   if (!reason) {
     return 'Publishing failed. Check service availability and retry.';
+  }
+  if (reason.toLowerCase().startsWith('review_required:')) {
+    return 'Publication outcome is unknown. Manual review is required before publishing again.';
   }
   return reason;
 }
@@ -2662,6 +2666,11 @@ export const MinimalAssignment: React.FC = () => {
     if (!authoring.draftValid) return;
     const initialSession = activeAssignmentSessionRef.current;
     if (!initialSession || initialSession.confirmedStep !== 'create') return;
+    if (
+      initialSession.shareJobId === jobStatusRef.current?.jobId &&
+      isTerminalAssignmentShareFailure(jobStatusRef.current)
+    )
+      return;
     if (initialSession.shareJobId && initialSession.shareJobId !== shareRequestRef.current) return;
     const shareHydration = hydrationIdRef.current;
     const isCurrentShare = () =>
@@ -2722,7 +2731,9 @@ export const MinimalAssignment: React.FC = () => {
       applyJobStatusTransition(response.job);
       setAssignmentRecoveryError(null);
       setAssignmentShareError(null);
-      setAssignmentSaveState('saved');
+      setAssignmentSaveState(
+        isTerminalAssignmentShareFailure(jobStatusRef.current) ? 'error' : 'saved',
+      );
       await resumeLoadResumeJobs();
     };
     // A reservation freezes settings before the server even compares revisions.
@@ -2933,7 +2944,9 @@ export const MinimalAssignment: React.FC = () => {
       )
         return;
       resume.applyJobStatusTransition(response.job);
-      setAssignmentSaveState('saved');
+      setAssignmentSaveState(
+        isTerminalAssignmentShareFailure(jobStatusRef.current) ? 'error' : 'saved',
+      );
       await resume.loadResumeJobs();
     } catch (error) {
       const latest = await fetchAssignmentSession(current.id).catch(() => null);
@@ -2964,9 +2977,15 @@ export const MinimalAssignment: React.FC = () => {
         return;
       }
       setAssignmentShareError(
-        error instanceof Error ? error.message : 'Unable to retry publication.',
+        isTerminalAssignmentShareFailure(displayed)
+          ? null
+          : error instanceof Error
+            ? error.message
+            : 'Unable to retry publication.',
       );
-      setAssignmentSaveState(latestJob ? 'saved' : 'ambiguous');
+      setAssignmentSaveState(
+        isTerminalAssignmentShareFailure(displayed) ? 'error' : latestJob ? 'saved' : 'ambiguous',
+      );
     } finally {
       shareReconciliationInFlightRef.current = false;
       setSharingAssignment(false);
@@ -3790,7 +3809,12 @@ export const MinimalAssignment: React.FC = () => {
                 previewButtonRef={reviewPreviewButtonRef}
                 onPublish={() => void handleShareAssignment()}
                 shareAvailable={
-                  !historicalReadOnly && activeAssignmentSession?.confirmedStep === 'create'
+                  !historicalReadOnly &&
+                  activeAssignmentSession?.confirmedStep === 'create' &&
+                  !(
+                    activeAssignmentSession.shareJobId === jobStatus?.jobId &&
+                    isTerminalAssignmentShareFailure(jobStatus)
+                  )
                 }
                 onCancelJob={() => void advancedActions.handleCancelJob()}
                 canPublishWithPreview={Boolean(

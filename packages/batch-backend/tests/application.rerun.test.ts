@@ -151,6 +151,24 @@ describe('application/job-actions/rerun', () => {
     );
   });
 
+  it('reruns a first Share from the manifest of its successful attempt', async () => {
+    vi.stubEnv('FILESYSTEM_UPLOAD_DIR', jobDir);
+    vi.mocked(getJobById).mockResolvedValue({
+      ...(await getJobById('job-1')),
+      md: null,
+      manifestPath: 's3://manifests/assignments/job-1.attempt-2.manifest.json',
+    } as never);
+    const result = await rerun('job-1', {
+      type: JobActionType.RERUN,
+      requestedAt,
+      payload: { republishOnly: true },
+    });
+    expect(result.success).toBe(true);
+    expect(insertJob).toHaveBeenCalledWith(
+      expect.objectContaining({ md: path.join(jobDir, 'assignments', 'job-1.attempt-2.md') }),
+    );
+  });
+
   it('rejects eleven_v3 for pronunciation synthesis reruns', async () => {
     const result = await rerun('job-1', {
       type: JobActionType.RERUN,

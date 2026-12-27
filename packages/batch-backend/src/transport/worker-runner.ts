@@ -14,10 +14,14 @@ import { startHomeworkEmailDispatcher } from '../application/homework-email-disp
 import { processQueueJob } from '../application/process-queue-job.js';
 import { loadBatchBackendEnv } from '../bootstrap/env.js';
 import { loadConfig } from '../config/env.js';
+import { publishJobEvent } from '../domain/job-events.js';
+import { failExpiredShareAttempts } from '../domain/job-repository.js';
 import { enableRedisJobEventBridge } from '../infrastructure/job-event-redis-bridge.js';
 import { runMigrationsIfConfigured } from '../infrastructure/migrations.js';
 import { createJobWorker } from '../infrastructure/queue-bullmq.js';
 import { reportWorkerReady } from '../infrastructure/worker-readiness.js';
+
+const SHARE_SWEEP_INTERVAL_MS = 30_000;
 
 async function getLogger() {
   const { logger } = await import('../infrastructure/logger.js');
@@ -54,8 +58,26 @@ export async function startWorker(): Promise<void> {
   const emailDispatcher = startHomeworkEmailDispatcher();
   const calendarDispatcher = startCalendarDispatcher();
 
+  const failExpiredShares = async () => {
+    try {
+      for (const job of await failExpiredShareAttempts()) {
+        logger.info('Expired Share attempt closed', { component: 'worker', jobId: job.id });
+        publishJobEvent({ type: 'job_state_changed', job });
+      }
+    } catch (error) {
+      logger.error(error as Error, {
+        component: 'worker',
+        message: 'Failed to close expired Share attempts',
+      });
+    }
+  };
+  void failExpiredShares();
+  const shareSweep = setInterval(() => void failExpiredShares(), SHARE_SWEEP_INTERVAL_MS);
+  shareSweep.unref();
+
   const shutdown = async (signal: string) => {
     logger.info(`Shutting down worker (${signal})`, { component: 'worker' });
+    clearInterval(shareSweep);
     try {
       await emailDispatcher?.close();
       await calendarDispatcher.close();
