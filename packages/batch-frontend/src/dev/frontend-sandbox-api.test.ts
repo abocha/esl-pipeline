@@ -24,7 +24,7 @@ function requestConfig(
 }
 
 describe('frontend sandbox API adapter', () => {
-  it('keeps a failed prompt save out of history and activates exactly one revision on retry', async () => {
+  it('keeps failed saves out of prompt history and reuses an existing revision for repeat content', async () => {
     vi.useFakeTimers();
     const adapter = createFrontendSandboxApiAdapter({ scenario: 'prompt-editor' });
     const catalogConfig = requestConfig('get', '/api/templates/control-plane');
@@ -36,7 +36,8 @@ describe('frontend sandbox API adapter', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(repeatedLoad).not.toHaveBeenCalled();
     await vi.runAllTimersAsync();
-    expect((await catalog).data.items[0]).toMatchObject({
+    const initial = (await catalog).data.items[0];
+    expect(initial).toMatchObject({
       active: { id: 'sandbox-prompt-v2' },
       shipped: { matchingRevision: { id: 'sandbox-prompt-v1' } },
       drift: 'update_available',
@@ -64,6 +65,27 @@ describe('frontend sandbox API adapter', () => {
     expect(
       (await adapter(revisionsConfig)).data.items.map(({ status }: { status: string }) => status),
     ).toEqual(['active', 'deprecated', 'deprecated']);
+
+    const original = initial.active;
+    const repeatSave = adapter(requestConfig('put', templatePath, { content: original.content }));
+    await vi.runAllTimersAsync();
+    expect((await repeatSave).data).toMatchObject({
+      content: original.content,
+      currentRevisionId: 'sandbox-prompt-v2',
+      updatedAt: original.createdAt,
+    });
+    expect((await adapter(catalogConfig)).data.items[0].active).toMatchObject({
+      id: 'sandbox-prompt-v2',
+      contentHash: original.contentHash,
+    });
+    expect((await adapter(revisionsConfig)).data).toMatchObject({
+      total: 3,
+      items: [
+        { id: 'sandbox-prompt-v3', status: 'deprecated', activatedAt: null },
+        { id: 'sandbox-prompt-v2', status: 'active', deprecatedAt: null },
+        { id: 'sandbox-prompt-v1', status: 'deprecated' },
+      ],
+    });
 
     const freshAdapter = createFrontendSandboxApiAdapter({ scenario: 'prompt-editor' });
     expect((await freshAdapter(revisionsConfig)).data.total).toBe(2);

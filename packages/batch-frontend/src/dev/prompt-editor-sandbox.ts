@@ -20,7 +20,8 @@ export function createPromptEditorSandbox() {
   ): TemplateRevisionDetailResponse & {
     status: 'active' | 'deprecated';
     versionLabel: string;
-    activatedAt: string;
+    activatedAt: string | null;
+    deprecatedAt: string | null;
   } {
     return {
       id: `sandbox-prompt-v${version}`,
@@ -34,20 +35,28 @@ export function createPromptEditorSandbox() {
       source: version === 1 ? 'create' : 'update',
       createdAt,
       activatedAt: createdAt,
+      deprecatedAt: null,
       createdBy: 'sandbox-tutor',
       restoredFromRevisionId: null,
     };
   }
 
   const shipped = revision(1, shippedContent, '2026-12-01T10:00:00.000Z');
-  let active = revision(2, activeContent, '2026-12-03T10:00:00.000Z');
-  const history = [{ ...shipped, status: 'deprecated' as const, deprecatedAt: active.createdAt }];
+  const initialActive = revision(2, activeContent, '2026-12-03T10:00:00.000Z');
+  let history = [
+    initialActive,
+    {
+      ...shipped,
+      status: 'deprecated' as const,
+      activatedAt: null,
+      deprecatedAt: initialActive.createdAt,
+    },
+  ];
 
   return {
     catalog(): TemplateControlPlaneListDto {
-      const matchingRevision = [active, ...history].find(
-        (item) => item.content === shipped.content,
-      );
+      const active = history.find((item) => item.status === 'active') ?? null;
+      const matchingRevision = history.find((item) => item.content === shipped.content);
       return {
         defaultTemplateId: sandboxPromptTemplateId,
         items: [
@@ -62,26 +71,35 @@ export function createPromptEditorSandbox() {
               matchingRevision: matchingRevision ?? null,
               imported: true,
             },
-            drift: active.content === shipped.content ? 'in_sync' : 'update_available',
+            drift: active?.content === shipped.content ? 'in_sync' : 'update_available',
           },
         ],
       };
     },
     revisions() {
-      return [active, ...history];
+      return [...history];
     },
     save(content: string): TemplateContentResponse {
       const timestamp = new Date().toISOString();
-      const matchingRevision = [active, ...history].find((item) => item.content === content);
-      history.unshift({ ...active, status: 'deprecated', deprecatedAt: timestamp });
-      active = revision(history.length + 1, content, timestamp);
-      active.contentHash = matchingRevision?.contentHash ?? active.contentHash;
+      // History stays in creation order when a save reactivates older content.
+      const matchingRevision = history.find((item) => item.content === content);
+      const next = matchingRevision ?? revision(history.length + 1, content, timestamp);
+      if (!matchingRevision) history.unshift(next);
+      history = history.map((item) => {
+        if (item.id === next.id) {
+          return { ...item, status: 'active', activatedAt: timestamp, deprecatedAt: null };
+        }
+        if (item.status === 'active') {
+          return { ...item, status: 'deprecated', activatedAt: null, deprecatedAt: timestamp };
+        }
+        return item;
+      });
       return {
         id: sandboxPromptTemplateId,
         label,
-        content: active.content,
-        currentRevisionId: active.id,
-        updatedAt: active.createdAt,
+        content: next.content,
+        currentRevisionId: next.id,
+        updatedAt: next.createdAt,
       };
     },
   };
