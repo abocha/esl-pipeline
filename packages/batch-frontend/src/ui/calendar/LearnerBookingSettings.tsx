@@ -337,16 +337,17 @@ export function LearnerBookingSettings({
           })}
         </fieldset>
         <fieldset disabled={saving}>
-          <legend>Hours for a specific date</legend>
+          <legend>Hours for a specific date · {timezone}</legend>
           <p>
-            Custom hours replace that day’s regular hours. Times you enter are{' '}
-            <strong>open for booking</strong>, not blocked.
+            Custom hours replace regular hours for that date. Enter only the times{' '}
+            <strong>open for booking</strong>. For a lunch break, add hours before and after it.
           </p>
           {duplicateDate && <p role="alert">Use one row per date.</p>}
           {dates.map((r) => {
             const day = new Date(r.date + 'T00:00:00Z').getUTCDay();
             const regular = rules.weekly.filter((w) => w.weekday === day);
             const planned = r.kind === 'closed' ? [] : r.kind === 'custom' ? r.ranges : regular;
+            const missingHours = r.kind === 'custom' && !r.ranges.length;
             return (
               <div className="learner-date" key={r.key}>
                 <div className="learner-date-controls">
@@ -401,14 +402,18 @@ export function LearnerBookingSettings({
                   />
                 )}
                 {r.date && (
-                  <div className="learner-day-comparison">
+                  <div className="learner-day-comparison" aria-live="polite">
                     <span>
                       Regular {days[day]}: <strong>{describe(regular)}</strong>
                     </span>
-                    <span>
-                      For this date: <strong>{describe(planned)}</strong>
-                    </span>
-                    {describe(regular) === describe(planned) && (
+                    {missingHours ? (
+                      <strong>Add hours or choose Closed all day.</strong>
+                    ) : (
+                      <span>
+                        For this date: <strong>{describe(planned)}</strong>
+                      </span>
+                    )}
+                    {!missingHours && describe(regular) === describe(planned) && (
                       <small>Same as regular hours.</small>
                     )}
                   </div>
