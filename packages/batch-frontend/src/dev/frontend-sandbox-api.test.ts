@@ -24,6 +24,54 @@ function requestConfig(
 }
 
 describe('frontend sandbox API adapter', () => {
+  it('keeps a failed prompt save out of history and activates exactly one revision on retry', async () => {
+    vi.useFakeTimers();
+    const adapter = createFrontendSandboxApiAdapter({ scenario: 'prompt-editor' });
+    const catalogConfig = requestConfig('get', '/api/templates/control-plane');
+    const templatePath = '/api/templates/hw%2Fsandbox-conversation.md';
+    const revisionsConfig = requestConfig('get', `${templatePath}/revisions`);
+    const catalog = adapter(catalogConfig);
+    const repeatedLoad = vi.fn();
+    const repeatedCatalog = adapter(catalogConfig).then(repeatedLoad);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(repeatedLoad).not.toHaveBeenCalled();
+    await vi.runAllTimersAsync();
+    expect((await catalog).data.items[0]).toMatchObject({
+      active: { id: 'sandbox-prompt-v2' },
+      shipped: { matchingRevision: { id: 'sandbox-prompt-v1' } },
+      drift: 'update_available',
+    });
+    await repeatedCatalog;
+
+    const historical = await adapter(
+      requestConfig('get', `${templatePath}/revisions/sandbox-prompt-v1`),
+    );
+    expect(historical.data.content).toContain('three follow-up questions');
+    const content = '# Conversation practice\nAdd a short role-play.';
+    const saveConfig = requestConfig('put', templatePath, JSON.stringify({ content }));
+    const failedSave = expect(adapter(saveConfig)).rejects.toThrow('temporarily unavailable');
+    await vi.runAllTimersAsync();
+    await failedSave;
+    expect((await adapter(revisionsConfig)).data.total).toBe(2);
+    expect((await adapter(catalogConfig)).data.items[0].active.id).toBe('sandbox-prompt-v2');
+
+    const retry = adapter(saveConfig);
+    await vi.runAllTimersAsync();
+    expect((await retry).data).toMatchObject({ content, currentRevisionId: 'sandbox-prompt-v3' });
+    const updated = (await adapter(catalogConfig)).data.items[0];
+    expect(updated.active).toMatchObject({ id: 'sandbox-prompt-v3', content });
+    expect(updated.shipped.content).toBe(historical.data.content);
+    expect(
+      (await adapter(revisionsConfig)).data.items.map(({ status }: { status: string }) => status),
+    ).toEqual(['active', 'deprecated', 'deprecated']);
+
+    const freshAdapter = createFrontendSandboxApiAdapter({ scenario: 'prompt-editor' });
+    expect((await freshAdapter(revisionsConfig)).data.total).toBe(2);
+    await expect(createFrontendSandboxApiAdapter()(catalogConfig)).rejects.toMatchObject({
+      response: { status: 404 },
+    });
+  });
+
   it('keeps memory available when the profile reloads after a selective undo', async () => {
     const adapter = createFrontendSandboxApiAdapter();
     const changes = await adapter(
