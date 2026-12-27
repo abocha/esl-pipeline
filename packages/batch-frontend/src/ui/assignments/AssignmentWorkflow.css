@@ -40,6 +40,7 @@
   position: sticky;
   top: 0;
   z-index: 20;
+  container: assignment-progress / inline-size;
   margin-bottom: 1.25rem;
   border: 1px solid var(--cs-border);
   border-radius: var(--cs-radius-surface);
@@ -598,6 +599,13 @@
   }
 }
 
+/* Phones already keep the workspace bar and editor toolbar in view. */
+@media (max-width: 767px) {
+  .assignment-workflow__progress {
+    position: static;
+  }
+}
+
 @media (max-width: 620px) {
   .assignment-workflow__status {
     align-items: flex-start;
@@ -605,16 +613,6 @@
   }
   .assignment-workflow__save {
     font-size: var(--cs-text-meta);
-  }
-  .assignment-workflow__progress {
-    position: static;
-    overflow-x: auto;
-  }
-  .assignment-workflow__progress ol {
-    min-width: 520px;
-  }
-  .assignment-workflow__progress button {
-    min-height: 68px;
   }
   .assignment-workflow__canvas {
     padding: 0.9rem;
@@ -642,6 +640,33 @@
   }
   .assignment-entry-step__version-row .assignment-entry-step__recent-state-cell {
     grid-column: 2;
+  }
+}
+
+/* Five labels need about 580px, whatever width the workspace rail leaves. Below that only the
+   current step shows its label; the others keep theirs for assistive tech. */
+@container assignment-progress (max-width: 580px) {
+  .assignment-workflow__progress ol {
+    display: flex;
+  }
+  .assignment-workflow__progress li {
+    flex: 0 0 44px;
+  }
+  .assignment-workflow__progress li[data-status="current"] {
+    flex: 1 1 0;
+  }
+  .assignment-workflow__progress button {
+    min-height: 48px;
+    align-items: center;
+    justify-content: center;
+    padding: 0.35rem;
+  }
+  .assignment-workflow__progress li:not([data-status="current"]) .assignment-workflow__step-copy {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 }
 
@@ -772,11 +797,19 @@
   padding: 0;
 }
 @media (max-width: 900px) {
-  .assignment-workflow--v2 .assignment-workflow__progress {
-    overflow-x: auto;
+  .assignment-workflow--v2 .assignment-workflow__progress button {
+    padding: 8px 6px;
   }
+  .assignment-workflow--v2 .assignment-workflow__step-copy strong {
+    font-size: 13px;
+  }
+}
+@container assignment-progress (max-width: 580px) {
   .assignment-workflow--v2 .assignment-workflow__progress ol {
-    min-width: 700px;
+    gap: 2px;
+  }
+  .assignment-workflow--v2 .assignment-workflow__progress button {
+    padding: 8px 4px;
   }
 }
 @media (max-width: 620px) {

@@ -5,6 +5,8 @@
     var(--assignment-editor-top) +
     var(--assignment-editor-toolbar-height, 67px)
   );
+  /* The page keeps this much below the workbook, so a taller sticky outline would be pushed up. */
+  --assignment-editor-page-end: 96px;
   --editor-line: var(--cs-border, #dce4ec);
   --editor-muted: var(--cs-ink-muted, #697e91);
   --editor-accent: var(--cs-primary, #275782);
@@ -637,16 +639,16 @@
     padding: 30px 25px 60px 48px;
   }
   .assignment-editor-outline {
+    height: calc(
+      100dvh -
+      var(--assignment-editor-sticky-bottom) -
+      var(--assignment-editor-page-end)
+    );
+    min-height: 0;
     padding: 15px 8px;
   }
 }
 @media (max-width: 650px) {
-  .assignment-editor-layout {
-    grid-template-columns: 140px minmax(0, 1fr);
-  }
-  .assignment-editor-workbook {
-    padding: 25px;
-  }
   .assignment-editor-question > .assignment-editor-item-content,
   .assignment-editor-pair {
     grid-template-columns: 1fr;
@@ -844,4 +846,201 @@
 .assignment-editor-pronunciation-footer {
   margin-top: 30px;
   border-top: 1px solid var(--editor-line);
+}
+
+.assignment-editor-sections-toggle {
+  display: none;
+}
+
+/* Phones: one full-width column; the outline opens on demand below the toolbar. */
+@media (max-width: 767px) {
+  .assignment-editor {
+    --assignment-editor-top: 0px;
+    --assignment-editor-lead: var(--assignment-editor-toolbar-lead, 0px);
+    --assignment-editor-sticky-bottom: calc(
+      var(--assignment-editor-top) +
+      var(--assignment-editor-toolbar-height, 160px) -
+      var(--assignment-editor-lead)
+    );
+  }
+  /* Focus in the first row brings it back, and everything placed below the toolbar follows. */
+  .assignment-editor:has(
+    :is(.assignment-editor-title, .assignment-editor-toolbar-actions) :focus-visible
+  ) {
+    --assignment-editor-lead: 0px;
+  }
+  .assignment-editor-toolbar {
+    top: calc(var(--assignment-editor-top) - var(--assignment-editor-lead));
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "title title title actions"
+      "switch switch status continue"
+      "history sections sections sections";
+    gap: 8px;
+    padding: 8px 12px;
+  }
+  .assignment-editor-title {
+    grid-area: title;
+    align-self: start;
+    min-width: 0;
+  }
+  .assignment-editor-toolbar-actions {
+    grid-area: actions;
+    align-self: start;
+    justify-self: end;
+  }
+  .assignment-editor-history {
+    grid-area: history;
+  }
+  .assignment-editor-toolbar > [role="status"] {
+    grid-area: status;
+    max-width: none;
+    line-height: 1.25;
+  }
+  .assignment-editor-view-switch {
+    grid-area: switch;
+    justify-self: start;
+    padding: 0;
+  }
+  .assignment-editor .assignment-editor-toolbar .assignment-editor-continue {
+    grid-area: continue;
+    justify-content: center;
+    min-height: 44px;
+  }
+  .assignment-editor .assignment-editor-toolbar .assignment-editor-history button,
+  .assignment-editor .assignment-editor-toolbar .assignment-editor-view-switch button,
+  .assignment-editor .assignment-editor-toolbar .assignment-editor-toolbar-actions button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .assignment-editor .assignment-editor-toolbar .assignment-editor-sections-toggle {
+    grid-area: sections;
+    display: flex;
+    justify-content: space-between;
+    gap: 6px;
+    min-width: 0;
+    min-height: 44px;
+    padding: 8px 10px;
+    border: 1px solid var(--editor-line);
+    border-radius: 5px;
+    background: var(--cs-surface, #fff);
+    color: inherit;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  /* Preview and reference views have no undo controls beside it. */
+  .assignment-editor
+    .assignment-editor-toolbar:not(:has(.assignment-editor-history))
+    .assignment-editor-sections-toggle {
+    grid-column: 1 / -1;
+  }
+  .assignment-editor-sections-toggle > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .assignment-editor-sections-toggle > svg {
+    flex-shrink: 0;
+  }
+  .assignment-editor-sections-toggle[aria-expanded="true"] > svg {
+    transform: rotate(180deg);
+  }
+  .assignment-editor-layout {
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 60vh;
+  }
+  /* Sharing one grid cell keeps the open outline in view without moving the text beneath it. */
+  .assignment-editor-outline,
+  .assignment-editor-content {
+    grid-area: 1 / 1;
+  }
+  .assignment-editor-outline {
+    z-index: 17;
+    height: auto;
+    min-height: 0;
+    max-height: calc(
+      100dvh -
+      var(--assignment-editor-sticky-bottom) -
+      var(--assignment-editor-page-end)
+    );
+    overscroll-behavior: contain;
+    padding: 8px 12px 12px;
+    border-right: 0;
+    border-bottom: 1px solid var(--editor-line);
+    box-shadow: 0 12px 24px #19334b20;
+  }
+  .assignment-editor-outline:not(.is-open) {
+    display: none;
+  }
+  .assignment-editor .assignment-editor-layout .assignment-editor-outline button {
+    min-height: 44px;
+    font-size: 14px;
+  }
+  .assignment-editor-parts {
+    margin-bottom: 4px;
+  }
+  .assignment-editor-content,
+  .assignment-editor-workbook,
+  .assignment-editor-workbook :is(button, select, [role="textbox"]) {
+    scroll-margin-top: var(--assignment-editor-sticky-bottom);
+  }
+  .assignment-editor-content > .learner-handout {
+    margin: 0;
+  }
+  /* The left gutter holds the item handles, which touch cannot reveal by hovering. */
+  .assignment-editor-workbook {
+    padding: 20px 16px 48px 36px;
+  }
+  .assignment-editor-grip-slot {
+    left: -32px;
+  }
+  .assignment-editor .assignment-editor-grip {
+    opacity: 0.6;
+  }
+  .assignment-editor-text,
+  .assignment-editor-read-text {
+    font-size: 16px;
+  }
+  .assignment-editor-vocabulary > .assignment-editor-item-content,
+  .assignment-editor-usage,
+  .assignment-editor-metadata-grid,
+  .assignment-editor-pronunciation-timing {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  .assignment-editor-pronunciation-timing {
+    margin-left: 0;
+  }
+  .assignment-editor-context {
+    top: calc(var(--assignment-editor-sticky-bottom) + 8px);
+    right: 12px;
+    left: 12px;
+    width: auto;
+    max-height: calc(100dvh - var(--assignment-editor-sticky-bottom) - 20px);
+  }
+}
+/* The workspace top bar is fixed at these widths. */
+@media (max-width: 720px) {
+  .assignment-editor {
+    --assignment-editor-top: 58px;
+  }
+}
+@media (max-width: 480px) {
+  .assignment-editor-label-detail {
+    display: none;
+  }
+  .assignment-editor-preview-label {
+    text-transform: capitalize;
+  }
+}
+/* Too narrow to share a row: the save message gets a line of its own. */
+@media (max-width: 374px) {
+  .assignment-editor-toolbar {
+    grid-template-areas:
+      "title title title actions"
+      "status status status status"
+      "switch switch . continue"
+      "history sections sections sections";
+  }
 }

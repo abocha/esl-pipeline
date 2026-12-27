@@ -285,7 +285,9 @@ Canonical behavior and current status live in:
 ## Assignment editor (Step 4)
 
 Each new editor session opens the first section in the assignment outline (currently Your goal).
-Edits and autosaves preserve the tutor's selected section. Highlight toggles the selected text:
+Edits and autosaves preserve the tutor's selected section. Below 768px the workbook and learner
+preview use the full width; the toolbar's section button names the current section and opens the
+same outline on demand. Highlight toggles the selected text:
 fully highlighted selections become plain text; plain or mixed selections become highlighted.
 Editor highlights share the learner preview's blue fill and border, including answer explanations.
 Create has one “Сгенерировать” action. The backend selects the model. The session URL and prompt
