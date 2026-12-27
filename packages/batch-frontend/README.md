@@ -269,8 +269,11 @@ Canonical behavior and current status live in:
   remain available for candidate-derived drafts.
 - Learning lists profile work that needs the tutor under "Waiting for your decision": drafts newer
   than the active version, suggestions to review, and approved suggestions not applied yet. The
-  block is absent when nothing is waiting. Automatic updates are already applied and stay out of
-  it. Approving a suggestion does not change the profile; activating a draft that contains it does.
+  block is absent only when every suggestion was checked and nothing is waiting. It loads up to the
+  latest 200 suggestions; when older ones are left out or fail to load, the page says how many of
+  the total are loaded and keeps them usable. Automatic updates are already applied and stay out
+  of it. Approving a suggestion does not change the profile; activating a draft that contains it
+  does.
 - Approved-candidate draft refresh opens a review-mediated profile draft with selected approved
   wording preserved in its mapped fields. Generation shows selected/applied/omitted counts and
   omission reasons; activation shows actual linked/promoted/omitted counts and reasons. Facts

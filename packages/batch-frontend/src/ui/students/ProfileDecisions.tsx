@@ -5,7 +5,10 @@ export interface ProfileDecisionsProps {
   pendingCount: number;
   deferredCount: number;
   approvedCount: number;
-  countsTruncated: boolean;
+  loadedCount: number;
+  /** Suggestions the server holds; more than `loadedCount` means older ones are not counted here. */
+  totalCount: number;
+  olderUnavailable: boolean;
   suggestionsUnavailable: boolean;
   suggestionsLoading: boolean;
   /** Why opening a draft is blocked, or null when it is available. */
@@ -14,16 +17,22 @@ export interface ProfileDecisionsProps {
   onReviewDraft: () => void;
   onReviewPending: () => void;
   onReviewApproved: () => void;
+  onViewAll: () => void;
   onRetrySuggestions: () => void;
 }
 
-/** Profile work waiting on the tutor. Renders nothing when nothing is waiting. */
+/**
+ * Profile work waiting on the tutor. Renders nothing only when every suggestion was checked and
+ * nothing is waiting.
+ */
 export function ProfileDecisions({
   draft,
   pendingCount,
   deferredCount,
   approvedCount,
-  countsTruncated,
+  loadedCount,
+  totalCount,
+  olderUnavailable,
   suggestionsUnavailable,
   suggestionsLoading,
   draftBlockedReason,
@@ -31,15 +40,21 @@ export function ProfileDecisions({
   onReviewDraft,
   onReviewPending,
   onReviewApproved,
+  onViewAll,
   onRetrySuggestions,
 }: ProfileDecisionsProps) {
-  if (!draft && !pendingCount && !approvedCount && !suggestionsUnavailable) return null;
+  const countsTruncated = totalCount > loadedCount;
+  const anyWaiting = Boolean(draft || pendingCount || approvedCount);
+  if (!anyWaiting && !countsTruncated && !suggestionsUnavailable) return null;
+  const canRetry = suggestionsUnavailable || olderUnavailable;
   const count = (value: number, singular: string, plural: string) =>
     `${value}${countsTruncated ? '+' : ''} ${value === 1 && !countsTruncated ? singular : plural}`;
 
   return (
     <section className="student-v2-decisions" aria-labelledby="profile-decisions-title">
-      <h3 id="profile-decisions-title">Waiting for your decision</h3>
+      <h3 id="profile-decisions-title">
+        {anyWaiting ? 'Waiting for your decision' : 'Profile suggestions'}
+      </h3>
       <ul>
         {draft ? (
           <li>
@@ -94,17 +109,28 @@ export function ProfileDecisions({
             </ProductButton>
           </li>
         ) : null}
-        {suggestionsUnavailable ? (
+        {suggestionsUnavailable || countsTruncated ? (
           <li>
             <div>
-              <strong>Profile suggestions could not be refreshed</strong>
+              <strong>
+                {suggestionsUnavailable
+                  ? 'Profile suggestions could not be refreshed'
+                  : olderUnavailable
+                    ? 'Older suggestions could not be loaded'
+                    : 'Older suggestions are not included'}
+              </strong>
+              {countsTruncated ? (
+                <p>
+                  Latest {loadedCount} of {totalCount} loaded.
+                </p>
+              ) : null}
             </div>
             <ProductButton
               variant="secondary"
-              busy={suggestionsLoading}
-              onClick={onRetrySuggestions}
+              busy={canRetry && suggestionsLoading}
+              onClick={canRetry ? onRetrySuggestions : onViewAll}
             >
-              Retry suggestions
+              {canRetry ? 'Retry suggestions' : 'View suggestions'}
             </ProductButton>
           </li>
         ) : null}

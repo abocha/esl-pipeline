@@ -28,7 +28,9 @@ export interface ProfileCandidatesPanelProps {
   profileCandidatesLoading: boolean;
   profileCandidatesError: string | null;
   /** The server holds more suggestions than were loaded, so counts are lower bounds. */
-  profileCandidatesTruncated?: boolean;
+  profileCandidatesTotal?: number;
+  /** The newest suggestions loaded, but the request for older ones failed. */
+  olderCandidatesFailed?: boolean;
   profileCandidateFilter: ProfileCandidateFilter;
   setProfileCandidateFilter: Dispatch<SetStateAction<ProfileCandidateFilter>>;
   profileCandidateAction: { candidateId: string; action: CandidateActionKind } | null;
@@ -76,7 +78,8 @@ export function ProfileCandidatesPanel({
   profileCandidates,
   profileCandidatesLoading,
   profileCandidatesError,
-  profileCandidatesTruncated = false,
+  profileCandidatesTotal = 0,
+  olderCandidatesFailed = false,
   profileCandidateFilter,
   setProfileCandidateFilter,
   profileCandidateAction,
@@ -95,6 +98,7 @@ export function ProfileCandidatesPanel({
   onReviewProfileCandidate,
 }: ProfileCandidatesPanelProps) {
   const studioV2 = useStudioV2();
+  const profileCandidatesTruncated = profileCandidatesTotal > profileCandidates.length;
   const timezone = useWorkspaceTimezone();
   const formatCandidateDate = (value?: string | null) => formatTutorTime(value, timezone);
   const [openCandidateIds, setOpenCandidateIds] = useState<string[]>([]);
@@ -133,6 +137,7 @@ export function ProfileCandidatesPanel({
         {!profileCandidatesLoading && !profileCandidatesError ? (
           <span className="workspace-muted">
             {profileCandidates.filter(isPendingCandidate).length} awaiting review
+            {profileCandidatesTruncated ? ` in the latest ${profileCandidates.length}` : ''}
           </span>
         ) : null}
       </header>
@@ -271,9 +276,24 @@ export function ProfileCandidatesPanel({
         </>
       ) : null}
       {profileCandidatesTruncated ? (
-        <p className="workspace-muted">
-          Showing the latest {profileCandidates.length} suggestions. Older ones are not loaded.
-        </p>
+        <>
+          <p className="workspace-muted">
+            Showing the latest {profileCandidates.length} of {profileCandidatesTotal} suggestions.{' '}
+            {olderCandidatesFailed
+              ? 'Older suggestions could not be loaded.'
+              : 'Older ones are not loaded.'}
+          </p>
+          {studioV2 && olderCandidatesFailed && !profileCandidatesError ? (
+            <button
+              type="button"
+              className="product-button product-button--secondary"
+              disabled={profileCandidatesLoading}
+              onClick={() => void onRefreshCandidates()}
+            >
+              Reload suggestions
+            </button>
+          ) : null}
+        </>
       ) : null}
 
       {selectedStudentId ? (
@@ -572,7 +592,9 @@ export function ProfileCandidatesPanel({
         ) : profileCandidatesError ? null : (
           <p className="workspace-muted">
             {studioV2
-              ? emptySuggestionsLabel(profileCandidateFilter)
+              ? profileCandidatesTruncated
+                ? `None of the latest ${profileCandidates.length} match this filter.`
+                : emptySuggestionsLabel(profileCandidateFilter)
               : `No ${profileCandidateFilter} profile candidates visible for this student.`}
           </p>
         )

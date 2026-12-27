@@ -58,6 +58,9 @@ function renderProfileCandidatesPanel(options: {
   studioV2?: boolean;
   candidates?: StudentProfileCandidate[];
   error?: string;
+  total?: number;
+  olderFailed?: boolean;
+  onRefreshCandidates?: () => void;
   filter?: ProfileCandidateFilter;
   selectedCandidateIds?: string[];
   onPromoteProfileCandidates?: () => void | Promise<void>;
@@ -94,6 +97,8 @@ function renderProfileCandidatesPanel(options: {
         }
         profileCandidatesLoading={false}
         profileCandidatesError={options.error ?? null}
+        profileCandidatesTotal={options.total}
+        olderCandidatesFailed={options.olderFailed}
         profileCandidateFilter={profileCandidateFilter}
         setProfileCandidateFilter={setProfileCandidateFilter}
         profileCandidateAction={null}
@@ -115,7 +120,7 @@ function renderProfileCandidatesPanel(options: {
         profileCandidatePromotionBusy={false}
         profileCandidatePromotionError={null}
         profileCandidatePromotionSuccess={null}
-        onRefreshCandidates={() => {}}
+        onRefreshCandidates={options.onRefreshCandidates ?? (() => {})}
         onPromoteProfileCandidates={options.onPromoteProfileCandidates ?? (() => {})}
         onReviewProfileCandidate={() => {}}
       />
@@ -164,6 +169,38 @@ describe('ProfileCandidatesPanel', () => {
     expect(screen.getByRole('button', { name: 'Pending' })).toBeTruthy();
     expect(screen.queryByText('No suggestions waiting for review.')).toBeNull();
     expect(screen.getByRole('button', { name: 'Reload suggestions' })).toBeTruthy();
+  });
+  it('limits its claims to the loaded part and keeps that part usable in v2', async () => {
+    const user = userEvent.setup();
+    const onRefreshCandidates = vi.fn();
+    const candidates = [profileCandidate('approved', 'approved', 'approved', 'Approved wording.')];
+    const { unmount } = renderProfileCandidatesPanel({
+      studioV2: true,
+      candidates,
+      total: 60,
+      olderFailed: true,
+      onRefreshCandidates,
+    });
+    expect(screen.getByText('0 awaiting review in the latest 1')).toBeTruthy();
+    expect(screen.getByText('None of the latest 1 match this filter.')).toBeTruthy();
+    expect(screen.queryByText('No suggestions waiting for review.')).toBeNull();
+    expect(
+      screen.getByText(
+        'Showing the latest 1 of 60 suggestions. Older suggestions could not be loaded.',
+      ),
+    ).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Reload suggestions' }));
+    expect(onRefreshCandidates).toHaveBeenCalledOnce();
+    await user.click(screen.getByRole('button', { name: 'Approved 1+' }));
+    expect(screen.getByText('Approved wording.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Select all approved' })).toBeTruthy();
+    unmount();
+
+    renderProfileCandidatesPanel({ studioV2: true, candidates, total: 260 });
+    expect(
+      screen.getByText('Showing the latest 1 of 260 suggestions. Older ones are not loaded.'),
+    ).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Reload suggestions' })).toBeNull();
   });
   it('does not claim an empty review or promotion queue when candidates could not load', () => {
     renderProfileCandidatesPanel({

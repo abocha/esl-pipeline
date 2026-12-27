@@ -42,6 +42,7 @@ vi.mock('./ProfileCandidatesPanel', () => ({
   ProfileCandidatesPanel: (props: {
     profileCandidates: { id: string; status?: string }[];
     selectedCandidateIds: string[];
+    profileCandidatesError: string | null;
     profileCandidatePromotionSuccess: string | null;
     setSelectedCandidateIds: (next: string[] | ((current: string[]) => string[])) => void;
     onPromoteProfileCandidates: () => void | Promise<void>;
@@ -54,6 +55,7 @@ vi.mock('./ProfileCandidatesPanel', () => ({
       Profile candidates panel:{' '}
       {props.profileCandidates.map((candidate) => candidate.id).join(', ')}
       <div>{props.selectedCandidateIds.length} selected for draft revision generation</div>
+      {props.profileCandidatesError ? <p>Panel error: {props.profileCandidatesError}</p> : null}
       {props.profileCandidates.map((candidate) => (
         <div key={candidate.id}>
           {candidate.status === 'approved' ? (
@@ -778,6 +780,25 @@ describe('StudentLearningPage', () => {
     };
   };
 
+  /** Nothing in the loaded part is waiting, while the server holds `total` suggestions. */
+  const partialSuggestionSurface = ({ total }: { total: number }) => {
+    const surface = makeLearningSurface();
+    return {
+      ...surface,
+      candidates: {
+        ...surface.candidates,
+        items: [
+          makeProfileCandidate({
+            id: 'decided',
+            status: 'rejected',
+            reviewState: 'rejected',
+          }),
+        ],
+        total,
+      },
+    };
+  };
+
   it('names each profile decision that is waiting in v2 without acting on any of them', async () => {
     const user = userEvent.setup();
     apiMocks.getStudentLearningSurface.mockResolvedValueOnce(surfaceWithDecisions());
@@ -889,6 +910,77 @@ describe('StudentLearningPage', () => {
       offset: 0,
       order: 'desc',
     });
+  });
+
+  it('says older suggestions are unchecked when their request fails and nothing loaded is waiting', async () => {
+    const user = userEvent.setup();
+    const partial = partialSuggestionSurface({ total: 60 });
+    apiMocks.getStudentLearningSurface.mockResolvedValueOnce(partial);
+    apiMocks.listStudentProfileCandidates.mockRejectedValueOnce(new Error('Unavailable'));
+    renderLearningPage(undefined, true);
+
+    const suggestions = await screen.findByRole('region', { name: 'Profile suggestions' });
+    expect(within(suggestions).getByText('Older suggestions could not be loaded')).toBeTruthy();
+    expect(within(suggestions).getByText('Latest 1 of 60 loaded.')).toBeTruthy();
+    expect(screen.queryByText('Waiting for your decision')).toBeNull();
+    expect(screen.queryByText(/suggestions? to review/)).toBeNull();
+
+    // A retry that fails again keeps the gap visible.
+    apiMocks.listStudentProfileCandidates.mockRejectedValueOnce(new Error('Unavailable'));
+    await user.click(screen.getByRole('button', { name: 'Retry suggestions' }));
+    await waitFor(() => expect(apiMocks.listStudentProfileCandidates).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText('Older suggestions could not be loaded')).toBeTruthy();
+
+    // A successful retry replaces it with the decision it was hiding.
+    apiMocks.listStudentProfileCandidates.mockResolvedValueOnce({
+      ...partial.candidates,
+      items: [
+        ...partial.candidates.items,
+        makeProfileCandidate({ id: 'old', status: 'pending_review', reviewState: 'unreviewed' }),
+      ],
+      total: 2,
+    });
+    await user.click(screen.getByRole('button', { name: 'Retry suggestions' }));
+    expect(await screen.findByText('1 suggestion to review')).toBeTruthy();
+    expect(screen.queryByText('Older suggestions could not be loaded')).toBeNull();
+  });
+
+  it('says older suggestions are left out when the longest list holds nothing waiting', async () => {
+    const user = userEvent.setup();
+    const partial = partialSuggestionSurface({ total: 260 });
+    apiMocks.getStudentLearningSurface.mockResolvedValueOnce(partial);
+    apiMocks.listStudentProfileCandidates.mockResolvedValueOnce(partial.candidates);
+    renderLearningPage(undefined, true);
+
+    const suggestions = await screen.findByRole('region', { name: 'Profile suggestions' });
+    expect(within(suggestions).getByText('Older suggestions are not included')).toBeTruthy();
+    expect(within(suggestions).getByText('Latest 1 of 260 loaded.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Retry suggestions' })).toBeNull();
+
+    await user.click(within(suggestions).getByRole('button', { name: 'View suggestions' }));
+    const panel = screen.getByRole('dialog', { name: 'Profile suggestions' });
+    expect(within(panel).getByRole('button', { name: 'Reject decided' })).toBeTruthy();
+  });
+
+  it('keeps loaded decisions usable when older suggestions fail to load', async () => {
+    const surface = surfaceWithDecisions();
+    apiMocks.getStudentLearningSurface.mockResolvedValueOnce({
+      ...surface,
+      candidates: { ...surface.candidates, total: 60 },
+    });
+    apiMocks.listStudentProfileCandidates.mockRejectedValue(new Error('Unavailable'));
+    const user = userEvent.setup();
+    renderLearningPage(undefined, true);
+
+    const decisions = await screen.findByRole('region', { name: 'Waiting for your decision' });
+    expect(within(decisions).getByText('2+ suggestions to review')).toBeTruthy();
+    expect(within(decisions).getByText('Older suggestions could not be loaded')).toBeTruthy();
+    await user.click(within(decisions).getByRole('button', { name: 'Retry suggestions' }));
+    await waitFor(() => expect(apiMocks.listStudentProfileCandidates).toHaveBeenCalledTimes(2));
+    await user.click(await within(decisions).findByRole('button', { name: 'View approved' }));
+    const panel = screen.getByRole('dialog', { name: 'Profile suggestions' });
+    expect(within(panel).getByRole('button', { name: 'Select a1' })).toBeTruthy();
+    expect(within(panel).queryByText(/Panel error/)).toBeNull();
   });
 
   it('separates a failed review from a failed suggestion refresh', async () => {
