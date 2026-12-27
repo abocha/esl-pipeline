@@ -1561,7 +1561,7 @@ export function ReviewStageSection({
   const needsPreview = previewBeforeShare && !previewReadyForCurrentDraft;
   const previewHeading = historicalReadOnly
     ? 'Historical assignment'
-    : correctionMode
+    : correctionMode || (hasPublishedArtifact && savedUnpublishedChanges)
       ? 'Preview corrected assignment'
       : hasPublishedArtifact
         ? 'Published assignment'
@@ -1682,18 +1682,22 @@ export function ReviewStageSection({
           </div>
           {hasPublishedArtifact && publishUrl ? (
             <div className="minimal-publication-success">
-              <p>
-                {correctionMode
-                  ? 'The published version is still available.'
-                  : 'Share this link with your student.'}
-              </p>
+              {savedUnpublishedChanges ? null : (
+                <p>
+                  {correctionMode
+                    ? 'The published version is still available.'
+                    : 'Share this link with your student.'}
+                </p>
+              )}
               <a
                 className={`${correctionMode ? 'minimal-secondary' : 'minimal-primary'} minimal-link-button`}
                 href={publishUrl}
                 target="_blank"
                 rel="noreferrer"
               >
-                Open shared assignment
+                {savedUnpublishedChanges
+                  ? 'Open previous published version'
+                  : 'Open shared assignment'}
               </a>
               <button
                 type="button"
@@ -1705,6 +1709,11 @@ export function ReviewStageSection({
             </div>
           ) : null}
           {previewError ? <p className="minimal-error">{previewError}</p> : null}
+          {savedUnpublishedChanges ? (
+            <p className="minimal-success" role="status">
+              Unpublished changes saved
+            </p>
+          ) : null}
           {previewHtml ? (
             <details className="minimal-preview" open>
               <summary>Preview panel</summary>
@@ -1722,11 +1731,6 @@ export function ReviewStageSection({
             </p>
           ) : null}
           {correctionError ? <p className="minimal-error">{correctionError}</p> : null}
-          {savedUnpublishedChanges ? (
-            <p className="minimal-success" role="status">
-              Unpublished changes saved
-            </p>
-          ) : null}
           {jobFailureReason ? <p className="minimal-error">{jobFailureReason}</p> : null}
           {isPublishing ? (
             <p className="minimal-help" role="status">
