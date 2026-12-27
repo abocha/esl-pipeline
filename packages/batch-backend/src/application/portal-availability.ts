@@ -118,7 +118,7 @@ export function lessonSlots(
 }
 
 const busyDate = z.iso.date();
-const busyInstant = z.iso.datetime({ offset: true });
+export const providerInstant = z.iso.datetime({ offset: true });
 function eventBoundary(value: GoogleCalendarEvent['start'], timezone: string) {
   if (
     value?.date !== undefined &&
@@ -129,7 +129,7 @@ function eventBoundary(value: GoogleCalendarEvent['start'], timezone: string) {
   if (
     value?.dateTime !== undefined &&
     value.date === undefined &&
-    busyInstant.safeParse(value.dateTime).success
+    providerInstant.safeParse(value.dateTime).success
   )
     return Date.parse(value.dateTime);
   throw new CalendarError('calendar_busy_unknown', 503);

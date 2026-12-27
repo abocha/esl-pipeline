@@ -246,6 +246,13 @@ describePg('Calendar durable runtime with PostgreSQL and a controlled provider',
     await fixture();
   });
   afterEach(async () => {
+    // The dispatcher is global, so no pending synthetic notice may leak into the next case.
+    await q(
+      `UPDATE portal_booking_notices n SET status='suppressed'
+       FROM portal_booking_requests r JOIN calendar_operations o ON o.id=r.operation_id
+       WHERE n.request_id=r.id AND n.status='pending' AND o.workspace_id=$1`,
+      [workspace],
+    );
     await q(
       "UPDATE workspace_calendar_connections SET status='disconnected' WHERE workspace_id=ANY($1::uuid[])",
       [workspaces],
@@ -254,6 +261,106 @@ describePg('Calendar durable runtime with PostgreSQL and a controlled provider',
   afterAll(async () => {
     await closePgPool();
   });
+
+  for (const scenario of ['cancelled', 'past', 'resized', 'impossible-date']) {
+    it(`holds a ${scenario} booking for review after recovery`, async ({ onTestFinished }) => {
+      onTestFinished(() => {
+        vi.useRealTimers();
+        vi.unstubAllEnvs();
+      });
+      vi.stubEnv('STUDENT_PORTAL_ENABLED', 'true');
+      vi.stubEnv('STUDENT_BOOKING_ENABLED', 'true');
+      vi.stubEnv('STUDENT_BOOKING_NOTICES_ENABLED', 'true');
+      const token = portalToken();
+      const email = student + '@example.test';
+      await q(
+        'INSERT INTO student_portal_enrollments(student_id,workspace_id,email,booking_enabled,schedule_notifications) VALUES($1,$2,$3,true,true)',
+        [student, workspace, email],
+      );
+      const identity = { subject: student, email, googleControlsMailbox: true };
+      await portalStore.startSession(identity, token);
+      await q('INSERT INTO portal_booking_rules(workspace_id,approved_by,rules) VALUES($1,$2,$3)', [
+        workspace,
+        owner,
+        {
+          ...defaultRules,
+          horizon: 4,
+          weekly: Array.from({ length: 7 }, (_, weekday) => ({
+            weekday,
+            start: '09:00',
+            end: '17:00',
+          })),
+        },
+      ]);
+      if (scenario === 'impossible-date') {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime('2030-03-01T00:00:00Z');
+      }
+      const f = providerFixture();
+      const provider = { ...f.provider, busyEvents: async () => ({ items: [] }) };
+      const startsAt = (await bookingView(token, undefined, provider)).slots[0]!;
+      const action = { action: 'book' as const, key: randomUUID(), startsAt };
+      const request = await submitBooking(token, action, provider);
+      f.insert.mockImplementationOnce(async (_c, _g, event) => {
+        const recovered = confirmed(event, {
+          status: scenario === 'cancelled' ? 'cancelled' : 'confirmed',
+          etag: 'v2',
+        });
+        if (scenario === 'resized') {
+          const dateTime = new Date(Date.parse(startsAt) + 30 * 60000).toISOString();
+          recovered.end = { dateTime };
+        }
+        if (scenario === 'impossible-date') {
+          const dateTime = '2030-02-30T02:00:00Z';
+          expect(startsAt).toBe('2030-03-02T02:00:00.000Z');
+          expect(Date.parse(dateTime)).toBe(Date.parse(startsAt));
+          recovered.start = { dateTime };
+        }
+        f.events.set(recovered.id, recovered);
+        throw new GoogleCalendarError('provider_unavailable', true);
+      });
+      await dispatchCalendarWork(provider, 1);
+      if (scenario === 'past') {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(Date.parse(startsAt) + 60000);
+      }
+      await q('UPDATE calendar_operations SET due_at=now() WHERE workspace_id=$1', [workspace]);
+      await dispatchCalendarWork(provider, 1);
+      expect(f.get).toHaveBeenCalledTimes(1);
+      expect(f.insert).toHaveBeenCalledTimes(1);
+      expect((await submitBooking(token, action, provider)).state).toBe('needs_review');
+      const lessons = await q('SELECT id FROM student_lessons WHERE workspace_id=$1', [workspace]);
+      expect(lessons.rowCount).toBe(0);
+      const bindings = await q('SELECT id FROM calendar_schedule_bindings WHERE workspace_id=$1', [
+        workspace,
+      ]);
+      expect(bindings.rowCount).toBe(0);
+      const notices = await q('SELECT request_id FROM portal_booking_notices WHERE request_id=$1', [
+        request.id,
+      ]);
+      expect(notices.rowCount).toBe(0);
+      if (scenario !== 'impossible-date') return;
+
+      // The same recovery confirms once the provider reports real boundaries.
+      const [event] = f.events.values();
+      f.events.set(event!.id, {
+        ...event!,
+        start: { dateTime: '2030-03-02T09:00:00+07:00' },
+        end: { dateTime: '2030-03-02T09:50:00+07:00' },
+      });
+      const operation = await q('SELECT operation_id FROM portal_booking_requests WHERE id=$1', [
+        request.id,
+      ]);
+      await retryCalendarOperation(workspace, owner, operation.rows[0].operation_id);
+      await dispatchCalendarWork(provider, 1);
+      expect(f.insert).toHaveBeenCalledTimes(1);
+      expect((await submitBooking(token, action, provider)).state).toBe('succeeded');
+      const queued = await q('SELECT request_id FROM portal_booking_notices WHERE request_id=$1', [
+        request.id,
+      ]);
+      expect(queued.rowCount).toBe(1);
+    });
+  }
 
   it('serializes concurrent claims, survives a lost move response, and leaves late changes and credits to the teacher', async ({
     onTestFinished,
