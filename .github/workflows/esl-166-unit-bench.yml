@@ -1,0 +1,125 @@
+# TEMPORARY (ESL-166). NEVER MERGE: delete together with scripts/bench/esl-166-unit-bench.mjs.
+# Runs only on pushes to the exact branch bench/esl-166-ci-lanes. It uses no secrets,
+# environments or write permissions, and is not part of the CI gate.
+name: ESL-166 unit benchmark (do not merge)
+
+on:
+  push:
+    branches: [bench/esl-166-ci-lanes]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: esl-166-unit-bench-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  probe:
+    name: bench pnpm cap probe
+    if: ${{ github.ref == 'refs/heads/bench/esl-166-ci-lanes' && github.repository == 'abocha/esl-pipeline' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+        with:
+          run_install: false
+
+      - name: Setup Node
+        uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f
+        with:
+          node-version-file: .nvmrc
+
+      - name: Official help from the pinned pnpm
+        continue-on-error: true
+        run: pnpm help run
+
+      - name: Probe workspace concurrency
+        run: node scripts/bench/esl-166-unit-bench.mjs probe
+
+  bench:
+    name: bench ${{ matrix.arm }}
+    if: ${{ github.ref == 'refs/heads/bench/esl-166-ci-lanes' && github.repository == 'abocha/esl-pipeline' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [baseline, capped, frontend_w2, frontend_w3, rest]
+    # Each leg sets only its own key.
+    outputs:
+      baseline: ${{ steps.bench.outputs.baseline }}
+      capped: ${{ steps.bench.outputs.capped }}
+      frontend_w2: ${{ steps.bench.outputs.frontend_w2 }}
+      frontend_w3: ${{ steps.bench.outputs.frontend_w3 }}
+      rest: ${{ steps.bench.outputs.rest }}
+    env:
+      NODE_OPTIONS: --max_old_space_size=4096
+    steps:
+      - name: Mark job start
+        run: echo "BENCH_JOB_START=$(date +%s%3N)" >> "$GITHUB_ENV"
+
+      # Setup, install and build match the unit-component job in ci.yml.
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+        with:
+          run_install: false
+
+      - name: Setup Node
+        uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Install deps
+        run: pnpm install --frozen-lockfile
+
+      - name: Build test prerequisites
+        run: pnpm build
+
+      - name: Assert unit scripts
+        run: node scripts/test/assert-test-unit-scripts.mjs
+
+      - name: Benchmark
+        id: bench
+        env:
+          BENCH_ARM: ${{ matrix.arm }}
+        run: node scripts/bench/esl-166-unit-bench.mjs run "$BENCH_ARM"
+
+      - name: Upload raw evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: esl-166-${{ matrix.arm }}
+          path: tmp/esl-166-bench
+          if-no-files-found: warn
+          retention-days: 7
+
+  compare:
+    name: bench comparison
+    needs: bench
+    if: ${{ always() && github.ref == 'refs/heads/bench/esl-166-ci-lanes' && github.repository == 'abocha/esl-pipeline' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+
+      - name: Compare arms
+        env:
+          BENCH_RESULTS: ${{ toJSON(needs.bench.outputs) }}
+        run: node scripts/bench/esl-166-unit-bench.mjs compare
