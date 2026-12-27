@@ -10,7 +10,9 @@ import {
   type OrganizationQuota,
 } from '@esl-pipeline/contracts';
 
+import { useWorkspaceTimezone } from '../context/WorkspaceTimezoneContext';
 import { fetchHomeworkAdmin, fetchOrganizationQuota, updateHomeworkModel } from '../utils/api';
+import { formatTutorTime } from '../utils/tutor-time';
 import './HomeworkAdmin.css';
 
 const labels = {
@@ -22,20 +24,20 @@ const labels = {
 };
 const names = { 'gpt-6.3-astra': 'Astra 6.3', 'gpt-6.1-sol': 'Sol 6.1' };
 const number = new Intl.NumberFormat('ru-RU');
-const date = new Intl.DateTimeFormat('ru-RU', {
+const adminDateOptions: Intl.DateTimeFormatOptions = {
   day: '2-digit',
   month: 'short',
   hour: '2-digit',
   minute: '2-digit',
-});
+};
 
-function GenerationRow({ run }: { run: HomeworkGeneration }) {
+function GenerationRow({ run, timezone }: { run: HomeworkGeneration; timezone: string | null }) {
   const seconds = Math.floor(run.durationMs / 1000);
   const responseId =
     run.responseId && /^resp_[a-zA-Z0-9_-]+$/.test(run.responseId) ? run.responseId : null;
   return (
     <tr>
-      <td>{date.format(new Date(run.startedAt))}</td>
+      <td>{formatTutorTime(run.startedAt, timezone, adminDateOptions, 'ru-RU')}</td>
       <td>
         {run.actualModel ?? <span className="hw-muted">Запрошена {names[run.requestedModel]}</span>}
       </td>
@@ -64,7 +66,13 @@ function GenerationRow({ run }: { run: HomeworkGeneration }) {
   );
 }
 
-function Quota({ data }: { data: OrganizationQuota | null | undefined }) {
+function Quota({
+  data,
+  timezone,
+}: {
+  data: OrganizationQuota | null | undefined;
+  timezone: string | null;
+}) {
   return (
     <section>
       <div className="hw-heading">
@@ -103,7 +111,7 @@ function Quota({ data }: { data: OrganizationQuota | null | undefined }) {
         {data === undefined
           ? 'Загрузка…'
           : data?.status === 'reported'
-            ? `На ${date.format(new Date(data.asOf))}. Данные OpenAI могут поступать с задержкой.`
+            ? `На ${formatTutorTime(data.asOf, timezone, adminDateOptions, 'ru-RU')}. Данные OpenAI могут поступать с задержкой.`
             : data?.status === 'unconfigured'
               ? 'Доступ к Usage API организации не настроен.'
               : data?.status === 'incomplete'
@@ -115,6 +123,7 @@ function Quota({ data }: { data: OrganizationQuota | null | undefined }) {
 }
 
 export default function HomeworkAdmin() {
+  const timezone = useWorkspaceTimezone();
   const [data, setData] = useState<HomeworkAdminOverview>();
   const [quota, setQuota] = useState<OrganizationQuota | null>();
   const requestId = React.useRef(0);
@@ -200,7 +209,7 @@ export default function HomeworkAdmin() {
           ))}
         </div>
       </section>
-      <Quota data={quota} />
+      <Quota data={quota} timezone={timezone} />
       <section>
         <h2>Последние генерации</h2>
         {data?.recent.length ? (
@@ -217,7 +226,7 @@ export default function HomeworkAdmin() {
               </thead>
               <tbody>
                 {data.recent.map((run) => (
-                  <GenerationRow key={run.id} run={run} />
+                  <GenerationRow key={run.id} run={run} timezone={timezone} />
                 ))}
               </tbody>
             </table>

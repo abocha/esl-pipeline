@@ -528,7 +528,8 @@ Student Overview. Workspace booking hours, date-specific closures and conflict c
 generated HTML entry with no third-party fonts. See [controlled rollout](../../docs/operations/learner-pilot.md).
 
 Teachers use /students/:studentId/materials next to Billing to attach a file or an external HTTPS
-link immediately and edit its lesson links. Learners use /portal?tab=materials to search, sort and
+link immediately and edit its lesson links. Linked lesson times and date search (YYYY-MM-DD or
+DD.MM.YYYY) use the workspace time zone. Learners use /portal?tab=materials to search, sort and
 filter by category and source. Each item links to its visible lessons. The synthetic preview gives
 Anna two lesson PDFs, a standalone word list and a dictionary link. Boris cannot access them.
 External sites control access to their own pages. Worksheets stay in Homework.

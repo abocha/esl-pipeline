@@ -3,15 +3,18 @@ import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
 
+import { WorkspaceTimezoneProvider } from '../../context/WorkspaceTimezoneContext';
 import { StudentAreaShell } from './StudentAreaShell';
 import StudentMaterialsPage from './StudentMaterialsPage';
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn() }));
+const getBusinessSettings = vi.hoisted(() => vi.fn());
 vi.mock('../../utils/api-client', () => ({
   default: api,
   buildApiProxyPath: (path: string) => '/api' + path,
 }));
 vi.mock('../../utils/api', () => ({
+  getBusinessSettings,
   getStudentProfile: async () => ({ id: 'anna', student: 'Anna' }),
   getProfileContent: async () => null,
 }));
@@ -54,7 +57,12 @@ it('adds a standalone PDF from a learner card and links it to two lessons withou
     ],
     { initialEntries: ['/students/anna/billing'] },
   );
-  render(<RouterProvider router={router} />);
+  getBusinessSettings.mockResolvedValue({ timezone: 'UTC' });
+  render(
+    <WorkspaceTimezoneProvider onLogout={vi.fn()}>
+      <RouterProvider router={router} />
+    </WorkspaceTimezoneProvider>,
+  );
   await user.click(await screen.findByRole('link', { name: 'Materials' }));
   await user.click(await screen.findByRole('button', { name: 'Add material' }));
   const file = new File(['%PDF-1.4\n%%EOF'], 'Grammar.pdf', { type: 'application/pdf' });
@@ -108,4 +116,54 @@ it('adds a standalone PDF from a learner card and links it to two lessons withou
     lessonIds: [],
     url: 'https://dictionary.cambridge.org/',
   });
+});
+
+it.each([
+  ['America/New_York', '1 Jan 2026, 19:30', ['2026-01-01', '01.01.2026']],
+  ['Invalid/Zone', '—', []],
+])('uses the workspace clock for linked lessons (%s)', async (timezone, label, dateQueries) => {
+  const user = userEvent.setup();
+  getBusinessSettings.mockResolvedValue({ timezone });
+  api.get.mockResolvedValue({
+    data: {
+      lessons: [{ id: 'lesson', startsAt: '2026-01-02T00:30:00Z', status: 'completed' }],
+      materials: [
+        {
+          id: 'memo',
+          title: 'Grammar',
+          format: 'pdf',
+          category: 'reference',
+          url: null,
+          lessonIds: ['lesson'],
+        },
+      ],
+    },
+  });
+  const router = createMemoryRouter(
+    [{ path: '/students/:studentId/materials', element: <StudentMaterialsPage /> }],
+    { initialEntries: ['/students/anna/materials'] },
+  );
+  render(
+    <WorkspaceTimezoneProvider onLogout={vi.fn()}>
+      <RouterProvider router={router} />
+    </WorkspaceTimezoneProvider>,
+  );
+
+  const linkedLesson = await screen.findByRole('button', { name: 'Edit lessons for Grammar' });
+  expect(linkedLesson.textContent).toBe(label);
+  await user.click(linkedLesson);
+  const dialog = within(screen.getByRole('dialog'));
+  const search = dialog.getByRole('searchbox', { name: 'Find a lesson' });
+  for (const query of ['completed', ...dateQueries]) {
+    await user.clear(search);
+    await user.type(search, query);
+    expect(dialog.getByRole('button', { name: /completed/, pressed: true }).textContent).toContain(
+      label,
+    );
+  }
+  for (const query of ['2026-01-02', '02.01.2026']) {
+    await user.clear(search);
+    await user.type(search, query);
+    expect(dialog.getByRole('status').textContent).toBe('No matching lessons');
+  }
 });

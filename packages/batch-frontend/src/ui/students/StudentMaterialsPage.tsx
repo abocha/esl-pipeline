@@ -1,9 +1,13 @@
 import { CalendarDays, Check, Link2, Paperclip, Plus, Search, X } from 'lucide-react';
 import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
+
+import { useWorkspaceTimezone } from '../../context/WorkspaceTimezoneContext';
 import apiClient, { buildApiProxyPath } from '../../utils/api-client';
-import type { StudentMaterial } from '../studentPortalData';
+import { dateInputInTimezone } from '../../utils/scheduling-time';
+import { formatTutorTime } from '../../utils/tutor-time';
 import { MaterialIcon } from '../MaterialIcon';
+import type { StudentMaterial } from '../studentPortalData';
 import './StudentMaterialsPage.css';
 
 const categories = { reference: 'Reference', practice: 'Optional practice', other: 'Other' };
@@ -11,19 +15,22 @@ type Data = {
   materials: StudentMaterial[];
   lessons: { id: string; startsAt: string; status: string }[];
 };
-const date = new Intl.DateTimeFormat('en-GB', {
+const lessonDateOptions: Intl.DateTimeFormatOptions = {
   day: 'numeric',
   month: 'short',
   year: 'numeric',
   hour: '2-digit',
   minute: '2-digit',
-});
+};
+type LessonChoice = { id: string; label: string; status: string; search: string };
+
 export default function StudentMaterialsPage() {
   const { studentId } = useParams();
   return studentId ? <Materials key={studentId} studentId={studentId} /> : null;
 }
 
 function Materials({ studentId }: { studentId: string }) {
+  const timezone = useWorkspaceTimezone();
   const path = buildApiProxyPath('/students/' + encodeURIComponent(studentId) + '/materials');
   const [data, setData] = useState<Data>();
   const [editing, setEditing] = useState<StudentMaterial | 'new'>();
@@ -45,10 +52,26 @@ function Materials({ studentId }: { studentId: string }) {
       });
     return () => controller.abort();
   }, [path, loading]);
-  const lessons = useMemo(
-    () => new Map(data?.lessons.map((l) => [l.id, date.format(new Date(l.startsAt))])),
-    [data],
-  );
+  const lessons = useMemo(() => {
+    const choices = new Map<string, LessonChoice>();
+    for (const { id, startsAt, status: rawStatus } of data?.lessons ?? []) {
+      const label = formatTutorTime(startsAt, timezone, lessonDateOptions, 'en-GB');
+      const instant = new Date(startsAt);
+      const iso =
+        timezone && Number.isFinite(instant.getTime())
+          ? dateInputInTimezone(instant, timezone)
+          : '';
+      const numeric = iso.split('-').reverse().join('.');
+      const status = rawStatus.replaceAll('_', ' ');
+      choices.set(id, {
+        id,
+        label,
+        status,
+        search: [label, iso, numeric, status].join(' ').toLowerCase(),
+      });
+    }
+    return choices;
+  }, [data, timezone]);
   return (
     <section className="sm-page">
       <div className="sm-line">
@@ -101,7 +124,7 @@ function Materials({ studentId }: { studentId: string }) {
               {m.lessonIds.length === 0
                 ? 'Link lesson'
                 : m.lessonIds.length === 1
-                  ? lessons.get(m.lessonIds[0]!)
+                  ? lessons.get(m.lessonIds[0]!)?.label
                   : m.lessonIds.length + ' lessons'}
             </button>
           </article>
@@ -110,7 +133,7 @@ function Materials({ studentId }: { studentId: string }) {
       {editing && data && (
         <Composer
           path={path}
-          lessons={data.lessons}
+          lessons={lessons}
           editing={editing}
           close={() => setEditing(undefined)}
           saved={() => {
@@ -131,7 +154,7 @@ function Composer({
   saved,
 }: {
   editing: StudentMaterial | 'new';
-  lessons: Data['lessons'];
+  lessons: ReadonlyMap<string, LessonChoice>;
   path: string;
   close: () => void;
   saved: () => void;
@@ -152,29 +175,8 @@ function Composer({
     node.showModal();
     return () => node.close();
   }, []);
-  const choices = useMemo(
-    () =>
-      lessons.map((l) => {
-        const time = new Date(l.startsAt);
-        const label = date.format(time);
-        const status = l.status.replaceAll('_', ' ');
-        const iso = [
-          time.getFullYear(),
-          String(time.getMonth() + 1).padStart(2, '0'),
-          String(time.getDate()).padStart(2, '0'),
-        ].join('-');
-        const numeric = iso.split('-').reverse().join('.');
-        return {
-          id: l.id,
-          label,
-          status,
-          search: [label, iso, numeric, status].join(' ').toLowerCase(),
-        };
-      }),
-    [lessons],
-  );
   const words = lessonQuery.trim().toLowerCase().split(/\s+/);
-  const visible = choices.filter(
+  const visible = Array.from(lessons.values()).filter(
     (l) =>
       (!onlySelected || selected.includes(l.id)) && words.every((word) => l.search.includes(word)),
   );
@@ -360,7 +362,7 @@ function Composer({
                 );
               })}
               {!visible.length && (
-                <p role="status">{lessons.length ? 'No matching lessons' : 'No lessons yet'}</p>
+                <p role="status">{lessons.size ? 'No matching lessons' : 'No lessons yet'}</p>
               )}
             </div>
           </fieldset>
