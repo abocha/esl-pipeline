@@ -1,0 +1,236 @@
+import { render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { StudioV2Provider } from '../studio-v2/StudioV2Context';
+import {
+  testApi as api,
+  createMinimalUser,
+  MinimalAssignment,
+  makeAssignmentSession,
+  makeScheduleBillingSurface,
+  makeStudentLesson,
+  setupMinimalAssignmentTest,
+} from './MinimalAssignment.test-harness';
+
+vi.mock('../../context/WorkspaceTimezoneContext', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../context/WorkspaceTimezoneContext')>()),
+  useWorkspaceTimezone: () => 'UTC',
+}));
+
+const linked = '/?studentId=student-alex&lessonId=lesson-2';
+const lesson = makeStudentLesson({
+  id: 'lesson-2',
+  title: 'Second conversation',
+  status: 'scheduled',
+  plannedCharge: false,
+  startsAt: '2020-01-02T15:00:00Z',
+});
+
+function open(path: string) {
+  history.replaceState(null, '', path);
+  render(
+    <MemoryRouter initialEntries={[path]}>
+      <StudioV2Provider enabled>
+        <MinimalAssignment />
+      </StudioV2Provider>
+    </MemoryRouter>,
+  );
+  return createMinimalUser();
+}
+
+function expectReadOnly() {
+  expect(api.confirmStudentAssignmentSession).not.toHaveBeenCalled();
+  expect(api.updateStudentLesson).not.toHaveBeenCalled();
+  expect(api.updateAssignmentSessionRecovery).not.toHaveBeenCalled();
+  expect(api.attachAssignmentSource).not.toHaveBeenCalled();
+}
+
+describe('V2 assignment intent', () => {
+  beforeEach(setupMinimalAssignmentTest);
+
+  it('keeps the unscoped choice and hides the pristine save label', async () => {
+    open('/assignments/new');
+    await screen.findByRole('button', { name: 'Resume recent work' });
+    expect(screen.getByRole('button', { name: 'Start new assignment' })).toBeTruthy();
+    expect(screen.queryByText('Unsaved changes')).toBeNull();
+    expectReadOnly();
+  });
+
+  it('opens the picker only on explicit new intent and can return to choice', async () => {
+    const user = open('/assignments/new?intent=new');
+    await screen.findByRole('combobox', { name: 'Choose learner' });
+    expect((screen.getByRole('button', { name: 'Continue' }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    await user.click(screen.getByRole('button', { name: 'Change choice' }));
+    expect(location.search).toBe('');
+    expect(screen.getByRole('button', { name: 'Resume recent work' })).toBeTruthy();
+    expectReadOnly();
+  });
+
+  it('keeps correction explicit, even after clearing the student selection', async () => {
+    const user = open('/?studentId=student-alex');
+    await user.click(await screen.findByRole('button', { name: 'Change student' }));
+    const picker = screen.getByRole('combobox', { name: 'Choose learner' });
+    await user.selectOptions(picker, '');
+    expect(location.search).not.toContain('student-alex');
+    await user.selectOptions(picker, 'student-bella');
+    expect(screen.getByRole('heading', { name: 'Bella' })).toBeTruthy();
+    expectReadOnly();
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(api.confirmStudentAssignmentSession).toHaveBeenCalledWith(
+      expect.objectContaining({ studentId: 'student-bella', lessonId: null }),
+    );
+  });
+
+  it('confirms only the exact lesson after a deliberate action, even with unfinished work for this learner', async () => {
+    vi.mocked(api.getStudentLesson).mockResolvedValue(lesson);
+    vi.mocked(api.listAssignmentSessions).mockResolvedValue({
+      sessions: [makeAssignmentSession({ studentId: lesson.studentId, lessonId: 'lesson-1' })],
+      total: 1,
+      limit: 20,
+    });
+    const user = open(linked);
+    await screen.findByText(lesson.title!);
+    expect(screen.getByText(/3:00 PM · 60 min · Scheduled/)).toBeTruthy();
+    expect(screen.queryByText('Unsaved changes')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Change student' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Continue assignment' })).toBeNull();
+    expectReadOnly();
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await waitFor(() =>
+      expect(api.confirmStudentAssignmentSession).toHaveBeenCalledExactlyOnceWith({
+        studentId: 'student-alex',
+        lessonId: 'lesson-2',
+        expectedLessonPlannedCharge: false,
+        expectedLessonStatus: 'scheduled',
+        requestId: expect.any(String),
+      }),
+    );
+  });
+
+  it.each([
+    ['wrong student', { ...lesson, studentId: 'student-bella' }],
+    ['wrong lesson', { ...lesson, id: 'lesson-1' }],
+    ['canceled', makeStudentLesson({ ...lesson, status: 'canceled' })],
+    [
+      'already linked',
+      makeStudentLesson({
+        ...lesson,
+        homework: { ...lesson.homework, status: 'session_in_progress' },
+      }),
+    ],
+  ] as const)('blocks %s without falling back to an unlinked assignment', async (_, result) => {
+    vi.mocked(api.getStudentLesson).mockResolvedValue(result);
+    open(linked);
+    await screen.findByRole('alert');
+    expect(screen.queryByRole('button', { name: 'Continue' })).toBeNull();
+    expect(Boolean(screen.queryByText(lesson.title!))).toBe(
+      result.studentId === lesson.studentId && result.id === lesson.id,
+    );
+    expectReadOnly();
+  });
+
+  it('recovers a failed exact read without marking the entry as a failed save', async () => {
+    vi.mocked(api.getStudentLesson)
+      .mockResolvedValueOnce(lesson)
+      .mockRejectedValueOnce(new Error('Unavailable'))
+      .mockResolvedValue(lesson);
+    const user = open(linked);
+    await user.click(await screen.findByRole('button', { name: 'Continue' }));
+    await user.click(await screen.findByRole('button', { name: 'Try again' }));
+    await screen.findByText(lesson.title!);
+    expect(screen.queryByText('Saving needs attention')).toBeNull();
+    expectReadOnly();
+  });
+
+  it('requires fresh confirmation when the charge changes before Continue', async () => {
+    vi.mocked(api.getStudentLesson)
+      .mockResolvedValueOnce(lesson)
+      .mockResolvedValue({ ...lesson, plannedCharge: true });
+    const user = open(linked);
+    await screen.findByText(/No charge/);
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await screen.findByText(/1 lesson credit/);
+    expectReadOnly();
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await waitFor(() =>
+      expect(api.confirmStudentAssignmentSession).toHaveBeenCalledWith(
+        expect.objectContaining({ expectedLessonPlannedCharge: true }),
+      ),
+    );
+  });
+
+  it('uses the saved session rather than a conflicting learner and lesson in the URL', async () => {
+    const saved = makeAssignmentSession({
+      id: 'session-1',
+      studentId: 'student-bella',
+      lessonId: null,
+      confirmedStep: 'student',
+    });
+    vi.mocked(api.fetchAssignmentSession).mockResolvedValue(saved);
+    open(linked + '&sessionId=session-1');
+    await screen.findByText('Assignment for Bella');
+    expect(api.getStudentLesson).not.toHaveBeenCalled();
+    expectReadOnly();
+  });
+
+  it('stops a mismatched preflight before legacy charge review', async () => {
+    vi.mocked(api.getStudentLesson)
+      .mockResolvedValueOnce(lesson)
+      .mockResolvedValue({ ...lesson, studentId: 'student-bella', plannedCharge: null });
+    const user = open(linked);
+    await user.click(await screen.findByRole('button', { name: 'Continue' }));
+    await screen.findByText(/Could not verify/);
+    expect(screen.queryByRole('region', { name: 'Review lesson charge' })).toBeNull();
+    expectReadOnly();
+  });
+
+  it('replays the same request after a lost response even if the lesson now has a session', async () => {
+    vi.mocked(api.getStudentLesson).mockResolvedValue(lesson);
+    vi.mocked(api.confirmStudentAssignmentSession).mockRejectedValueOnce(
+      new Error('Lost response'),
+    );
+    const user = open(linked);
+    await user.click(await screen.findByRole('button', { name: 'Continue' }));
+    await screen.findByText('Saving needs attention');
+    vi.mocked(api.getStudentLesson).mockResolvedValue({
+      ...lesson,
+      homework: { ...lesson.homework, status: 'session_in_progress' },
+    });
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await waitFor(() => expect(api.confirmStudentAssignmentSession).toHaveBeenCalledTimes(2));
+    const calls = vi.mocked(api.confirmStudentAssignmentSession).mock.calls;
+    expect(calls[1]).toEqual(calls[0]);
+  });
+
+  it('never confirms an ambiguous link even if one ID would match', async () => {
+    open(linked + '&lessonId=lesson-1');
+    await screen.findByRole('alert');
+    expect(api.getStudentLesson).not.toHaveBeenCalled();
+    expectReadOnly();
+  });
+
+  it('does not replace an unavailable exact lesson with a matching schedule row', async () => {
+    vi.mocked(api.getStudentScheduleBillingSurface).mockResolvedValue(
+      makeScheduleBillingSurface({ lessons: [lesson] }),
+    );
+    vi.mocked(api.getStudentLesson).mockRejectedValue(new Error('Forbidden'));
+    open(linked);
+    await screen.findByText(/Could not verify/);
+    expect(screen.queryByRole('button', { name: 'Continue' })).toBeNull();
+    expectReadOnly();
+  });
+
+  it('lets a tutor cancel an explicit legacy charge review without creating anything', async () => {
+    vi.mocked(api.getStudentLesson).mockResolvedValue({ ...lesson, plannedCharge: null });
+    const user = open(linked);
+    await screen.findByText(/Review charge first/);
+    expectReadOnly();
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await user.click(await screen.findByRole('button', { name: 'Cancel' }));
+    await screen.findByRole('button', { name: 'Continue' });
+    expectReadOnly();
+  });
+});

@@ -116,6 +116,13 @@ Canonical behavior and current status live in:
   succeeded handout with a URL, and offers Start another assignment only after that handout exists.
   Advanced rerun and republish actions appear only for a succeeded handout with a URL; technical
   settings are nested there, while provenance and diagnostics live under Support details.
+- In Calm Studio v2, opening `/assignments/new` directly keeps the Resume/New choice.
+  **Start assignment** in the list opens `/assignments/new?intent=new` at the learner picker.
+  Student links preselect a known learner. Lesson links require the exact learner and lesson to
+  match before showing the time in the tutor's workspace, status and completion consequences.
+  **Change choice** returns to unscoped entry. Opening a link never confirms a new assignment.
+  **Continue** rechecks the lesson before the existing charge review and student confirmation.
+  Saved session and job links take precedence over new-work hints.
 - Step 1 shows four recent assignment lineages initially. Reruns are collapsed only when an existing
   `sourceJobId` relationship proves the lineage, while every exact version remains selectable.
   Older lineages are revealed progressively through the existing job and assignment-session APIs;

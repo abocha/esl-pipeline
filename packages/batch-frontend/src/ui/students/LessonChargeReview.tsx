@@ -112,10 +112,11 @@ export function useLessonChargeReview(scopeKey?: string) {
     }
   };
   const reviewLinkedLessonCharge = useCallback(
-    async (studentId: string, lessonId: string) => {
+    async (studentId: string, lessonId: string, accept?: (lesson: StudentLessonDto) => boolean) => {
       const currentScope = scope.current;
       const lesson = await getStudentLesson(studentId, lessonId);
       if (!active.current || currentScope !== scope.current) return null;
+      if (accept && !accept(lesson)) return null;
       return requestChargeReview(studentId, lesson, freshReview.current.has(lesson.id));
     },
     [requestChargeReview],

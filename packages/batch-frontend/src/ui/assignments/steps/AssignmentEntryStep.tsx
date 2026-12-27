@@ -1,13 +1,19 @@
 import { AlertCircle, Check, ChevronDown, ChevronUp, FileCheck2, RefreshCw } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 
+import type { StudentLessonDto } from '@esl-pipeline/contracts';
+
+import { useWorkspaceTimezone } from '../../../context/WorkspaceTimezoneContext';
 import type { StudentOption } from '../../../utils/api';
+import { formatTutorTime } from '../../../utils/tutor-time';
 import type {
   AssignmentEntryView,
   RecentAssignmentItem,
   RecentAssignmentLineage,
   RecentAssignmentState,
 } from '../../minimal/MinimalAssignment.entry-state';
+import { lessonChargeLabel, lessonHasEnded } from '../../students/LessonChargeReview';
 import { LoadingPlaceholder } from '../../system/LoadingPlaceholder';
 import { ProductButton } from '../../system/ProductButton';
 import { StudentStep } from './StudentStep';
@@ -28,6 +34,15 @@ interface AssignmentEntryStepProps {
   recentLoadMoreError: string | null;
   selectedRecentId: string;
   learners: StudentOption[];
+  context?: {
+    hasLesson: boolean;
+    studentId: string;
+    lessonId: string;
+    lesson: StudentLessonDto | null;
+    retrying: boolean;
+    loading: boolean;
+    onRetry: () => void;
+  };
   learnerLoading: boolean;
   learnerError: string | null;
   selectedLearnerId: string;
@@ -43,9 +58,16 @@ interface AssignmentEntryStepProps {
   onOpenRecent: () => void;
   onSelectLearner: (id: string) => void;
   onRetryLearners: () => void;
-  onStartNew: () => void;
+  onStartNew: (displayed?: { lesson: StudentLessonDto; ended: boolean }) => void;
   onChangeAssignment: () => void;
 }
+
+const lessonStatus = {
+  scheduled: 'Scheduled',
+  completed: 'Completed',
+  no_show: 'No-show',
+  canceled: 'Canceled',
+} as const;
 
 const INITIAL_LINEAGE_COUNT = 4;
 const LINEAGE_REVEAL_COUNT = 8;
@@ -97,6 +119,7 @@ export function AssignmentEntryStep({
   recentLoadMoreError,
   selectedRecentId,
   learners,
+  context,
   learnerLoading,
   learnerError,
   selectedLearnerId,
@@ -115,6 +138,7 @@ export function AssignmentEntryStep({
   onStartNew,
   onChangeAssignment,
 }: AssignmentEntryStepProps) {
+  const timezone = useWorkspaceTimezone();
   const [visibleLineageCount, setVisibleLineageCount] = useState(INITIAL_LINEAGE_COUNT);
   const [expandedLineageIds, setExpandedLineageIds] = useState<Set<string>>(() => new Set());
   const recentItems = useMemo(
@@ -342,16 +366,101 @@ export function AssignmentEntryStep({
 
   if (view === 'new') {
     const hasLearners = learners.length > 0;
-    return (
-      <section className="assignment-entry-step" aria-label="Start new assignment">
-        <button
+    const changeChoice =
+      context && !starting ? (
+        <Link className="product-button product-button--quiet" to="/assignments/new">
+          Change choice
+        </Link>
+      ) : (
+        <ProductButton
           type="button"
-          className="product-button product-button--quiet"
+          variant="quiet"
           disabled={routeChangeDisabled}
           onClick={onChangeChoice}
         >
           Change choice
-        </button>
+        </ProductButton>
+      );
+    if (
+      context &&
+      (context.hasLesson || !learners.some((learner) => learner.id === context.studentId))
+    ) {
+      const { lesson, studentId, lessonId } = context;
+      const validLearner = selectedLearner && selectedLearner.id === studentId;
+      const checking = learnerLoading || (validLearner && lessonId && context.loading);
+      const verified =
+        validLearner && lesson && lesson.id === lessonId && lesson.studentId === studentId;
+      const available =
+        verified &&
+        (lesson.status === 'scheduled' || lesson.status === 'completed') &&
+        (context.retrying || lesson.homework.status === 'not_started');
+      const ended = Boolean(lesson && lessonHasEnded(lesson));
+      const completesLesson = available && lesson.status === 'scheduled' && ended;
+      return (
+        <section className="assignment-entry-step" aria-label="Start new assignment">
+          {changeChoice}
+          {checking ? (
+            <LoadingPlaceholder label="Checking lesson" count={1} />
+          ) : learnerError || !verified ? (
+            <div className="assignment-entry-step__empty">
+              <p role="alert">
+                {learnerError ||
+                  (!validLearner
+                    ? 'This learner is unavailable.'
+                    : 'Could not verify this lesson for the selected learner.')}
+              </p>
+              {(learnerError || (validLearner && lessonId)) && (
+                <ProductButton
+                  type="button"
+                  variant="secondary"
+                  onClick={learnerError ? onRetryLearners : context.onRetry}
+                >
+                  Try again
+                </ProductButton>
+              )}
+            </div>
+          ) : (
+            <>
+              <div className="assignment-student-choice assignment-entry-step__lesson">
+                <h3>{selectedLearner.name}</h3>
+                {lesson.title?.trim() && <strong>{lesson.title.trim()}</strong>}
+                <p>
+                  {formatTutorTime(lesson.startsAt, timezone)} · {lesson.durationMinutes} min ·{' '}
+                  {lessonStatus[lesson.status]}
+                </p>
+                {completesLesson && (
+                  <p>
+                    Completes the lesson ·{' '}
+                    {lesson.plannedCharge == null
+                      ? 'Review charge first'
+                      : lessonChargeLabel(lesson)}
+                  </p>
+                )}
+              </div>
+              {available ? (
+                <ProductButton
+                  type="button"
+                  busy={starting}
+                  onClick={() => onStartNew({ lesson, ended })}
+                >
+                  {starting ? 'Starting…' : 'Continue'}
+                </ProductButton>
+              ) : (
+                <p role="alert">
+                  This lesson is no longer available for a new assignment.{' '}
+                  <Link to={`/students/${encodeURIComponent(studentId)}/schedule`}>
+                    Review schedule
+                  </Link>
+                </p>
+              )}
+            </>
+          )}
+        </section>
+      );
+    }
+    return (
+      <section className="assignment-entry-step" aria-label="Start new assignment">
+        {changeChoice}
         {learnerLoading ? (
           <StudentStep
             students={learners}
@@ -383,7 +492,7 @@ export function AssignmentEntryStep({
               <ProductButton
                 busy={starting}
                 disabled={!selectedLearner || starting}
-                onClick={onStartNew}
+                onClick={() => onStartNew()}
               >
                 {starting ? 'Starting…' : 'Continue'}
               </ProductButton>

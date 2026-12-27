@@ -191,6 +191,11 @@ export function createBusinessSandbox() {
       } satisfies BusinessStatsSurfaceResponse;
     }
     const lessonMatch = /^\/students\/([^/]+)\/lessons\/(business-lesson-\d+)$/.exec(path);
+    if (method === 'get' && lessonMatch) {
+      return lessons.find(
+        (entry) => entry.studentId === lessonMatch[1] && entry.id === lessonMatch[2],
+      );
+    }
     if (method === 'patch' && lessonMatch) {
       const item = lessons.find((entry) => entry.id === lessonMatch[2]);
       if (item) Object.assign(item, body);

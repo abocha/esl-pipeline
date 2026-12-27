@@ -67,7 +67,8 @@ import { LessonSourceStep } from '../assignments/steps/LessonSourceStep';
 import { ReviewShareStep } from '../assignments/steps/ReviewShareStep';
 import { TeachingContextStep } from '../assignments/steps/TeachingContextStep';
 import { useAssignmentNavigationGuard } from '../shell/assignment-navigation-guard';
-import { useLessonChargeReview } from '../students/LessonChargeReview';
+import { lessonHasEnded, useLessonChargeReview } from '../students/LessonChargeReview';
+import { useStudioV2 } from '../studio-v2/StudioV2Context';
 import { PageLoading } from '../system/LoadingPlaceholder';
 import { assignmentMaterialErrors } from './AssignmentMaterialForm.validation';
 import {
@@ -333,13 +334,22 @@ function isRecentPassedNoHomeworkLesson(lesson: ScheduleLesson, nowMs: number): 
 export const MinimalAssignment: React.FC = () => {
   const timezone = useWorkspaceTimezone();
   const { reconcileTimezone } = useWorkspaceSettings();
-  const scheduleFollowupContext = useMemo(() => {
+  const studioV2 = useStudioV2();
+  const [scheduleFollowupContext, setScheduleFollowupContext] = useState(() => {
     const params = new URLSearchParams(globalThis.location?.search ?? '');
+    // A saved session or job owns its learner and lesson, even on a mixed link.
+    const resume = studioV2 && (params.has('sessionId') || params.has('jobId'));
+    const ambiguous =
+      studioV2 && (params.getAll('studentId').length > 1 || params.getAll('lessonId').length > 1);
+    const scoped = studioV2 && !resume && (params.has('studentId') || params.has('lessonId'));
     return {
-      studentId: params.get('studentId')?.trim() || '',
-      lessonId: params.get('lessonId')?.trim() || '',
+      studentId: resume || ambiguous ? '' : params.get('studentId')?.trim() || '',
+      lessonId: resume || ambiguous ? '' : params.get('lessonId')?.trim() || '',
+      scoped,
+      hasLesson: scoped && params.has('lessonId'),
+      startNew: scoped || (studioV2 && !resume && params.get('intent') === 'new'),
     };
-  }, []);
+  });
   const [promptOptions, setPromptOptions] = useState<PromptOptionsResponse | null>(null);
   const [operatorSelectedTemplateId, setOperatorSelectedTemplateId] = useState('');
   const [linkedLessonId, setLinkedLessonId] = useState(scheduleFollowupContext.lessonId);
@@ -347,9 +357,10 @@ export const MinimalAssignment: React.FC = () => {
     null,
   );
   const [scheduleSurfaceError, setScheduleSurfaceError] = useState<string | null>(null);
+  const [lessonRetry, setLessonRetry] = useState(0);
   const [exactLinkedLesson, setExactLinkedLesson] = useState<{
     studentId: string;
-    lesson: StudentScheduleBillingSurface['lessons'][number];
+    lesson: ScheduleLesson | null;
   } | null>(null);
   const [teacherNotes, setTeacherNotes] = useState('');
   const [material, setMaterial] = useState<AssignmentMaterial>(emptyAssignmentMaterial);
@@ -378,7 +389,9 @@ export const MinimalAssignment: React.FC = () => {
   const [publicationParentJob, setPublicationParentJob] = useState<JobStatus | null>(null);
   const [jobOptions, setJobOptions] = useState<JobOptionsResponse | null>(null);
   const [jobOptionsError, setJobOptionsError] = useState<string | null>(null);
-  const [entryView, setEntryView] = useState<AssignmentEntryView>('choice');
+  const [entryView, setEntryView] = useState<AssignmentEntryView>(
+    scheduleFollowupContext.startNew ? 'new' : 'choice',
+  );
   const [entrySummary, setEntrySummary] = useState<AssignmentEntrySummary | null>(null);
   const [reviewedTranscript, setReviewedTranscript] = useState<{
     request: FinishTranscriptAssignmentSessionRequest;
@@ -454,6 +467,7 @@ export const MinimalAssignment: React.FC = () => {
   } | null>(null);
   const studentConfirmationRequestRef = useRef<{
     studentId: string;
+    lessonId: string;
     requestId: string;
   } | null>(null);
   const shareRequestRef = useRef<string | null>(null);
@@ -791,7 +805,8 @@ export const MinimalAssignment: React.FC = () => {
       // A reopened reservation is resumable. A later focus read cannot transfer ownership.
       shareRequestRef.current = snapshot.reservedShareJobId ?? null;
       autoResumedShareSessionRef.current = null;
-      const snapshotLessonId = snapshot.lessonId ?? scheduleFollowupContext.lessonId;
+      const snapshotLessonId =
+        snapshot.lessonId ?? (studioV2 ? '' : scheduleFollowupContext.lessonId);
       setLinkedLessonId(snapshotLessonId);
       assignmentSessionMilestoneRef.current = {
         studentId: snapshot.selectedStudentId,
@@ -848,6 +863,7 @@ export const MinimalAssignment: React.FC = () => {
       applyContextHydration,
       applySourceHydration,
       scheduleFollowupContext.lessonId,
+      studioV2,
       setJobStatusState,
     ],
   );
@@ -1257,6 +1273,7 @@ export const MinimalAssignment: React.FC = () => {
 
   const resetForNewAssignment = useCallback(
     (nextStudentId?: string) => {
+      const lessonId = studioV2 && !nextStudentId ? '' : scheduleFollowupContext.lessonId;
       studentConfirmationRequestRef.current = null;
       shareRequestRef.current = null;
       shareReconciliationInFlightRef.current = false;
@@ -1276,9 +1293,9 @@ export const MinimalAssignment: React.FC = () => {
         recordingId: '',
         transcriptId: '',
         draftId: '',
-        lessonId: scheduleFollowupContext.lessonId,
+        lessonId,
       };
-      setLinkedLessonId(scheduleFollowupContext.lessonId);
+      setLinkedLessonId(lessonId);
       setOperatorSelectedTemplateId(fallbackTemplateId);
       assignmentSessionSettingsRef.current = '';
       setActiveAssignmentSession(null);
@@ -1287,39 +1304,88 @@ export const MinimalAssignment: React.FC = () => {
     [
       fallbackTemplateId,
       resetFlow,
+      studioV2,
       resetPendingSessionRecovery,
       scheduleFollowupContext.lessonId,
       setActiveAssignmentSession,
     ],
   );
 
+  const replaceEntryContext = useCallback((studentId = '') => {
+    const url = new URL(window.location.href);
+    url.searchParams.delete('studentId');
+    url.searchParams.delete('lessonId');
+    url.searchParams.delete('intent');
+    if (studentId) url.searchParams.set('studentId', studentId);
+    else url.pathname = '/assignments/new';
+    window.history.replaceState(window.history.state, '', url);
+    setScheduleFollowupContext({
+      studentId,
+      lessonId: '',
+      scoped: Boolean(studentId),
+      hasLesson: false,
+      startNew: false,
+    });
+  }, []);
+
   const handleStartNewAssignmentWithSessionReset = useCallback(() => {
-    resetForNewAssignment();
+    resetForNewAssignment(studioV2 ? '' : undefined);
+    if (studioV2) {
+      replaceEntryContext();
+      setAssignmentSaveState('idle');
+    }
     setEntrySummary(null);
     setEntryView('choice');
     setActiveStep('student');
-  }, [resetForNewAssignment]);
+  }, [resetForNewAssignment, studioV2, replaceEntryContext]);
 
   const commitNewAssignment = useCallback(
-    async (studentId: string) => {
+    async (studentId: string, displayed?: { lesson: ScheduleLesson; ended: boolean }) => {
       const learner = source.studentOptions.find((student) => student.id === studentId);
       if (!learner || startingAssignmentRef.current) return;
       startingAssignmentRef.current = true;
       const hydrationId = hydrationIdRef.current;
       setStartingAssignment(true);
+      const previous = studentConfirmationRequestRef.current;
+      const retry = previous?.studentId === studentId && previous.lessonId === linkedLessonId;
       try {
+        const accept = (fresh: ScheduleLesson) => {
+          if (!displayed) return true;
+          if (hydrationIdRef.current !== hydrationId) return false;
+          const { lesson, ended } = displayed;
+          if (fresh.studentId !== studentId || fresh.id !== linkedLessonId) {
+            setExactLinkedLesson({ studentId, lesson: null });
+            return false;
+          }
+          // The existing request may itself have linked this homework. Keep its replay path.
+          if (
+            fresh.status !== lesson.status ||
+            fresh.plannedCharge !== lesson.plannedCharge ||
+            fresh.startsAt !== lesson.startsAt ||
+            fresh.durationMinutes !== lesson.durationMinutes ||
+            lessonHasEnded(fresh) !== ended ||
+            (!retry && fresh.homework.status !== 'not_started')
+          ) {
+            setExactLinkedLesson({ studentId, lesson: fresh });
+            setAssignmentRecoveryError(
+              'Lesson changed. Review the updated details before continuing.',
+            );
+            return false;
+          }
+          return true;
+        };
         const reviewedLesson = linkedLessonId
-          ? await reviewLinkedLessonCharge(studentId, linkedLessonId)
+          ? await reviewLinkedLessonCharge(
+              studentId,
+              linkedLessonId,
+              displayed ? accept : undefined,
+            )
           : null;
         if (linkedLessonId && !reviewedLesson) return;
         if (hydrationIdRef.current !== hydrationId) return;
-        const previousAttempt = studentConfirmationRequestRef.current;
-        const requestId =
-          previousAttempt?.studentId === studentId
-            ? previousAttempt.requestId
-            : globalThis.crypto.randomUUID();
+        const requestId = retry ? previous.requestId : globalThis.crypto.randomUUID();
         resetForNewAssignment(studentId);
-        studentConfirmationRequestRef.current = { studentId, requestId };
+        studentConfirmationRequestRef.current = { studentId, lessonId: linkedLessonId, requestId };
         setAssignmentSaveState('saving');
         const created = await confirmStudentAssignmentSession({
           requestId,
@@ -1349,6 +1415,11 @@ export const MinimalAssignment: React.FC = () => {
             requireFreshLessonChargeReview(error.latestSession.lessonId);
           setAssignmentRecoveryError(error.message);
           setAssignmentSaveState('conflict');
+          return;
+        }
+        if (displayed && !studentConfirmationRequestRef.current) {
+          if (hydrationIdRef.current === hydrationId)
+            setExactLinkedLesson({ studentId, lesson: null });
           return;
         }
         console.warn('Unable to start assignment', error);
@@ -3230,16 +3301,20 @@ export const MinimalAssignment: React.FC = () => {
     context.selectedProfileRevisionHash,
     context.selectedProfileRevisionId,
   ]);
+  // A paged window can lag behind the exact lesson selected for confirmation.
+  const lessonWindow =
+    scheduleFollowupContext.hasLesson && entryView === 'new' ? null : scheduleSurface;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: retry the exact lookup on explicit request.
   useEffect(() => {
     const studentId = source.selectedStudentId.trim();
     setExactLinkedLesson(null);
     if (!studentId || !linkedLessonId) return;
     if (
-      scheduleSurface?.studentId === studentId &&
+      lessonWindow?.studentId === studentId &&
       [
-        ...scheduleSurface.lessonWindows.today,
-        ...scheduleSurface.lessonWindows.recent.items,
-        ...scheduleSurface.lessonWindows.upcoming.items,
+        ...lessonWindow.lessonWindows.today,
+        ...lessonWindow.lessonWindows.recent.items,
+        ...lessonWindow.lessonWindows.upcoming.items,
       ].some((lesson) => lesson.id === linkedLessonId)
     )
       return;
@@ -3249,22 +3324,22 @@ export const MinimalAssignment: React.FC = () => {
         if (active) setExactLinkedLesson({ studentId, lesson });
       })
       .catch(() => {
-        /* Keep the durable link visible even if the exact read is unavailable. */
+        if (active) setExactLinkedLesson({ studentId, lesson: null });
       });
     return () => {
       active = false;
     };
-  }, [source.selectedStudentId, linkedLessonId, scheduleSurface]);
+  }, [source.selectedStudentId, linkedLessonId, lessonWindow, lessonRetry]);
   const linkedLesson =
-    (scheduleSurface?.studentId === source.selectedStudentId
+    (lessonWindow?.studentId === source.selectedStudentId
       ? [
-          ...scheduleSurface.lessonWindows.today,
-          ...scheduleSurface.lessonWindows.recent.items,
-          ...scheduleSurface.lessonWindows.upcoming.items,
+          ...lessonWindow.lessonWindows.today,
+          ...lessonWindow.lessonWindows.recent.items,
+          ...lessonWindow.lessonWindows.upcoming.items,
         ].find((lesson) => lesson.id === linkedLessonId)
       : null) ??
     (exactLinkedLesson?.studentId === source.selectedStudentId &&
-    exactLinkedLesson.lesson.id === linkedLessonId
+    exactLinkedLesson.lesson?.id === linkedLessonId
       ? exactLinkedLesson.lesson
       : null);
   const lessonSummary = linkedLesson
@@ -3425,9 +3500,15 @@ export const MinimalAssignment: React.FC = () => {
           'student'
         }
         saveState={
-          assignmentSaveState === 'saved' && assignmentDebouncedRecoveryPending
-            ? 'idle'
-            : assignmentSaveState
+          assignmentSaveState === 'idle' &&
+          activeStep === 'student' &&
+          !hasStartedFlow &&
+          !activeAssignmentSession &&
+          !assignmentSessionUserEditedRef.current
+            ? null
+            : assignmentSaveState === 'saved' && assignmentDebouncedRecoveryPending
+              ? 'idle'
+              : assignmentSaveState
         }
         onRetrySave={
           activeStep === 'context'
@@ -3440,7 +3521,9 @@ export const MinimalAssignment: React.FC = () => {
               }
             : undefined
         }
-        studentName={selectedStudentName}
+        studentName={
+          studioV2 && activeStep === 'student' && !hasStartedFlow ? null : selectedStudentName
+        }
         lessonOnly={noHomework}
         onStepRequest={handleFocusedStepRequest}
         onBack={handleFocusedBack}
@@ -3541,7 +3624,23 @@ export const MinimalAssignment: React.FC = () => {
             recentLoadMoreError={resume.resumeLoadMoreError}
             selectedRecentId={resume.selectedResumeJobId}
             learners={source.studentOptions}
-            learnerLoading={source.studentOptionsLoading}
+            learnerLoading={
+              source.studentOptionsLoading ||
+              (!source.studentOptionsResolved && !source.studentOptionsError)
+            }
+            context={
+              scheduleFollowupContext.scoped
+                ? {
+                    hasLesson: scheduleFollowupContext.hasLesson,
+                    studentId: scheduleFollowupContext.studentId,
+                    lessonId: scheduleFollowupContext.lessonId,
+                    lesson: linkedLesson,
+                    retrying: Boolean(studentConfirmationRequestRef.current),
+                    loading: !exactLinkedLesson && !linkedLesson,
+                    onRetry: () => setLessonRetry((count) => count + 1),
+                  }
+                : undefined
+            }
             learnerError={source.studentOptionsError}
             selectedLearnerId={source.selectedStudentId}
             opening={resume.resumeLoading && entryView === 'resume'}
@@ -3549,14 +3648,22 @@ export const MinimalAssignment: React.FC = () => {
             summary={resolvedEntrySummary}
             onEnterResume={() => setEntryView('resume')}
             onEnterNew={() => setEntryView('new')}
-            onChangeChoice={() => setEntryView('choice')}
+            onChangeChoice={() => {
+              if (scheduleFollowupContext.startNew) replaceEntryContext();
+              setEntryView('choice');
+            }}
             onSelectRecent={resume.setSelectedResumeJobId}
             onRetryRecent={() => void resume.loadResumeJobs()}
             onLoadMoreRecent={resume.loadMoreResumeJobs}
             onOpenRecent={() => void handleOpenRecentAssignment()}
-            onSelectLearner={handleStudentSelectionChange}
+            onSelectLearner={(id) => {
+              if (scheduleFollowupContext.scoped) replaceEntryContext(id);
+              handleStudentSelectionChange(id);
+            }}
             onRetryLearners={() => void loadStudentOptions()}
-            onStartNew={() => void commitNewAssignment(source.selectedStudentId)}
+            onStartNew={(displayed) =>
+              void commitNewAssignment(source.selectedStudentId, displayed)
+            }
             onChangeAssignment={handleStartNewAssignmentWithSessionReset}
           />
         </div>

@@ -1555,4 +1555,4 @@ export const testExpect = expect;
 export const testVi = vi;
 export const testApi = api;
 
-export { INTEGRATION_TEST_TIMEOUT_MS, now, UI_WAIT_TIMEOUT_MS };
+export { INTEGRATION_TEST_TIMEOUT_MS, MinimalAssignment, now, UI_WAIT_TIMEOUT_MS };
