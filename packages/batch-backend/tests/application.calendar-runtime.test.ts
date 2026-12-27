@@ -255,7 +255,7 @@ describePg('Calendar durable runtime with PostgreSQL and a controlled provider',
     await closePgPool();
   });
 
-  for (const scenario of ['cancelled', 'past', 'resized']) {
+  for (const scenario of ['cancelled', 'past', 'resized', 'impossible-date']) {
     it(`holds a ${scenario} booking for review after recovery`, async ({ onTestFinished }) => {
       onTestFinished(() => {
         vi.useRealTimers();
@@ -285,6 +285,10 @@ describePg('Calendar durable runtime with PostgreSQL and a controlled provider',
           })),
         },
       ]);
+      if (scenario === 'impossible-date') {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime('2030-03-01T00:00:00Z');
+      }
       const f = providerFixture();
       const provider = { ...f.provider, busyEvents: async () => ({ items: [] }) };
       const startsAt = (await bookingView(token, undefined, provider)).slots[0]!;
@@ -298,6 +302,12 @@ describePg('Calendar durable runtime with PostgreSQL and a controlled provider',
         if (scenario === 'resized') {
           const dateTime = new Date(Date.parse(startsAt) + 30 * 60000).toISOString();
           recovered.end = { dateTime };
+        }
+        if (scenario === 'impossible-date') {
+          const dateTime = '2030-02-30T02:00:00Z';
+          expect(startsAt).toBe('2030-03-02T02:00:00.000Z');
+          expect(Date.parse(dateTime)).toBe(Date.parse(startsAt));
+          recovered.start = { dateTime };
         }
         f.events.set(recovered.id, recovered);
         throw new GoogleCalendarError('provider_unavailable', true);
@@ -322,6 +332,26 @@ describePg('Calendar durable runtime with PostgreSQL and a controlled provider',
         request.id,
       ]);
       expect(notices.rowCount).toBe(0);
+      if (scenario !== 'impossible-date') return;
+
+      // The same recovery confirms once the provider reports real boundaries.
+      const [event] = f.events.values();
+      f.events.set(event!.id, {
+        ...event!,
+        start: { dateTime: '2030-03-02T09:00:00+07:00' },
+        end: { dateTime: '2030-03-02T09:50:00+07:00' },
+      });
+      const operation = await q('SELECT operation_id FROM portal_booking_requests WHERE id=$1', [
+        request.id,
+      ]);
+      await retryCalendarOperation(workspace, owner, operation.rows[0].operation_id);
+      await dispatchCalendarWork(provider, 1);
+      expect(f.insert).toHaveBeenCalledTimes(1);
+      expect((await submitBooking(token, action, provider)).state).toBe('succeeded');
+      const queued = await q('SELECT request_id FROM portal_booking_notices WHERE request_id=$1', [
+        request.id,
+      ]);
+      expect(queued.rowCount).toBe(1);
     });
   }
 

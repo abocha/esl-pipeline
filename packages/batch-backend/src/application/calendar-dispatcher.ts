@@ -31,6 +31,7 @@ import {
   projectCalendarObservation,
   safeCalendarEventUrl,
 } from './calendar-sync.js';
+import { providerInstant } from './portal-availability.js';
 import { assertPortalDispatch, checkPortalDispatch } from './portal-booking.js';
 import { processPortalMove } from './portal-move.js';
 import { enqueueBookingNotice } from './portal-notices.js';
@@ -98,6 +99,12 @@ async function acceptCalendarCreate(
         binding.id,
       );
     if (op.idempotency_key.startsWith('portal:')) {
+      // Date normalizes impossible days (Feb 30 -> Mar 2), so the projection could still match.
+      if (
+        !providerInstant.safeParse(event.start?.dateTime).success ||
+        !providerInstant.safeParse(event.end?.dateTime).success
+      )
+        throw new CalendarError('booking_confirmation_unavailable');
       // A recovered event can retain its markers even when no booked lesson was projected.
       const projected = await client.query(
         `SELECT 1 FROM portal_booking_requests r
