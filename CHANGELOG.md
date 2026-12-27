@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.19.3] - 2026-12-27
+
+### Changed
+
+- Automated release from PR #577: fix(booking): clarify date-specific hours and incomplete custom windows (https://github.com/abocha/esl-pipeline/pull/577)
+
 ## [25.19.2] - 2026-12-27
 
 ### Changed
