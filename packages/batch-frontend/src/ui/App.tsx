@@ -23,15 +23,27 @@ const StudentScheduleBillingLayout = lazy(async () => {
   return { default: module.StudentScheduleBillingLayout };
 });
 
+const assignmentContextKeys = ['sessionId', 'jobId', 'studentId', 'lessonId'];
+
 function hasAssignmentContext(search: string) {
   const params = new URLSearchParams(search);
-  return ['sessionId', 'jobId', 'studentId', 'lessonId'].some((key) => params.has(key));
+  return assignmentContextKeys.some((key) => params.has(key));
 }
 
 function AssignmentEntryRoute() {
   const v2 = useStudioV2();
-  const { search } = useLocation();
-  return v2 && !hasAssignmentContext(search) ? <AssignmentListPage /> : <MinimalAssignment />;
+  const { pathname, search } = useLocation();
+  if (v2 && pathname === '/' && !hasAssignmentContext(search)) return <AssignmentListPage />;
+  // A deliberate route change can open a different lesson on the same pathname.
+  const params = new URLSearchParams(search);
+  const entryKey = v2
+    ? JSON.stringify([
+        pathname,
+        ...assignmentContextKeys.map((key) => params.getAll(key)),
+        params.get('intent'),
+      ])
+    : undefined;
+  return <MinimalAssignment key={entryKey} />;
 }
 
 function StudentScheduleRedirect({ target }: { target: 'schedule' | 'schedule-billing' }) {
@@ -303,7 +315,7 @@ const AuthenticatedApp: React.FC<AuthenticatedAppProps> = ({ user, onLogout, log
             path="/assignments/new"
             element={
               <Suspense fallback={<RouteLoadingFallback />}>
-                <MinimalAssignment />
+                <AssignmentEntryRoute />
               </Suspense>
             }
           />

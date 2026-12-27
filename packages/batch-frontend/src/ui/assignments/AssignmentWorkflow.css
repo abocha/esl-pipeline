@@ -446,6 +446,11 @@
   border-radius: var(--cs-radius-surface);
   background: var(--cs-surface-muted);
 }
+.assignment-entry-step__lesson {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.35rem;
+  overflow-wrap: anywhere;
+}
 .assignment-student-choice--open {
   grid-template-columns: minmax(0, 1fr) minmax(240px, 0.8fr);
   align-items: center;

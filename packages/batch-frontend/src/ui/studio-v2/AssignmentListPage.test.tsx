@@ -122,7 +122,7 @@ describe('AssignmentListPage', () => {
     mount();
     await screen.findByText('Needs attention');
     expect(screen.getByRole('link', { name: 'Start assignment' }).getAttribute('href')).toBe(
-      '/assignments/new',
+      '/assignments/new?intent=new',
     );
     expect(screen.getByRole('link', { name: /Continue assignment/ }).getAttribute('href')).toBe(
       '/?sessionId=session-active',

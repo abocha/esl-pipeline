@@ -1,4 +1,12 @@
-import { ArrowLeft, Check, ClipboardList, FileInput, Send, Sparkles, UserRound } from 'lucide-react';
+import {
+  ArrowLeft,
+  Check,
+  ClipboardList,
+  FileInput,
+  Send,
+  Sparkles,
+  UserRound,
+} from 'lucide-react';
 import type React from 'react';
 import { useLayoutEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
@@ -14,7 +22,7 @@ export interface AssignmentWorkflowProps {
   steps: readonly AssignmentWorkflowStep[];
   activeStep: AssignmentStepId;
   highestAvailableStep: AssignmentStepId;
-  saveState: 'idle' | 'saving' | 'saved' | 'error' | 'conflict' | 'ambiguous';
+  saveState: null | 'idle' | 'saving' | 'saved' | 'error' | 'conflict' | 'ambiguous';
   studentName?: string | null;
   lessonOnly?: boolean;
   guidance?: React.ReactNode;
@@ -103,26 +111,28 @@ export function AssignmentWorkflow({
           Assignments
         </Link>
       ) : null}
-      {!editorActive && (
+      {!editorActive && (studentName?.trim() || saveState) && (
         <div className="assignment-workflow__status">
           {studentName?.trim() ? (
             <span className="assignment-workflow__identity">
               {lessonOnly ? 'Lesson' : 'Assignment'} for {studentName.trim()}
             </span>
           ) : null}
-          <span
-            className={`assignment-workflow__save assignment-workflow__save--${saveState}`}
-            role="status"
-            aria-live="polite"
-          >
-            {saveState === 'saved' ? <Check aria-hidden="true" /> : null}
-            {saveLabels[saveState]}
-            {saveState === 'error' && onRetrySave ? (
-              <button type="button" className="minimal-secondary" onClick={onRetrySave}>
-                Retry save
-              </button>
-            ) : null}
-          </span>
+          {saveState && (
+            <span
+              className={`assignment-workflow__save assignment-workflow__save--${saveState}`}
+              role="status"
+              aria-live="polite"
+            >
+              {saveState === 'saved' ? <Check aria-hidden="true" /> : null}
+              {saveLabels[saveState]}
+              {saveState === 'error' && onRetrySave ? (
+                <button type="button" className="minimal-secondary" onClick={onRetrySave}>
+                  Retry save
+                </button>
+              ) : null}
+            </span>
+          )}
         </div>
       )}
 

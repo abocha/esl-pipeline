@@ -80,7 +80,7 @@ export function writeResumeTargetToQuery(target: {
     nextUrl.searchParams.delete('sessionId');
   }
   const suffix = `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`;
-  globalThis.history.replaceState(null, '', suffix);
+  globalThis.history.replaceState(globalThis.history.state, '', suffix);
 }
 
 function needsCanonicalSourceResolution(session: AssignmentSession): boolean {

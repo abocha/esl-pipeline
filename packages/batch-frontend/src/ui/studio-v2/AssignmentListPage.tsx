@@ -289,7 +289,7 @@ export default function AssignmentListPage() {
     <section className="studio-assignment-list" aria-label="Assignments">
       <header className="studio-assignment-list__heading">
         <h1>Assignments</h1>
-        <Link className="product-button product-button--primary" to="/assignments/new">
+        <Link className="product-button product-button--primary" to="/assignments/new?intent=new">
           <Plus size={18} aria-hidden="true" />
           Start assignment
         </Link>
