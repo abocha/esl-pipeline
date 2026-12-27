@@ -190,6 +190,21 @@ export default function AssignmentListPage() {
       names,
       timezone,
     );
+    for (const item of items) {
+      if (item.kind !== 'job') continue;
+      const job = jobsById.get(item.id)!;
+      // The paginated job response has no assignment title. Learner and time identify the row.
+      item.activityLabel = '';
+      if (job.state === 'awaiting_approval') {
+        item.statusLabel = 'Awaiting approval';
+        item.statusTone = 'neutral';
+      } else if (job.state === 'succeeded' && !job.htmlUrl?.trim()) {
+        item.state = 'needs-attention';
+        item.statusLabel = 'Handout link unavailable';
+        item.statusTone = 'warning';
+        item.actionLabel = 'Review issue';
+      }
+    }
     // Completed sessions outside the loaded job window still have an exact owner link,
     // but their existence does not prove publication success or a handout URL.
     for (const session of sessionsById.values()) {
@@ -264,7 +279,7 @@ export default function AssignmentListPage() {
       )}
       <span className="studio-assignment-list__identity">
         <strong>{item.learnerName}</strong>
-        <span>{item.activityLabel}</span>
+        {item.activityLabel ? <span>{item.activityLabel}</span> : null}
         <span className="studio-assignment-list__time">{item.timeLabel}</span>
       </span>
       <span className="studio-assignment-list__outcome">
