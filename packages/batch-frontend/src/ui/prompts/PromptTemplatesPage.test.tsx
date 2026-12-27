@@ -154,10 +154,79 @@ function renderPromptTemplatesPage() {
   return result;
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<T>((onResolve, onReject) => {
+    resolve = onResolve;
+    reject = onReject;
+  });
+  return { promise, resolve, reject };
+}
+
 describe('PromptTemplatesPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     seedPromptTemplateMocks();
+  });
+
+  it('shows the empty catalog only after the initial request resolves empty', async () => {
+    const catalog = deferred<{ items: []; defaultTemplateId: null }>();
+    apiMocks.listTemplateControlPlane.mockReturnValueOnce(catalog.promise);
+    renderPromptTemplatesPage();
+
+    expect(screen.queryByText('No active assignment templates')).toBeNull();
+    expect(screen.getByRole('status', { name: 'Template catalog' }).textContent).toBe(
+      'Loading assignment templates…',
+    );
+    expect(screen.queryByRole('main')).toBeNull();
+
+    catalog.resolve({ items: [], defaultTemplateId: null });
+
+    const emptyNotice = await screen.findByText('No active assignment templates');
+    expect(emptyNotice.closest('[role="status"]')).toBeTruthy();
+    expect(screen.queryByText('Loading assignment templates…')).toBeNull();
+  });
+
+  it('announces an initial catalog failure and lets the operator retry', async () => {
+    const user = userEvent.setup();
+    apiMocks.listTemplateControlPlane.mockRejectedValueOnce(new Error('Catalog unavailable'));
+    renderPromptTemplatesPage();
+
+    await screen.findByText('Catalog unavailable');
+    expect(screen.getByRole('alert').textContent).toBe('Catalog unavailable');
+    expect(screen.queryByText('No active assignment templates')).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Refresh' }));
+    expect(await screen.findByDisplayValue('DEFAULT TEMPLATE')).toBeTruthy();
+    expect(screen.queryByText('Catalog unavailable')).toBeNull();
+  });
+
+  it('keeps the loaded template visible during refresh and after a catalog failure', async () => {
+    const user = userEvent.setup();
+    renderPromptTemplatesPage();
+    await screen.findByDisplayValue('DEFAULT TEMPLATE');
+    const revision = within(screen.getByLabelText('Template revisions')).getByText('v1');
+    const catalog = deferred<never>();
+    apiMocks.listTemplateControlPlane.mockReturnValueOnce(catalog.promise);
+
+    await user.click(screen.getByRole('button', { name: 'Refresh' }));
+
+    expect(screen.getByRole('button', { name: 'Refreshing...' })).toBeTruthy();
+    expect(screen.getByRole('combobox', { name: 'Template' })).toHaveProperty(
+      'value',
+      'hw/default.md',
+    );
+    expect(screen.getByDisplayValue('DEFAULT TEMPLATE')).toBeTruthy();
+    expect(revision.isConnected).toBe(true);
+    expect(screen.queryByText('No active assignment templates')).toBeNull();
+
+    catalog.reject(new Error('Refresh unavailable'));
+
+    await screen.findByText('Refresh unavailable');
+    expect(screen.getByRole('alert').textContent).toBe('Refresh unavailable');
+    expect(screen.getByDisplayValue('DEFAULT TEMPLATE')).toBeTruthy();
+    expect(revision.isConnected).toBe(true);
   });
 
   it('loads active templates, selected content, and revision history', async () => {
@@ -271,7 +340,8 @@ describe('PromptTemplatesPage', () => {
     await waitFor(() => {
       expect(apiMocks.restoreTemplateRevision).toHaveBeenCalledWith('hw/default.md', 'revision-1');
     });
-    await screen.findByText('Template revision restored.');
+    const restoredNotice = await screen.findByText('Template revision restored.');
+    expect(restoredNotice.closest('[role="status"]')).toBeTruthy();
 
     await user.click(within(revisionList).getByText(/More actions/i));
     await user.click(within(revisionList).getByRole('button', { name: /Activate v1/i }));

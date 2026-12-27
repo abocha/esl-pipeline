@@ -89,8 +89,8 @@ export const PromptTemplatesPage: React.FC = () => {
   const [revisions, setRevisions] = useState<TemplateRevisionSummaryResponse[]>([]);
   const [revisionTotal, setRevisionTotal] = useState(0);
   const [busy, setBusy] = useState<TemplateBusyState | null>(null);
-  const [listLoading, setListLoading] = useState(false);
-  const [listError, setListError] = useState<string | null>(null);
+  const [listLoading, setListLoading] = useState(true);
+  const [listFailed, setListFailed] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const requestIdRef = useRef(0);
@@ -111,12 +111,18 @@ export const PromptTemplatesPage: React.FC = () => {
   const loadTemplate = useCallback(
     async (
       templateId: string,
-      options: { commitSelection?: boolean; state?: TemplateControlPlaneDto } = {},
+      options: {
+        commitSelection?: boolean;
+        state?: TemplateControlPlaneDto;
+        preserveDisplayedTemplate?: boolean;
+      } = {},
     ): Promise<boolean> => {
       const requestId = ++requestIdRef.current;
       inspectionRequestRef.current++;
-      setInspectedRevision(null);
-      setControlPlane(null);
+      if (!options.preserveDisplayedTemplate) {
+        setInspectedRevision(null);
+        setControlPlane(null);
+      }
       if (!templateId) {
         setSelectedTemplateId('');
         setCurrentTemplate(null);
@@ -152,6 +158,7 @@ export const PromptTemplatesPage: React.FC = () => {
         if (options.commitSelection) {
           setSelectedTemplateId(templateId);
         }
+        setInspectedRevision(null);
         setControlPlane(state);
         setCurrentTemplate(template);
         setEditorText(template.content ?? '');
@@ -175,10 +182,10 @@ export const PromptTemplatesPage: React.FC = () => {
   const loadTemplates = useCallback(
     async (
       preferredTemplateId?: string,
-      options: { loadSelectedTemplate?: boolean } = { loadSelectedTemplate: true },
+      options: { loadSelectedTemplate?: boolean; refreshing?: boolean } = {},
     ) => {
       setListLoading(true);
-      setListError(null);
+      setListFailed(false);
       setError(null);
       try {
         const response = await listTemplateControlPlane();
@@ -208,6 +215,7 @@ export const PromptTemplatesPage: React.FC = () => {
           await loadTemplate(nextSelected, {
             commitSelection: true,
             state: response.items.find((item) => item.templateId === nextSelected),
+            preserveDisplayedTemplate: options.refreshing && nextSelected === preferredTemplateId,
           });
         } else if (!nextSelected) {
           await loadTemplate('');
@@ -215,9 +223,8 @@ export const PromptTemplatesPage: React.FC = () => {
           setSelectedTemplateId(nextSelected);
         }
       } catch (listError) {
-        const message = getErrorMessage(listError, 'Unable to load prompt templates.');
-        setListError(message);
-        setError(message);
+        setListFailed(true);
+        setError(getErrorMessage(listError, 'Unable to load prompt templates.'));
       } finally {
         setListLoading(false);
       }
@@ -458,7 +465,7 @@ export const PromptTemplatesPage: React.FC = () => {
 
   const handleRefresh = () => {
     if (!confirmDiscardDirty()) return;
-    void loadTemplates(selectedTemplateId);
+    void loadTemplates(selectedTemplateId, { refreshing: true });
   };
 
   return (
@@ -502,12 +509,17 @@ export const PromptTemplatesPage: React.FC = () => {
                   ))}
                 </select>
               </label>
-            ) : listError ? null : (
-              <div className="prompt-templates-empty-small">
-                <strong>No active assignment templates</strong>
-                <span>Create one from the starter scaffold to unblock generation.</span>
-              </div>
-            )}
+            ) : null}
+            <div className="prompt-templates-live" role="status" aria-label="Template catalog">
+              {hasTemplates ? null : listLoading ? (
+                <p className="prompt-templates-muted">Loading assignment templates…</p>
+              ) : listFailed ? null : (
+                <div className="prompt-templates-empty-small">
+                  <strong>No active assignment templates</strong>
+                  <span>Create one from the starter scaffold to unblock generation.</span>
+                </div>
+              )}
+            </div>
           </section>
 
           <section className="prompt-templates-panel">
@@ -535,7 +547,7 @@ export const PromptTemplatesPage: React.FC = () => {
           </section>
         </aside>
 
-        <main className="prompt-templates-editor-panel">
+        <div className="prompt-templates-editor-panel">
           {controlPlane ? (
             <TemplateControlPlane
               state={controlPlane}
@@ -564,8 +576,12 @@ export const PromptTemplatesPage: React.FC = () => {
               </div>
             </header>
 
-            {error ? <p className="prompt-templates-alert error">{error}</p> : null}
-            {success ? <p className="prompt-templates-alert success">{success}</p> : null}
+            <p className="prompt-templates-alert error prompt-templates-live" role="alert">
+              {error}
+            </p>
+            <p className="prompt-templates-alert success prompt-templates-live" role="status">
+              {success}
+            </p>
 
             <details className="prompt-control-editor">
               <summary>Edit template content</summary>
@@ -579,7 +595,7 @@ export const PromptTemplatesPage: React.FC = () => {
                   value={editorText}
                   onChange={(event) => setEditorText(event.target.value)}
                   rows={22}
-                  disabled={!selectedTemplateId || busy === 'loading'}
+                  disabled={!selectedTemplateId || listLoading || busy === 'loading'}
                   placeholder="Select a template to edit."
                 />
               </label>
@@ -706,7 +722,7 @@ export const PromptTemplatesPage: React.FC = () => {
               </button>
             ) : null}
           </section>
-        </main>
+        </div>
       </div>
     </section>
   );
