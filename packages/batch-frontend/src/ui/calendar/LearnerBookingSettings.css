@@ -89,6 +89,9 @@
   display: grid;
   gap: 0.5rem;
 }
+.learner-date .learner-time input[type="time"] {
+  flex-basis: 8.25rem;
+}
 .learner-date-controls label,
 .learner-limits-grid label {
   display: grid;

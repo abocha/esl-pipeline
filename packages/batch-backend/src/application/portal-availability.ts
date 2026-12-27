@@ -117,11 +117,22 @@ export function lessonSlots(
   return [...found].sort();
 }
 
+const busyDate = z.iso.date();
+export const providerInstant = z.iso.datetime({ offset: true });
 function eventBoundary(value: GoogleCalendarEvent['start'], timezone: string) {
-  if (value?.date) return resolveCalendarWallTime(value.date, '00:00', timezone).getTime();
-  if (!value?.dateTime || !/(Z|[+-][0-9]{2}:[0-9]{2})$/.test(value.dateTime))
-    throw new CalendarError('calendar_busy_unknown', 503);
-  return Date.parse(value.dateTime);
+  if (
+    value?.date !== undefined &&
+    value.dateTime === undefined &&
+    busyDate.safeParse(value.date).success
+  )
+    return resolveCalendarWallTime(value.date, '00:00', timezone).getTime();
+  if (
+    value?.dateTime !== undefined &&
+    value.date === undefined &&
+    providerInstant.safeParse(value.dateTime).success
+  )
+    return Date.parse(value.dateTime);
+  throw new CalendarError('calendar_busy_unknown', 503);
 }
 
 // Read fully expanded events, including private and all-day events. A partial list is not availability.
@@ -150,7 +161,10 @@ export async function calendarBusy(
       for (const item of result.items) {
         if (item.status === 'cancelled' || item.transparency === 'transparent') continue;
         const zone = result.timeZone ?? (calendar ? undefined : timezone);
-        if ((item.start?.date || item.end?.date) && !zone)
+        if (
+          (item.start?.date !== undefined) !== (item.end?.date !== undefined) ||
+          (item.start?.date && !zone)
+        )
           throw new CalendarError('calendar_busy_unknown', 503);
         const start = eventBoundary(item.start, zone ?? 'UTC'),
           end = eventBoundary(item.end, zone ?? 'UTC');
@@ -158,8 +172,8 @@ export async function calendarBusy(
         // Only the original occurrence on the lesson calendar can be excluded during a move.
         busy.push(calendar ? { start, end } : { start, end, event: item.id });
       }
-      if (!result.nextPageToken) return busy;
-      if (seen.has(result.nextPageToken)) break;
+      if (result.nextPageToken === undefined) return busy;
+      if (!result.nextPageToken.trim() || seen.has(result.nextPageToken)) break;
       seen.add(result.nextPageToken);
       pageToken = result.nextPageToken;
     }

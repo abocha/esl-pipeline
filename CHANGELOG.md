@@ -2,6 +2,30 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.19.5] - 2026-12-27
+
+### Changed
+
+- Automated release from PR #576: chore: pin pnpm 12.31.0 for workspace and dev images (ESL-141) (https://github.com/abocha/esl-pipeline/pull/576)
+
+## [25.19.4] - 2026-12-27
+
+### Changed
+
+- Automated release from PR #578: fix(booking): require a matching lesson before confirming a portal booking (ESL-135) (https://github.com/abocha/esl-pipeline/pull/578)
+
+## [25.19.3] - 2026-12-27
+
+### Changed
+
+- Automated release from PR #577: fix(booking): clarify date-specific hours and incomplete custom windows (https://github.com/abocha/esl-pipeline/pull/577)
+
+## [25.19.2] - 2026-12-27
+
+### Changed
+
+- Automated release from PR #575: fix(portal): reject incomplete calendar busy pages and invalid event times (ESL-137) (https://github.com/abocha/esl-pipeline/pull/575)
+
 ## [25.19.1] - 2026-12-27
 
 ### Changed

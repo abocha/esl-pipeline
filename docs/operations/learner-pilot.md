@@ -68,12 +68,18 @@ Resend acceptance is not proof of receipt.
   without another scope. An incomplete read means unknown availability, not an empty calendar.
   Cancellation of an existing eligible lesson does not need these reads. Changing the writable
   calendar requires reviewing saved conflict selections. Use test calendars only for the closed pilot.
-- An explicit request key, a connection lock and pending reservations serialize ESL claims.
+- A request key, a connection lock and pending reservations serialize learner claims. Keep the
+  pilot closed. A teacher setup can still overlap a learner booking, including later occurrences
+  of a new weekly series. Check pending requests and booked lessons before creating a setup.
   Google remains an external calendar: its event insertion is not atomic with a free/busy query.
   Check availability at acceptance and again before the write. Unconfirmed work is shown as pending;
   do not create another event to repair a lost response. Reconcile using the operation ID, provider
   event ID and Calendar review UI. A move patches one exact occurrence using its saved ETag; never
   cancel the original first. An external change can require teacher review.
+- If Calendar recovery returns an event without a matching scheduled lesson, the booking stays in
+  review (`booking_confirmation_unavailable`) and no confirmation is queued. Check the event and
+  the lesson together before acting. An attempted write can still reserve the original time
+  during review. A retry checks the provider first and can insert again if the event is missing.
 - Default self-service cutoff is 12 hours, inclusive. Inside the cutoff, an unchanged lesson and a
   pending teacher request are saved. The teacher arranges the change, uses Schedule/Billing to
   make any separate decision, then marks the request handled. Neither a late request nor a
