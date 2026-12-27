@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.19.7] - 2026-12-27
+
+### Changed
+
+- Automated release from PR #584: chore(deps): update TypeScript to 7.1.2 (ESL-152) (https://github.com/abocha/esl-pipeline/pull/584)
+
 ## [25.19.6] - 2026-12-27
 
 ### Changed
