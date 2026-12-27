@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.19.4] - 2026-12-27
+
+### Changed
+
+- Automated release from PR #578: fix(booking): require a matching lesson before confirming a portal booking (ESL-135) (https://github.com/abocha/esl-pipeline/pull/578)
+
 ## [25.19.3] - 2026-12-27
 
 ### Changed
