@@ -81,7 +81,7 @@ export const PromptTemplatesPage: React.FC = () => {
   const [editorText, setEditorText] = useState('');
   const [loadedText, setLoadedText] = useState('');
   const [revisions, setRevisions] = useState<TemplateRevisionSummaryResponse[]>([]);
-  const [revisionTotal, setRevisionTotal] = useState(0);
+  const [revisionTotal, setRevisionTotal] = useState<number | null>(0);
   const [busy, setBusy] = useState<TemplateBusyState | null>(null);
   const [listLoading, setListLoading] = useState(true);
   const [listFailed, setListFailed] = useState(false);
@@ -124,6 +124,7 @@ export const PromptTemplatesPage: React.FC = () => {
         setEditorText('');
         setLoadedText('');
         setRevisions([]);
+        setRevisionTotal(0);
         setError(null);
         return true;
       }
@@ -135,13 +136,6 @@ export const PromptTemplatesPage: React.FC = () => {
           options.state ??
           (await listTemplateControlPlane()).items.find((item) => item.templateId === templateId);
         if (!state) throw new Error('Template is no longer available. Refresh the catalog.');
-        const revisionList = state.databasePresent
-          ? await listTemplateRevisions(templateId, {
-              limit: REVISION_LIMIT,
-              offset: 0,
-              order: 'desc',
-            })
-          : { items: [], total: 0 };
         const template: TemplateContentResponse = {
           id: state.templateId,
           label: state.label,
@@ -149,6 +143,19 @@ export const PromptTemplatesPage: React.FC = () => {
           currentRevisionId: state.active?.id ?? null,
           updatedAt: state.active?.createdAt ?? null,
         };
+        if (requestId !== requestIdRef.current) return false;
+        // The post-save catalog is current even if the separate history request fails.
+        if (options.preserveDraft) {
+          setControlPlane(state);
+          setCurrentTemplate(template);
+        }
+        const revisionList = state.databasePresent
+          ? await listTemplateRevisions(templateId, {
+              limit: REVISION_LIMIT,
+              offset: 0,
+              order: 'desc',
+            })
+          : { items: [], total: 0 };
         if (requestId !== requestIdRef.current) return false;
         if (options.commitSelection) {
           setSelectedTemplateId(templateId);
@@ -288,6 +295,11 @@ export const PromptTemplatesPage: React.FC = () => {
       const savedText = saved.content ?? '';
       setCurrentTemplate(saved);
       setLoadedText(savedText);
+      inspectionRequestRef.current++;
+      setInspectedRevision(null);
+      setControlPlane(null);
+      setRevisions([]);
+      setRevisionTotal(null);
       // The save response owns the baseline. The editor may already contain another draft.
       setEditorText((draft) => (draft === submittedText ? savedText : draft));
       await loadTemplates(saved.id, { afterSave: true });
@@ -709,10 +721,10 @@ export const PromptTemplatesPage: React.FC = () => {
                   );
                 })}
               </div>
-            ) : (
+            ) : revisionTotal !== null ? (
               <p className="prompt-templates-muted">No template revisions to show.</p>
-            )}
-            {revisions.length < revisionTotal ? (
+            ) : null}
+            {revisionTotal !== null && revisions.length < revisionTotal ? (
               <button
                 type="button"
                 className="prompt-templates-secondary"

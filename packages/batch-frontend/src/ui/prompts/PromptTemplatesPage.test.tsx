@@ -33,7 +33,7 @@ function seedPromptTemplateMocks() {
         const content = await apiMocks.getTemplateContent(option.id);
         const active = {
           id: content.currentRevisionId,
-          versionLabel: 'v1',
+          versionLabel: content.currentRevisionId === 'revision-saved' ? 'v2' : 'v1',
           content: content.content,
           contentHash: 'hash-1',
           status: 'active',
@@ -381,6 +381,13 @@ describe('PromptTemplatesPage', () => {
     const editor = await screen.findByDisplayValue('DEFAULT TEMPLATE');
     const history = deferred<never>();
     apiMocks.listTemplateRevisions.mockReturnValueOnce(history.promise);
+    apiMocks.getTemplateContent.mockResolvedValueOnce({
+      id: 'hw/default.md',
+      label: 'Default Homework',
+      content: 'DEFAULT TEMPLATE updated',
+      currentRevisionId: 'revision-saved',
+      updatedAt: now,
+    });
 
     await user.type(editor, ' updated');
     await user.click(screen.getByRole('button', { name: 'Save Template' }));
@@ -390,11 +397,40 @@ describe('PromptTemplatesPage', () => {
 
     await screen.findByText('Template saved.');
     expect(screen.getByRole('alert').textContent).toBe('Revision history unavailable.');
+    expect(screen.getByRole('heading', { name: 'Active v2' })).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Active v1' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Inspect v1' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Restore' })).toBeNull();
     expect(editor).toHaveProperty('value', 'DEFAULT TEMPLATE updated with more edits');
     expect(screen.getByText('Unsaved')).toBeTruthy();
     fireEvent.change(editor, { target: { value: 'DEFAULT TEMPLATE updated' } });
     expect(screen.queryByText('Unsaved')).toBeNull();
     expect(screen.getByRole('button', { name: 'Save Template' })).toHaveProperty('disabled', true);
+    expect(apiMocks.upsertTemplateContent).toHaveBeenCalledTimes(1);
+  });
+
+  it('hides unverified revision details and keeps the draft when the catalog cannot refresh', async () => {
+    const user = userEvent.setup();
+    renderPromptTemplatesPage();
+    const editor = await screen.findByDisplayValue('DEFAULT TEMPLATE');
+    expect(screen.getByRole('heading', { name: 'Active v1' })).toBeTruthy();
+    const catalog = deferred<never>();
+    apiMocks.listTemplateControlPlane.mockReturnValueOnce(catalog.promise);
+
+    await user.type(editor, ' updated');
+    await user.click(screen.getByRole('button', { name: 'Save Template' }));
+    await waitFor(() => expect(apiMocks.listTemplateControlPlane).toHaveBeenCalledTimes(2));
+    await user.type(editor, ' with more edits');
+    catalog.reject(new Error('Catalog unavailable.'));
+
+    await screen.findByText('Template saved.');
+    expect(screen.getByRole('alert').textContent).toBe('Catalog unavailable.');
+    expect(screen.queryByRole('heading', { name: 'Active v1' })).toBeNull();
+    expect(screen.queryByLabelText('Active vs shipped diff')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Inspect v1' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Restore' })).toBeNull();
+    expect(editor).toHaveProperty('value', 'DEFAULT TEMPLATE updated with more edits');
+    expect(screen.getByText('Unsaved')).toBeTruthy();
     expect(apiMocks.upsertTemplateContent).toHaveBeenCalledTimes(1);
   });
 
