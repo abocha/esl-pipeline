@@ -20,6 +20,7 @@ import {
 import {
   lessonChargeLabel,
   lessonHasEnded,
+  lessonHomeworkActionLabel,
   useLessonChargeReview,
 } from '../students/LessonChargeReview';
 import { LoadingPlaceholder } from '../system/LoadingPlaceholder';
@@ -174,6 +175,15 @@ export const BusinessSchedulePage: React.FC = () => {
     if (lesson.status === 'completed') return true;
     if (lesson.status !== 'scheduled') return false;
     return true;
+  };
+  const followupActionLabel = (reminder: BusinessScheduleSurface['reminders'][number]) => {
+    const lesson = surface?.lessons.find((item) => item.id === reminder.lessonId);
+    // Reminders omit homework progress. Do not offer to add homework the agenda shows as started.
+    if (!reminder.lessonStatus || (lesson && !canAddHomeworkForLesson(lesson))) {
+      return 'Open lesson';
+    }
+    // The backend only sends a follow-up once its lesson has ended.
+    return lessonHomeworkActionLabel(reminder.lessonStatus, true);
   };
   const runHideReminder = async (
     reminder: NonNullable<BusinessScheduleSurface['reminders'][number]>,
@@ -412,18 +422,16 @@ export const BusinessSchedulePage: React.FC = () => {
                         type="button"
                         disabled={savingLessonId !== null}
                         title={
-                          lesson.plannedCharge == null
-                            ? 'Review lesson charge'
-                            : lessonChargeLabel(lesson)
+                          lesson.status !== 'scheduled' || !lessonHasEnded(lesson)
+                            ? undefined
+                            : lesson.plannedCharge == null
+                              ? 'Review lesson charge'
+                              : lessonChargeLabel(lesson)
                         }
                         onClick={() => void runStartHomework(lesson.studentId, lesson.id)}
                       >
                         <BookOpen size={16} aria-hidden="true" />
-                        {lesson.status === 'scheduled'
-                          ? lessonHasEnded(lesson)
-                            ? 'Complete & add homework'
-                            : 'Prepare homework'
-                          : 'Add homework'}
+                        {lessonHomeworkActionLabel(lesson.status, lessonHasEnded(lesson))}
                       </button>
                     ) : lesson.homework.assignmentSessionId ? (
                       <Link
@@ -582,11 +590,11 @@ export const BusinessSchedulePage: React.FC = () => {
                 <>
                   <button
                     type="button"
-                    aria-label={`Open lesson for ${reminder.studentName}`}
+                    aria-label={`${followupActionLabel(reminder)} for ${reminder.studentName}`}
                     disabled={savingLessonId !== null}
                     onClick={() => void runStartHomework(reminder.studentId, reminder.lessonId)}
                   >
-                    Open lesson
+                    {followupActionLabel(reminder)}
                   </button>
                   <button
                     type="button"
