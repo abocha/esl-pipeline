@@ -18,9 +18,13 @@ import {
 const htmlUrl = 'https://example.test/handout';
 
 function expectPublished(submissions = 1) {
-  expect(screen.getByRole('link', { name: /Open shared assignment/i }).getAttribute('href')).toBe(
-    htmlUrl,
-  );
+  expect(screen.getByRole('heading', { name: 'Published assignment' })).toBeTruthy();
+  const link = screen.getByRole('link', { name: /Open shared assignment/i });
+  expect(link.getAttribute('href')).toBe(htmlUrl);
+  expect(link.classList.contains('minimal-primary')).toBe(true);
+  expect(screen.queryByRole('heading', { name: 'Preview before you share' })).toBeNull();
+  const preview = screen.getByRole('button', { name: /^(Refresh preview|Preview assignment)$/i });
+  expect(preview.classList.contains('minimal-guided-button')).toBe(false);
   expect(
     screen.queryByText(
       /Publishing assignment|status is unavailable|link is unavailable|old failure|retry lost/i,
@@ -32,6 +36,7 @@ function expectPublished(submissions = 1) {
 
 async function startShare(delayResponse = false) {
   const { user } = await renderPreviewReadyAssignment();
+  expect(screen.getByRole('heading', { name: 'Preview before you share' })).toBeTruthy();
   const base = await api.fetchAssignmentSession('session-resumed');
   let finish!: () => void;
   const pending = new Promise<void>((resolve) => {
@@ -110,6 +115,8 @@ describe('Publication status ordering', () => {
       .mockResolvedValueOnce(published);
     await focus();
     expect(screen.getByText(/link is unavailable/i)).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Published assignment' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Preview before you share' })).toBeNull();
     await focus();
     await focus();
     expect(screen.queryByRole('link', { name: /Open shared assignment/i })).toBeNull();

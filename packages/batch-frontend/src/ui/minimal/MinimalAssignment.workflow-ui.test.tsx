@@ -1544,7 +1544,7 @@ describe('MinimalAssignment - staged workflow UI', () => {
       const openShared = await screen.findByRole('link', { name: /Open shared assignment/i });
       expect(openShared.getAttribute('href')).toBe(htmlUrl);
       expect(openShared.className).toContain('minimal-primary');
-      expect(screen.getByText(/Published and ready for your student/i)).toBeTruthy();
+      expect(screen.getByRole('heading', { name: 'Published assignment' })).toBeTruthy();
       expect(screen.queryByText(/Publishing assignment/i)).toBeNull();
       expect(screen.getByRole('button', { name: /Correct published assignment/i })).toBeTruthy();
       expect(screen.getByRole('button', { name: /Start another assignment/i })).toBeTruthy();
@@ -2648,7 +2648,7 @@ describe('MinimalAssignment - staged workflow UI', () => {
       });
       globalThis.history.replaceState(null, '', `/?jobId=${status.jobId}`);
       renderMinimalAssignment();
-      await screen.findByText('Published and ready for your student.');
+      await screen.findByRole('heading', { name: 'Published assignment' });
       const header = document.querySelector('.assignment-workflow__status') as HTMLElement;
       expect(within(header).getByRole('status').textContent).toContain('All changes saved');
       expect(screen.queryByText('Unsaved changes')).toBeNull();

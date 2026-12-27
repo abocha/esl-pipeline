@@ -97,6 +97,7 @@ describe('MinimalAssignment post-share correction UI', () => {
       screen.getByRole('button', { name: /Review assignment|Review progress|Open assignment/i }),
     );
     await screen.findByRole('heading', { name: /Review and share/i });
+    expect(screen.getByRole('heading', { name: 'Historical assignment' })).toBeTruthy();
     expect(
       screen
         .getAllByRole('link', { name: /Open shared assignment/i })
@@ -385,10 +386,14 @@ describe('MinimalAssignment post-share correction UI', () => {
     screen.getByRole('textbox', { name: /^Assignment title$/i }).textContent = 'Corrected draft';
     fireEvent.input(screen.getByRole('textbox', { name: /^Assignment title$/i }));
     await user.click(screen.getByRole('button', { name: /Review & share/i }));
-    await screen.findByRole('heading', { name: /Review and share/i });
+    await screen.findByRole('heading', { name: 'Preview corrected assignment' });
+    expect(screen.getByRole('link', { name: /Open shared assignment/i }).getAttribute('href')).toBe(
+      'https://example.test/assignment',
+    );
     await waitFor(() => {
       const publishButton = screen.getByRole('button', { name: /Publish corrected version/i });
       expect((publishButton as HTMLButtonElement).disabled).toBe(false);
+      expect(publishButton.classList.contains('minimal-primary')).toBe(true);
     });
     await user.click(screen.getByRole('button', { name: /Publish corrected version/i }));
     await screen.findByText(/Network Error/i);

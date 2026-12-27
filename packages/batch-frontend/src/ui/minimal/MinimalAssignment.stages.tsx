@@ -1557,6 +1557,17 @@ export function ReviewStageSection({
   const hasPublishedArtifact = jobState === 'succeeded' && Boolean(publishUrl?.trim());
   const isPublishing = jobState === 'queued' || jobState === 'running';
   const publicationNeedsAttention = jobState === 'succeeded' && !hasPublishedArtifact;
+  const previewBeforeShare = !completedReferenceMode && !jobReady;
+  const needsPreview = previewBeforeShare && !previewReadyForCurrentDraft;
+  const previewHeading = historicalReadOnly
+    ? 'Historical assignment'
+    : correctionMode
+      ? 'Preview corrected assignment'
+      : hasPublishedArtifact
+        ? 'Published assignment'
+        : previewBeforeShare
+          ? 'Preview before you share'
+          : 'Assignment preview';
 
   return (
     <StageSection
@@ -1645,18 +1656,16 @@ export function ReviewStageSection({
         <div className="minimal-stage-panel">
           <div className="minimal-stage-panel-header">
             <div className="minimal-stage-panel-title">
-              <h3>{historicalReadOnly ? 'Historical assignment' : 'Preview before you share'}</h3>
+              <h3>{previewHeading}</h3>
             </div>
             <div className="minimal-inline">
               <button
                 ref={previewButtonRef}
                 type="button"
-                className={`${previewReadyForCurrentDraft || completedReferenceMode || jobReady ? 'minimal-secondary' : 'minimal-primary'}${
-                  !previewReadyForCurrentDraft && !completedReferenceMode && !jobReady
-                    ? ' minimal-preview-attention'
-                    : ''
+                className={`${
+                  needsPreview ? 'minimal-primary minimal-preview-attention' : 'minimal-secondary'
                 }${
-                  stage.status === 'current' && !previewReadyForCurrentDraft
+                  stage.status === 'current' && needsPreview
                     ? ' minimal-guided-button minimal-guided-button--secondary'
                     : ''
                 }`}
@@ -1671,6 +1680,30 @@ export function ReviewStageSection({
               </button>
             </div>
           </div>
+          {hasPublishedArtifact && publishUrl ? (
+            <div className="minimal-publication-success">
+              <p>
+                {correctionMode
+                  ? 'The published version is still available.'
+                  : 'Share this link with your student.'}
+              </p>
+              <a
+                className={`${correctionMode ? 'minimal-secondary' : 'minimal-primary'} minimal-link-button`}
+                href={publishUrl}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Open shared assignment
+              </a>
+              <button
+                type="button"
+                className="minimal-secondary"
+                onClick={() => onCopyPublishedUrl?.(publishUrl)}
+              >
+                Copy link
+              </button>
+            </div>
+          ) : null}
           {previewError ? <p className="minimal-error">{previewError}</p> : null}
           {previewHtml ? (
             <details className="minimal-preview" open>
@@ -1704,26 +1737,6 @@ export function ReviewStageSection({
             <p className="minimal-error" role="alert">
               Publication completed but the shared handout link is unavailable. Contact support.
             </p>
-          ) : null}
-          {hasPublishedArtifact && publishUrl ? (
-            <div className="minimal-publication-success">
-              <p>Published and ready for your student.</p>
-              <a
-                className="minimal-primary minimal-link-button"
-                href={publishUrl}
-                target="_blank"
-                rel="noreferrer"
-              >
-                Open shared assignment
-              </a>
-              <button
-                type="button"
-                className="minimal-secondary"
-                onClick={() => onCopyPublishedUrl?.(publishUrl)}
-              >
-                Copy link
-              </button>
-            </div>
           ) : null}
         </div>
       </div>
