@@ -37,12 +37,12 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@elevenlabs/elevenlabs-js": "^2.71.0",
+    "@elevenlabs/elevenlabs-js": "^2.86.0",
     "@esl-pipeline/contracts": "workspace:*",
     "@esl-pipeline/provider-runtime": "workspace:*",
     "@esl-pipeline/shared-infrastructure": "workspace:*",
     "@esl-pipeline/tts-core": "workspace:*",
-    "js-yaml": "^5.6.0"
+    "js-yaml": "^5.6.1"
   },
   "devDependencies": {
     "@types/node": "^24.19.2",

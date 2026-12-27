@@ -570,7 +570,7 @@ VPS deployment. Mounted `.secrets/` files and generated deploy image-state files
 
 ### ChatGPT MCP OAuth foundation
 
-This optional, disabled-by-default boundary uses `oidc-provider` 9.12.2 for the OAuth protocol,
+This optional, disabled-by-default boundary uses `oidc-provider` 9.13.3 for the OAuth protocol,
 with the existing Pipeline user and refresh-cookie login as the resource-owner identity. The
 provider supplies authorization-code + PKCE S256, discovery, Client ID Metadata Documents (CIMD),
 refresh rotation, token revocation, and exact redirect validation. We selected it because it
@@ -641,7 +641,7 @@ errors can redirect), `oauthError` is the bounded provider error code, and `reas
 classifications such as `refresh_replayed`, `refresh_not_found`, `client_mismatch`,
 `pkce_verification_failed`, `duplicate_grant_type`, or `consume_conflict`. Unknown exceptions
 emit `server_error` / `server_failure` without their payloads. These hooks use the supported
-[provider middleware and events](https://github.com/panva/node-oidc-provider/blob/v9.12.2/docs/events.md),
+[provider middleware and events](https://github.com/panva/node-oidc-provider/blob/v9.13.3/docs/events.md),
 not HTTP body interception.
 
 Provider-supported case/trailing-slash endpoint aliases receive the same diagnostics. An escaping
