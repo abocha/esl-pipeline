@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.19.10] - 2026-12-27
+
+### Changed
+
+- Automated release from PR #599: fix(frontend): clarify prompt template catalog states (ESL-156) (https://github.com/abocha/esl-pipeline/pull/599)
+
 ## [25.19.9] - 2026-12-27
 
 ### Changed
