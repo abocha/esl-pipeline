@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.19.6] - 2026-12-27
+
+### Changed
+
+- Automated release from PR #579: fix(share): fence interrupted HTML publication attempts (ESL-126) (https://github.com/abocha/esl-pipeline/pull/579)
+
 ## [25.19.5] - 2026-12-27
 
 ### Changed
