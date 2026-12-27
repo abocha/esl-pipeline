@@ -52,6 +52,7 @@ This document captures the canonical schema so remote stores and services can va
       "key": "audio/final/<sha256>.mp3",
       "etag": "\"abc123...\"",
       "sizeBytes": 123456,
+      "sha256": "<sha256 of the stored bytes>", // optional, private homework only
       "reused": true,
       "voicePlanHash": "<sha256 neutral voice-plan hash>",
       "speechPlanHash": "<sha256 neutral speech-plan hash>",
@@ -168,6 +169,11 @@ This document captures the canonical schema so remote stores and services can va
 - `audioArtifacts.studyText.tts` is optional usage telemetry: generated vs cached provider characters plus optional
   cost estimate fields when pricing env vars are configured.
 - `audioArtifacts.studyText.key`/`audioArtifacts.studyText.hash` provide deterministic artifact identity for reruns and upload dedupe.
+- `sha256` on a private homework audio artifact is the hash of the stored bytes; `hash` identifies the
+  synthesis request. A retried first Share may keep audio that an earlier attempt made with another
+  voice, model or plan. The artifact then has no `path`, `hash`, `voices`, `voiceId`, `tts` or plan
+  hashes, and for study text the manifest has no `voicePlans` or `speechPlans`: their absence means
+  unknown. `key`, `url`, `etag`, `sizeBytes` and `sha256` always describe the stored object.
 - `voicePlans.studyText` stores provider-neutral cast selection and per-assignment capability
   provenance. The matching `audioArtifacts.studyText.voicePlanHash` links generated study-text
   audio to the consumed cast. New plans carry `capabilityPolicyVersion: model-scoped-v1`; each

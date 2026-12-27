@@ -34,6 +34,7 @@ export const resetFailedAssignmentCorrectionJobSpy = vi.spyOn(
   'resetFailedAssignmentCorrectionJob',
 );
 export const updateJobStateAndResultSpy = vi.spyOn(jobRepository, 'updateJobStateAndResult');
+export const advanceShareAttemptSpy = vi.spyOn(jobRepository, 'advanceShareAttempt');
 export const runAssignmentJobSpy = vi.spyOn(orchestratorService, 'runAssignmentJob');
 export const runRerunAssignmentJobSpy = vi.spyOn(orchestratorService, 'runRerunAssignmentJob');
 export const publishJobEventSpy = vi.spyOn(jobEvents, 'publishJobEvent');

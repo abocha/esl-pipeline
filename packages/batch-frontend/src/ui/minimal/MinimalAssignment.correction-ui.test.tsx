@@ -149,7 +149,12 @@ describe('MinimalAssignment post-share correction UI', () => {
     setupMinimalAssignmentTest();
     const failed = prepareCompletedSession();
     const user = createMinimalUser();
-    const failedRoot = { ...failed, state: 'failed' as const, htmlUrl: null, error: 'cancelled' };
+    const failedRoot = {
+      ...failed,
+      state: 'failed' as const,
+      htmlUrl: null,
+      error: 'Share interrupted. Retry publication.',
+    };
     vi.mocked(api.listUserJobs).mockResolvedValue({
       jobs: [failedRoot],
       total: 1,
@@ -184,7 +189,7 @@ describe('MinimalAssignment post-share correction UI', () => {
     expect(screen.queryByRole('button', { name: /Correct published assignment/i })).toBeNull();
     await user.click(retry);
     expect(screen.getByText(/Publishing assignment/i)).toBeTruthy();
-    expect(screen.queryByText('cancelled')).toBeNull();
+    expect(screen.queryByText('Share interrupted. Retry publication.')).toBeNull();
     await waitFor(() => {
       expect(api.shareAssignmentSession).toHaveBeenCalledWith('session-completed', {
         expectedRevision: 1,
@@ -195,6 +200,53 @@ describe('MinimalAssignment post-share correction UI', () => {
     expect(api.updateAssignmentSessionRecovery).not.toHaveBeenCalled();
   });
 
+  it('removes recovery after the server returns a manual-review decision for the root', async () => {
+    setupMinimalAssignmentTest();
+    const failed = prepareCompletedSession();
+    const user = createMinimalUser();
+    const failedRoot = {
+      ...failed,
+      state: 'failed' as const,
+      htmlUrl: null,
+      error: 'Share interrupted. Retry publication.',
+    };
+    const reviewRoot = {
+      ...failedRoot,
+      error: 'review_required: Share publication outcome unknown',
+    };
+    vi.mocked(api.listUserJobs).mockResolvedValue({
+      jobs: [failedRoot],
+      total: 1,
+      limit: 20,
+      offset: 0,
+    });
+    vi.mocked(api.getJobStatus).mockResolvedValue(failedRoot);
+    vi.mocked(api.shareAssignmentSession).mockResolvedValue({
+      session: makeAssignmentSession({
+        id: 'session-completed',
+        studentId: 'student-alex',
+        recordingId: 'rec-1',
+        transcriptId: 'tx-1',
+        promptPackageId: 'prompt-1',
+        draftId: 'draft-1',
+        confirmedStep: 'share',
+        shareJobId: 'job-1',
+      }),
+      job: reviewRoot,
+    });
+
+    renderMinimalAssignment();
+    await user.click(await screen.findByRole('button', { name: /Resume recent work/i }));
+    await user.click((await screen.findAllByRole('radio'))[0]!);
+    await user.click(screen.getByRole('button', { name: /Review issue/i }));
+    await user.click(await screen.findByRole('button', { name: /Retry publication/i }));
+
+    await screen.findByText(/Manual review is required/);
+    expect(screen.queryByRole('button', { name: /Retry publication/i })).toBeNull();
+    expect(screen.getByText('Saving needs attention')).toBeTruthy();
+    expect(api.shareAssignmentSession).toHaveBeenCalledTimes(1);
+  });
+
   it('reconciles a lost retry response when the root publication already succeeded', async () => {
     setupMinimalAssignmentTest();
     const succeededRoot = prepareCompletedSession();
@@ -203,7 +255,7 @@ describe('MinimalAssignment post-share correction UI', () => {
       ...succeededRoot,
       state: 'failed' as const,
       htmlUrl: null,
-      error: 'cancelled',
+      error: 'Share interrupted. Retry publication.',
     };
     const authoritativeSession = makeAssignmentSession({
       id: 'session-completed',

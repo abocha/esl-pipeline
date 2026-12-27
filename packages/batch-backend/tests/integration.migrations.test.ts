@@ -944,6 +944,138 @@ describe('integration/migrations', () => {
   );
 
   it(
+    '0095 rolls back behind a live writer, then quarantines every unpublished Share',
+    async () => {
+      await withAdminClient(async (pool) => {
+        await applyMigrationsThrough(pool, '0094_acoustic_attempts');
+        const [userId, workspaceId, studentId, recordingId, transcriptId, promptId, draftId] =
+          Array.from({ length: 7 }, () => randomUUID());
+        const hash = 'a'.repeat(64);
+        const uri = `local://drafts/${draftId}/content/${hash}.json`;
+        await pool.query(
+          `INSERT INTO users (id, email, password_hash, role) VALUES ($1, 'share@example.test', 'hash', 'user')`,
+          [userId],
+        );
+        await pool.query(`INSERT INTO workspaces (id, name) VALUES ($1, 'Share migration')`, [
+          workspaceId,
+        ]);
+        await pool.query(
+          `INSERT INTO workspace_memberships (workspace_id, user_id, role) VALUES ($1, $2, 'owner')`,
+          [workspaceId, userId],
+        );
+        await pool.query(
+          `INSERT INTO students (id, student, workspace_id) VALUES ($1, 'Migration learner', $2)`,
+          [studentId, workspaceId],
+        );
+        await pool.query(
+          `INSERT INTO recordings (id, student_id, source, storage_uri, bytes, status) VALUES ($1, $2, 'upload', 'local://test.mp3', 1, 'transcribed')`,
+          [recordingId, studentId],
+        );
+        await pool.query(
+          `INSERT INTO transcripts (id, recording_id, storage_uri, stt_provider, mode, model, language, fallback_used) VALUES ($1, $2, 'local://test.txt', 'deepgram', 'timeline', 'nova-3', 'auto', false)`,
+          [transcriptId, recordingId],
+        );
+        await pool.query(
+          `INSERT INTO prompt_packages (id, recording_id, transcript_id, student_id, template_version, storage_uri) VALUES ($1, $2, $3, $4, 'legacy', 'local://prompt.txt')`,
+          [promptId, recordingId, transcriptId, studentId],
+        );
+        await pool.query(
+          `INSERT INTO drafts (id, prompt_package_id, student_id, format, storage_uri, working_version, content_hash) VALUES ($1, $2, $3, 'assignment_v1', $4, 1, $5)`,
+          [draftId, promptId, studentId, uri, hash],
+        );
+        const artifact = JSON.stringify({
+          format: 'assignment_v1',
+          schemaVersion: 1,
+          serializationVersion: 1,
+          workingVersion: 1,
+          storageUri: uri,
+          contentHash: hash,
+        });
+        const seed = async (state: string, error: string | null, htmlUrl: string | null = null) => {
+          const id = randomUUID();
+          await pool.query(
+            `INSERT INTO jobs (id, state, error, html_url, publish_target, user_id, student_id, recording_id,
+               transcript_id, prompt_package_id, draft_id, assignment_artifact, assignment_renderer_version)
+             VALUES ($1, $2, $3, $4, 'html', $5, $6, $7, $8, $9, $10, $11::jsonb, 3)`,
+            [
+              id,
+              state,
+              error,
+              htmlUrl,
+              userId,
+              studentId,
+              recordingId,
+              transcriptId,
+              promptId,
+              draftId,
+              artifact,
+            ],
+          );
+          return id;
+        };
+        const share = async (jobId: string) => {
+          // Only the Share linkage matters here, not the confirmed snapshot.
+          await pool.query(
+            `INSERT INTO assignment_sessions (id, user_id, student_id, share_job_id, confirmed_step, confirmed_snapshot)
+             VALUES ($1, $2, $3, $4, 'student', $5)`,
+            [
+              randomUUID(),
+              userId,
+              studentId,
+              jobId,
+              { student: { studentId }, source: null, context: null, create: null },
+            ],
+          );
+          return jobId;
+        };
+        const queued = await share(await seed('queued', null));
+        const running = await share(await seed('running', null));
+        const failed = await share(await seed('failed', 'upload timed out'));
+        const cancelled = await share(await seed('failed', 'cancelled: stop'));
+        const published = await share(await seed('succeeded', null, 'https://example.test/done'));
+        const unrelated = await seed('failed', 'not a Share');
+
+        const writer = await pool.connect();
+        try {
+          await writer.query('BEGIN');
+          await writer.query('SELECT id FROM jobs WHERE id = $1 FOR UPDATE', [running]);
+          await expect(runMigrations()).rejects.toThrow('lock timeout');
+        } finally {
+          await writer.query('ROLLBACK');
+          writer.release();
+        }
+        const partial = await pool.query(
+          `SELECT 1 FROM information_schema.columns WHERE table_name = 'jobs' AND column_name = 'share_phase'
+           UNION ALL SELECT 1 FROM schema_migrations WHERE id = '0095_share_attempt'`,
+        );
+        expect(partial.rows).toEqual([]);
+
+        await runMigrations();
+        const rows = await pool.query<{ id: string }>(
+          'SELECT id, state, share_phase, error, finished_at IS NOT NULL AS finished, share_token FROM jobs',
+        );
+        const byId = Object.fromEntries(rows.rows.map(({ id, ...row }) => [id, row]));
+        const review = 'review_required: Share predates publication checkpoints';
+        const quarantined = {
+          state: 'failed',
+          share_phase: 'review_required',
+          finished: true,
+          share_token: null,
+        };
+        expect(byId).toEqual({
+          [queued]: { ...quarantined, error: review },
+          [running]: { ...quarantined, error: review },
+          [failed]: { ...quarantined, error: `${review}; previous error: upload timed out` },
+          [cancelled]: { ...quarantined, error: 'cancelled: stop' },
+          [published]: expect.objectContaining({ state: 'succeeded', share_phase: null }),
+          [unrelated]: expect.objectContaining({ error: 'not a Share', share_phase: null }),
+        });
+      });
+    },
+    testTimeout,
+  );
+
+  it(
     '0062 preserves legacy reads and freezes typed authority without a lossy rollback conversion',
     async () => {
       await withAdminClient(async (pool) => {

@@ -4,6 +4,7 @@ import { access, readFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
 import {
+  ConfigurationError,
   FfmpegNotFoundError,
   InfrastructureError,
   ManifestError,
@@ -56,7 +57,11 @@ import {
   resolveAudioArtifactsFromManifest,
   resolveStudentFacingAudioMetadata,
 } from './runtime/audio-artifacts.js';
-import { getHomeworkShareBucket, publishPrivateHomework } from './runtime/homework-share.js';
+import {
+  createHomeworkShareToken,
+  getHomeworkShareBucket,
+  publishPrivateHomework,
+} from './runtime/homework-share.js';
 import { synthesizePronunciationAudio } from './runtime/pronunciation-audio.js';
 import { resolveHeadingTheme } from './runtime/publish-utils.js';
 import { resolveSpeechPerformancePlan } from './runtime/speech-performance.js';
@@ -568,7 +573,6 @@ export async function newAssignment(
     detail: { md: flags.md, preset: flags.preset, student: flags.student, publishTarget },
   });
 
-  let publicationStarted = false;
   try {
     // Validation stage always runs, even when skipping import
     throwIfCancelled(signal, 'validate');
@@ -916,8 +920,16 @@ export async function newAssignment(
           );
         }
 
-        publicationStarted = true;
-        await dependencies.htmlPublicationCheckpoint?.('authorized', assignmentHash);
+        const checkpoint = dependencies.htmlPublicationCheckpoint;
+        const shareToken = await checkpoint?.(
+          assignmentHash,
+          shareBucket ? createHomeworkShareToken() : undefined,
+        );
+        if (checkpoint && Boolean(shareToken) !== Boolean(shareBucket)) {
+          throw new ConfigurationError(
+            'Homework bucket configuration does not match this publication.',
+          );
+        }
         throwIfCancelled(signal, 'add-audio');
         const publishResult = shareBucket
           ? await publishPrivateHomework(
@@ -925,6 +937,7 @@ export async function newAssignment(
               { assignment, headingTheme },
               audioArtifacts,
               flags.upload === 's3' && !('skipUpload' in flags && flags.skipUpload),
+              shareToken ? { token: shareToken, assignmentHash } : undefined,
             )
           : await renderAndPublishAssignmentToS3({
               assignment,
@@ -933,6 +946,11 @@ export async function newAssignment(
               pronunciationAudioUrl,
               pronunciationAudio: audioArtifacts.pronunciation,
             });
+        if (shareToken && !audioArtifacts.studyText?.hash) {
+          // The kept audio came from an earlier attempt; this attempt's plans do not describe it.
+          studyTextVoicePlan = undefined;
+          studyTextSpeechPlan = undefined;
+        }
         throwIfCancelled(signal, 'add-audio');
         htmlUrl = publishResult.url;
         htmlHash = publishResult.renderHash;
@@ -1017,9 +1035,6 @@ export async function newAssignment(
       steps,
     };
   } catch (error) {
-    if (!publicationStarted && !signal?.aborted) {
-      await dependencies.htmlPublicationCheckpoint?.('stopped_before_publish', assignmentHash);
-    }
     const durationMs = Math.max(Date.now() - pipelineStartedAt, 0);
     const cancellation = normalizePipelineCancellation(error);
     if (cancellation) {

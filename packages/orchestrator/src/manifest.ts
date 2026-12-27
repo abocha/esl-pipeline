@@ -21,6 +21,8 @@ export interface AudioArtifactManifest {
   key?: string;
   etag?: string;
   sizeBytes?: number;
+  /** Bytes of the stored private object; `hash` identifies the synthesis request instead. */
+  sha256?: string;
   reused?: boolean;
   voicePlanHash?: string;
   speechPlanHash?: string;
@@ -107,6 +109,7 @@ function sanitizeAudioArtifactManifest(
     ...(artifact.key !== undefined ? { key: artifact.key } : {}),
     ...(artifact.etag !== undefined ? { etag: artifact.etag } : {}),
     ...(artifact.sizeBytes !== undefined ? { sizeBytes: artifact.sizeBytes } : {}),
+    ...(artifact.sha256 !== undefined ? { sha256: artifact.sha256 } : {}),
     ...(artifact.reused !== undefined ? { reused: artifact.reused } : {}),
     ...(artifact.voicePlanHash !== undefined ? { voicePlanHash: artifact.voicePlanHash } : {}),
     ...(artifact.speechPlanHash !== undefined ? { speechPlanHash: artifact.speechPlanHash } : {}),

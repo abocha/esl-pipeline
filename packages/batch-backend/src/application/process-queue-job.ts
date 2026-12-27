@@ -15,7 +15,7 @@ import { HISTORICAL_ASSIGNMENT_ERROR, requireTypedAssignment } from './historica
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { manifestPathFor } from '@esl-pipeline/orchestrator';
+import { getHomeworkShareBucket, manifestPathFor } from '@esl-pipeline/orchestrator';
 import { resolvePronunciationTtsProvider } from '@esl-pipeline/tts-core';
 
 import { type BatchBackendConfig, loadConfig } from '../config/env.js';
@@ -276,7 +276,9 @@ export async function processQueueJob(payload: QueueJobPayload): Promise<void> {
               ? path.resolve(
                   process.env.FILESYSTEM_UPLOAD_DIR || './uploads',
                   'assignments',
-                  `${sanitizeForFs(jobId)}.md`,
+                  // Manifest writes are not fenced. A stale child may only write its own file;
+                  // the fenced success update decides which one the job points to.
+                  `${sanitizeForFs(jobId)}${shareAttempt ? `.${shareAttempt}` : ''}.md`,
                 )
               : running.md,
             markdownInput.mdPath,
@@ -284,10 +286,15 @@ export async function processQueueJob(payload: QueueJobPayload): Promise<void> {
 
     const executePipeline = async () => {
       if (shareAttempt) {
-        await advanceShareAttempt(
+        const storedToken = await advanceShareAttempt(
           { id: jobId, attempt: shareAttempt, contentHash: markdownInput.contentHash },
           'executing',
         );
+        // Without the bucket the pipeline would synthesize and upload public audio before its
+        // own checkpoint refuses this publication.
+        if (storedToken && !getHomeworkShareBucket()) {
+          throw new Error('Homework bucket configuration does not match this publication.');
+        }
       }
       try {
         const rawResult = isRerunExecution

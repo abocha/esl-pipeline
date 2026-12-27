@@ -5,6 +5,7 @@ import { copyFile, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { S3Client } from '@aws-sdk/client-s3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AssignmentV1 as FixtureAssignmentV1 } from '@esl-pipeline/contracts';
@@ -22,6 +23,7 @@ import {
   rerunAssignment,
 } from '../src/index.js';
 import type { AssignmentManifest, ManifestStore } from '../src/manifest.js';
+import { sanitizeAssignmentManifest } from '../src/manifest.js';
 import { synthesizePronunciationAudio } from '../src/runtime/pronunciation-audio.js';
 
 const audioFiles = vi.hoisted(() => ({ study: '', directory: '' }));
@@ -303,6 +305,88 @@ describe('native typed execution', () => {
     );
     expect(prepared.enhancementContext).toEqual({ assignment });
     expect(assignmentMetadata(assignment).speaker_labels).toEqual(['Alex', 'Jo']);
+  });
+
+  it('describes the audio a retried first Share actually kept', async () => {
+    vi.stubEnv('ESL_HOMEWORK_SHARE_BUCKET', 'private-homework');
+    const send = vi.spyOn(S3Client.prototype, 'send').mockImplementation(async () => ({
+      PublicAccessBlockConfiguration: {
+        BlockPublicAcls: true,
+        IgnorePublicAcls: true,
+        BlockPublicPolicy: true,
+        RestrictPublicBuckets: true,
+      },
+    }));
+    const assignment = assignmentFixture();
+    assignment.pronunciation = null;
+    const core = await import('@esl-pipeline/tts-core');
+    const uploader = await import('@esl-pipeline/storage-uploader');
+    const token = 'A'.repeat(22);
+    let provenance: string | undefined;
+    const attempt = async (reused: boolean) => {
+      vi.mocked(uploader.uploadFile).mockImplementationOnce(async (_path, options) => {
+        provenance ??= options.createOnlyProvenance;
+        return {
+          url: 'https://storage.invalid/internal',
+          key: options.key!,
+          etag: '"first-etag"',
+          sizeBytes: 7,
+          sha256: 'a'.repeat(64),
+          reused,
+          provenance,
+        };
+      });
+      await newAssignment(
+        {
+          md: '/virtual/share',
+          assignment,
+          withTts: true,
+          voiceId: 'main',
+          ttsProvider: 'elevenlabs',
+          upload: 's3',
+        },
+        {},
+        {
+          manifestStore: { ...store, readManifest: async () => null },
+          htmlPublicationCheckpoint: async () => token,
+        },
+      );
+      return sanitizeAssignmentManifest(persisted!);
+    };
+    const stored = {
+      key: expect.stringMatching(/\/audio-0\.mp3$/),
+      url: `https://homework.eslpipeline.com/${token}/audio-0.mp3`,
+      etag: '"first-etag"',
+      sizeBytes: 7,
+      sha256: 'a'.repeat(64),
+    };
+    const first = await attempt(false);
+    expect(provenance).toMatch(/^[a-f0-9]{64}$/);
+    expect(first.audioArtifacts?.studyText).toMatchObject({ ...stored, hash: 'study-hash' });
+
+    const same = await attempt(true);
+    expect(same.audioArtifacts?.studyText).toMatchObject({
+      ...stored,
+      reused: true,
+      hash: 'study-hash',
+      voices: [{ voiceId: 'main' }],
+      tts: { provider: 'elevenlabs' },
+    });
+    expect(same.speechPlans?.studyText).toBeDefined();
+
+    vi.mocked(core.buildStudyTextMp3).mockResolvedValueOnce({
+      path: audioFiles.study,
+      hash: 'other-hash',
+      provider: 'gemini',
+      modelId: 'gemini-3.8-flash-tts',
+      voices: [{ speaker: 'Alex', voiceId: 'Kore', source: 'auto' }],
+      voiceAssignments: { Alex: 'Kore' },
+    });
+    const other = await attempt(true);
+    expect(other.audioArtifacts?.studyText).toEqual({ ...stored, reused: true });
+    expect(other.speechPlans).toBeUndefined();
+    expect(other.voicePlans).toBeUndefined();
+    send.mockRestore();
   });
 
   it('fails domain and supplied-URL admission before publishing or writing a manifest', async () => {

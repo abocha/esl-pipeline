@@ -171,6 +171,102 @@ describe('uploadToS3', () => {
     expect(sendMock.mock.calls[0]?.[0]?.__type).toBe('head');
   });
 
+  describe('create-only uploads', () => {
+    const identity = 'assignment:audio:study_text';
+    const existing = {
+      ETag: '"first-etag"',
+      ContentLength: 7,
+      Metadata: { sha256: 'a'.repeat(64), identity, provenance: 'first' },
+      ChecksumSHA256: Buffer.from('a'.repeat(64), 'hex').toString('base64'),
+    };
+    const upload = () =>
+      uploadToS3(tempFile, {
+        bucket: 'test-bucket',
+        region: 'us-east-1',
+        key: 'private/secret-prefix/audio-0.mp3',
+        publicRead: true,
+        // Not a hash of these bytes, as for rendered pages: it must not reach the metadata.
+        sha256: 'e'.repeat(64),
+        createOnlyIdentity: identity,
+        createOnlyProvenance: 'second',
+      });
+    const respond = (put: () => unknown, head: () => unknown = () => existing) =>
+      sendMock.mockImplementation(async (command: { __type?: string; Body?: unknown }) => {
+        await drainPutBody(command);
+        return command.__type === 'put' ? put() : head();
+      });
+    const fail =
+      (status: number, name = 'S3Error') =>
+      () => {
+        throw Object.assign(new Error(name), { name, $metadata: { httpStatusCode: status } });
+      };
+
+    it('writes conditionally, without a preceding HEAD or an ACL', async () => {
+      const hash = createHash('sha256').update('mock audio content').digest();
+      respond(() => ({ ETag: '"new"' }));
+      await expect(upload()).resolves.toMatchObject({
+        reused: false,
+        etag: '"new"',
+        sha256: hash.toString('hex'),
+        provenance: 'second',
+      });
+      expect(sendMock).toHaveBeenCalledTimes(1);
+      expect(sendMock.mock.calls[0]?.[0]).toMatchObject({
+        __type: 'put',
+        IfNoneMatch: '*',
+        Body: Buffer.from('mock audio content'),
+        ChecksumSHA256: hash.toString('base64'),
+        Metadata: { identity, sha256: hash.toString('hex'), provenance: 'second' },
+      });
+      expect(sendMock.mock.calls[0]?.[0].ACL).toBeUndefined();
+    });
+
+    it('keeps the first object after a lost response even when new bytes differ', async () => {
+      respond(fail(500));
+      await expect(upload()).rejects.toThrow('S3Error');
+      respond(fail(412, 'PreconditionFailed'));
+      await expect(upload()).resolves.toMatchObject({
+        reused: true,
+        etag: '"first-etag"',
+        sizeBytes: 7,
+        sha256: 'a'.repeat(64),
+        provenance: 'first',
+      });
+      expect(sendMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ __type: 'head', ChecksumMode: 'ENABLED' }),
+      );
+    });
+
+    it.each([
+      ['another identity', { ...existing, Metadata: { ...existing.Metadata, identity: 'other' } }],
+      ['no identity', { ...existing, Metadata: { sha256: 'a'.repeat(64) } }],
+      ['no valid hash', { ...existing, Metadata: { identity, sha256: 'unknown' } }],
+      ['an empty body', { ...existing, ContentLength: 0 }],
+      ['no stored checksum', { ...existing, ChecksumSHA256: undefined }],
+      [
+        'bytes that differ from its claimed hash',
+        { ...existing, ChecksumSHA256: Buffer.from('b'.repeat(64), 'hex').toString('base64') },
+      ],
+    ])('rejects an existing object with %s', async (_label, head) => {
+      respond(fail(412, 'PreconditionFailed'), () => head);
+      const error = await upload().catch((error_: unknown) => error_);
+      expect(error).toBeInstanceOf(Error);
+      expect(String(error)).toContain('does not match this publication');
+      expect(String(error)).not.toContain('secret-prefix');
+    });
+
+    it.each([403, 409, 500, 503])('does not treat PUT %i as success', async (status) => {
+      respond(fail(status));
+      await expect(upload()).rejects.toThrow('S3Error');
+      expect(sendMock).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([403, 404])('does not treat an unverifiable object (HEAD %i) as success', async (s) => {
+      respond(fail(412, 'PreconditionFailed'), fail(s));
+      await expect(upload()).rejects.toThrow('S3Error');
+    });
+  });
+
   it('rejects uploads that exceed S3_UPLOAD_MAX_MB', async () => {
     const prev = process.env.S3_UPLOAD_MAX_MB;
     process.env.S3_UPLOAD_MAX_MB = '0.000001';

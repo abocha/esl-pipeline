@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { stat } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 
 import {
   ConfigurationError,
+  InfrastructureError,
   noopLogger,
   type PipelineLogger,
   ValidationError,
@@ -46,6 +47,11 @@ function isAclNotSupported(error: unknown): boolean {
 function isObjectNotFound(error: unknown): boolean {
   const e = error as Partial<S3ErrorShape>;
   return e?.name === 'NotFound' || e?.Code === 'NotFound' || e?.$metadata?.httpStatusCode === 404;
+}
+
+function isPreconditionFailed(error: unknown): boolean {
+  const e = error as Partial<S3ErrorShape>;
+  return e?.name === 'PreconditionFailed' || e?.$metadata?.httpStatusCode === 412;
 }
 
 function resolveUploadMaxMb(): number {
@@ -112,6 +118,10 @@ async function computeSha256(path: string): Promise<string> {
   return hash.digest('hex');
 }
 
+function hexToBase64(hex: string): string {
+  return Buffer.from(hex, 'hex').toString('base64');
+}
+
 export async function uploadToS3(
   localPath: string,
   {
@@ -123,6 +133,8 @@ export async function uploadToS3(
     skipIfExists,
     contentType,
     publicRead = false, // whether to attempt ACL
+    createOnlyIdentity,
+    createOnlyProvenance,
     logger = noopLogger,
   }: {
     bucket?: string;
@@ -133,6 +145,10 @@ export async function uploadToS3(
     skipIfExists?: boolean;
     contentType?: string;
     publicRead?: boolean;
+    /** Never overwrite: an existing object is accepted only when it carries this identity. */
+    createOnlyIdentity?: string;
+    /** Stored with a create-only object and returned as stored, so a kept object can be told apart. */
+    createOnlyProvenance?: string;
     logger?: PipelineLogger;
   } = {},
 ): Promise<{
@@ -142,6 +158,7 @@ export async function uploadToS3(
   reused?: boolean;
   sizeBytes?: number;
   sha256?: string;
+  provenance?: string;
 }> {
   if (!bucket) throw new ConfigurationError('S3 bucket not configured');
 
@@ -168,9 +185,68 @@ export async function uploadToS3(
     region,
     key: resolvedKey,
   });
+  const resolvedContentType = resolveContentType(localPath, contentType);
+
+  if (createOnlyIdentity) {
+    // Hash and send the same bytes. S3 rejects the write if they do not match the checksum.
+    const body = await readFile(localPath);
+    const bodySha256 = createHash('sha256').update(body).digest('hex');
+    try {
+      const res = await s3.send(
+        new PutObjectCommand({
+          Bucket: bucket,
+          Key: resolvedKey,
+          ContentType: resolvedContentType,
+          Metadata: {
+            sha256: bodySha256,
+            identity: createOnlyIdentity,
+            ...(createOnlyProvenance && { provenance: createOnlyProvenance }),
+          },
+          Body: body,
+          ChecksumSHA256: hexToBase64(bodySha256),
+          IfNoneMatch: '*',
+        }),
+      );
+      return {
+        url,
+        key: resolvedKey,
+        etag: res.ETag,
+        reused: false,
+        sizeBytes: body.length,
+        sha256: bodySha256,
+        provenance: createOnlyProvenance,
+      };
+    } catch (error: unknown) {
+      if (!isPreconditionFailed(error)) throw error;
+    }
+    // The bytes may differ from this attempt (TTS is not deterministic); the first object wins.
+    // Metadata is only a claim, so compare it with the checksum S3 computed from the stored bytes.
+    const head = await s3.send(
+      new HeadObjectCommand({ Bucket: bucket, Key: resolvedKey, ChecksumMode: 'ENABLED' }),
+    );
+    const existingSha256 = head.Metadata?.sha256;
+    if (
+      head.Metadata?.identity !== createOnlyIdentity ||
+      !head.ContentLength ||
+      !existingSha256 ||
+      !/^[0-9a-f]{64}$/.test(existingSha256) ||
+      head.ChecksumSHA256 !== hexToBase64(existingSha256)
+    ) {
+      throw new InfrastructureError('Existing S3 object does not match this publication');
+    }
+    return {
+      url,
+      key: resolvedKey,
+      etag: head.ETag,
+      reused: true,
+      sizeBytes: head.ContentLength,
+      sha256: existingSha256,
+      provenance: head.Metadata.provenance,
+    };
+  }
+
   const shouldSkipIfExists = resolveSkipIfExists(skipIfExists);
   const resolvedSha256 = sha256 ?? (await computeSha256(localPath));
-  const resolvedContentType = resolveContentType(localPath, contentType);
 
   if (shouldSkipIfExists) {
     try {

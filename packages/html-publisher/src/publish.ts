@@ -15,6 +15,8 @@ export interface PublishHtmlOptions {
   filename?: string;
   key?: string;
   renderHash?: string;
+  /** Publish once: an existing page with this identity is kept instead of overwritten. */
+  createOnlyIdentity?: string;
 }
 
 export interface HtmlPublishResult {
@@ -48,6 +50,7 @@ export async function publishHtmlToS3(
       sha256: renderHash,
       skipIfExists: options.bucket ? false : true,
       public: options.publicRead ?? true,
+      ...(options.createOnlyIdentity && { createOnlyIdentity: options.createOnlyIdentity }),
     });
 
     return {
@@ -55,7 +58,8 @@ export async function publishHtmlToS3(
       key: upload.key,
       etag: upload.etag,
       reused: upload.reused,
-      renderHash,
+      // A kept page may come from an earlier attempt with different bytes.
+      renderHash: (options.createOnlyIdentity && upload.sha256) || renderHash,
     };
   } finally {
     await rm(tempDir, { recursive: true, force: true }).catch(() => {});

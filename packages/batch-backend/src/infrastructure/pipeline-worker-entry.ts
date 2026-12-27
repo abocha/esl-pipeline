@@ -117,9 +117,13 @@ async function runAssignmentPipeline(
   const flags = buildNewAssignmentFlags(payload, ttsOutDir);
   const attempt = payload.shareAttempt;
   const htmlPublicationCheckpoint = attempt
-    ? async (phase: 'authorized' | 'stopped_before_publish', contentHash: string) => {
+    ? async (contentHash: string, proposedShareToken?: string) => {
         const { advanceShareAttempt } = await import('../domain/job-repository.js');
-        await advanceShareAttempt({ id: payload.jobId, attempt, contentHash }, phase);
+        return advanceShareAttempt(
+          { id: payload.jobId, attempt, contentHash },
+          'authorized',
+          proposedShareToken,
+        );
       }
     : undefined;
 

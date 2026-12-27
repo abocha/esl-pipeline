@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { assignmentHash } from '../src/application/assignment-artifact.js';
 import {
   advanceShareAttempt,
+  failExpiredShareAttempts,
   getJobById,
   recoverAssignmentShareJob,
   renewShareLease,
@@ -27,6 +28,8 @@ import { requirePgTestEnv, requireRedisTestEnv, resolveTestTimeout } from './sup
 requirePgTestEnv();
 requireRedisTestEnv();
 const timeout = resolveTestTimeout(30_000);
+const FIRST_TOKEN = 'A'.repeat(22);
+const OTHER_TOKEN = 'Q'.repeat(22);
 
 async function waitFor(check: () => Promise<boolean>, message: string): Promise<void> {
   const deadline = Date.now() + timeout;
@@ -352,32 +355,124 @@ describe('assignment Share recovery (requires PostgreSQL and Redis)', () => {
   );
 
   it.each([
+    'child failure',
+    'lost child',
+    'lease loss',
+    'manifest failure after authorization',
+    'lost after authorization',
+  ])(
+    'retries %s and publishes once under the first stored URL',
+    async (scenario) => {
+      const { params, claim, expire, contentHash } = await fixture();
+      const id = params.jobId;
+      const authorized = scenario.endsWith('after authorization');
+      const old = await claim();
+      await advanceShareAttempt(old, 'executing');
+      if (authorized) {
+        expect(await advanceShareAttempt(old, 'authorized', FIRST_TOKEN)).toBe(FIRST_TOKEN);
+        // A lost commit response must not authorize the same child again.
+        await expect(advanceShareAttempt(old, 'authorized', OTHER_TOKEN)).rejects.toThrow(
+          'no longer eligible',
+        );
+      }
+      expect(await failExpiredShareAttempts()).toEqual([]);
+      if (scenario.startsWith('lost')) {
+        await expire();
+        expect(await failExpiredShareAttempts()).toEqual([
+          expect.objectContaining({ id, state: 'failed', error: expect.stringMatching(/Retry/) }),
+        ]);
+        expect(await failExpiredShareAttempts()).toEqual([]);
+      } else {
+        const reported = scenario === 'lease loss' ? 'cancelled: Share lease lost' : 'write failed';
+        const failed = await updateJobStateAndResult({
+          id,
+          expectedState: 'running',
+          nextState: 'failed',
+          shareAttempt: old.attempt,
+          error: reported,
+        });
+        expect(failed?.error).toBe(
+          scenario === 'lease loss' ? `Share interrupted: ${reported}` : reported,
+        );
+      }
+
+      const enqueue = vi.fn(async () => {});
+      expect(await recoverAssignmentShareJob(params, enqueue)).toMatchObject({ state: 'queued' });
+      expect(enqueue).toHaveBeenCalledTimes(1);
+
+      const current = await claim();
+      await advanceShareAttempt(current, 'executing');
+      await expect(advanceShareAttempt(old, 'authorized', OTHER_TOKEN)).rejects.toThrow();
+      const token = await advanceShareAttempt(current, 'authorized', OTHER_TOKEN);
+      expect(token).toBe(authorized ? FIRST_TOKEN : OTHER_TOKEN);
+      expect(JSON.stringify(await getJobById(id))).not.toContain(token);
+
+      const succeed = (attempt: string, urlToken: string) =>
+        updateJobStateAndResult({
+          id,
+          expectedState: 'running',
+          nextState: 'succeeded',
+          shareAttempt: attempt,
+          htmlUrl: `https://homework.eslpipeline.com/${urlToken}`,
+          manifestPath: 'fixture.manifest.json',
+          publishedContentHash: contentHash,
+        });
+      await expect(succeed(old.attempt, token!)).rejects.toThrow('publication authority');
+      const wrongUrl = await succeed(current.attempt, 'w'.repeat(22)).catch(String);
+      expect(wrongUrl).toContain('publication authority');
+      expect(wrongUrl).not.toContain(token);
+      await expect(succeed(current.attempt, token!)).resolves.toMatchObject({
+        state: 'succeeded',
+        htmlUrl: `https://homework.eslpipeline.com/${token}`,
+      });
+      await expect(succeed(current.attempt, token!)).rejects.toThrow('publication authority');
+      const handoffs = await withPgClientSessionContext({ rlsBypass: true }, (client) =>
+        client.query(
+          `SELECT j.publication_sequence::int AS sequence, count(h.job_id)::int AS handoffs
+           FROM jobs j LEFT JOIN homework_memory_handoffs h ON h.assignment_lineage_key = j.id
+           WHERE j.id = $1 GROUP BY j.publication_sequence`,
+          [id],
+        ),
+      );
+      expect(handoffs.rows).toEqual([{ sequence: 1, handoffs: 1 }]);
+    },
+    timeout,
+  );
+
+  it.each([
     'cancel',
     'manifest failure',
     'lost after authorization',
-    'lost child',
-    'ipc failure',
     'legacy running',
     'legacy failed',
+    'legacy reset',
   ])(
     'never reactivates %s',
     async (scenario) => {
       const { params, claim, expire } = await fixture();
       const id = params.jobId;
-      if (scenario.startsWith('legacy')) {
+      if (scenario === 'legacy reset') {
+        // The previous API resets a failed job to queued without knowing share_phase.
+        await withPgClientSessionContext({ rlsBypass: true }, (client) =>
+          client.query("UPDATE jobs SET share_phase = 'review_required' WHERE id = $1", [id]),
+        );
+        expect(
+          await updateJobStateAndResult({ id, expectedState: 'queued', nextState: 'running' }),
+        ).toBeNull();
+      } else if (scenario.startsWith('legacy')) {
         await withPgClientSessionContext({ rlsBypass: true }, (client) =>
           client.query('UPDATE jobs SET state=$2 WHERE id=$1', [id, scenario.split(' ')[1]]),
         );
       } else {
         const owner = await claim();
         await advanceShareAttempt(owner, 'executing');
-        if (scenario !== 'lost child' && scenario !== 'ipc failure')
-          await advanceShareAttempt(owner, 'authorized');
-        if (
-          scenario === 'cancel' ||
-          scenario === 'manifest failure' ||
-          scenario === 'ipc failure'
-        ) {
+        // Only the private link is recoverable: without a stored token the URL is unknown.
+        await advanceShareAttempt(
+          owner,
+          'authorized',
+          scenario === 'cancel' ? FIRST_TOKEN : undefined,
+        );
+        if (scenario === 'cancel' || scenario === 'manifest failure') {
           await updateJobStateAndResult({
             id,
             expectedState: 'running',
@@ -386,7 +481,12 @@ describe('assignment Share recovery (requires PostgreSQL and Redis)', () => {
               ? { error: 'cancelled: stop', cancellation: true as const }
               : { shareAttempt: owner.attempt, error: 'manifest write failed' }),
           });
-        } else await expire();
+        } else {
+          await expire();
+          expect(await failExpiredShareAttempts()).toEqual([
+            expect.objectContaining({ id, error: expect.stringContaining('review_required') }),
+          ]);
+        }
       }
       const enqueue = vi.fn(async () => {});
       await Promise.all([
@@ -428,7 +528,6 @@ describe('assignment Share recovery (requires PostgreSQL and Redis)', () => {
         const owner = { id: jobId, attempt: running.shareAttempt!, contentHash };
         await advanceShareAttempt(owner, 'executing');
         if (deliveries === 1) {
-          await advanceShareAttempt(owner, 'stopped_before_publish');
           await updateJobStateAndResult({
             id: jobId,
             expectedState: 'running',

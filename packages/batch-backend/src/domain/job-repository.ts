@@ -9,6 +9,7 @@ import { PoolClient } from 'pg';
 import type { VoiceProviderErrorCategory } from '@esl-pipeline/contracts';
 import { AssignmentArtifactReferenceSchema } from '@esl-pipeline/contracts';
 import { ASSIGNMENT_HTML_RENDERER_VERSION } from '@esl-pipeline/html-publisher';
+import { HOMEWORK_SHARE_HOST } from '@esl-pipeline/orchestrator';
 import { parseTtsModelId } from '@esl-pipeline/tts-core';
 
 import { requireTypedAssignment } from '../application/historical-assignment.js';
@@ -562,6 +563,8 @@ export async function getJobById(
 // as the queue accepts the reservation. Never infer ownership from the public DTO.
 const SHARE_REVIEW = 'review_required: Share publication outcome unknown';
 const SHARE_LEASE = "interval '90 seconds'";
+// Authorized without a stored token: a page may exist under a URL nobody recorded.
+const UNTRACKED_PUBLICATION = "(share_phase = 'authorized' AND share_token IS NULL)";
 
 // Lock the root before taking the descendant snapshot. All publication sequence
 // writers take this lock, including children with a different advisory key.
@@ -605,13 +608,16 @@ export interface ShareAttempt {
   contentHash: string;
 }
 
-// Commit before forking or allowing HTML publication. Losing a commit response
-// must never grant another authorization, even to the same child.
+// Commit before forking or allowing the first external write. Losing a commit
+// response must never grant another authorization, even to the same child.
+// Authorization stores the proposed private token once; a retry gets the stored one.
+// The token is a URL secret: keep it out of JobRecord, logs and error messages.
 export async function advanceShareAttempt(
   owner: ShareAttempt,
-  phase: 'executing' | 'authorized' | 'stopped_before_publish',
-): Promise<void> {
-  await withPgClient(async (client) => {
+  phase: 'executing' | 'authorized',
+  proposedShareToken?: string,
+): Promise<string | undefined> {
+  return withPgClient(async (client) => {
     await client.query('BEGIN');
     try {
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
@@ -622,12 +628,16 @@ export async function advanceShareAttempt(
       ) {
         throw new Error('Share attempt no longer eligible');
       }
-      const changed = await client.query(
-        `UPDATE jobs SET share_phase = $2 WHERE id = $1 AND share_lease_until > clock_timestamp()`,
-        [owner.id, phase],
+      const changed = await client.query<{ share_token: string | null }>(
+        `UPDATE jobs SET share_phase = $2, share_token = COALESCE(share_token, $3::text)
+         WHERE id = $1 AND share_lease_until > clock_timestamp()
+         RETURNING share_token`,
+        [owner.id, phase, proposedShareToken ?? null],
       );
-      if (!changed.rowCount) throw new Error('Share lease expired');
+      const row = changed.rows[0];
+      if (!row) throw new Error('Share lease expired');
       await client.query('COMMIT');
+      return row.share_token ?? undefined;
     } catch (error) {
       await client.query('ROLLBACK');
       throw error;
@@ -635,7 +645,38 @@ export async function advanceShareAttempt(
   });
 }
 
-async function lockShareAttempt(client: PoolClient, owner: ShareAttempt, phase: string) {
+// The parent can die without reporting, and only failed or queued work can be
+// retried. Keep the phase: it tells recovery whether a retry is safe.
+export async function failExpiredShareAttempts(): Promise<JobRecord[]> {
+  const expired = await withPgClient(async (client) => {
+    const result = await client.query<{ id: string }>(
+      `WITH expired AS (
+         SELECT id FROM jobs
+         WHERE state = 'running' AND share_lease_until <= clock_timestamp()
+         ORDER BY share_lease_until LIMIT 20
+         FOR UPDATE SKIP LOCKED
+       )
+       UPDATE jobs j SET state = 'failed', share_lease_until = NULL,
+         share_phase = CASE WHEN ${UNTRACKED_PUBLICATION} THEN 'review_required' ELSE share_phase END,
+         error = CASE WHEN ${UNTRACKED_PUBLICATION} THEN $1
+                      ELSE 'Share interrupted. Retry publication.' END,
+         finished_at = NOW(), updated_at = NOW()
+       FROM expired WHERE j.id = expired.id
+       RETURNING j.id`,
+      [SHARE_REVIEW],
+    );
+    return result.rows;
+  });
+  const jobs = await Promise.all(expired.map(({ id }) => getJobById(id)));
+  return jobs.filter((job): job is JobRecord => job !== null);
+}
+
+async function lockShareAttempt(
+  client: PoolClient,
+  owner: ShareAttempt,
+  phase: string,
+  publishedUrl: string | null = null,
+) {
   const result = await client.query(
     `SELECT 1 FROM jobs j JOIN assignment_sessions s ON s.share_job_id = j.id
      WHERE j.id = $1 AND j.state = 'running' AND j.share_attempt_id = $2
@@ -644,8 +685,17 @@ async function lockShareAttempt(client: PoolClient, owner: ShareAttempt, phase: 
        AND j.assignment_renderer_version = $5 AND j.publish_target = 'html'
        AND j.html_url IS NULL AND j.published_content_hash IS NULL AND j.publication_sequence = 0
        AND j.manifest_path IS NULL AND ${assignmentShareJobIntegritySql('j', 's')}
+       AND ($6::text IS NULL OR j.share_token IS NULL OR $6::text = $7::text || j.share_token)
      FOR UPDATE OF s, j`,
-    [owner.id, owner.attempt, phase, owner.contentHash, ASSIGNMENT_HTML_RENDERER_VERSION],
+    [
+      owner.id,
+      owner.attempt,
+      phase,
+      owner.contentHash,
+      ASSIGNMENT_HTML_RENDERER_VERSION,
+      publishedUrl,
+      `https://${HOMEWORK_SHARE_HOST}/`,
+    ],
   );
   return result.rows.length === 1 && !(await hasPublishedDescendant(client, owner.id));
 }
@@ -673,8 +723,10 @@ export async function recoverAssignmentShareJob(
       live: boolean | null;
       renderer: number;
       cancelled: boolean | null;
+      has_token: boolean;
     }>(
       `SELECT j.state, j.share_phase, j.share_lease_until > clock_timestamp() AS live,
+              j.share_token IS NOT NULL AS has_token,
               j.error ILIKE 'cancelled%' AS cancelled, j.assignment_renderer_version AS renderer
        FROM jobs j JOIN assignment_sessions s ON s.share_job_id = j.id
        WHERE j.id = $3 AND j.state IN ('failed', 'queued', 'running')
@@ -697,15 +749,19 @@ export async function recoverAssignmentShareJob(
       transactionOpen = false;
       return null;
     }
-    // Only an expired pre-fork claim or a caught pre-authorization failure
-    // is retryable. An expired executing child may still have paid work in flight.
+    // Before authorization nothing was published: a stale child cannot authorize without
+    // this attempt and a live lease, so a retry only repeats TTS. After authorization the
+    // stored token makes the retry converge on the same create-only objects and URL.
     const retryable =
       job.renderer === ASSIGNMENT_HTML_RENDERER_VERSION &&
       (job.state === 'queued'
         ? job.share_phase === null
-        : job.share_phase === 'claimed' || job.share_phase === 'stopped_before_publish');
+        : job.share_phase === 'claimed' ||
+          job.share_phase === 'executing' ||
+          (job.share_phase === 'authorized' && job.has_token));
     if (!retryable) {
-      if (job.share_phase !== 'review_required') {
+      // An older API may have reset a job under review to queued.
+      if (job.share_phase !== 'review_required' || job.state !== 'failed') {
         await client.query(
           `UPDATE jobs SET state = 'failed', share_phase = 'review_required',
             share_lease_until = NULL, error = $2, finished_at = COALESCE(finished_at, NOW()), updated_at = NOW()
@@ -1120,13 +1176,18 @@ export async function updateJobStateAndResult(args: {
     id,
     expectedState,
     nextState,
-    error = null,
     manifestPath = null,
     startedAt = null,
     finishedAt = null,
     htmlUrl = null,
     publishedContentHash = null,
   } = args;
+  // A teacher cancellation is stored without an attempt. An attempt that reports
+  // "cancelled" lost its lease, and that prefix would block its retry.
+  const error =
+    args.shareAttempt && args.error?.toLowerCase().startsWith('cancelled')
+      ? `Share interrupted: ${args.error}`
+      : (args.error ?? null);
 
   assertTransition(expectedState, nextState);
 
@@ -1152,6 +1213,7 @@ export async function updateJobStateAndResult(args: {
             client,
             { id, attempt: args.shareAttempt, contentHash: publishedContentHash },
             'authorized',
+            htmlUrl,
           ))
         ) {
           throw new Error('Share success lacks current publication authority');
@@ -1164,13 +1226,12 @@ export async function updateJobStateAndResult(args: {
       UPDATE jobs
       SET
         state = $1,
-        error = CASE WHEN $1 = 'failed' AND share_phase IN ('executing', 'authorized') AND NOT $13
+        error = CASE WHEN $1 = 'failed' AND ${UNTRACKED_PUBLICATION} AND NOT $13
                      THEN $14 ELSE COALESCE($2, error) END,
         share_phase = CASE
           WHEN is_share THEN 'claimed'
-          WHEN $13 AND share_phase = 'authorized' THEN share_phase
-          WHEN $13 AND share_phase IS NOT NULL THEN 'cancelled'
-          WHEN $1 = 'failed' AND share_phase IN ('executing', 'authorized') THEN 'review_required'
+          WHEN $13 AND share_phase IN ('claimed', 'executing') THEN 'cancelled'
+          WHEN $1 = 'failed' AND ${UNTRACKED_PUBLICATION} AND NOT $13 THEN 'review_required'
           ELSE share_phase END,
         share_attempt_id = CASE WHEN is_share THEN $11 ELSE share_attempt_id END,
         share_lease_until = CASE WHEN is_share THEN clock_timestamp() + ${SHARE_LEASE}

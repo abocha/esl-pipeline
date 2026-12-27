@@ -420,19 +420,27 @@ The assignment builder separates automatic recovery from tutor-owned confirmatio
   every 15 seconds and the parent rejects 60 seconds of silence or exit without an IPC result.
   A heartbeat indicates a responsive event loop, not progress of a remote request.
 - Repeat Share checks the session, frozen artifact and publication lineage under the job lock.
-  A queued root can be dispatched again under the same ID. An expired `claimed` attempt can be
-  fenced before dispatch. After dispatch, retry requires an explicit `stopped_before_publish`
-  checkpoint and a failed or expired attempt. A live attempt or a winning cancellation stays
-  untouched. An intentional rerun remains a separate `source_job_id` child.
-- Once the child enters `executing`, losing it without evidence of a safe stop requires review.
-  The child commits `authorized` before HTML publication. An ambiguous failure becomes `failed`
-  with `share_phase = 'review_required'` and a visible error. No retry is authorized by a missing
-  manifest, empty URL, Redis state or job age. Expired and older uncheckpointed running/failed
-  attempts are classified on repeat Share. There is no background recovery or automated
-  finalization from storage. Keep review rows closed pending evidence of the remote outcome.
-- Migration 0095 requires quiescing old Share API and worker processes including forked children.
-  Drain ordinary queued work first. The previous retry path erased failure history, so remaining
-  unpublished queued structured Share roots can require review at upgrade. Deploy matching
+  A queued root can be dispatched again under the same ID. A live attempt or a winning cancellation
+  stays untouched. An intentional rerun remains a separate `source_job_id` child.
+- A failed or expired attempt in `claimed` or `executing` published nothing: a stale child cannot
+  authorize without its attempt and a live lease. Retry repeats TTS, including its cost.
+- The child commits `authorized` before it writes any private object or page. In the same transaction
+  it stores the private link token in `jobs.share_token`. A retry reuses that token, so it writes the
+  same create-only objects and returns the same URL. Success requires that exact URL. The token is a
+  secret: never add it to `JobRecord`, DTOs, events, logs or errors. If a token is stored but the
+  private bucket is not configured, the worker fails the attempt before starting the pipeline.
+- Without a private bucket, content-addressed audio is uploaded to standard storage before
+  `authorized`; only the page waits for it.
+- Each attempt writes its own manifest, `assignments/<job>.<attempt>.manifest.json`. The success
+  transition sets `jobs.manifest_path`, the only authority for which one counts, so a stale child
+  cannot change it. Manifests of lost attempts stay in storage unused. Reruns follow the job row.
+- `authorized` without a token (publication outside the private bucket) has an unknown outcome and
+  becomes `failed` with `share_phase = 'review_required'`. Keep review rows closed pending evidence
+  of the remote outcome; a missing manifest, empty URL, Redis state or job age is not evidence.
+- The batch worker closes expired attempts at startup and every 30 seconds so that the teacher can
+  retry them. It never retries or publishes by itself.
+- Migration 0095 quarantines every unpublished Share root that predates checkpoints. Follow the
+  [cutover gates](../../docs/backend-frontend/DEPLOYMENT.md#0095-share-cutover). Deploy matching
   backend and orchestrator builds together. Forked Share workers need database access for
   publication authorization. Successful publication still commits sequence, content hash, email
   where enabled and the homework memory handoff in one transaction.

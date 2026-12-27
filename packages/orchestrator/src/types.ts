@@ -85,11 +85,15 @@ export interface AssignmentProgressCallbacks {
 }
 
 export interface OrchestratorDependencies {
-  /** The host must durably authorize HTML before the publisher is called. */
+  /**
+   * The host must durably authorize publication before the first external write. For private
+   * homework it stores the proposed token and returns the one that owns this publication, which is
+   * the earlier token on a retry.
+   */
   htmlPublicationCheckpoint?: (
-    phase: 'authorized' | 'stopped_before_publish',
     assignmentHash: string,
-  ) => Promise<void>;
+    proposedShareToken?: string,
+  ) => Promise<string | undefined>;
   manifestStore?: ManifestStore;
   configProvider?: ConfigProvider;
   logger?: PipelineLogger;
