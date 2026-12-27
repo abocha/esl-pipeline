@@ -250,6 +250,12 @@
   color: var(--app-sage);
 }
 
+/* Keep live regions mounted without adding spacing when they have no message. */
+.prompt-templates-live:empty {
+  position: absolute;
+  padding: 0;
+}
+
 .prompt-templates-empty-small {
   display: grid;
   gap: 0.35rem;
