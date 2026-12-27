@@ -568,6 +568,7 @@ export async function newAssignment(
     detail: { md: flags.md, preset: flags.preset, student: flags.student, publishTarget },
   });
 
+  let publicationStarted = false;
   try {
     // Validation stage always runs, even when skipping import
     throwIfCancelled(signal, 'validate');
@@ -915,6 +916,9 @@ export async function newAssignment(
           );
         }
 
+        publicationStarted = true;
+        await dependencies.htmlPublicationCheckpoint?.('authorized', assignmentHash);
+        throwIfCancelled(signal, 'add-audio');
         const publishResult = shareBucket
           ? await publishPrivateHomework(
               shareBucket,
@@ -1013,6 +1017,9 @@ export async function newAssignment(
       steps,
     };
   } catch (error) {
+    if (!publicationStarted && !signal?.aborted) {
+      await dependencies.htmlPublicationCheckpoint?.('stopped_before_publish', assignmentHash);
+    }
     const durationMs = Math.max(Date.now() - pipelineStartedAt, 0);
     const cancellation = normalizePipelineCancellation(error);
     if (cancellation) {

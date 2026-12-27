@@ -414,11 +414,28 @@ The assignment builder separates automatic recovery from tutor-owned confirmatio
   unclassified and cannot pass the fresh-generation check. A draft-only session reference is not
   valid historical assignment provenance: migration 0044 discarded earlier editor state, and the
   current recovery/confirmation contracts require a prompt package whenever a draft is linked.
-- Share reserves one existing job row with a stable database/BullMQ ID. Retry and ambiguous-response
-  reconciliation reuse that identity. An unpublished failed/queued root is lineage-validated and
-  made runnable in PostgreSQL before its matching retained BullMQ job is reactivated in place;
-  generic queue reconciliation remains strict. An intentional rerun remains a new `source_job_id`
-  child.
+- Share reserves one job with a stable PostgreSQL/BullMQ ID. A structured HTML root is guarded
+  from reservation, including the interval before session confirmation. Each claim owns a UUID
+  and a 90-second database lease renewed every 30 seconds. The forked worker reports liveness
+  every 15 seconds and the parent rejects 60 seconds of silence or exit without an IPC result.
+  A heartbeat indicates a responsive event loop, not progress of a remote request.
+- Repeat Share checks the session, frozen artifact and publication lineage under the job lock.
+  A queued root can be dispatched again under the same ID. An expired `claimed` attempt can be
+  fenced before dispatch. After dispatch, retry requires an explicit `stopped_before_publish`
+  checkpoint and a failed or expired attempt. A live attempt or a winning cancellation stays
+  untouched. An intentional rerun remains a separate `source_job_id` child.
+- Once the child enters `executing`, losing it without evidence of a safe stop requires review.
+  The child commits `authorized` before HTML publication. An ambiguous failure becomes `failed`
+  with `share_phase = 'review_required'` and a visible error. No retry is authorized by a missing
+  manifest, empty URL, Redis state or job age. Expired and older uncheckpointed running/failed
+  attempts are classified on repeat Share. There is no background recovery or automated
+  finalization from storage. Keep review rows closed pending evidence of the remote outcome.
+- Migration 0095 requires quiescing old Share API and worker processes including forked children.
+  Drain ordinary queued work first. The previous retry path erased failure history, so remaining
+  unpublished queued structured Share roots can require review at upgrade. Deploy matching
+  backend and orchestrator builds together. Forked Share workers need database access for
+  publication authorization. Successful publication still commits sequence, content hash, email
+  where enabled and the homework memory handoff in one transaction.
 - `confirmedStep = 'share'` is the homework completed predicate. Completed homework sessions remain immutable
   provenance for their historical jobs/handouts, are not resumable or in progress, and retain their
   canonical source binding. Job status DTOs expose the optional retained

@@ -623,6 +623,50 @@ profile identities. Restoring a verified pre-`0067` backup is a separate recover
 post-backup writes and any newly provisioned profile identities; applying `0067` again generates
 new UUIDs. A backup from a deploy retry after `0067` committed cannot restore pre-`0067` compatibility.
 
+#### 0095 Share cutover
+
+`0095_share_attempt` is incompatible. An old API can reset a failed Share to a fresh-looking
+queue entry and an old worker can ignore publication authorization. Keep admission to Share and
+retry closed during maintenance. Account for every writer outside this Compose project, including
+forked children. Let known active work finish where safe. Never replay uncertain work to drain
+the queue. With full database visibility, check the following counts before crossing 0095.
+
+```sql
+SELECT count(*) FILTER (WHERE j.state = 'queued' AND j.html_url IS NULL
+                        AND j.publication_sequence = 0 AND j.published_content_hash IS NULL
+                        AND j.error IS NULL) AS queued_for_review,
+       count(*) FILTER (WHERE j.state = 'running') AS running_roots
+FROM jobs j
+WHERE j.source_job_id IS NULL AND j.assignment_artifact IS NOT NULL
+  AND j.publish_target = 'html'
+  AND EXISTS (SELECT 1 FROM assignment_sessions s WHERE s.share_job_id = j.id);
+```
+
+Aim for both counts to be zero. Stop for operator review if either is nonzero. The script does
+not enforce these counts or freeze admission. The migration marks every matching queued root
+`failed` with `review_required`, even a genuine first delivery. For jobs with a student this records
+`homework_failed` activity. Older running and failed jobs lack attempt evidence and may need
+review on repeat Share. A missing manifest cannot rule out an upload.
+
+Use the standard plan and apply sequence below with the same CI release bundle. Require writer
+quiescence, a verified pre-boundary backup and blocked previous-image rollback. Keep external
+writers stopped. Use matching API, workers and bundled orchestrator with PostgreSQL access for
+forked Share workers. Before reopening admission check health, worker readiness and
+`/api/meta/version` (0095 or reviewed later head). Compare the preflight count of queued roots
+with the actual quarantine count on first application. Investigate any discrepancy.
+
+```sql
+SELECT count(*) FROM jobs WHERE share_phase = 'review_required'
+  AND error = 'review_required: queued before Share checkpoints';
+```
+
+If migration may have committed, keep old writers off and use a compatible forward fix.
+Restoring a pre-0095 database loses later publication evidence while Redis deliveries and remote
+uploads can survive. Any separately approved restore requires isolating writers and reconciling
+those effects before processing resumes.
+
+#### Schema deployment plan and recovery
+
 The pre-mutation output lists pending migrations, incompatible/unclassified boundaries, required
 quiescence, and previous-image rollback eligibility. To inspect it without backup, migration, or
 service mutation:
@@ -759,6 +803,10 @@ The production backend image includes ffmpeg and uses provider-backed pronunciat
 ElevenLabs, Google, or Inworld. It does not provision a separate pronunciation helper runtime.
 
 ## Database Migration Flow
+
+For incompatible boundaries such as 0095, follow
+[schema compatibility and recovery](#schema-compatibility-and-recovery). Standalone migration
+commands do not enforce writer quiescence, backup or rollback guards.
 
 Run before serving production traffic on existing databases:
 

@@ -198,6 +198,11 @@ function createHarness(
       job = { ...job, state: 'failed' };
       session.shareJobId = job.id;
     },
+    holdForReview: () =>
+      overrides.jobs.recoverShare.mockResolvedValueOnce({
+        ...job,
+        error: 'review_required: unknown outcome',
+      } as never),
     recoverShare: overrides.jobs.recoverShare,
   };
 }
@@ -230,6 +235,16 @@ describe('application/share-assignment-session', () => {
       });
     },
   );
+
+  it('reports a review without confirming a pending reservation or dispatching again', async () => {
+    const harness = createHarness();
+    harness.setFailed();
+    harness.holdForReview();
+    const result = await harness.retrySameRequest();
+    expect(result.job.error).toContain('review_required');
+    expect(harness.completeShare).not.toHaveBeenCalled();
+    expect(harness.enqueuedJobIds.size).toBe(0);
+  });
 
   it('resets and re-enqueues a failed linked job under the same identity', async () => {
     const harness = createHarness();

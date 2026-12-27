@@ -115,23 +115,18 @@ async function runAssignmentPipeline(
   signal?: AbortSignal,
 ): Promise<PipelineRunResult> {
   const flags = buildNewAssignmentFlags(payload, ttsOutDir);
+  const attempt = payload.shareAttempt;
+  const htmlPublicationCheckpoint = attempt
+    ? async (phase: 'authorized' | 'stopped_before_publish', contentHash: string) => {
+        const { advanceShareAttempt } = await import('../domain/job-repository.js');
+        await advanceShareAttempt({ id: payload.jobId, attempt, contentHash }, phase);
+      }
+    : undefined;
 
-  const result = await (
-    pipeline as {
-      executeNewAssignmentV2: (...args: unknown[]) => Promise<{
-        ok: boolean;
-        data?: PipelineRunResult;
-        error?: {
-          message?: string;
-          code?: string;
-          causeName?: string;
-          category?: string;
-          stage?: string;
-          retryable?: boolean;
-        };
-      }>;
-    }
-  ).executeNewAssignmentV2({ assignment: flags }, { dependencies: { signal } });
+  const result = await pipeline.executeNewAssignmentV2(
+    { assignment: flags },
+    { dependencies: { signal, htmlPublicationCheckpoint } },
+  );
   if (!result.ok) {
     throw toWorkerV2FailureError(result.error, 'orchestrator v2 newAssignment failed');
   }
@@ -195,6 +190,10 @@ async function main() {
     const config = loadConfig();
     const abortController = new AbortController();
     currentAbortController = abortController;
+    const heartbeat =
+      'shareAttempt' in payload && payload.shareAttempt
+        ? setInterval(() => process.send?.({ type: 'heartbeat' }), 15_000)
+        : undefined;
 
     // Apply user settings overrides
     if (payload.settings?.elevenLabsApiKey) {
@@ -211,8 +210,9 @@ async function main() {
         config,
         abortController.signal,
       );
-      process.send!({ type: 'success', result });
-      process.exit(0);
+      process.send!({ type: 'success', result }, (error: Error | null) =>
+        process.exit(error ? 1 : 0),
+      );
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
       const errorStack = error instanceof Error ? error.stack : undefined;
@@ -233,16 +233,19 @@ async function main() {
         log.error(`[Worker] Unhandled error: ${errorMessage}`, { error: error });
       }
 
-      process.send!({
-        type: 'error',
-        error: {
-          message: errorMessage,
-          stack: errorStack,
-          name: errorName,
+      process.send!(
+        {
+          type: 'error',
+          error: {
+            message: errorMessage,
+            stack: errorStack,
+            name: errorName,
+          },
         },
-      });
-      process.exit(1);
+        () => process.exit(1),
+      );
     } finally {
+      clearInterval(heartbeat);
       currentAbortController = null;
     }
   });

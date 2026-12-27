@@ -127,6 +127,43 @@ describe('infrastructure/orchestrator-service', () => {
     expect(p1).toBe(p2);
   });
 
+  it('extends the Share watchdog only on heartbeat and rejects a stalled child', async () => {
+    const { runAssignmentJob } = await import('../src/infrastructure/orchestrator-service.js');
+    vi.useFakeTimers();
+    try {
+      const result = runAssignmentJob(
+        {
+          jobId: 'fixture',
+          shareAttempt: 'attempt',
+          md: 'fixture.md',
+          assignment: assignmentFixture(),
+        },
+        'fixture',
+      );
+      const message = mockChildProcess.on.mock.calls.find(([event]) => event === 'message')![1];
+      vi.advanceTimersByTime(50_000);
+      message({ type: 'heartbeat' });
+      vi.advanceTimersByTime(50_000);
+      expect(mockChildProcess.kill).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(10_000);
+      await expect(result).rejects.toThrow('heartbeat lost');
+      expect(mockChildProcess.kill).toHaveBeenCalledWith('SIGKILL');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('rejects a clean child exit without an IPC result', async () => {
+    const { runAssignmentJob } = await import('../src/infrastructure/orchestrator-service.js');
+    const result = runAssignmentJob(
+      { jobId: 'fixture', md: 'fixture.md', assignment: assignmentFixture() },
+      'fixture',
+    );
+    const onExit = mockChildProcess.on.mock.calls.find(([event]) => event === 'exit')![1];
+    onExit(0);
+    await expect(result).rejects.toThrow('without an IPC result');
+  });
+
   it('runAssignmentJob calls pipeline.newAssignment with expected flags and dependencies and returns manifestPath', async () => {
     const { loadConfig } = await import('../src/config/env.js');
     const { getPipeline, runAssignmentJob } = await import(

@@ -143,7 +143,7 @@ export async function shareAssignmentSession(args: {
     jobId: job.id,
   });
   let enqueueSatisfied = false;
-  if (job.state === 'queued' || job.state === 'failed') {
+  if (job.state === 'queued' || job.state === 'failed' || job.state === 'running') {
     const recovered = await jobs.recoverShare(
       {
         sessionId: args.sessionId,
@@ -152,6 +152,11 @@ export async function shareAssignmentSession(args: {
       },
       () => queue.recoverAssignmentShare({ jobId: job.id }),
     );
+    // A review decision reports the retained job, without supplying fresh
+    // enqueue evidence for an as-yet unconfirmed reservation.
+    if (recovered?.state === 'failed' && recovered.error?.startsWith('review_required:')) {
+      return { session: toAssignmentSessionDto(reserved.session), job: jobRecordToDto(recovered) };
+    }
     if (!recovered) {
       job = await sessions.getShareJob({
         sessionId: args.sessionId,
@@ -166,7 +171,7 @@ export async function shareAssignmentSession(args: {
     }
     enqueueSatisfied = true;
     await checkpoint('enqueue');
-  } else if (job.state === 'running' || job.state === 'succeeded') {
+  } else if (job.state === 'succeeded') {
     enqueueSatisfied = true;
   } else {
     throw new AssignmentSessionShareError('ASSIGNMENT_SHARE_JOB_INTEGRITY_INVALID');

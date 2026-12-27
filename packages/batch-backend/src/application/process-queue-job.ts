@@ -21,7 +21,9 @@ import { resolvePronunciationTtsProvider } from '@esl-pipeline/tts-core';
 import { type BatchBackendConfig, loadConfig } from '../config/env.js';
 import { publishJobEvent } from '../domain/job-events.js';
 import {
+  advanceShareAttempt,
   getJobById,
+  renewShareLease,
   resetFailedAssignmentCorrectionJob,
   updateJobStateAndResult,
 } from '../domain/job-repository.js';
@@ -114,27 +116,51 @@ export async function processQueueJob(payload: QueueJobPayload): Promise<void> {
     return;
   }
 
-  const running = await updateJobStateAndResult({
+  const claim = await updateJobStateAndResult({
     id: jobId,
     expectedState: 'queued',
     nextState: 'running',
     startedAt: new Date(),
   });
 
-  if (!running) {
+  if (!claim) {
     log.warn('Failed to mark job running; likely race; skipping', {
       event: 'state_conflict',
     });
     return;
   }
 
+  const { shareAttempt, ...running } = claim;
   publishJobEvent({ type: 'job_state_changed', job: running });
 
   const runId = jobId;
   const cancellationController = new AbortController();
   registerRunningJob(jobId, cancellationController);
 
+  let renewing = false;
+  const renewal = shareAttempt
+    ? setInterval(async () => {
+        if (renewing || cancellationController.signal.aborted) return;
+        renewing = true;
+        try {
+          if (!(await renewShareLease(jobId, shareAttempt)))
+            cancellationController.abort('Share lease lost');
+        } catch {
+          cancellationController.abort('Share lease renewal failed');
+        } finally {
+          renewing = false;
+        }
+      }, 30_000)
+    : undefined;
+  renewal?.unref();
+
   try {
+    if (
+      shareAttempt &&
+      (payload.executionMode === 'rerun' || payload.executionMode === 'correction')
+    ) {
+      throw new Error('Invalid execution mode for initial Share');
+    }
     if (running.sourceJobId && payload.executionMode === 'rerun' && !payload.rerun) {
       throw new Error(
         'Corrupted rerun queue payload: rerun jobs must include executionMode="rerun" and rerun metadata.',
@@ -257,6 +283,12 @@ export async function processQueueJob(payload: QueueJobPayload): Promise<void> {
           );
 
     const executePipeline = async () => {
+      if (shareAttempt) {
+        await advanceShareAttempt(
+          { id: jobId, attempt: shareAttempt, contentHash: markdownInput.contentHash },
+          'executing',
+        );
+      }
       try {
         const rawResult = isRerunExecution
           ? await runRerunAssignmentJob(
@@ -329,6 +361,7 @@ export async function processQueueJob(payload: QueueJobPayload): Promise<void> {
             )
           : await runAssignmentJob(
               {
+                ...(shareAttempt ? { shareAttempt } : {}),
                 jobId,
                 md: canonicalManifestMd,
                 assignment: markdownInput.assignment,
@@ -382,6 +415,7 @@ export async function processQueueJob(payload: QueueJobPayload): Promise<void> {
 
     const succeeded = await updateJobStateAndResult({
       id: jobId,
+      ...(shareAttempt ? { shareAttempt } : {}),
       expectedState: 'running',
       nextState: 'succeeded',
       manifestPath: result.manifestPath ?? null,
@@ -444,6 +478,7 @@ export async function processQueueJob(payload: QueueJobPayload): Promise<void> {
 
     const failed = await updateJobStateAndResult({
       id: jobId,
+      ...(shareAttempt ? { shareAttempt } : {}),
       expectedState: 'running',
       nextState: 'failed',
       error: error instanceof Error ? error.message : String(error),
@@ -466,7 +501,8 @@ export async function processQueueJob(payload: QueueJobPayload): Promise<void> {
     // Propagate so BullMQ can apply retry/backoff policy.
     throw error;
   } finally {
-    unregisterRunningJob(jobId);
+    clearInterval(renewal);
+    unregisterRunningJob(jobId, cancellationController);
   }
 }
 

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import * as uploader from '@esl-pipeline/storage-uploader';
 
+import { createPipeline } from '../src/pipeline.js';
 import type { AudioArtifacts } from '../src/runtime/audio-artifacts.js';
 import {
   getHomeworkShareBucket,
@@ -18,23 +19,75 @@ afterEach(() => {
 });
 
 function allowPrivateBucket() {
-  return vi
-    .spyOn(S3Client.prototype, 'send')
-    .mockImplementation(async (command) =>
-      command instanceof GetPublicAccessBlockCommand
-        ? {
-            PublicAccessBlockConfiguration: {
-              BlockPublicAcls: true,
-              IgnorePublicAcls: true,
-              BlockPublicPolicy: true,
-              RestrictPublicBuckets: true,
-            },
-          }
-        : {},
-    );
+  return vi.spyOn(S3Client.prototype, 'send').mockImplementation(async (command) =>
+    command instanceof GetPublicAccessBlockCommand
+      ? {
+          PublicAccessBlockConfiguration: {
+            BlockPublicAcls: true,
+            IgnorePublicAcls: true,
+            BlockPublicPolicy: true,
+            RestrictPublicBuckets: true,
+          },
+        }
+      : {},
+  );
 }
 
 describe('private homework publisher', () => {
+  it.each(['refused', 'manifest failed', 'pre-publish failure'])(
+    'enforces Share checkpoint order when %s',
+    { timeout: 30_000 },
+    async (fault) => {
+      vi.stubEnv(
+        'ESL_HOMEWORK_SHARE_BUCKET',
+        fault === 'pre-publish failure' ? 'invalid bucket' : 'private-homework',
+      );
+      const events: string[] = [];
+      allowPrivateBucket();
+      vi.spyOn(uploader, 'uploadFile').mockImplementation(async (_path, opts) => {
+        events.push('upload');
+        return { key: opts.key ?? '', url: 'https://storage.invalid/internal' };
+      });
+      const pipeline = createPipeline({
+        manifestStore: {
+          manifestPathFor: () => 'fixture.manifest.json',
+          readManifest: async () => null,
+          writeManifest: async () => {
+            events.push('manifest');
+            throw new Error('manifest failed');
+          },
+        },
+      });
+      const result = await pipeline.executeNewAssignmentV2(
+        {
+          assignment: {
+            assignment: assignmentFixture(),
+            md: 'fixture.md',
+            publishTarget: 'html',
+            withTts: false,
+          },
+        },
+        {
+          dependencies: {
+            htmlPublicationCheckpoint: async (phase, hash) => {
+              expect(hash).toMatch(/^[a-f0-9]{64}$/);
+              events.push(phase);
+              if (fault === 'refused') throw new Error('refused');
+            },
+          },
+        },
+      );
+      expect(result.ok).toBe(false);
+      expect(events).toEqual(
+        fault === 'refused'
+          ? ['authorized']
+          : fault === 'manifest failed'
+            ? ['authorized', 'upload', 'manifest']
+            : ['stopped_before_publish'],
+      );
+    },
+  );
+
   it('uploads only private objects and freezes a separate copy on republish', async () => {
     const upload = vi.spyOn(uploader, 'uploadFile').mockImplementation(async (_path, opts) => ({
       key: opts.key ?? '',

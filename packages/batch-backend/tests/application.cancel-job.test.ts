@@ -105,6 +105,7 @@ describe('application/job-actions/cancel-job', () => {
       id: 'job-1',
       expectedState: 'queued',
       nextState: 'failed',
+      cancellation: true,
       error: 'cancelled: duplicate run',
       finishedAt: expect.any(Date),
     });
@@ -140,6 +141,7 @@ describe('application/job-actions/cancel-job', () => {
       id: 'job-1',
       expectedState: 'running',
       nextState: 'failed',
+      cancellation: true,
       error: 'cancelled',
       finishedAt: expect.any(Date),
     });

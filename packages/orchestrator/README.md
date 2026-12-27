@@ -106,6 +106,14 @@ HTML. `md` remains a stable manifest locator; execution never reads or creates t
 schema-6 manifests carry canonical `assignmentHash` and title/icon/audio publication metadata.
 Provider cast, speech plans and selected audio-family rerun/upload behavior remain shared.
 
+Initial structured HTML Share supplies `htmlPublicationCheckpoint` to `executeNewAssignmentV2`.
+The orchestrator awaits `authorized` with the serialized assignment hash before either private
+or standard HTML publication. The private publisher may also write audio under the new share URL.
+An earlier failure inside the guarded pipeline can report `stopped_before_publish`. No such
+report is emitted after asking for authorization, even if the authorization response is lost.
+The backend owns persistence, fencing and recovery. This hook does not checkpoint TTS or guarantee
+single execution of audio generation.
+
 Historical Markdown assignments are read-only records. Status and manifest readers preserve source
 hash checks, produced output URLs, audio availability and original manifest evidence. New execution,
 rerun planning, regeneration and publication reject missing AssignmentV1 or historical manifests;

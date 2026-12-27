@@ -1583,8 +1583,13 @@ CREATE TABLE public.jobs (
     published_content_hash text,
     assignment_artifact jsonb,
     assignment_renderer_version integer,
+    share_attempt_id uuid,
+    share_lease_until timestamp with time zone,
+    share_phase text,
     CONSTRAINT jobs_assignment_artifact_identity CHECK ((((assignment_artifact IS NULL) AND (assignment_renderer_version IS NULL)) OR (((assignment_artifact IS NOT NULL) AND (assignment_renderer_version = ANY (ARRAY[1, 2, 3])) AND (prompt_package_id IS NOT NULL) AND (draft_id IS NOT NULL) AND ((assignment_artifact ->> 'format'::text) = 'assignment_v1'::text) AND ((assignment_artifact ->> 'schemaVersion'::text) = '1'::text) AND ((assignment_artifact ->> 'serializationVersion'::text) = '1'::text) AND ((assignment_artifact ->> 'workingVersion'::text) ~ '^[1-9][0-9]*$'::text) AND ((assignment_artifact ->> 'contentHash'::text) ~ '^[0-9a-f]{64}$'::text) AND ((assignment_artifact ->> 'storageUri'::text) ~~ (('%/content/'::text || (assignment_artifact ->> 'contentHash'::text)) || '.json'::text)) AND (jsonb_typeof((assignment_artifact -> 'schemaVersion'::text)) = 'number'::text) AND (jsonb_typeof((assignment_artifact -> 'serializationVersion'::text)) = 'number'::text) AND (jsonb_typeof((assignment_artifact -> 'workingVersion'::text)) = 'number'::text) AND (assignment_artifact ?& ARRAY['format'::text, 'schemaVersion'::text, 'serializationVersion'::text, 'workingVersion'::text, 'contentHash'::text, 'storageUri'::text])) IS TRUE))),
     CONSTRAINT jobs_mode_check CHECK (((mode IS NULL) OR (mode = ANY (ARRAY['auto'::text, 'dialogue'::text, 'monologue'::text, 'tts'::text])))),
+    CONSTRAINT jobs_share_attempt CHECK ((((share_phase IS NULL) AND (share_attempt_id IS NULL) AND (share_lease_until IS NULL)) OR ((share_phase IS NOT NULL) AND (source_job_id IS NULL) AND (assignment_artifact IS NOT NULL) AND (NOT (publish_target IS DISTINCT FROM 'html'::text)) AND ((share_phase = 'review_required'::text) OR (share_attempt_id IS NOT NULL))))),
+    CONSTRAINT jobs_share_phase_check CHECK ((share_phase = ANY (ARRAY['claimed'::text, 'executing'::text, 'stopped_before_publish'::text, 'authorized'::text, 'cancelled'::text, 'review_required'::text]))),
     CONSTRAINT jobs_state_check CHECK ((state = ANY (ARRAY['queued'::text, 'running'::text, 'awaiting_approval'::text, 'succeeded'::text, 'failed'::text]))),
     CONSTRAINT jobs_tts_model_check CHECK (((tts_model IS NULL) OR ((tts_provider = 'elevenlabs'::text) AND (tts_model = ANY (ARRAY['eleven_v3'::text, 'eleven_multilingual_v2'::text, 'eleven_flash_v2_5'::text, 'eleven_flash_v2'::text]))) OR ((tts_provider = 'google'::text) AND (tts_model = ANY (ARRAY['chirp3_hd'::text, 'studio'::text, 'neural2'::text, 'wavenet'::text]))) OR ((tts_provider = 'inworld'::text) AND (tts_model = ANY (ARRAY['inworld-tts-2'::text, 'inworld-tts-1.5-max'::text, 'inworld-tts-1.5-mini'::text]))) OR ((tts_provider = 'gemini'::text) AND (tts_model = ANY (ARRAY['gemini-3.8-flash-lite-tts'::text, 'gemini-3.8-flash-tts'::text]))))),
     CONSTRAINT jobs_tts_provider_check CHECK (((tts_provider IS NULL) OR (tts_provider = ANY (ARRAY['elevenlabs'::text, 'google'::text, 'inworld'::text, 'gemini'::text]))))
@@ -4129,5 +4134,6 @@ VALUES
   ('0091_learner_booking', '386d7ada944d5050e6e556dd2a4918fcfffe268186616665e1ff4ea3dd34e0a3', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0092_learner_pilot_stability', '3ea34377a8662d5d8451a411edfaa6a1685673118c7fda6a88b72b735ecaac12', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0093_learner_telegram_pairing', '5e46bf2af33657dfd03e3468d29cd82e51ac687b53909a743149022ee1e45f4d', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
-  ('0094_acoustic_attempts', '5dbc6f5254638a880b4560d9d13116f3d3133929a5221d7ac786d9d90c872491', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
+  ('0094_acoustic_attempts', '5dbc6f5254638a880b4560d9d13116f3d3133929a5221d7ac786d9d90c872491', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
+  ('0095_share_attempt', 'cdb5a207ca7cef625a29d9ad5d27ba5563a75b8d73718f772c74e7dac65c2928', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
 ON CONFLICT (id) DO NOTHING;

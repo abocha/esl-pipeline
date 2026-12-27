@@ -380,6 +380,7 @@ export function createPipeline(options: CreatePipelineOptions = {}): Orchestrato
       return executeNewAssignmentV2(merged, {
         ...context,
         dependencies: {
+          htmlPublicationCheckpoint: context.dependencies?.htmlPublicationCheckpoint,
           manifestStore,
           configProvider,
           logger,

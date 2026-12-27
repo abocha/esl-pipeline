@@ -85,6 +85,11 @@ export interface AssignmentProgressCallbacks {
 }
 
 export interface OrchestratorDependencies {
+  /** The host must durably authorize HTML before the publisher is called. */
+  htmlPublicationCheckpoint?: (
+    phase: 'authorized' | 'stopped_before_publish',
+    assignmentHash: string,
+  ) => Promise<void>;
   manifestStore?: ManifestStore;
   configProvider?: ConfigProvider;
   logger?: PipelineLogger;

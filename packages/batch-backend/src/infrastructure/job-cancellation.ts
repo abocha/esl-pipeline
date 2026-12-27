@@ -4,7 +4,8 @@ export function registerRunningJob(jobId: string, controller: AbortController): 
   runningJobControllers.set(jobId, controller);
 }
 
-export function unregisterRunningJob(jobId: string): void {
+export function unregisterRunningJob(jobId: string, controller?: AbortController): void {
+  if (controller && runningJobControllers.get(jobId) !== controller) return;
   runningJobControllers.delete(jobId);
 }
 
