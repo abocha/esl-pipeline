@@ -148,6 +148,7 @@ export const PromptTemplatesPage: React.FC = () => {
         if (options.preserveDraft) {
           setControlPlane(state);
           setCurrentTemplate(template);
+          setLoadedText(template.content);
         }
         const revisionList = state.databasePresent
           ? await listTemplateRevisions(templateId, {
@@ -219,13 +220,15 @@ export const PromptTemplatesPage: React.FC = () => {
         setTemplates(nextTemplates);
 
         if (nextSelected && options.loadSelectedTemplate !== false) {
+          const state = response.items.find((item) => item.templateId === nextSelected);
           await loadTemplate(nextSelected, {
             commitSelection: true,
-            state: response.items.find((item) => item.templateId === nextSelected),
+            state,
             preserveDisplayedTemplate:
               options.afterSave || (options.refreshing && nextSelected === preferredTemplateId),
             preserveDraft: options.afterSave,
           });
+          return state;
         } else if (!nextSelected) {
           await loadTemplate('');
         } else {
@@ -300,10 +303,18 @@ export const PromptTemplatesPage: React.FC = () => {
       setControlPlane(null);
       setRevisions([]);
       setRevisionTotal(null);
-      // The save response owns the baseline. The editor may already contain another draft.
+      // The save response is the baseline until the catalog confirms what is active.
       setEditorText((draft) => (draft === submittedText ? savedText : draft));
-      await loadTemplates(saved.id, { afterSave: true });
-      setSuccess('Template saved.');
+      const refreshed = await loadTemplates(saved.id, { afterSave: true });
+      const activeChanged =
+        refreshed &&
+        ((refreshed.active?.id ?? null) !== saved.currentRevisionId ||
+          (refreshed.active?.content ?? '') !== savedText);
+      setSuccess(
+        activeChanged
+          ? 'Template saved. The active revision has since changed.'
+          : 'Template saved.',
+      );
     } catch (saveError) {
       setError(getErrorMessage(saveError, 'Unable to save template.'));
     } finally {
