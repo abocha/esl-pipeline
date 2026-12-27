@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.19.5] - 2026-12-27
+
+### Changed
+
+- Automated release from PR #576: chore: pin pnpm 12.31.0 for workspace and dev images (ESL-141) (https://github.com/abocha/esl-pipeline/pull/576)
+
 ## [25.19.4] - 2026-12-27
 
 ### Changed
