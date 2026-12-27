@@ -11,6 +11,7 @@ import {
 import { StudentScheduleBillingError } from '../application/student-schedule-billing.js';
 import type { McpGrantPolicy } from '../domain/mcp-oauth-grants.js';
 import { withSanitizedPgLogging } from '../infrastructure/db.js';
+import { mcpPageStyle } from './mcp-page-style.js';
 
 const route = '/mcp/payment-confirmation/:id';
 const requestSchema = z.object({ csrf: z.string().regex(/^[a-f0-9]{64}$/) }).strict();
@@ -47,7 +48,7 @@ export function registerMcpPaymentConfirmation(
         "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
       )
       .send(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title>
-        <style>body{font:17px system-ui;max-width:34rem;margin:8vh auto;padding:1rem;line-height:1.5}dd{margin:0 0 .8rem;font-weight:600;overflow-wrap:anywhere}button{font:inherit;padding:.6rem 1rem;cursor:pointer}</style>
+        ${mcpPageStyle}
         <h1>${title}</h1>${body}</html>`);
   }
 
@@ -59,7 +60,7 @@ export function registerMcpPaymentConfirmation(
       <dt>Amount received</dt><dd>${escapeHtml(amount)}</dd>
       <dt>Receipt reference</dt><dd>${escapeHtml(preview.receipt_reference)}</dd>
       <dt>Date received</dt><dd>${preview.received_date} (${escapeHtml(preview.timezone)})</dd>
-      <dt>Lesson credits to add</dt><dd>${preview.credits ?? 'None'}</dd></dl>`;
+      <dt>${preview.payment_id ? 'Lesson credits added' : 'Lesson credits to add'}</dt><dd>${preview.credits ?? 'None'}</dd></dl>`;
     if (preview.payment_id) {
       return sendPage(
         reply,
@@ -77,7 +78,7 @@ export function registerMcpPaymentConfirmation(
       <p>Confirm only if you already received this payment.</p>
       <form action="${paymentConfirmationPath(preview.id)}" method="post">
         <input type="hidden" name="csrf" value="${options.csrf(preview.id, user)}">
-        <button type="submit">Record received payment</button></form>`,
+        <button type="submit">Record received payment</button></form><p>To cancel, close this tab without recording.</p>`,
     );
   }
 

@@ -32,6 +32,7 @@ import {
   oauthGrantReference,
 } from '../infrastructure/mcp-oauth-diagnostics.js';
 import { authenticate, getAuthenticatedUser } from './auth-middleware.js';
+import { mcpPageStyle } from './mcp-page-style.js';
 import { registerMcpPaymentConfirmation } from './mcp-payment-confirmation.js';
 
 const GRANT_TTL_SECONDS = 14 * 24 * 60 * 60;
@@ -154,7 +155,7 @@ function sendInteractionRecovery(reply: FastifyReply): FastifyReply {
       "default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
     )
     .send(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Restart ChatGPT connection</title>
-      <style>body{font:16px system-ui;max-width:34rem;margin:8vh auto;padding:1rem;line-height:1.5}</style>
+      ${mcpPageStyle}
       <h1>Start a new connection</h1>
       <p>This authorization attempt has expired, already completed, or belongs to another browser session.</p>
       <p>Return to ChatGPT and start Connect again. Complete the new authorization in the same browser profile; do not reuse this link.</p></html>`);
@@ -603,7 +604,7 @@ export function registerMcpOAuthRoutes(
         )
         .send(
           `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Authorize ChatGPT</title>
-       <style>body{font:16px system-ui;max-width:34rem;margin:8vh auto;padding:1rem;line-height:1.5}select,button{font:inherit;padding:.5rem;margin:.4rem 0}button{cursor:pointer}</style>
+       ${mcpPageStyle}
        <h1>Connect ChatGPT</h1><p>ChatGPT will receive read access to teaching context${billing ? ' and recorded student payments and credit balances' : ''} in one ESL Pipeline workspace.${paymentWrite ? '' : ' It cannot make changes.'}</p>
        <form method="post" action="/api/oauth/interaction/${encodeURIComponent(details.uid)}/confirm">
        <input type="hidden" name="csrf" value="${csrf}">
@@ -613,7 +614,7 @@ export function registerMcpOAuthRoutes(
        ${transcript ? '<p><label><input type="checkbox" name="approveTranscript" value="yes" required> Allow ChatGPT to read the confirmed transcript of a selected lesson, including the full text when explicitly requested.</label></p>' : ''}
        ${incomeReport ? '<p><label><input type="checkbox" name="approveIncomeReport" value="yes" required> Allow ChatGPT to read monthly payment totals, completed lesson value and prepaid lesson coverage for active learners assigned to the Default workspace. Only a workspace owner can approve. Archived learners and unassigned records are excluded. Totals may differ from Business.</label></p>' : ''}
        ${paymentWrite ? '<p><label><input type="checkbox" name="approvePaymentWrite" value="yes" required> Let ChatGPT prepare records for student payments already received, with optional lesson credits. I will confirm each record in ESL Pipeline.</label></p>' : ''}
-       <p><button type="submit">${paymentWrite ? 'Authorize selected access' : 'Authorize read access'}</button></p></form></html>`,
+       <p><button type="submit">${paymentWrite ? 'Authorize selected access' : 'Authorize read access'}</button></p></form><p>To decline, close this tab.</p></html>`,
         );
     },
   );
