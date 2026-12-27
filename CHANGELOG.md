@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.19.2] - 2026-12-27
+
+### Changed
+
+- Automated release from PR #575: fix(portal): reject incomplete calendar busy pages and invalid event times (ESL-137) (https://github.com/abocha/esl-pipeline/pull/575)
+
+## [25.19.1] - 2026-12-27
+
+### Changed
+
+- Automated release from PR #574: fix(batch-backend): improve hosted consent and payment review readability (https://github.com/abocha/esl-pipeline/pull/574)
+
 ## [25.19.0] - 2026-12-26
 
 ### Changed

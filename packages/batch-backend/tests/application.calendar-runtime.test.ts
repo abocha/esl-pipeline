@@ -536,8 +536,9 @@ describePg('Calendar durable runtime with PostgreSQL and a controlled provider',
       async (connectionId: string, _g: string, range: { pageToken?: string }, extra?: string) => {
         expect(connectionId).toBe(connection);
         if (extra === undefined) return { items: [...f.events.values()] };
-        if (extra === missing) throw new GoogleCalendarError('permission_denied');
-        return sources.get(extra + (range.pageToken ?? '')) ?? { items: [] };
+        const page = extra + (range.pageToken ?? '');
+        if (page === missing) throw new GoogleCalendarError('permission_denied');
+        return sources.get(page) ?? { items: [] };
       },
     );
     const provider = { ...f.provider, busyEvents, move: vi.fn() };
@@ -571,6 +572,50 @@ describePg('Calendar durable runtime with PostgreSQL and a controlled provider',
       start: { dateTime: start },
       end: { dateTime: new Date(Date.parse(start) + rules.duration * 60000).toISOString() },
     });
+    for (const page of [
+      { items: [], nextPageToken: '' },
+      { items: [], nextPageToken: ' ' },
+      { items: [], nextPageToken: 'loop' },
+      {
+        items: [
+          {
+            id: 'mixed',
+            start: { date: '2030-01-01', dateTime: slotA },
+            end: { date: '2030-01-02' },
+          },
+        ],
+        timeZone: 'UTC',
+      },
+      {
+        items: [
+          {
+            id: 'invalid',
+            start: { dateTime: '2030-02-30T10:00:00Z' },
+            end: { dateTime: '2030-03-03T10:00:00Z' },
+          },
+        ],
+      },
+    ]) {
+      sources.set(second, page);
+      sources.set(second + 'loop', page);
+      expect(await bookingView(token, undefined, provider)).toMatchObject({
+        availability: 'unavailable',
+        slots: [],
+      });
+      await expect(
+        submitBooking(token, { action: 'book', startsAt: slotA, key: randomUUID() }, provider),
+      ).rejects.toThrow('calendar_busy_unknown');
+    }
+    const date = slotA.slice(0, 10);
+    const next = new Date(Date.parse(date) + 86400000).toISOString().slice(0, 10);
+    sources.set(second, {
+      timeZone: 'UTC',
+      items: [{ id: 'private-id', summary: 'private-title', start: { date }, end: { date: next } }],
+    });
+    const blocked = await bookingView(token, undefined, provider);
+    expect(blocked.availability).toBe('known');
+    expect(blocked.slots).not.toContain(slotA);
+    expect(JSON.stringify(blocked)).not.toMatch(/private-id|private-title|read-[ab]@/);
     sources.set(first, { items: [segment(slotA, 'busy')] });
     sources.set(second, {
       items: [{ ...segment(transparent, 'transparent'), transparency: 'transparent' }],
@@ -617,7 +662,20 @@ describePg('Calendar durable runtime with PostgreSQL and a controlled provider',
       { action: 'book', startsAt: transparent, key: randomUUID() },
       provider,
     );
-    missing = second;
+    missing = second + 'more'; // Access was revoked after the first page.
+    await expect(
+      submitBooking(
+        token,
+        {
+          action: 'move',
+          startsAt: slotA,
+          key: randomUUID(),
+          lessonId: source.id,
+          expectedStartsAt: booked,
+        },
+        provider,
+      ),
+    ).rejects.toThrow('calendar_busy_unknown');
     expect(await bookingView(token, undefined, provider)).toMatchObject({
       slots: [],
       availability: 'unavailable',
