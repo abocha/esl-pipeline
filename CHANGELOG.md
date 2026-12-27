@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.19.9] - 2026-12-27
+
+### Changed
+
+- Automated release from PR #598: fix(frontend): use workspace time for Materials lessons (https://github.com/abocha/esl-pipeline/pull/598)
+
 ## [25.19.8] - 2026-12-27
 
 ### Changed
