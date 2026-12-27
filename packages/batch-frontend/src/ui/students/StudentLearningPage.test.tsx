@@ -93,14 +93,17 @@ const NOW = '2026-04-22T10:00:00.000Z';
 interface Deferred<T> {
   promise: Promise<T>;
   resolve: (value: T) => void;
+  reject: (error: Error) => void;
 }
 
 function createDeferred<T>(): Deferred<T> {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((innerResolve) => {
+  let reject!: (error: Error) => void;
+  const promise = new Promise<T>((innerResolve, innerReject) => {
     resolve = innerResolve;
+    reject = innerReject;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
 }
 
 function seedLearningPageMocks() {
@@ -1068,7 +1071,9 @@ describe('StudentLearningPage', () => {
     renderLearningPage(undefined, true);
 
     const suggestions = await screen.findByRole('region', { name: 'Profile suggestions' });
-    expect(within(suggestions).getByText('Older suggestions could not be loaded')).toBeTruthy();
+    expect(
+      await within(suggestions).findByText('Older suggestions could not be loaded'),
+    ).toBeTruthy();
     expect(within(suggestions).getByText('Latest 1 of 60 loaded.')).toBeTruthy();
     expect(screen.queryByText('Waiting for your decision')).toBeNull();
     expect(screen.queryByText(/suggestions? to review/)).toBeNull();
@@ -1101,7 +1106,7 @@ describe('StudentLearningPage', () => {
     renderLearningPage(undefined, true);
 
     const suggestions = await screen.findByRole('region', { name: 'Profile suggestions' });
-    expect(within(suggestions).getByText('Older suggestions are not included')).toBeTruthy();
+    expect(await within(suggestions).findByText('Older suggestions are not included')).toBeTruthy();
     expect(within(suggestions).getByText('Latest 1 of 260 loaded.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Retry suggestions' })).toBeNull();
 
@@ -1122,13 +1127,157 @@ describe('StudentLearningPage', () => {
 
     const decisions = await screen.findByRole('region', { name: 'Waiting for your decision' });
     expect(within(decisions).getByText('2+ suggestions to review')).toBeTruthy();
-    expect(within(decisions).getByText('Older suggestions could not be loaded')).toBeTruthy();
+    expect(
+      await within(decisions).findByText('Older suggestions could not be loaded'),
+    ).toBeTruthy();
     await user.click(within(decisions).getByRole('button', { name: 'Retry suggestions' }));
     await waitFor(() => expect(apiMocks.listStudentProfileCandidates).toHaveBeenCalledTimes(2));
     await user.click(await within(decisions).findByRole('button', { name: 'View approved' }));
     const panel = screen.getByRole('dialog', { name: 'Profile suggestions' });
     expect(within(panel).getByRole('button', { name: 'Select a1' })).toBeTruthy();
     expect(within(panel).queryByText(/Panel error/)).toBeNull();
+  });
+
+  const surfaceAwaitingOlderSuggestions = async () => {
+    const pending = createDeferred<unknown>();
+    apiMocks.getStudentLearningSurface.mockResolvedValueOnce({
+      ...partialSuggestionSurface({ total: 60 }),
+      memory: await apiMocks.getStudentMemoryOverview(),
+    });
+    apiMocks.listStudentProfileCandidates.mockReturnValueOnce(pending.promise);
+    return pending;
+  };
+
+  it('shows the profile and memory in v2 while older suggestions are outstanding', async () => {
+    const pending = await surfaceAwaitingOlderSuggestions();
+    renderLearningPage(undefined, true);
+
+    expect(await screen.findByRole('heading', { name: 'Learner profile' })).toBeTruthy();
+    expect(screen.getByText('Recent learner memory summary.')).toBeTruthy();
+    const suggestions = screen.getByRole('region', { name: 'Profile suggestions' });
+    expect(within(suggestions).getByText('Loading older suggestions')).toBeTruthy();
+    expect(within(suggestions).getByText('Latest 1 of 60 loaded.')).toBeTruthy();
+    expect(within(suggestions).queryByRole('button')).toBeNull();
+
+    await act(async () => pending.reject(new Error('Unavailable')));
+    expect(within(suggestions).getByText('Older suggestions could not be loaded')).toBeTruthy();
+    expect(within(suggestions).getByRole('button', { name: 'Retry suggestions' })).toBeTruthy();
+    expect(screen.getByText('Recent learner memory summary.')).toBeTruthy();
+  });
+
+  it('shows the profile in the default layout while older suggestions are outstanding', async () => {
+    const pending = await surfaceAwaitingOlderSuggestions();
+    renderLearningPage();
+    expect(await screen.findByRole('heading', { name: 'Foundational Profile' })).toBeTruthy();
+    expect(screen.getAllByText('Recent learner memory summary.').length).toBeGreaterThan(0);
+    await act(async () => pending.reject(new Error('Unavailable')));
+    expect(screen.getByRole('heading', { name: 'Foundational Profile' })).toBeTruthy();
+  });
+
+  it('keeps a review and an unsaved profile edit made while older suggestions load', async () => {
+    const user = userEvent.setup();
+    const pending = createDeferred<unknown>();
+    const surface = surfaceWithDecisions();
+    const outdated = surface.candidates.items;
+    apiMocks.getStudentLearningSurface.mockResolvedValueOnce({
+      ...surface,
+      candidates: { ...surface.candidates, total: 6 },
+    });
+    apiMocks.listStudentProfileCandidates.mockReturnValueOnce(pending.promise);
+    apiMocks.rejectStudentProfileCandidate.mockResolvedValueOnce({
+      ...outdated[0],
+      status: 'rejected',
+      reviewState: 'rejected',
+      updatedAt: new Date(Date.parse(NOW) + 60_000).toISOString(),
+    });
+    renderLearningPage(undefined, true);
+    await user.click(await screen.findByRole('button', { name: 'Review suggestions' }));
+    await user.click(screen.getByRole('button', { name: 'Reject p1' }));
+    await user.click(screen.getByRole('button', { name: 'Close dialog' }));
+    expect(await screen.findByText('1+ suggestions to review')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Edit profile' }));
+    await user.type(screen.getByLabelText('Teacher Notes'), ' Unsaved.');
+
+    // This response was read before the review above was stored.
+    await act(async () =>
+      pending.resolve({
+        ...surface.candidates,
+        items: [
+          ...outdated,
+          makeProfileCandidate({ id: 'old', status: 'pending_review', reviewState: 'unreviewed' }),
+        ],
+        total: 6,
+      }),
+    );
+    expect(screen.getByText('2 suggestions to review')).toBeTruthy();
+    expect((screen.getByLabelText('Teacher Notes') as HTMLTextAreaElement).value).toContain(
+      ' Unsaved.',
+    );
+  });
+
+  it('lets a newer refresh win over an older-suggestions request that answers late', async () => {
+    const user = userEvent.setup();
+    const pending = createDeferred<unknown>();
+    const surface = surfaceWithDecisions();
+    apiMocks.getStudentLearningSurface.mockResolvedValueOnce({
+      ...surface,
+      candidates: { ...surface.candidates, total: 6 },
+    });
+    apiMocks.listStudentProfileCandidates
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce({ ...surface.candidates, items: [], total: 0 });
+    renderLearningPage(undefined, true);
+    await user.click(await screen.findByRole('button', { name: 'Edit profile' }));
+    await user.type(screen.getByLabelText('Teacher Notes'), ' More.');
+    await user.click(screen.getByRole('button', { name: 'Save learner profile' }));
+    await waitFor(() => expect(screen.queryByText(/suggestions? to review/)).toBeNull());
+    expect(screen.queryByText('Loading older suggestions')).toBeNull();
+    await act(async () => pending.resolve({ ...surface.candidates, total: 5 }));
+    expect(screen.queryByText(/suggestions? to review/)).toBeNull();
+  });
+
+  it('drops older suggestions that arrive after the student changes', async () => {
+    const pending = createDeferred<unknown>();
+    const alex = partialSuggestionSurface({ total: 60 });
+    apiMocks.getStudentLearningSurface.mockResolvedValueOnce(alex);
+    apiMocks.listStudentProfileCandidates.mockReturnValueOnce(pending.promise);
+    const view = renderLearningPage(undefined, true);
+    await screen.findByText('Loading older suggestions');
+
+    apiMocks.getStudentLearningSurface.mockResolvedValueOnce({
+      ...alex,
+      profile: {
+        ...alex.profile,
+        studentId: 'student-bella',
+        structuredContent: { ...alex.profile.structuredContent, overallLevel: 'A2' },
+      },
+      candidates: { ...alex.candidates, items: [], total: 0 },
+    });
+    useStudentAreaContextMock.mockReturnValue({
+      student: { id: 'student-bella', student: 'Bella' },
+      studentId: 'student-bella',
+      studentLoading: false,
+      studentError: null,
+      refreshStudent: vi.fn(async () => {}),
+    });
+    view.rerender(
+      <MemoryRouter>
+        <StudioV2Provider enabled>
+          <StudentLearningPage />
+        </StudioV2Provider>
+      </MemoryRouter>,
+    );
+    await screen.findByText('A2');
+    expect(screen.queryByText('Loading older suggestions')).toBeNull();
+    await act(async () =>
+      pending.resolve({
+        ...alex.candidates,
+        items: [makeProfileCandidate({ status: 'pending_review', reviewState: 'unreviewed' })],
+        total: 1,
+      }),
+    );
+    expect(screen.queryByText(/suggestions? to review/)).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Profile suggestions' })).toBeNull();
   });
 
   it('separates a failed review from a failed suggestion refresh', async () => {

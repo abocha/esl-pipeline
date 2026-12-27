@@ -734,6 +734,8 @@ export const StudentLearningPage: React.FC = () => {
   );
   const [profileCandidatesTotal, setProfileCandidatesTotal] = useState(0);
   const [olderCandidatesFailed, setOlderCandidatesFailed] = useState(false);
+  const [olderCandidatesLoading, setOlderCandidatesLoading] = useState(false);
+  const latestCandidatesRequestRef = useRef(0);
   const [profileCandidateFilter, setProfileCandidateFilter] = useState<ProfileCandidateFilter>(
     PROFILE_CANDIDATE_PENDING_FILTER,
   );
@@ -842,6 +844,7 @@ export const StudentLearningPage: React.FC = () => {
     setProfileCandidates([]);
     setProfileCandidatesTotal(0);
     setOlderCandidatesFailed(false);
+    setOlderCandidatesLoading(false);
     setProfileCandidateReviewError(null);
     setProfileCandidateDrafts({});
     setSelectedCandidateIds([]);
@@ -1044,7 +1047,7 @@ export const StudentLearningPage: React.FC = () => {
   );
 
   const loadProfileCandidates = useCallback(
-    async (requestId: number, options: { retryingOlder?: boolean } = {}) => {
+    async (requestId: number, options: { older?: boolean } = {}) => {
       if (!studentId) {
         if (!isCurrentPageLoadRequest(requestId)) {
           return;
@@ -1052,7 +1055,13 @@ export const StudentLearningPage: React.FC = () => {
         setProfileCandidates([]);
         return;
       }
-      setProfileCandidatesLoading(true);
+      const candidatesRequest = ++latestCandidatesRequestRef.current;
+      const isCurrentRequest = () =>
+        isCurrentPageLoadRequest(requestId) &&
+        candidatesRequest === latestCandidatesRequestRef.current;
+      // The loaded suggestions stay usable while only older ones are outstanding.
+      setOlderCandidatesLoading(Boolean(options.older));
+      setProfileCandidatesLoading(!options.older);
       setProfileCandidatesError(null);
       setProfileCandidateReviewError(null);
       try {
@@ -1061,24 +1070,34 @@ export const StudentLearningPage: React.FC = () => {
           offset: 0,
           order: 'desc',
         });
-        if (!isCurrentPageLoadRequest(requestId)) {
+        if (!isCurrentRequest()) {
           return;
         }
-        setProfileCandidates(response.items ?? []);
+        setProfileCandidates((current) => {
+          // A review stored while this request was outstanding is newer than its response.
+          const loaded = new Map(current.map((item) => [item.id, item]));
+          return (response.items ?? []).map((item) => {
+            const known = loaded.get(item.id);
+            return known && known.updatedAt > item.updatedAt ? known : item;
+          });
+        });
         setProfileCandidatesTotal(response.total);
         setOlderCandidatesFailed(false);
       } catch (error) {
-        if (!isCurrentPageLoadRequest(requestId)) {
+        if (!isCurrentRequest()) {
           return;
         }
-        // The newest suggestions are still valid; the older-suggestions notice stays in place.
-        if (options.retryingOlder) return;
+        if (options.older) {
+          setOlderCandidatesFailed(true);
+          return;
+        }
         const message =
           error instanceof Error ? error.message : 'Unable to load profile candidates.';
         setProfileCandidatesError(message);
       } finally {
-        if (isCurrentPageLoadRequest(requestId)) {
+        if (isCurrentRequest()) {
           setProfileCandidatesLoading(false);
+          setOlderCandidatesLoading(false);
         }
       }
     },
@@ -1112,20 +1131,6 @@ export const StudentLearningPage: React.FC = () => {
     const loadLearningSurface = async () => {
       try {
         const surface = await getStudentLearningSurface(studentId);
-        // The surface returns only the newest suggestions; older pending ones must stay reachable.
-        let candidates: Pick<typeof surface.candidates, 'items' | 'total'> = surface.candidates;
-        let olderFailed = false;
-        if (candidates.total > (candidates.items ?? []).length) {
-          try {
-            candidates = await listStudentProfileCandidates(studentId, {
-              limit: 200,
-              offset: 0,
-              order: 'desc',
-            });
-          } catch {
-            olderFailed = true;
-          }
-        }
         if (!isCurrentPageLoadRequest(requestId)) {
           return;
         }
@@ -1171,9 +1176,12 @@ export const StudentLearningPage: React.FC = () => {
         setMemoryOverview(surface.memory);
         setMemoryHealth(surface.memoryHealth ?? null);
         setMemoryHealthDetailsOpen(false);
-        setProfileCandidates(candidates.items ?? []);
-        setProfileCandidatesTotal(candidates.total);
-        setOlderCandidatesFailed(olderFailed);
+        const candidates = surface.candidates.items ?? [];
+        setProfileCandidates(candidates);
+        setProfileCandidatesTotal(surface.candidates.total);
+        // The surface returns only the newest suggestions; older pending ones must stay reachable.
+        if (surface.candidates.total > candidates.length)
+          void loadProfileCandidates(requestId, { older: true });
       } catch (error: unknown) {
         if (!isCurrentPageLoadRequest(requestId)) {
           return;
@@ -1198,7 +1206,13 @@ export const StudentLearningPage: React.FC = () => {
     return () => {
       latestPageLoadRequestRef.current += 1;
     };
-  }, [clearLoadedLearningSurface, isCurrentPageLoadRequest, studentId, learningRetryCount]);
+  }, [
+    clearLoadedLearningSurface,
+    isCurrentPageLoadRequest,
+    loadProfileCandidates,
+    studentId,
+    learningRetryCount,
+  ]);
 
   const refreshLatestProfile = useCallback(async () => {
     const page = latestPageLoadRequestRef.current;
@@ -1755,7 +1769,7 @@ export const StudentLearningPage: React.FC = () => {
   const candidatesTruncated = profileCandidatesTotal > profileCandidates.length;
   const retryCandidates = () =>
     loadProfileCandidates(latestPageLoadRequestRef.current, {
-      retryingOlder: olderCandidatesFailed && !profileCandidatesError,
+      older: olderCandidatesFailed && !profileCandidatesError,
     });
   const candidatesUnavailable = profileCandidatesLoading || Boolean(candidatesError);
   const memoryUnavailableCopy =
@@ -2281,6 +2295,7 @@ export const StudentLearningPage: React.FC = () => {
       profileCandidatesError={candidatesError}
       profileCandidatesTotal={profileCandidatesTotal}
       olderCandidatesFailed={olderCandidatesFailed}
+      olderCandidatesLoading={olderCandidatesLoading}
       profileCandidateFilter={profileCandidateFilter}
       setProfileCandidateFilter={setProfileCandidateFilter}
       profileCandidateAction={profileCandidateAction}
@@ -2568,6 +2583,7 @@ export const StudentLearningPage: React.FC = () => {
           loadedCount={profileCandidates.length}
           totalCount={profileCandidatesTotal}
           olderUnavailable={olderCandidatesFailed}
+          olderLoading={olderCandidatesLoading}
           suggestionsUnavailable={Boolean(profileCandidatesError)}
           suggestionsLoading={profileCandidatesLoading}
           draftBlockedReason={

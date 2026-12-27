@@ -9,6 +9,7 @@ export interface ProfileDecisionsProps {
   /** Suggestions the server holds; more than `loadedCount` means older ones are not counted here. */
   totalCount: number;
   olderUnavailable: boolean;
+  olderLoading: boolean;
   suggestionsUnavailable: boolean;
   suggestionsLoading: boolean;
   /** Why opening a draft is blocked, or null when it is available. */
@@ -33,6 +34,7 @@ export function ProfileDecisions({
   loadedCount,
   totalCount,
   olderUnavailable,
+  olderLoading,
   suggestionsUnavailable,
   suggestionsLoading,
   draftBlockedReason,
@@ -117,7 +119,9 @@ export function ProfileDecisions({
                   ? 'Profile suggestions could not be refreshed'
                   : olderUnavailable
                     ? 'Older suggestions could not be loaded'
-                    : 'Older suggestions are not included'}
+                    : olderLoading
+                      ? 'Loading older suggestions'
+                      : 'Older suggestions are not included'}
               </strong>
               {countsTruncated ? (
                 <p>
@@ -125,13 +129,15 @@ export function ProfileDecisions({
                 </p>
               ) : null}
             </div>
-            <ProductButton
-              variant="secondary"
-              busy={canRetry && suggestionsLoading}
-              onClick={canRetry ? onRetrySuggestions : onViewAll}
-            >
-              {canRetry ? 'Retry suggestions' : 'View suggestions'}
-            </ProductButton>
+            {canRetry || !olderLoading ? (
+              <ProductButton
+                variant="secondary"
+                busy={canRetry && (suggestionsLoading || olderLoading)}
+                onClick={canRetry ? onRetrySuggestions : onViewAll}
+              >
+                {canRetry ? 'Retry suggestions' : 'View suggestions'}
+              </ProductButton>
+            ) : null}
           </li>
         ) : null}
       </ul>

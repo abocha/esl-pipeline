@@ -60,6 +60,7 @@ function renderProfileCandidatesPanel(options: {
   error?: string;
   total?: number;
   olderFailed?: boolean;
+  olderLoading?: boolean;
   onRefreshCandidates?: () => void;
   filter?: ProfileCandidateFilter;
   selectedCandidateIds?: string[];
@@ -99,6 +100,7 @@ function renderProfileCandidatesPanel(options: {
         profileCandidatesError={options.error ?? null}
         profileCandidatesTotal={options.total}
         olderCandidatesFailed={options.olderFailed}
+        olderCandidatesLoading={options.olderLoading}
         profileCandidateFilter={profileCandidateFilter}
         setProfileCandidateFilter={setProfileCandidateFilter}
         profileCandidateAction={null}
@@ -195,6 +197,18 @@ describe('ProfileCandidatesPanel', () => {
     expect(screen.getByText('Approved wording.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Select all approved' })).toBeTruthy();
     unmount();
+
+    const loading = renderProfileCandidatesPanel({
+      studioV2: true,
+      candidates,
+      total: 60,
+      olderLoading: true,
+    });
+    expect(
+      screen.getByText('Showing the latest 1 of 60 suggestions. Loading older ones…'),
+    ).toBeTruthy();
+    expect(screen.getByText('None of the latest 1 match this filter.')).toBeTruthy();
+    loading.unmount();
 
     renderProfileCandidatesPanel({ studioV2: true, candidates, total: 260 });
     expect(

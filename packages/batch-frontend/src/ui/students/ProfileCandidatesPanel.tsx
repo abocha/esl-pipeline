@@ -31,6 +31,7 @@ export interface ProfileCandidatesPanelProps {
   profileCandidatesTotal?: number;
   /** The newest suggestions loaded, but the request for older ones failed. */
   olderCandidatesFailed?: boolean;
+  olderCandidatesLoading?: boolean;
   profileCandidateFilter: ProfileCandidateFilter;
   setProfileCandidateFilter: Dispatch<SetStateAction<ProfileCandidateFilter>>;
   profileCandidateAction: { candidateId: string; action: CandidateActionKind } | null;
@@ -80,6 +81,7 @@ export function ProfileCandidatesPanel({
   profileCandidatesError,
   profileCandidatesTotal = 0,
   olderCandidatesFailed = false,
+  olderCandidatesLoading = false,
   profileCandidateFilter,
   setProfileCandidateFilter,
   profileCandidateAction,
@@ -279,15 +281,17 @@ export function ProfileCandidatesPanel({
         <>
           <p className="workspace-muted">
             Showing the latest {profileCandidates.length} of {profileCandidatesTotal} suggestions.{' '}
-            {olderCandidatesFailed
-              ? 'Older suggestions could not be loaded.'
-              : 'Older ones are not loaded.'}
+            {olderCandidatesLoading
+              ? 'Loading older ones…'
+              : olderCandidatesFailed
+                ? 'Older suggestions could not be loaded.'
+                : 'Older ones are not loaded.'}
           </p>
           {studioV2 && olderCandidatesFailed && !profileCandidatesError ? (
             <button
               type="button"
               className="product-button product-button--secondary"
-              disabled={profileCandidatesLoading}
+              disabled={profileCandidatesLoading || olderCandidatesLoading}
               onClick={() => void onRefreshCandidates()}
             >
               Reload suggestions
