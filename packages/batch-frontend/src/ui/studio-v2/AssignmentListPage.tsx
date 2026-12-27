@@ -158,7 +158,7 @@ export default function AssignmentListPage() {
     }
   };
 
-  const { lineages, sessionsById, ownerByItemId } = useMemo(() => {
+  const { lineages, sessionsById, ownerByItemId, newestFirst } = useMemo(() => {
     // History can contain a promoted transcript. Current markers, never finish history,
     // determine whether it is still a transcript-only lesson.
     const sessionsById = new Map(data?.history.map((session) => [session.id, session]));
@@ -231,11 +231,15 @@ export default function AssignmentListPage() {
         selected: false,
       });
     }
-    items.sort(
-      (left, right) =>
-        Date.parse(timeByItemId.get(right.id)!) - Date.parse(timeByItemId.get(left.id)!),
-    );
-    return { lineages: buildRecentAssignmentLineages(items), sessionsById, ownerByItemId };
+    const newestFirst = (left: RecentAssignmentItem, right: RecentAssignmentItem) =>
+      Date.parse(timeByItemId.get(right.id)!) - Date.parse(timeByItemId.get(left.id)!);
+    items.sort(newestFirst);
+    return {
+      lineages: buildRecentAssignmentLineages(items),
+      sessionsById,
+      ownerByItemId,
+      newestFirst,
+    };
   }, [data, timezone]);
 
   const isTranscript = (item: RecentAssignmentItem) => {
@@ -246,22 +250,31 @@ export default function AssignmentListPage() {
       Boolean(session.transcriptCompletedAt)
     );
   };
-  const visible = lineages.filter(({ latest, olderVersions }) =>
-    [latest, ...olderVersions].some((item) => {
-      const owner = ownerByItemId.get(item.id);
-      return (
-        (!studentId || owner === studentId) &&
-        (!query.trim() ||
-          `${item.learnerName} ${item.activityLabel} ${item.statusLabel}`
-            .toLocaleLowerCase()
-            .includes(query.trim().toLocaleLowerCase())) &&
-        (filter === 'all' ||
-          (filter === 'transcript' && isTranscript(item)) ||
-          (filter === 'published' && item.kind === 'job' && item.state === 'published') ||
-          (filter === 'unfinished' && item.state !== 'published' && !isTranscript(item)))
-      );
-    }),
-  );
+  const search = query.trim().toLocaleLowerCase();
+  const matches = (item: RecentAssignmentItem) =>
+    (!studentId || ownerByItemId.get(item.id) === studentId) &&
+    (!search ||
+      `${item.learnerName} ${item.activityLabel} ${item.statusLabel}`
+        .toLocaleLowerCase()
+        .includes(search)) &&
+    (filter === 'all' ||
+      (filter === 'transcript' && isTranscript(item)) ||
+      (filter === 'published' && item.kind === 'job' && item.state === 'published') ||
+      (filter === 'unfinished' && item.state !== 'published' && !isTranscript(item)));
+  const filtered = filter !== 'all' || Boolean(studentId || search);
+  const visible = lineages.flatMap(({ id, latest, olderVersions }) => {
+    const versions = [latest, ...olderVersions];
+    const primary = filtered ? versions.filter(matches).sort(newestFirst)[0] : latest;
+    if (!primary) return [];
+    return [
+      {
+        id,
+        primary,
+        otherVersions: versions.filter((version) => version !== primary),
+        versionLabel: primary === latest ? 'earlier' : 'other',
+      },
+    ];
+  });
 
   const renderRow = (item: RecentAssignmentItem) => (
     <Link
@@ -366,17 +379,17 @@ export default function AssignmentListPage() {
             </p>
           ) : null}
           <ul className="studio-assignment-list__rows">
-            {visible.map((lineage) => (
-              <li key={lineage.id}>
-                {renderRow(lineage.latest)}
-                {lineage.olderVersions.length ? (
+            {visible.map(({ id, primary, otherVersions, versionLabel }) => (
+              <li key={id}>
+                {renderRow(primary)}
+                {otherVersions.length ? (
                   <details className="studio-assignment-list__versions">
                     <summary>
-                      {lineage.olderVersions.length} earlier{' '}
-                      {lineage.olderVersions.length === 1 ? 'version' : 'versions'}
+                      {otherVersions.length} {versionLabel}{' '}
+                      {otherVersions.length === 1 ? 'version' : 'versions'}
                     </summary>
                     <ul>
-                      {lineage.olderVersions.map((version) => (
+                      {otherVersions.map((version) => (
                         <li key={version.id}>{renderRow(version)}</li>
                       ))}
                     </ul>

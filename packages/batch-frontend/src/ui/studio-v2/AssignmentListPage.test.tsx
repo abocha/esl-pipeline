@@ -151,6 +151,54 @@ describe('AssignmentListPage', () => {
     expect(screen.queryByText('Ready to share')).toBeNull();
   });
 
+  it('promotes the newest matching version while keeping the full lineage available', async () => {
+    vi.mocked(api.listUserJobs).mockResolvedValue({
+      jobs: [
+        job({ state: 'succeeded', htmlUrl: 'https://example.test/original' }),
+        job({
+          jobId: 'job-published-correction',
+          sourceJobId: 'job-original',
+          state: 'succeeded',
+          htmlUrl: 'https://example.test/correction',
+          updatedAt: '2026-10-30T10:00:00Z',
+        }),
+        job({
+          jobId: 'job-missing-link',
+          sourceJobId: 'job-original',
+          state: 'succeeded',
+          htmlUrl: '  ',
+          updatedAt: '2026-10-31T10:00:00Z',
+        }),
+      ],
+      total: 3,
+      limit: 20,
+      offset: 0,
+    });
+    const { container } = mount();
+    const show = screen.getByRole('combobox', { name: 'Show' });
+    const primaryVersion = () =>
+      container.querySelector('.studio-assignment-list__rows > li > a[href*="jobId"]');
+    await screen.findByText('Handout link unavailable');
+    expect(primaryVersion()?.getAttribute('href')).toBe('/?jobId=job-missing-link');
+    expect(screen.getByText('2 earlier versions')).toBeTruthy();
+
+    await userEvent.selectOptions(show, 'published');
+    expect(primaryVersion()?.getAttribute('href')).toBe('/?jobId=job-published-correction');
+    const disclosure = screen.getByText('2 other versions');
+    await userEvent.click(disclosure);
+    const history = within(disclosure.closest('details')!);
+    expect(history.getByText('Handout link unavailable')).toBeTruthy();
+    expect(history.getByRole('link', { name: /Open assignment/ }).getAttribute('href')).toBe(
+      '/?jobId=job-original',
+    );
+
+    await userEvent.selectOptions(show, 'unfinished');
+    expect(primaryVersion()?.getAttribute('href')).toBe('/?jobId=job-missing-link');
+    await userEvent.selectOptions(show, 'all');
+    expect(primaryVersion()?.getAttribute('href')).toBe('/?jobId=job-missing-link');
+    expect(screen.getByText('2 earlier versions')).toBeTruthy();
+  });
+
   it('uses the current transcript marker, deduplicates promoted history, and never labels pending Share as published', async () => {
     const finish = {
       studentId: 'student-1',
