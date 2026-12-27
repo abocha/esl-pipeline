@@ -24,13 +24,15 @@
 
 ```bash
 corepack enable
-pnpm install
+pnpm install --frozen-lockfile
 cp .env.example .env
 pnpm env:validate -- --profile=development
 ```
 
 Use the Node version in [`.nvmrc`](../.nvmrc); `package.json` defines the minimum supported engine
 and pins the Corepack-managed pnpm version used by repository installs and production-image builds.
+pnpm 12 reuses the v11 store. The first YAML document in `pnpm-lock.yaml` pins pnpm and its
+platform binaries. The second records workspace dependencies.
 
 Local pnpm commands use the repo-local `storeDir: .pnpm-store/v11` setting in
 [`pnpm-workspace.yaml`](../pnpm-workspace.yaml); project `.npmrc` is intentionally absent so npm
