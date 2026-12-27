@@ -246,6 +246,13 @@ describePg('Calendar durable runtime with PostgreSQL and a controlled provider',
     await fixture();
   });
   afterEach(async () => {
+    // The dispatcher is global, so no pending synthetic notice may leak into the next case.
+    await q(
+      `UPDATE portal_booking_notices n SET status='suppressed'
+       FROM portal_booking_requests r JOIN calendar_operations o ON o.id=r.operation_id
+       WHERE n.request_id=r.id AND n.status='pending' AND o.workspace_id=$1`,
+      [workspace],
+    );
     await q(
       "UPDATE workspace_calendar_connections SET status='disconnected' WHERE workspace_id=ANY($1::uuid[])",
       [workspaces],
