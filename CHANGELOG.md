@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.19.12] - 2026-12-27
+
+### Changed
+
+- Automated release from PR #603: fix(frontend): make assignment editor responsive (ESL-160) (https://github.com/abocha/esl-pipeline/pull/603)
+
 ## [25.19.11] - 2026-12-27
 
 ### Changed
