@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.19.8] - 2026-12-27
+
+### Changed
+
+- Automated release from PR #585: chore(deps): refresh compatible workspace dependencies (ESL-151) (https://github.com/abocha/esl-pipeline/pull/585)
+
 ## [25.19.7] - 2026-12-27
 
 ### Changed
