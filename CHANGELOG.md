@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.19.11] - 2026-12-27
+
+### Changed
+
+- Automated release from PR #600: fix(frontend): honor explicit assignment entry context (ESL-161) (https://github.com/abocha/esl-pipeline/pull/600)
+
 ## [25.19.10] - 2026-12-27
 
 ### Changed
