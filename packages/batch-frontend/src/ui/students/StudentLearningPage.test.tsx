@@ -799,6 +799,154 @@ describe('StudentLearningPage', () => {
     };
   };
 
+  /** Active v3, a draft on top of it, an older draft on a replaced base, and one past version. */
+  const surfaceWithDraftsAndHistory = () => {
+    const surface = makeLearningSurface();
+    const draft = { status: 'draft', activatedAt: null, baseActiveRevisionKnown: true };
+    const items = [
+      revisionSummary({
+        ...draft,
+        id: 'draft-4',
+        versionNumber: 4,
+        versionLabel: 'v4',
+        baseActiveRevisionId: 'revision-active-1',
+      }),
+      revisionSummary({ id: 'revision-active-1', versionNumber: 3, versionLabel: 'v3' }),
+      revisionSummary({
+        ...draft,
+        id: 'draft-2',
+        versionNumber: 2,
+        versionLabel: 'v2',
+        baseActiveRevisionId: 'past-1',
+      }),
+      // Migrated past versions can lack an activation time.
+      revisionSummary({
+        id: 'past-1',
+        status: 'deprecated',
+        activatedAt: null,
+        versionNumber: 1,
+        versionLabel: 'v1',
+      }),
+    ];
+    apiMocks.getProfileRevision.mockImplementation(async (_studentId: string, id: string) => ({
+      ...items.find((item) => item.id === id),
+      content: id,
+      structuredContent: { ...surface.profile.structuredContent, teacherNotes: `Notes ${id}` },
+    }));
+    return { ...surface, revisions: { ...surface.revisions, items, total: items.length } };
+  };
+  const openVersions = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(await screen.findByRole('button', { name: 'Profile versions' }));
+    const versions = screen.getByRole('dialog', { name: 'Profile versions' });
+    const older = within(versions).queryByRole('button', { name: 'Show older versions' });
+    if (older) await user.click(older);
+    return versions;
+  };
+
+  it('offers review instead of Restore for every draft in v2, including an older one', async () => {
+    const user = userEvent.setup();
+    apiMocks.getStudentLearningSurface.mockResolvedValueOnce(surfaceWithDraftsAndHistory());
+    renderLearningPage(undefined, true);
+
+    let versions = await openVersions(user);
+    expect(
+      within(versions)
+        .getAllByRole('button', { name: /^Restore/ })
+        .map((button) => button.getAttribute('aria-label')),
+    ).toEqual(['Restore v1']);
+    expect(within(versions).getByRole('button', { name: 'Review draft v4' })).toBeTruthy();
+
+    await user.click(within(versions).getByRole('button', { name: 'Review draft v2' }));
+    const editor = await screen.findByRole('dialog', { name: 'Edit profile draft' });
+    expect(within(editor).getByRole('region', { name: 'Compare profile versions' })).toBeTruthy();
+    expect(
+      (within(editor).getByRole('button', { name: 'Activate Draft' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+
+    // The draft being viewed keeps its way back to review.
+    await user.click(within(editor).getByRole('button', { name: 'Close dialog' }));
+    versions = await openVersions(user);
+    await user.click(within(versions).getByRole('button', { name: 'Review draft v2' }));
+    expect(screen.getByRole('dialog', { name: 'Edit profile draft' })).toBeTruthy();
+    expect(apiMocks.getProfileRevision).toHaveBeenCalledTimes(1);
+    expect(apiMocks.restoreProfileRevision).not.toHaveBeenCalled();
+    expect(apiMocks.activateProfileRevision).not.toHaveBeenCalled();
+  });
+
+  it('offers Restore only for past versions in the default layout', async () => {
+    const user = userEvent.setup();
+    apiMocks.getStudentLearningSurface.mockResolvedValueOnce(surfaceWithDraftsAndHistory());
+    renderLearningPage();
+    await screen.findByText('Profile Versions');
+    const older = screen.queryByRole('button', { name: 'View all versions' });
+    if (older) await user.click(older);
+    const rowFor = (label: string) =>
+      within(
+        screen
+          .getAllByText(label)
+          .map((node) => node.closest<HTMLElement>('.workspace-list-item'))
+          .find((node) => node !== null)!,
+      );
+    for (const draft of ['v4', 'v2']) {
+      expect(rowFor(draft).queryByRole('button', { name: 'Restore' })).toBeNull();
+      expect(rowFor(draft).getByRole('button', { name: 'Open' })).toBeTruthy();
+    }
+    expect(rowFor('v1').getByRole('button', { name: 'Restore' })).toBeTruthy();
+  });
+
+  it('restores a past version against the current head', async () => {
+    const user = userEvent.setup();
+    const surface = surfaceWithDraftsAndHistory();
+    apiMocks.getStudentLearningSurface.mockResolvedValueOnce(surface);
+    apiMocks.restoreProfileRevision.mockResolvedValueOnce({
+      ...surface.profile,
+      currentRevisionId: 'past-1',
+      activeRevisionId: 'restored-5',
+    });
+    renderLearningPage(undefined, true);
+    const versions = await openVersions(user);
+    await user.click(within(versions).getByRole('button', { name: 'Restore v1' }));
+    expect(await within(versions).findByText('Profile version restored.')).toBeTruthy();
+    expect(apiMocks.restoreProfileRevision).toHaveBeenCalledWith('student-alex', 'past-1', {
+      expectedActiveRevisionId: 'revision-active-1',
+    });
+  });
+
+  it.each([
+    ['a refusal', 'Error', 'Review and activate this draft instead of restoring it.', false],
+    [
+      'a newer current version',
+      'ProfileRevisionConflictApiError',
+      'The learner profile has changed. Your edits are kept.',
+      true,
+    ],
+  ])('keeps the open draft when Restore meets %s', async (_case, name, message, compares) => {
+    const user = userEvent.setup();
+    apiMocks.getStudentLearningSurface.mockResolvedValueOnce(surfaceWithDraftsAndHistory());
+    const error = new Error(message);
+    error.name = name;
+    apiMocks.restoreProfileRevision.mockRejectedValueOnce(error);
+    renderLearningPage(undefined, true);
+    await user.click(await screen.findByRole('button', { name: 'Review draft' }));
+    await user.click(await screen.findByRole('button', { name: 'Close dialog' }));
+
+    const versions = await openVersions(user);
+    await user.click(within(versions).getByRole('button', { name: 'Restore v1' }));
+    expect(await within(versions).findByText(message)).toBeTruthy();
+    expect(within(versions).queryByText('Profile version restored.')).toBeNull();
+    expect(
+      within(versions).queryByRole('region', { name: 'Compare profile versions' }) !== null,
+    ).toBe(compares);
+
+    await user.click(within(versions).getByRole('button', { name: 'Review draft v4' }));
+    const editor = screen.getByRole('dialog', { name: 'Edit profile draft' });
+    expect((within(editor).getByLabelText('Teacher Notes') as HTMLTextAreaElement).value).toBe(
+      'Notes draft-4',
+    );
+    expect(apiMocks.activateProfileRevision).not.toHaveBeenCalled();
+  });
+
   it('names each profile decision that is waiting in v2 without acting on any of them', async () => {
     const user = userEvent.setup();
     apiMocks.getStudentLearningSurface.mockResolvedValueOnce(surfaceWithDecisions());

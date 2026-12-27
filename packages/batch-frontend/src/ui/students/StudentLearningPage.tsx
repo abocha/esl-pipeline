@@ -1777,11 +1777,16 @@ export const StudentLearningPage: React.FC = () => {
     profileRevisions.find((revision) => revision.id === activeRevisionId)?.versionLabel ??
     'the active version';
   const revisionActionBlocked = profileDirty || draftNeedsSave || reviewDirty;
-  const reviewDraft = () => {
-    if (!latestDraft) return;
+  // The open draft can be returned to with its own unsaved work; opening another would replace it.
+  const draftReviewBlocked = (revisionId: string) =>
+    revisionId === currentRevision?.id ? reviewDirty : revisionActionBlocked;
+  const reviewDraftRevision = (revisionId: string) => {
     setProfilePanel(null);
-    if (currentRevision?.id === latestDraft.id) setEditing(true);
-    else void handleOpenRevision(latestDraft.id);
+    if (currentRevision?.id === revisionId) setEditing(true);
+    else void handleOpenRevision(revisionId);
+  };
+  const reviewDraft = () => {
+    if (latestDraft) reviewDraftRevision(latestDraft.id);
   };
   const openSuggestions = (filter: ProfileCandidateFilter) => {
     setProfileCandidateFilter(filter);
@@ -2437,7 +2442,22 @@ export const StudentLearningPage: React.FC = () => {
               </div>
             </div>
             <div className="student-learning-inline">
-              {(!studioV2 || revision.id !== currentRevision?.id) && (
+              {studioV2 && revision.status === 'draft' ? (
+                <button
+                  type="button"
+                  className="workspace-secondary-btn"
+                  onClick={() => reviewDraftRevision(revision.id)}
+                  aria-label={
+                    revision.versionLabel ? `Review draft ${revision.versionLabel}` : undefined
+                  }
+                  disabled={profileBusy !== null || draftReviewBlocked(revision.id)}
+                  title={
+                    draftReviewBlocked(revision.id) ? 'Save or cancel your edits first' : undefined
+                  }
+                >
+                  Review draft
+                </button>
+              ) : !studioV2 || revision.id !== currentRevision?.id ? (
                 <button
                   type="button"
                   className="workspace-secondary-btn"
@@ -2450,8 +2470,9 @@ export const StudentLearningPage: React.FC = () => {
                 >
                   Open
                 </button>
-              )}
-              {revision.status !== 'active' ? (
+              ) : null}
+              {/* A draft becomes current only through review and activation. */}
+              {revision.status === 'deprecated' ? (
                 <button
                   type="button"
                   className="workspace-secondary-btn"
