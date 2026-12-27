@@ -122,7 +122,9 @@ Canonical behavior and current status live in:
   match before showing the time in the tutor's workspace, status and completion consequences.
   **Change choice** returns to unscoped entry. Opening a link never confirms a new assignment.
   **Continue** rechecks the lesson before the existing charge review and student confirmation.
-  Saved session and job links take precedence over new-work hints.
+  Saved session and job links take precedence over new-work hints. A confirmed start replaces the
+  entry link with its session link, so a refresh reopens the saved work. If the response is lost,
+  **Continue** repeats the same request, and leaving asks first because the work may be saved.
 - Step 1 shows four recent assignment lineages initially. Reruns are collapsed only when an existing
   `sourceJobId` relationship proves the lineage, while every exact version remains selectable.
   Older lineages are revealed progressively through the existing job and assignment-session APIs;

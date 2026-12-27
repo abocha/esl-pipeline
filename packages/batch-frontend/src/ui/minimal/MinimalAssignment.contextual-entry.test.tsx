@@ -205,6 +205,63 @@ describe('V2 assignment intent', () => {
     expect(calls[1]).toEqual(calls[0]);
   });
 
+  it.each([false, true])(
+    'replays the original request when its lost response completed the lesson (charge: %s)',
+    async (plannedCharge) => {
+      const shown = { ...lesson, plannedCharge, consumesCredit: false };
+      vi.mocked(api.getStudentLesson).mockResolvedValue(shown);
+      vi.mocked(api.confirmStudentAssignmentSession).mockRejectedValueOnce(
+        new Error('Lost response'),
+      );
+      const user = open(linked);
+      await user.click(await screen.findByRole('button', { name: 'Continue' }));
+      await screen.findByText('Saving needs attention');
+      vi.mocked(api.getStudentLesson).mockResolvedValue({
+        ...shown,
+        status: 'completed',
+        consumesCredit: plannedCharge,
+        homework: {
+          ...lesson.homework,
+          status: 'session_in_progress',
+          assignmentSessionId: 'session-1',
+        },
+      });
+      await user.click(screen.getByRole('button', { name: 'Continue' }));
+      await waitFor(() => expect(api.confirmStudentAssignmentSession).toHaveBeenCalledTimes(2));
+      const calls = vi.mocked(api.confirmStudentAssignmentSession).mock.calls;
+      expect(calls[1]).toEqual(calls[0]);
+      expect(calls[1]![0].expectedLessonStatus).toBe('scheduled');
+      expect(screen.queryByText(/Lesson changed/)).toBeNull();
+      expect(api.updateStudentLesson).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ['completed without an assignment', { status: 'completed', consumesCredit: false }, false],
+    ['completed with another charge', { status: 'completed', consumesCredit: true }, true],
+    ['marked no-show', { status: 'no_show', consumesCredit: false }, true],
+  ] as const)('reviews a lesson %s after a lost response', async (_, change, assigned) => {
+    const shown = { ...lesson, consumesCredit: false };
+    vi.mocked(api.getStudentLesson).mockResolvedValue(shown);
+    vi.mocked(api.confirmStudentAssignmentSession).mockRejectedValueOnce(
+      new Error('Lost response'),
+    );
+    const user = open(linked);
+    await user.click(await screen.findByRole('button', { name: 'Continue' }));
+    await screen.findByText('Saving needs attention');
+    vi.mocked(api.getStudentLesson).mockResolvedValue({
+      ...shown,
+      ...change,
+      homework: {
+        ...lesson.homework,
+        status: assigned ? 'session_in_progress' : 'not_started',
+      },
+    });
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await screen.findByText(/Lesson changed/);
+    expect(api.confirmStudentAssignmentSession).toHaveBeenCalledTimes(1);
+  });
+
   it('never confirms an ambiguous link even if one ID would match', async () => {
     open(linked + '&lessonId=lesson-1');
     await screen.findByRole('alert');

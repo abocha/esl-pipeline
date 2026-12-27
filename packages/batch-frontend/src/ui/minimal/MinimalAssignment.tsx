@@ -12,6 +12,7 @@ import type {
   AssignmentLearnerContext,
   AssignmentSession,
   ConfirmAssignmentSessionStepRequest,
+  ConfirmStudentAssignmentSessionRequest,
   FinishTranscriptAssignmentSessionRequest,
   FoundationalProfile,
   GenerationProvider,
@@ -265,7 +266,16 @@ function clearAssignmentResumeQuery(): void {
   nextUrl.searchParams.delete('jobId');
   nextUrl.searchParams.delete('sessionId');
   const suffix = `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`;
-  globalThis.history.replaceState(null, '', suffix);
+  // Keep the router's history index so Back and its navigation guard still work.
+  globalThis.history.replaceState(globalThis.history.state, '', suffix);
+}
+
+/** After a confirmed start, a refresh must reopen the saved session, not the starting link. */
+function replaceEntryQueryWithSession(sessionId: string): void {
+  const url = new URL(globalThis.location.href);
+  for (const key of ['studentId', 'lessonId', 'intent', 'jobId']) url.searchParams.delete(key);
+  url.searchParams.set('sessionId', sessionId);
+  globalThis.history.replaceState(globalThis.history.state, '', url);
 }
 
 function describeJobFailureReason(job: Pick<JobStatus, 'publishTarget' | 'error'>): string {
@@ -296,6 +306,27 @@ interface SelectablePresetOption {
 }
 
 type ScheduleLesson = StudentScheduleBillingSurface['lessons'][number];
+
+/**
+ * A confirmation whose response was lost may itself have completed the lesson. Completion alone
+ * is not evidence of that: the lesson must also have gained an active assignment and carry exactly
+ * the charge this request reviewed. Anything else needs a fresh review.
+ */
+function matchesLostConfirmation(
+  request: ConfirmStudentAssignmentSessionRequest,
+  shown: ScheduleLesson,
+  fresh: ScheduleLesson,
+): boolean {
+  return (
+    shown.status === 'scheduled' &&
+    lessonHasEnded(shown) &&
+    request.expectedLessonStatus === 'scheduled' &&
+    request.expectedLessonPlannedCharge === fresh.plannedCharge &&
+    fresh.status === 'completed' &&
+    fresh.consumesCredit === (fresh.plannedCharge ?? true) &&
+    fresh.homework.status === 'session_in_progress'
+  );
+}
 
 interface AssignmentLessonSuggestion {
   id: string;
@@ -465,11 +496,14 @@ export const MinimalAssignment: React.FC = () => {
     key: string;
     promise: Promise<boolean>;
   } | null>(null);
-  const studentConfirmationRequestRef = useRef<{
-    studentId: string;
-    lessonId: string;
-    requestId: string;
-  } | null>(null);
+  const studentConfirmationRequestRef = useRef<ConfirmStudentAssignmentSessionRequest | null>(null);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const shareRequestRef = useRef<string | null>(null);
   const shareReconciliationInFlightRef = useRef(false);
   const correctionModeRef = useRef(false);
@@ -1347,7 +1381,8 @@ export const MinimalAssignment: React.FC = () => {
       const hydrationId = hydrationIdRef.current;
       setStartingAssignment(true);
       const previous = studentConfirmationRequestRef.current;
-      const retry = previous?.studentId === studentId && previous.lessonId === linkedLessonId;
+      const retry =
+        previous?.studentId === studentId && (previous.lessonId ?? '') === linkedLessonId;
       try {
         const accept = (fresh: ScheduleLesson) => {
           if (!displayed) return true;
@@ -1357,9 +1392,10 @@ export const MinimalAssignment: React.FC = () => {
             setExactLinkedLesson({ studentId, lesson: null });
             return false;
           }
-          // The existing request may itself have linked this homework. Keep its replay path.
+          // The existing request may itself have linked this homework or completed the lesson.
+          const ownCompletion = retry && matchesLostConfirmation(previous, lesson, fresh);
           if (
-            fresh.status !== lesson.status ||
+            (fresh.status !== lesson.status && !ownCompletion) ||
             fresh.plannedCharge !== lesson.plannedCharge ||
             fresh.startsAt !== lesson.startsAt ||
             fresh.durationMinutes !== lesson.durationMinutes ||
@@ -1383,23 +1419,36 @@ export const MinimalAssignment: React.FC = () => {
           : null;
         if (linkedLessonId && !reviewedLesson) return;
         if (hydrationIdRef.current !== hydrationId) return;
-        const requestId = retry ? previous.requestId : globalThis.crypto.randomUUID();
+        // On a lost response, send the original body again. The server settles it by requestId.
+        const request: ConfirmStudentAssignmentSessionRequest =
+          retry &&
+          displayed &&
+          reviewedLesson &&
+          matchesLostConfirmation(previous, displayed.lesson, reviewedLesson)
+            ? previous
+            : {
+                requestId: retry ? previous.requestId : globalThis.crypto.randomUUID(),
+                studentId,
+                lessonId: linkedLessonId || null,
+                ...(reviewedLesson
+                  ? {
+                      expectedLessonPlannedCharge: reviewedLesson.plannedCharge,
+                      expectedLessonStatus: reviewedLesson.status,
+                    }
+                  : {}),
+              };
+        // Compare a retry with the charge the tutor just reviewed, not the older card.
+        if (displayed && reviewedLesson)
+          setExactLinkedLesson({ studentId, lesson: reviewedLesson });
         resetForNewAssignment(studentId);
-        studentConfirmationRequestRef.current = { studentId, lessonId: linkedLessonId, requestId };
+        studentConfirmationRequestRef.current = request;
         setAssignmentSaveState('saving');
-        const created = await confirmStudentAssignmentSession({
-          requestId,
-          studentId,
-          lessonId: linkedLessonId || null,
-          ...(reviewedLesson
-            ? {
-                expectedLessonPlannedCharge: reviewedLesson.plannedCharge,
-                expectedLessonStatus: reviewedLesson.status,
-              }
-            : {}),
-        });
+        const created = await confirmStudentAssignmentSession(request);
+        // The tutor may have left while this was saving. Do not rewrite the next page's URL.
+        if (!mountedRef.current) return;
         if (!setActiveAssignmentSession(created)) return;
-        clearAssignmentResumeQuery();
+        if (studioV2) replaceEntryQueryWithSession(created.id);
+        else clearAssignmentResumeQuery();
         setEntrySummary({ learnerName: learner.name, state: 'unfinished', origin: 'new' });
         setEntryView('summary');
         setActiveStep('source');
@@ -1424,6 +1473,10 @@ export const MinimalAssignment: React.FC = () => {
         }
         console.warn('Unable to start assignment', error);
         setAssignmentSaveState('error');
+        if (studioV2)
+          setAssignmentRecoveryError(
+            'Could not confirm that the assignment was saved. Continue to try again, or check recent work before starting another.',
+          );
       } finally {
         startingAssignmentRef.current = false;
         setStartingAssignment(false);
@@ -1434,6 +1487,7 @@ export const MinimalAssignment: React.FC = () => {
       resetForNewAssignment,
       setActiveAssignmentSession,
       source.studentOptions,
+      studioV2,
       reviewLinkedLessonCharge,
       requireFreshLessonChargeReview,
       resetPendingSessionRecovery,
@@ -3161,7 +3215,21 @@ export const MinimalAssignment: React.FC = () => {
   }, [guardAssignmentExit]);
 
   const flushAssignmentRecoveryForNavigation = useCallback(async (): Promise<boolean> => {
-    if (isUnsafeAssignmentSaveState(assignmentSaveStateRef.current)) {
+    const saveState = assignmentSaveStateRef.current;
+    if (
+      studioV2 &&
+      entryView !== 'summary' &&
+      studentConfirmationRequestRef.current &&
+      (saveState === 'saving' || isUnsafeAssignmentSaveState(saveState))
+    ) {
+      // Entry holds no local edits. Only the start's outcome is unsettled, so the tutor decides.
+      return globalThis.confirm(
+        activeAssignmentSessionRef.current
+          ? 'The assignment is saved, but its lesson still needs review. Leave now? You can reopen it from Assignments.'
+          : 'The assignment may already be saved. Leave now? Check Assignments before starting it again.',
+      );
+    }
+    if (isUnsafeAssignmentSaveState(saveState)) {
       return false;
     }
     if (transcriptRecoveryConflict || draftRecoveryConflict) return false;
@@ -3178,6 +3246,8 @@ export const MinimalAssignment: React.FC = () => {
   }, [
     draftDirty,
     draftRecoveryConflict,
+    entryView,
+    studioV2,
     flushPendingSessionRecovery,
     flushDraftAutosave,
     savingDraft,
@@ -3650,6 +3720,8 @@ export const MinimalAssignment: React.FC = () => {
             onEnterNew={() => setEntryView('new')}
             onChangeChoice={() => {
               if (scheduleFollowupContext.startNew) replaceEntryContext();
+              // An unsettled start may have saved work that the loaded list does not show yet.
+              if (studioV2 && studentConfirmationRequestRef.current) void resume.loadResumeJobs();
               setEntryView('choice');
             }}
             onSelectRecent={resume.setSelectedResumeJobId}
