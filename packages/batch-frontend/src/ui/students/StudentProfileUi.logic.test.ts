@@ -1,13 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
-import type { StudentProfileCandidate } from '../../utils/api';
+import type { ProfileRevisionSummaryResponse, StudentProfileCandidate } from '../../utils/api';
 import {
   buildCreateStudentPayload,
   buildProfileDraftDiff,
   buildStarterProfileInput,
   CREATE_STUDENT_NAME_REQUIRED_MESSAGE,
+  describeRevisionOrigin,
   formatCandidateSectionLabel,
   formatCandidateStateLabel,
+  getActionableDraftRevisions,
   groupVisibleCandidatesBySection,
   INITIAL_CREATE_STUDENT_FORM,
   isSelectableForPromotion,
@@ -330,5 +332,65 @@ describe('StudentProfileUi logic', () => {
     expect(idsFor('deferred')).toEqual(['candidate-deferred']);
     expect(idsFor('rejected')).toEqual(['candidate-rejected']);
     expect(idsFor('promoted')).toEqual(['candidate-promoted']);
+  });
+});
+
+describe('profile revision lineage', () => {
+  const revision = (
+    versionNumber: number,
+    overrides: Partial<ProfileRevisionSummaryResponse> = {},
+  ): ProfileRevisionSummaryResponse => ({
+    id: `r${versionNumber}`,
+    studentId: 'student-1',
+    contentHash: `hash-${versionNumber}`,
+    source: 'update',
+    status: 'deprecated',
+    versionNumber,
+    versionLabel: `v${versionNumber}`,
+    createdAt: '2026-07-01T00:00:00.000Z',
+    createdBy: null,
+    restoredFromRevisionId: null,
+    baseActiveRevisionId: null,
+    baseActiveRevisionKnown: false,
+    ...overrides,
+  });
+
+  it('treats only drafts newer than the active version as waiting', () => {
+    const revisions = [
+      revision(4, { status: 'draft' }),
+      revision(3, { status: 'active' }),
+      revision(2, { status: 'draft' }),
+    ];
+    const profile = {
+      studentId: 'student-1',
+      content: '',
+      currentRevisionId: 'r3',
+      activeRevisionId: 'r3',
+      updatedAt: null,
+    };
+    expect(getActionableDraftRevisions({ profile, revisions }).map(({ id }) => id)).toEqual(['r4']);
+    expect(getActionableDraftRevisions({ profile: null, revisions })).toHaveLength(2);
+  });
+
+  it('describes recorded origins and omits an unknown source', () => {
+    const revisions = [revision(1)];
+    expect(
+      describeRevisionOrigin(
+        revision(2, { source: 'restore', restoredFromRevisionId: 'r1' }),
+        revisions,
+      ),
+    ).toBe('Restored from v1');
+    expect(
+      describeRevisionOrigin(
+        revision(2, { source: 'restore', restoredFromRevisionId: 'missing' }),
+        revisions,
+      ),
+    ).toBe('Restored');
+    expect(describeRevisionOrigin(revision(2, { source: 'automatic_maintenance' }), [])).toBe(
+      'Automatic update',
+    );
+    expect(
+      describeRevisionOrigin(revision(2, { source: 'future_source' as never }), []),
+    ).toBeNull();
   });
 });

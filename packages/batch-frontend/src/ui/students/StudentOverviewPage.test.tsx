@@ -243,7 +243,7 @@ describe('StudentOverviewPage', () => {
     expect(screen.getByRole('link', { name: 'View schedule' }).getAttribute('href')).toBe(
       '/students/student-alex/schedule',
     );
-    expect(screen.getByRole('link', { name: 'Learning profile' }).getAttribute('href')).toBe(
+    expect(screen.getByRole('link', { name: 'Learner profile' }).getAttribute('href')).toBe(
       '/students/student-alex/learning',
     );
     expect(screen.getByText('Design critique · Travel')).toBeTruthy();

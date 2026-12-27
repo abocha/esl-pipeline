@@ -152,6 +152,19 @@ describe('ProfileCandidatesPanel', () => {
       'My edited suggestion',
     );
   });
+  it('counts suggestions by state in v2 and offers a reload instead of counts after a failure', () => {
+    const { unmount } = renderProfileCandidatesPanel({ studioV2: true });
+    expect(screen.getByRole('button', { name: 'Pending 1' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Approved 1' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Applied 0' })).toBeTruthy();
+    unmount();
+
+    renderProfileCandidatesPanel({ studioV2: true, candidates: [], error: 'Unavailable' });
+    expect(screen.getByRole('alert').textContent).toBe('Unavailable');
+    expect(screen.getByRole('button', { name: 'Pending' })).toBeTruthy();
+    expect(screen.queryByText('No suggestions waiting for review.')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Reload suggestions' })).toBeTruthy();
+  });
   it('does not claim an empty review or promotion queue when candidates could not load', () => {
     renderProfileCandidatesPanel({
       candidates: [],

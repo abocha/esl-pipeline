@@ -13,8 +13,11 @@ import {
   groupVisibleCandidatesBySection,
   isPendingCandidate,
   isSelectableForPromotion,
+  isVisibleForCandidateFilter,
   PROFILE_CANDIDATE_APPROVED_FILTER,
   PROFILE_CANDIDATE_FILTER_OPTIONS,
+  PROFILE_CANDIDATE_PENDING_FILTER,
+  PROFILE_CANDIDATE_PROMOTED_FILTER,
   type ProfileCandidateFilter,
 } from './StudentProfileUi.logic';
 
@@ -24,6 +27,8 @@ export interface ProfileCandidatesPanelProps {
   profileCandidates: StudentProfileCandidate[];
   profileCandidatesLoading: boolean;
   profileCandidatesError: string | null;
+  /** The server holds more suggestions than were loaded, so counts are lower bounds. */
+  profileCandidatesTruncated?: boolean;
   profileCandidateFilter: ProfileCandidateFilter;
   setProfileCandidateFilter: Dispatch<SetStateAction<ProfileCandidateFilter>>;
   profileCandidateAction: { candidateId: string; action: CandidateActionKind } | null;
@@ -41,6 +46,7 @@ export interface ProfileCandidatesPanelProps {
   profileCandidatePromotionSuccess: string | null;
   onRefreshCandidates: () => void | Promise<void>;
   onPromoteProfileCandidates: () => void | Promise<void>;
+  onReviewDraft?: () => void;
   onReviewProfileCandidate: (
     candidate: StudentProfileCandidate,
     action: CandidateActionKind,
@@ -52,12 +58,25 @@ function candidateDecisionLabel(candidate: StudentProfileCandidate): string | nu
   return typeof decision === 'string' && decision !== 'created' ? decision : null;
 }
 
+function suggestionStateLabel(candidate: StudentProfileCandidate): string {
+  if (candidate.status === 'approved') return 'Approved, not applied yet';
+  if (candidate.status === 'promoted') return 'Applied';
+  return formatCandidateStateLabel(candidate);
+}
+
+function emptySuggestionsLabel(filter: ProfileCandidateFilter): string {
+  if (filter === PROFILE_CANDIDATE_PENDING_FILTER) return 'No suggestions waiting for review.';
+  if (filter === PROFILE_CANDIDATE_PROMOTED_FILTER) return 'No applied suggestions.';
+  return `No ${filter} suggestions.`;
+}
+
 export function ProfileCandidatesPanel({
   className,
   selectedStudentId,
   profileCandidates,
   profileCandidatesLoading,
   profileCandidatesError,
+  profileCandidatesTruncated = false,
   profileCandidateFilter,
   setProfileCandidateFilter,
   profileCandidateAction,
@@ -70,7 +89,9 @@ export function ProfileCandidatesPanel({
   profileCandidatePromotionBusy,
   profileCandidatePromotionError,
   profileCandidatePromotionSuccess,
+  onRefreshCandidates,
   onPromoteProfileCandidates,
+  onReviewDraft,
   onReviewProfileCandidate,
 }: ProfileCandidatesPanelProps) {
   const studioV2 = useStudioV2();
@@ -115,6 +136,12 @@ export function ProfileCandidatesPanel({
           </span>
         ) : null}
       </header>
+      {studioV2 ? (
+        <p className="workspace-muted">
+          Approving a suggestion does not change the profile. It is applied when you activate a
+          draft that includes it.
+        </p>
+      ) : null}
 
       <div className="student-history-filters" role="group" aria-label="Candidate filter">
         <span>Show</span>
@@ -127,7 +154,16 @@ export function ProfileCandidatesPanel({
             onClick={() => setProfileCandidateFilter(option.filter)}
             disabled={!selectedStudentId}
           >
-            {option.label}
+            {studioV2 && option.filter === PROFILE_CANDIDATE_PROMOTED_FILTER
+              ? 'Applied'
+              : option.label}
+            {studioV2 && !profileCandidatesLoading && !profileCandidatesError
+              ? ` ${
+                  profileCandidates.filter((candidate) =>
+                    isVisibleForCandidateFilter(candidate, option.filter),
+                  ).length
+                }${profileCandidatesTruncated ? '+' : ''}`
+              : null}
           </button>
         ))}
       </div>
@@ -136,11 +172,13 @@ export function ProfileCandidatesPanel({
         <div className="workspace-create-panel">
           <div className="workspace-inline workspace-header-row">
             <div>
-              <strong>Promotion queue</strong>
-              <div className="workspace-muted">
-                {approvedCandidatesReadyForPromotion.length} approved candidate
-                {approvedCandidatesReadyForPromotion.length === 1 ? '' : 's'} ready for promotion.
-              </div>
+              <strong>{studioV2 ? 'Add to a draft' : 'Promotion queue'}</strong>
+              {studioV2 ? null : (
+                <div className="workspace-muted">
+                  {approvedCandidatesReadyForPromotion.length} approved candidate
+                  {approvedCandidatesReadyForPromotion.length === 1 ? '' : 's'} ready for promotion.
+                </div>
+              )}
             </div>
 
             <button
@@ -153,25 +191,27 @@ export function ProfileCandidatesPanel({
               }
               disabled={approvedCandidatesReadyForPromotion.length === 0}
             >
-              Select All Approved
+              {studioV2 ? 'Select all approved' : 'Select All Approved'}
             </button>
           </div>
 
           <label className="workspace-field">
-            Promotion Note
+            {studioV2 ? 'Note for the draft (optional)' : 'Promotion Note'}
             <textarea
-              aria-label="Promotion Note"
+              aria-label={studioV2 ? undefined : 'Promotion Note'}
               value={profileCandidatePromotionNote}
               onChange={(event) => setProfileCandidatePromotionNote(event.target.value)}
               rows={2}
-              placeholder="Optional note explaining this promotion batch"
+              placeholder={studioV2 ? undefined : 'Optional note explaining this promotion batch'}
               disabled={!selectedStudentId || profileCandidatePromotionBusy}
             />
           </label>
 
           <div className="workspace-inline">
             <span className="workspace-muted">
-              {selectedApprovedCandidateCount} selected for draft revision generation
+              {studioV2
+                ? `${selectedApprovedCandidateCount} selected`
+                : `${selectedApprovedCandidateCount} selected for draft revision generation`}
             </span>
             <button
               type="button"
@@ -183,7 +223,13 @@ export function ProfileCandidatesPanel({
                 selectedApprovedCandidateCount === 0
               }
             >
-              {profileCandidatePromotionBusy ? 'Generating Draft...' : 'Generate Draft Revision'}
+              {studioV2
+                ? profileCandidatePromotionBusy
+                  ? 'Generating draft…'
+                  : 'Generate draft'
+                : profileCandidatePromotionBusy
+                  ? 'Generating Draft...'
+                  : 'Generate Draft Revision'}
             </button>
           </div>
 
@@ -191,12 +237,44 @@ export function ProfileCandidatesPanel({
             <p className="workspace-error">{profileCandidatePromotionError}</p>
           ) : null}
           {profileCandidatePromotionSuccess ? (
-            <p className="workspace-success">{profileCandidatePromotionSuccess}</p>
+            <>
+              <p className="workspace-success">{profileCandidatePromotionSuccess}</p>
+              {studioV2 && onReviewDraft ? (
+                <button
+                  type="button"
+                  className="product-button product-button--secondary"
+                  onClick={onReviewDraft}
+                >
+                  Review draft
+                </button>
+              ) : null}
+            </>
           ) : null}
         </div>
       ) : null}
 
-      {profileCandidatesError ? <p className="workspace-error">{profileCandidatesError}</p> : null}
+      {profileCandidatesError ? (
+        <>
+          <p className="workspace-error" role={studioV2 ? 'alert' : undefined}>
+            {profileCandidatesError}
+          </p>
+          {studioV2 ? (
+            <button
+              type="button"
+              className="product-button product-button--secondary"
+              disabled={profileCandidatesLoading}
+              onClick={() => void onRefreshCandidates()}
+            >
+              Reload suggestions
+            </button>
+          ) : null}
+        </>
+      ) : null}
+      {profileCandidatesTruncated ? (
+        <p className="workspace-muted">
+          Showing the latest {profileCandidates.length} suggestions. Older ones are not loaded.
+        </p>
+      ) : null}
 
       {selectedStudentId ? (
         profileCandidatesLoading && profileCandidates.length === 0 ? (
@@ -246,7 +324,9 @@ export function ProfileCandidatesPanel({
 
                         <div className="workspace-candidate-status">
                           <span className="workspace-pill">
-                            {formatCandidateStateLabel(candidate)}
+                            {studioV2
+                              ? suggestionStateLabel(candidate)
+                              : formatCandidateStateLabel(candidate)}
                           </span>
                           {isSelectableForPromotion(candidate) ? (
                             <label className="workspace-inline workspace-candidate-select">
@@ -491,7 +571,9 @@ export function ProfileCandidatesPanel({
           ))
         ) : profileCandidatesError ? null : (
           <p className="workspace-muted">
-            No {profileCandidateFilter} profile candidates visible for this student.
+            {studioV2
+              ? emptySuggestionsLabel(profileCandidateFilter)
+              : `No ${profileCandidateFilter} profile candidates visible for this student.`}
           </p>
         )
       ) : (

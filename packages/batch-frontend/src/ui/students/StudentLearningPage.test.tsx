@@ -489,7 +489,7 @@ describe('StudentLearningPage', () => {
   it('opens automatic profile updates from the default frontend', async () => {
     const user = userEvent.setup();
     renderLearningPage();
-    await user.click(await screen.findByRole('button', { name: 'Profile updates' }));
+    await user.click(await screen.findByRole('button', { name: 'Automatic updates' }));
     expect(await screen.findByText('No automatic profile updates yet.')).toBeTruthy();
     expect(apiMocks.listProfileChanges).toHaveBeenCalledWith('student-alex', undefined);
   });
@@ -672,7 +672,7 @@ describe('StudentLearningPage', () => {
   it('shows the v2 profile and memory, and retains all nine fields through edit, cancel and save', async () => {
     const user = userEvent.setup();
     renderLearningPage(undefined, true);
-    await screen.findByRole('heading', { name: 'Learning profile' });
+    await screen.findByRole('heading', { name: 'Learner profile' });
     expect(screen.getByText('Recent learner memory summary.')).toBeTruthy();
     expect(screen.getByText('B1').className).toContain('student-v2-level');
     expect(screen.queryByRole('textbox')).toBeNull();
@@ -738,6 +738,180 @@ describe('StudentLearningPage', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(apiMocks.restoreProfileRevision).not.toHaveBeenCalled();
     expect(apiMocks.upsertProfileContent).not.toHaveBeenCalled();
+  });
+
+  const revisionSummary = (overrides: Record<string, unknown>) => ({
+    ...makeLearningSurface().revisions.items[0],
+    ...overrides,
+  });
+  const surfaceWithDecisions = () => {
+    const surface = makeLearningSurface();
+    return {
+      ...surface,
+      revisions: {
+        ...surface.revisions,
+        items: [
+          revisionSummary({
+            id: 'draft-2',
+            versionNumber: 2,
+            versionLabel: 'v2',
+            status: 'draft',
+            source: 'profile_revision_refresh',
+            baseActiveRevisionId: 'revision-active-1',
+            baseActiveRevisionKnown: true,
+          }),
+          ...surface.revisions.items,
+        ],
+        total: 2,
+      },
+      candidates: {
+        ...surface.candidates,
+        items: [
+          makeProfileCandidate({ id: 'p1', status: 'pending_review', reviewState: 'unreviewed' }),
+          makeProfileCandidate({ id: 'p2', status: 'pending_review', reviewState: 'unreviewed' }),
+          makeProfileCandidate({ id: 'd1', status: 'pending_review', reviewState: 'deferred' }),
+          makeProfileCandidate({ id: 'a1' }),
+          makeProfileCandidate({ id: 'r1', status: 'rejected', reviewState: 'rejected' }),
+        ],
+        total: 5,
+      },
+    };
+  };
+
+  it('names each profile decision that is waiting in v2 without acting on any of them', async () => {
+    const user = userEvent.setup();
+    apiMocks.getStudentLearningSurface.mockResolvedValueOnce(surfaceWithDecisions());
+    renderLearningPage(undefined, true);
+
+    const decisions = await screen.findByRole('region', { name: 'Waiting for your decision' });
+    expect(within(decisions).getByText('Draft v2 is not active yet')).toBeTruthy();
+    expect(within(decisions).getByText(/From approved suggestions/)).toBeTruthy();
+    expect(within(decisions).getByText('2 suggestions to review')).toBeTruthy();
+    expect(within(decisions).getByText('1 more deferred')).toBeTruthy();
+    expect(within(decisions).getByText('1 approved suggestion not applied yet')).toBeTruthy();
+    expect(screen.getByText(/^Current version · v1/)).toBeTruthy();
+
+    await user.click(within(decisions).getByRole('button', { name: 'Review suggestions' }));
+    expect(screen.getByRole('dialog', { name: 'Profile suggestions' })).toBeTruthy();
+    expect(apiMocks.activateProfileRevision).not.toHaveBeenCalled();
+    expect(apiMocks.refreshProfileDraftFromApprovedCandidates).not.toHaveBeenCalled();
+  });
+
+  it('shows no decision block in v2 when nothing is waiting', async () => {
+    const surface = surfaceWithDecisions();
+    apiMocks.getStudentLearningSurface.mockResolvedValueOnce({
+      ...surface,
+      revisions: {
+        ...surface.revisions,
+        items: [
+          revisionSummary({ id: 'revision-active-1', versionNumber: 3, versionLabel: 'v3' }),
+          surface.revisions.items[0],
+        ],
+      },
+      candidates: {
+        ...surface.candidates,
+        items: [
+          makeProfileCandidate({ id: 'r1', status: 'rejected', reviewState: 'rejected' }),
+          makeProfileCandidate({ id: 'x1', status: 'promoted', reviewState: 'approved' }),
+        ],
+        total: 2,
+      },
+    });
+    renderLearningPage(undefined, true);
+    await screen.findByRole('heading', { name: 'Learner profile' });
+    expect(screen.queryByText('Waiting for your decision')).toBeNull();
+  });
+
+  it('reviews a waiting draft against the current version before it can be activated', async () => {
+    const user = userEvent.setup();
+    const surface = surfaceWithDecisions();
+    apiMocks.getStudentLearningSurface.mockResolvedValueOnce(surface);
+    apiMocks.getProfileRevision.mockResolvedValueOnce({
+      ...surface.revisions.items[0],
+      content: 'draft',
+      structuredContent: { ...surface.profile.structuredContent, teacherNotes: 'Draft note.' },
+    });
+    renderLearningPage(undefined, true);
+
+    await user.click(await screen.findByRole('button', { name: 'Review draft' }));
+    const editor = await screen.findByRole('dialog', { name: 'Edit profile draft' });
+    expect(within(editor).getByText('1 field changed')).toBeTruthy();
+    expect(within(editor).getByText('Responds well to practical speaking tasks.')).toBeTruthy();
+    expect(within(editor).getByRole('button', { name: 'Activate Draft' })).toBeTruthy();
+    expect(apiMocks.activateProfileRevision).not.toHaveBeenCalled();
+
+    await user.click(within(editor).getByRole('button', { name: 'Close dialog' }));
+    expect(screen.getByText('You are viewing v2. The current version is v1.')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Show current version' }));
+    await waitFor(() => expect(screen.queryByText(/You are viewing/)).toBeNull());
+    expect(screen.getByText(/^Current version · v1/)).toBeTruthy();
+  });
+
+  it('can activate a waiting first draft when the student has no active version', async () => {
+    const user = userEvent.setup();
+    const surface = surfaceWithDecisions();
+    const draft = { ...surface.revisions.items[0], baseActiveRevisionId: null };
+    apiMocks.getStudentLearningSurface.mockResolvedValueOnce({
+      ...surface,
+      profile: null,
+      revisions: { ...surface.revisions, items: [draft], total: 1 },
+    });
+    apiMocks.getProfileRevision.mockResolvedValueOnce({
+      ...draft,
+      content: 'draft',
+      structuredContent: surface.profile.structuredContent,
+    });
+    renderLearningPage(undefined, true);
+    expect(await screen.findByText('No profile yet')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Review draft' }));
+    const activate = await screen.findByRole('button', { name: 'Activate Draft' });
+    expect((activate as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.queryByRole('region', { name: 'Compare profile versions' })).toBeNull();
+  });
+
+  it('loads older suggestions when the surface returns only the newest ones', async () => {
+    const surface = surfaceWithDecisions();
+    apiMocks.getStudentLearningSurface.mockResolvedValueOnce({
+      ...surface,
+      candidates: { ...surface.candidates, items: [], total: 60 },
+    });
+    apiMocks.listStudentProfileCandidates.mockResolvedValueOnce({
+      ...surface.candidates,
+      items: [
+        makeProfileCandidate({ id: 'old', status: 'pending_review', reviewState: 'unreviewed' }),
+      ],
+      total: 260,
+    });
+    renderLearningPage(undefined, true);
+    expect(await screen.findByText('1+ suggestions to review')).toBeTruthy();
+    expect(apiMocks.listStudentProfileCandidates).toHaveBeenCalledWith('student-alex', {
+      limit: 200,
+      offset: 0,
+      order: 'desc',
+    });
+  });
+
+  it('separates a failed review from a failed suggestion refresh', async () => {
+    const user = userEvent.setup();
+    apiMocks.getStudentLearningSurface.mockResolvedValueOnce(surfaceWithDecisions());
+    apiMocks.rejectStudentProfileCandidate.mockRejectedValueOnce(new Error('Review failed'));
+    renderLearningPage(undefined, true);
+    await user.click(await screen.findByRole('button', { name: 'Review suggestions' }));
+    await user.click(screen.getByRole('button', { name: 'Reject p1' }));
+    await user.click(screen.getByRole('button', { name: 'Close dialog' }));
+    expect(screen.queryByText('Profile suggestions could not be refreshed')).toBeNull();
+    expect(screen.getByText('2 suggestions to review')).toBeTruthy();
+
+    apiMocks.listStudentProfileCandidates.mockRejectedValueOnce(new Error('Unavailable'));
+    await user.click(screen.getByRole('button', { name: 'Edit profile' }));
+    await user.type(screen.getByLabelText('Teacher Notes'), ' More.');
+    await user.click(screen.getByRole('button', { name: 'Save learner profile' }));
+    expect(await screen.findByText('Profile suggestions could not be refreshed')).toBeTruthy();
+    expect(screen.getByText('2 suggestions to review')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Retry suggestions' }));
+    await waitFor(() =>
+      expect(screen.queryByText('Profile suggestions could not be refreshed')).toBeNull(),
+    );
   });
 
   it('keeps available memory visible in v2 before a first profile is created', async () => {
