@@ -40,6 +40,9 @@ function open(path: string) {
   return createMinimalUser();
 }
 
+/** Choosing how to add the lesson source is what starts work for a lesson link. */
+const chooseSource = /^Use an existing transcript/;
+
 function expectReadOnly() {
   expect(api.confirmStudentAssignmentSession).not.toHaveBeenCalled();
   expect(api.updateStudentLesson).not.toHaveBeenCalled();
@@ -100,7 +103,7 @@ describe('V2 assignment intent', () => {
     expect(screen.queryByRole('button', { name: 'Change student' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Continue assignment' })).toBeNull();
     expectReadOnly();
-    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await user.click(screen.getByRole('button', { name: chooseSource }));
     await waitFor(() =>
       expect(api.confirmStudentAssignmentSession).toHaveBeenCalledExactlyOnceWith({
         studentId: 'student-alex',
@@ -127,7 +130,7 @@ describe('V2 assignment intent', () => {
     vi.mocked(api.getStudentLesson).mockResolvedValue(result);
     open(linked);
     await screen.findByRole('alert');
-    expect(screen.queryByRole('button', { name: 'Continue' })).toBeNull();
+    expect(screen.queryByRole('button', { name: chooseSource })).toBeNull();
     expect(Boolean(screen.queryByText(new RegExp(lesson.title!)))).toBe(
       result.studentId === lesson.studentId && result.id === lesson.id,
     );
@@ -140,23 +143,23 @@ describe('V2 assignment intent', () => {
       .mockRejectedValueOnce(new Error('Unavailable'))
       .mockResolvedValue(lesson);
     const user = open(linked);
-    await user.click(await screen.findByRole('button', { name: 'Continue' }));
+    await user.click(await screen.findByRole('button', { name: chooseSource }));
     await user.click(await screen.findByRole('button', { name: 'Try again' }));
     await screen.findByText(new RegExp(lesson.title!));
     expect(screen.queryByText('Saving needs attention')).toBeNull();
     expectReadOnly();
   });
 
-  it('requires fresh confirmation when the charge changes before Continue', async () => {
+  it('requires fresh confirmation when the charge changes before the start', async () => {
     vi.mocked(api.getStudentLesson)
       .mockResolvedValueOnce(lesson)
       .mockResolvedValue({ ...lesson, plannedCharge: true });
     const user = open(linked);
     await screen.findByText(/No charge/);
-    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await user.click(screen.getByRole('button', { name: chooseSource }));
     await screen.findByText(/1 lesson credit/);
     expectReadOnly();
-    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await user.click(screen.getByRole('button', { name: chooseSource }));
     await waitFor(() =>
       expect(api.confirmStudentAssignmentSession).toHaveBeenCalledWith(
         expect.objectContaining({ expectedLessonPlannedCharge: true }),
@@ -235,7 +238,7 @@ describe('V2 assignment intent', () => {
       .mockResolvedValueOnce(lesson)
       .mockResolvedValue({ ...lesson, studentId: 'student-bella', plannedCharge: null });
     const user = open(linked);
-    await user.click(await screen.findByRole('button', { name: 'Continue' }));
+    await user.click(await screen.findByRole('button', { name: chooseSource }));
     await screen.findByText(/Could not verify/);
     expect(screen.queryByRole('region', { name: 'Review lesson charge' })).toBeNull();
     expectReadOnly();
@@ -247,13 +250,13 @@ describe('V2 assignment intent', () => {
       new Error('Lost response'),
     );
     const user = open(linked);
-    await user.click(await screen.findByRole('button', { name: 'Continue' }));
+    await user.click(await screen.findByRole('button', { name: chooseSource }));
     await screen.findByText('Saving needs attention');
     vi.mocked(api.getStudentLesson).mockResolvedValue({
       ...lesson,
       homework: { ...lesson.homework, status: 'session_in_progress' },
     });
-    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await user.click(screen.getByRole('button', { name: chooseSource }));
     await waitFor(() => expect(api.confirmStudentAssignmentSession).toHaveBeenCalledTimes(2));
     const calls = vi.mocked(api.confirmStudentAssignmentSession).mock.calls;
     expect(calls[1]).toEqual(calls[0]);
@@ -268,7 +271,7 @@ describe('V2 assignment intent', () => {
         new Error('Lost response'),
       );
       const user = open(linked);
-      await user.click(await screen.findByRole('button', { name: 'Continue' }));
+      await user.click(await screen.findByRole('button', { name: chooseSource }));
       await screen.findByText('Saving needs attention');
       vi.mocked(api.getStudentLesson).mockResolvedValue({
         ...shown,
@@ -280,7 +283,7 @@ describe('V2 assignment intent', () => {
           assignmentSessionId: 'session-1',
         },
       });
-      await user.click(screen.getByRole('button', { name: 'Continue' }));
+      await user.click(screen.getByRole('button', { name: chooseSource }));
       await waitFor(() => expect(api.confirmStudentAssignmentSession).toHaveBeenCalledTimes(2));
       const calls = vi.mocked(api.confirmStudentAssignmentSession).mock.calls;
       expect(calls[1]).toEqual(calls[0]);
@@ -301,7 +304,7 @@ describe('V2 assignment intent', () => {
       new Error('Lost response'),
     );
     const user = open(linked);
-    await user.click(await screen.findByRole('button', { name: 'Continue' }));
+    await user.click(await screen.findByRole('button', { name: chooseSource }));
     await screen.findByText('Saving needs attention');
     vi.mocked(api.getStudentLesson).mockResolvedValue({
       ...shown,
@@ -311,7 +314,7 @@ describe('V2 assignment intent', () => {
         status: assigned ? 'session_in_progress' : 'not_started',
       },
     });
-    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await user.click(screen.getByRole('button', { name: chooseSource }));
     await screen.findByText(/Lesson changed/);
     expect(api.confirmStudentAssignmentSession).toHaveBeenCalledTimes(1);
   });
@@ -330,7 +333,7 @@ describe('V2 assignment intent', () => {
     vi.mocked(api.getStudentLesson).mockRejectedValue(new Error('Forbidden'));
     open(linked);
     await screen.findByText(/Could not verify/);
-    expect(screen.queryByRole('button', { name: 'Continue' })).toBeNull();
+    expect(screen.queryByRole('button', { name: chooseSource })).toBeNull();
     expectReadOnly();
   });
 
@@ -339,9 +342,9 @@ describe('V2 assignment intent', () => {
     const user = open(linked);
     await screen.findByText(/Review charge first/);
     expectReadOnly();
-    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await user.click(screen.getByRole('button', { name: chooseSource }));
     await user.click(await screen.findByRole('button', { name: 'Cancel' }));
-    await screen.findByRole('button', { name: 'Continue' });
+    await screen.findByRole('button', { name: chooseSource });
     expectReadOnly();
   });
 });

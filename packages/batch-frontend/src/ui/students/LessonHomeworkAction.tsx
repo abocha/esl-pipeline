@@ -14,7 +14,7 @@ import {
 
 // Active sessions and jobs are selected independently. A publishing job can belong to
 // a shared session even when another unfinished session exists for the same lesson.
-function assignmentLink({ homework }: StudentLessonDto) {
+export function assignmentLink({ homework }: StudentLessonDto) {
   const { status, assignmentSessionId, transcriptResultSessionId, jobId } = homework;
   if (status === 'not_planned' && transcriptResultSessionId)
     return {

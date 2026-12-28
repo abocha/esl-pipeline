@@ -88,6 +88,8 @@ export function AssignmentWorkflow({
   const studioV2 = useStudioV2();
   const root = useRef<HTMLElement>(null);
   const progress = useRef<HTMLElement>(null);
+  const canvas = useRef<HTMLDivElement>(null);
+  const footer = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const host = root.current;
     const bar = progress.current;
@@ -106,6 +108,17 @@ export function AssignmentWorkflow({
       host.style.removeProperty('--assignment-progress-height');
     };
   }, [editorActive]);
+  const shownStep = useRef(activeStep);
+  useLayoutEffect(() => {
+    if (shownStep.current === activeStep) return;
+    shownStep.current = activeStep;
+    // A new step starts at its lesson and title. Focus left on the footer button would let a second
+    // Enter skip the step, and the browser would hold that button in place while the step loads.
+    if (footer.current?.contains(document.activeElement))
+      canvas.current?.focus({ preventScroll: true });
+    const host = root.current;
+    if (host && host.getBoundingClientRect().top < 0) host.scrollIntoView?.({ block: 'start' });
+  }, [activeStep]);
   return (
     <section
       ref={root}
@@ -192,11 +205,13 @@ export function AssignmentWorkflow({
       <div
         className={`assignment-workflow__layout${guidance ? '' : ' assignment-workflow__layout--single'}`}
       >
-        <div className="assignment-workflow__canvas">{children}</div>
+        <div ref={canvas} className="assignment-workflow__canvas" tabIndex={-1}>
+          {children}
+        </div>
         {guidance ? <aside className="assignment-workflow__guidance">{guidance}</aside> : null}
       </div>
 
-      <footer className="assignment-workflow__footer">
+      <footer ref={footer} className="assignment-workflow__footer">
         {activeStep !== 'student' ? (
           <ProductButton variant="quiet" icon={<ArrowLeft />} onClick={onBack}>
             Back

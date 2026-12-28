@@ -1352,7 +1352,7 @@ export function AssignmentStageSection({
         }}
         disabled={!canGenerateAssignment}
       >
-        {assignmentBusy ? 'Генерация идёт…' : 'Сгенерировать'}
+        {assignmentBusy ? 'Generating…' : 'Generate'}
       </button>
     ) : null;
   return (
@@ -1411,7 +1411,7 @@ export function AssignmentStageSection({
                 disabled={!canGenerateAssignment}
                 aria-busy={assignmentBusy || undefined}
               >
-                {assignmentBusy ? 'Генерация идёт…' : 'Сгенерировать'}
+                {assignmentBusy ? 'Generating…' : 'Generate'}
               </button>
             </div>
           ) : null}
@@ -1760,7 +1760,7 @@ function GenerationTimer({ progress }: { progress?: HomeworkProgress | null }) {
   return (
     <p className="minimal-muted">
       <strong>
-        Генерация идёт ·{' '}
+        Generating ·{' '}
         <span role="timer">
           {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}
         </span>
@@ -1768,10 +1768,10 @@ function GenerationTimer({ progress }: { progress?: HomeworkProgress | null }) {
       {' · '}
       <span role="status">
         {seconds < 180
-          ? 'Обычно занимает 1–3 минуты'
+          ? 'Usually takes 1–3 minutes'
           : confirmed
-            ? 'Дольше обычного. Генерация продолжается'
-            : 'Проверяем статус генерации…'}
+            ? 'Taking longer than usual. Still generating'
+            : 'Checking the generation status…'}
       </span>
     </p>
   );

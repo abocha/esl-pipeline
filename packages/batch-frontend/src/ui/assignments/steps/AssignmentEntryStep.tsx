@@ -14,9 +14,11 @@ import type {
   RecentAssignmentState,
 } from '../../minimal/MinimalAssignment.entry-state';
 import { lessonChargeLabel, lessonHasEnded } from '../../students/LessonChargeReview';
+import { assignmentLink } from '../../students/LessonHomeworkAction';
 import { LoadingPlaceholder } from '../../system/LoadingPlaceholder';
 import { ProductButton } from '../../system/ProductButton';
 import { ProductNotice } from '../../system/ProductNotice';
+import { LessonSourceChoice, type LessonSourceMode } from './LessonSourceChoice';
 import { StudentStep } from './StudentStep';
 
 export interface AssignmentEntrySummary {
@@ -61,7 +63,10 @@ interface AssignmentEntryStepProps {
   onOpenRecent: () => void;
   onSelectLearner: (id: string) => void;
   onRetryLearners: () => void;
-  onStartNew: (displayed?: { lesson: StudentLessonDto; ended: boolean }) => void;
+  onStartNew: (
+    displayed?: { lesson: StudentLessonDto; ended: boolean },
+    source?: LessonSourceMode,
+  ) => void;
   onChangeAssignment: () => void;
 }
 
@@ -138,6 +143,7 @@ export function AssignmentEntryStep({
   const [visibleLineageCount, setVisibleLineageCount] = useState(INITIAL_LINEAGE_COUNT);
   const [expandedLineageIds, setExpandedLineageIds] = useState<Set<string>>(() => new Set());
   const [retryingRecent, setRetryingRecent] = useState(false);
+  const [chosenSource, setChosenSource] = useState<LessonSourceMode | null>(null);
   const entryRef = useRef<HTMLElement>(null);
   const entryRegionProps = { ref: entryRef, tabIndex: -1, className: 'assignment-entry-step' };
   const recentItems = useMemo(
@@ -464,6 +470,45 @@ export function AssignmentEntryStep({
         (context.retrying || lesson.homework.status === 'not_started');
       const ended = Boolean(lesson && lessonHasEnded(lesson));
       const completesLesson = available && lesson.status === 'scheduled' && ended;
+      const existing = verified ? assignmentLink(lesson) : null;
+      if (available && !checking)
+        return (
+          <section
+            {...entryRegionProps}
+            className="assignment-step assignment-step--source"
+            aria-label="Start new assignment"
+          >
+            <header className="lesson-source-header">
+              <div>
+                <h2>Add lesson source</h2>
+                {completesLesson ? (
+                  <p>
+                    Choosing a source completes the lesson ·{' '}
+                    {lesson.plannedCharge == null
+                      ? 'Review charge first'
+                      : lessonChargeLabel(lesson)}
+                  </p>
+                ) : null}
+              </div>
+            </header>
+            {context.lessonInHeader ? null : (
+              <LessonSummary
+                lesson={lesson}
+                timezone={timezone}
+                studentName={selectedLearner.name}
+              />
+            )}
+            {/* Opening the link saves nothing. Choosing a source starts the assignment. */}
+            <LessonSourceChoice
+              mode={starting ? chosenSource : null}
+              busy={starting}
+              onChoose={(mode) => {
+                setChosenSource(mode);
+                onStartNew({ lesson, ended }, mode);
+              }}
+            />
+          </section>
+        );
       return (
         <section
           {...entryRegionProps}
@@ -495,25 +540,13 @@ export function AssignmentEntryStep({
                   studentName={selectedLearner.name}
                 />
               )}
-              {available ? (
-                <h2>
-                  {completesLesson ? 'Complete the lesson and add homework' : 'Start homework'}
-                </h2>
-              ) : null}
-              {completesLesson && (
-                <p>
-                  Completes the lesson ·{' '}
-                  {lesson.plannedCharge == null ? 'Review charge first' : lessonChargeLabel(lesson)}
-                </p>
-              )}
-              {available ? (
-                <ProductButton
-                  type="button"
-                  busy={starting}
-                  onClick={() => onStartNew({ lesson, ended })}
-                >
-                  {starting ? 'Starting…' : 'Continue'}
-                </ProductButton>
+              {existing ? (
+                <>
+                  <p role="alert">This lesson already has an assignment.</p>
+                  <Link className="product-button product-button--primary" to={existing.to}>
+                    {existing.label}
+                  </Link>
+                </>
               ) : (
                 <p role="alert">
                   This lesson is no longer available for a new assignment.{' '}

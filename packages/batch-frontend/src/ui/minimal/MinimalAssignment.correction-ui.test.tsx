@@ -116,7 +116,7 @@ describe('MinimalAssignment post-share correction UI', () => {
     ).toBe(true);
     expect(
       screen.queryByRole('button', {
-        name: /Correct published assignment|Retry publication|Сгенерировать/i,
+        name: /Correct published assignment|Retry publication|^Generate/i,
       }),
     ).toBeNull();
     for (const button of screen.queryAllByRole('button', {
@@ -154,7 +154,7 @@ describe('MinimalAssignment post-share correction UI', () => {
     await user.click(screen.getByRole('button', { name: /Correct published assignment/i }));
     const correctionDraft = screen.getByRole('textbox', { name: /^Assignment title$/i });
     expect(correctionDraft.getAttribute('contenteditable')).toBe('true');
-    expect(screen.queryByRole('button', { name: /Сгенерировать/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Generate/i })).toBeNull();
   });
 
   it('offers same-identity publication recovery instead of correction for a failed root', async () => {

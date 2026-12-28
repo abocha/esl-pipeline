@@ -1553,7 +1553,7 @@ export function useMinimalAssignmentAuthoringController({
       if (!ready) {
         dispatch({
           type: 'draft_generate_failed',
-          payload: { error: 'Не удалось сохранить состояние задания. Попробуйте ещё раз.' },
+          payload: { error: 'Could not save the assignment. Try again.' },
         });
         return null;
       }
