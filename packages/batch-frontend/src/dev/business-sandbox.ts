@@ -7,7 +7,7 @@ import type {
 } from '@esl-pipeline/contracts';
 
 // Fictional, in-memory data for the existing dev-only mock-auth sandbox.
-export function createBusinessSandbox() {
+export function createBusinessSandbox(workflowLessons?: BusinessLessonDto[]) {
   const now = new Date();
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format(now);
   const date = (offset: number, hour = 9) => {
@@ -60,7 +60,7 @@ export function createBusinessSandbox() {
     createdAt: date(-1),
     updatedAt: date(-1),
   });
-  const lessons = [
+  const lessons = workflowLessons ?? [
     lesson(0, 0, 7),
     lesson(1, 0, 9),
     lesson(2, 0, 11),
@@ -69,31 +69,34 @@ export function createBusinessSandbox() {
     lesson(5, 3, 8),
     lesson(6, 5, 10),
   ];
-  const followups: BusinessReminderDto[] = Array.from({ length: 6 }, (_, index) => {
-    const item = lesson(index + 10, -index - 1, 8);
-    return {
-      studentId: item.studentId,
-      studentName: item.studentName,
-      studentScheduleBillingPath: item.studentScheduleBillingPath,
-      remainingCredits: 0,
-      type: 'lesson_followup',
-      channel: 'manual',
-      actionIntent: 'complete_lesson_and_start_assignment',
-      severity: 'attention',
-      lessonId: item.id,
-      lessonStatus: 'completed',
-      lessonConsumesCredit: true,
-      lessonSummary: {
+  const followups: BusinessReminderDto[] = Array.from(
+    { length: workflowLessons ? 0 : 6 },
+    (_, index) => {
+      const item = lesson(index + 10, -index - 1, 8);
+      return {
+        studentId: item.studentId,
+        studentName: item.studentName,
+        studentScheduleBillingPath: item.studentScheduleBillingPath,
+        remainingCredits: 0,
+        type: 'lesson_followup',
+        channel: 'manual',
+        actionIntent: 'complete_lesson_and_start_assignment',
+        severity: 'attention',
         lessonId: item.id,
-        startsAt: item.startsAt,
-        durationMinutes: 50,
-        title: index === 0 ? 'Travel plans and past experiences' : null,
-      },
-      title: 'Finish lesson follow-up',
-      message: 'Homework is not published yet.',
-      copyText: '',
-    };
-  });
+        lessonStatus: 'completed',
+        lessonConsumesCredit: true,
+        lessonSummary: {
+          lessonId: item.id,
+          startsAt: item.startsAt,
+          durationMinutes: 50,
+          title: index === 0 ? 'Travel plans and past experiences' : null,
+        },
+        title: 'Finish lesson follow-up',
+        message: 'Homework is not published yet.',
+        copyText: '',
+      };
+    },
+  );
   const hidden = new Set<string>();
   let latestHiddenReminder: BusinessScheduleSurfaceResponse['latestHiddenReminder'] = null;
   const otherReminders: BusinessReminderDto[] = [

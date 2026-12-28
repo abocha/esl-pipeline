@@ -20,6 +20,10 @@ import { editorFixture } from './assignment-editor-fixture';
 import assignmentFixture from './assignment-fixture.json';
 import { createBusinessSandbox } from './business-sandbox';
 import type { FrontendSandboxScenario } from './frontend-sandbox';
+import {
+  createLessonWorkflowSandbox,
+  LESSON_WORKFLOW_RESUME_SESSION,
+} from './lesson-workflow-sandbox';
 import { createProfileMaintenanceSandbox } from './profile-maintenance-sandbox';
 import { createPromptEditorSandbox, sandboxPromptTemplateId } from './prompt-editor-sandbox';
 import { studentActivitySandbox } from './student-activity-sandbox';
@@ -1166,7 +1170,8 @@ export function createFrontendSandboxApiAdapter(
   const scenario = options.scenario ?? 'default';
   sandboxFirstProfileLessonMemoryConfirmed = false;
   sandboxFirstProfileLessonMemoryHealthPolls = 0;
-  const businessSandbox = createBusinessSandbox();
+  const workflow = scenario === 'lesson-workflow' ? createLessonWorkflowSandbox() : null;
+  const businessSandbox = createBusinessSandbox(workflow?.lessons);
   // The DEV check keeps the fixture out of production bundles.
   const materialsSandbox = import.meta.env.DEV
     ? createStudentMaterialsSandbox({ failures: scenario === 'materials-errors' })
@@ -1196,7 +1201,7 @@ export function createFrontendSandboxApiAdapter(
     string,
     { defaultDurationMinutes: number; schedulingNotes: string | null; updatedAt: string }
   >();
-  const calendarPreview = scenario === 'calendar-setup';
+  const calendarPreview = scenario === 'calendar-setup' || Boolean(workflow);
   const billingPayments: StudentPaymentRecordDto[] = [];
   const billingCredits: StudentCreditEventDto[] = [];
   const demoPayment: StudentPaymentRecordDto = {
@@ -1257,6 +1262,9 @@ export function createFrontendSandboxApiAdapter(
     }
     return {
       ...surface,
+      ...(workflow
+        ? { nextLesson: null, lessons: [], lessonWindows: workflow.windows(studentId) }
+        : {}),
       studentId,
       lessonPlan: { ...surface.lessonPlan, studentId, ...lessonPlanEdits.get(studentId) },
       creditEvents,
@@ -1295,10 +1303,11 @@ export function createFrontendSandboxApiAdapter(
       ]
     : [];
   let calendarAuthorized =
-    calendarPreview &&
-    new URLSearchParams(window.location.search).get('calendarPreview') === 'authorized';
-  let calendarSelected = false;
-  let demoLastSyncedAt: string | null = null;
+    Boolean(workflow) ||
+    (calendarPreview &&
+      new URLSearchParams(window.location.search).get('calendarPreview') === 'authorized');
+  let calendarSelected = Boolean(workflow);
+  let demoLastSyncedAt: string | null = workflow ? new Date().toISOString() : null;
   let demoBooking = {
     version: null as string | null,
     conflictIds: [] as string[],
@@ -1889,6 +1898,68 @@ export function createFrontendSandboxApiAdapter(
         return responseFor(config, editorDraft);
       }
     }
+    if (workflow) {
+      const lessonRoute =
+        /\/students\/([^/]+)\/(calendar\/)?lessons\/([0-9a-f-]{36})(\/cancel)?$/.exec(path);
+      if (lessonRoute) {
+        const [, studentId, , lessonId, cancel] = lessonRoute;
+        if (method === 'post' && cancel) return responseFor(config, workflow.cancel(lessonId!));
+        if (method === 'patch') {
+          workflow.update(lessonId!, readRequestBody(config.data));
+          return responseFor(config, getScheduleBillingSurface(studentId));
+        }
+        const lesson = workflow.find(lessonId!);
+        if (method === 'get' && lesson) return responseFor(config, { ...lesson });
+      }
+      if (method === 'post' && path === '/assignment-sessions/confirm-student') {
+        const { studentId, lessonId } = readRequestBody(config.data);
+        const session = assignmentSession({
+          id: `session-lesson-${String(lessonId ?? 'none').slice(-4)}`,
+          studentId,
+          lessonId: lessonId ?? null,
+          recordingId: null,
+          transcriptId: null,
+          revision: 1,
+          confirmedStep: 'student',
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          confirmed: { student: { studentId }, source: null, context: null, create: null },
+        });
+        workflow.startHomework(String(lessonId), session);
+        return responseFor(config, session);
+      }
+      if (!workflow.sessions.has(LESSON_WORKFLOW_RESUME_SESSION)) {
+        const lesson = workflow.lessons.find(
+          (item) => item.homework.assignmentSessionId === LESSON_WORKFLOW_RESUME_SESSION,
+        )!;
+        const saved = assignmentSession({
+          id: LESSON_WORKFLOW_RESUME_SESSION,
+          studentId: sandboxFirstProfileStudentId,
+          lessonId: lesson.id,
+          recordingId: sandboxFirstProfileRecordingId,
+          transcriptId: sandboxFirstProfileTranscriptId,
+          updatedAt: lesson.updatedAt,
+        });
+        saved.confirmed.source.lessonId = lesson.id as never;
+        workflow.sessions.set(LESSON_WORKFLOW_RESUME_SESSION, saved);
+      }
+      if (method === 'get' && path === '/user/assignment-sessions') {
+        const sessions = [...workflow.sessions.values()].reverse();
+        return responseFor(config, { sessions, total: sessions.length, limit: 20 });
+      }
+      const sessionRoute = /^\/assignment-sessions\/([^/]+)(\/recovery)?$/.exec(path);
+      const saved = sessionRoute && workflow.sessions.get(sessionRoute[1]!);
+      if (saved && method === 'get') return responseFor(config, saved);
+      if (saved && method === 'patch') {
+        const next = {
+          ...saved,
+          ...(readRequestBody(config.data).patch as object),
+          revision: Number(saved.revision) + 1,
+        };
+        workflow.sessions.set(sessionRoute[1]!, next);
+        return responseFor(config, next);
+      }
+    }
     const calendarRoute = /^\/workspaces\/([^/]+)\/calendar\/(.+)$/.exec(path);
     const calendarAction = calendarRoute?.[2];
     if (calendarPreview) {
@@ -1951,6 +2022,7 @@ export function createFrontendSandboxApiAdapter(
       ) {
         const request = calendarSetupRequestSchema.parse(readRequestBody(config.data));
         const id = crypto.randomUUID();
+        workflow?.schedule(path.split('/')[4]!, request);
         localStorage.setItem(`calendar-demo-setup:${id}`, String(request.slots.length));
         return responseFor(config, demoCalendarSetup(id, request.slots.length));
       }

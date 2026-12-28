@@ -4,6 +4,7 @@ export const FRONTEND_SANDBOX_ACCESS_TOKEN = 'sandbox-access-token';
 export type FrontendSandboxScenario =
   | 'calm-studio-v2'
   | 'calendar-setup'
+  | 'lesson-workflow'
   | 'homework-admin'
   | 'prompt-editor'
   | 'assignment-editor'
@@ -20,6 +21,7 @@ export type FrontendSandboxScenario =
 const frontendSandboxScenarios = new Set<FrontendSandboxScenario>([
   'calm-studio-v2',
   'calendar-setup',
+  'lesson-workflow',
   'homework-admin',
   'prompt-editor',
   'assignment-editor',
