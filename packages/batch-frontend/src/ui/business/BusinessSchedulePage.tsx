@@ -1,6 +1,6 @@
-import { BookOpen, CalendarDays, ChevronDown, RefreshCw, TextQuote } from 'lucide-react';
+import { CalendarDays, ChevronDown, RefreshCw } from 'lucide-react';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 
 import { useWorkspaceSettings, useWorkspaceTimezone } from '../../context/WorkspaceTimezoneContext';
 import {
@@ -20,9 +20,9 @@ import {
 import {
   lessonChargeLabel,
   lessonHasEnded,
-  lessonHomeworkActionLabel,
   useLessonChargeReview,
 } from '../students/LessonChargeReview';
+import { LessonHomeworkAction } from '../students/LessonHomeworkAction';
 import { LoadingPlaceholder } from '../system/LoadingPlaceholder';
 import { BusinessInfoHint } from './BusinessInfoHint';
 import { formatDate, formatDateTime, formatMoney } from './business-format';
@@ -39,7 +39,6 @@ function formatReminderLessonDetail(
 export const BusinessSchedulePage: React.FC = () => {
   const calendarCancellation = useCalendarLessonCancellation();
   const { requestChargeReview, chargeReview } = useLessonChargeReview();
-  const navigate = useNavigate();
   const tutorTimezone = useWorkspaceTimezone();
   const { reconcileTimezone } = useWorkspaceSettings();
   const [fromOverride, setFromOverride] = useState<string | undefined>();
@@ -144,46 +143,17 @@ export const BusinessSchedulePage: React.FC = () => {
       setSavingLessonId(null);
     }
   };
-  const runStartHomework = async (studentId: string, lessonId: string | null | undefined) => {
+  const runHomework = async (lessonId: string, action: () => Promise<void>) => {
     if (!lessonId || savingLessonId !== null) return;
     setSavingLessonId(lessonId);
     setError(null);
     try {
-      await navigateToLessonAssignment(studentId, lessonId);
+      await action();
     } catch (actionError: unknown) {
       setError(actionError instanceof Error ? actionError.message : 'Unable to start homework.');
     } finally {
       setSavingLessonId(null);
     }
-  };
-  const navigateToLessonAssignment = async (studentId: string, lessonId: string) => {
-    const lesson =
-      surface?.lessons.find((item) => item.id === lessonId) ??
-      (await getStudentLesson(studentId, lessonId));
-    if (
-      lesson.status === 'scheduled' &&
-      lessonHasEnded(lesson) &&
-      !(await requestChargeReview(studentId, lesson))
-    )
-      return;
-    navigate(
-      `/?studentId=${encodeURIComponent(studentId)}&lessonId=${encodeURIComponent(lessonId)}`,
-    );
-  };
-  const canAddHomeworkForLesson = (lesson: BusinessScheduleSurface['lessons'][number]) => {
-    if (lesson.homework.status !== 'not_started') return false;
-    if (lesson.status === 'completed') return true;
-    if (lesson.status !== 'scheduled') return false;
-    return true;
-  };
-  const followupActionLabel = (reminder: BusinessScheduleSurface['reminders'][number]) => {
-    const lesson = surface?.lessons.find((item) => item.id === reminder.lessonId);
-    // Reminders omit homework progress. Do not offer to add homework the agenda shows as started.
-    if (!reminder.lessonStatus || (lesson && !canAddHomeworkForLesson(lesson))) {
-      return 'Open lesson';
-    }
-    // The backend only sends a follow-up once its lesson has ended.
-    return lessonHomeworkActionLabel(reminder.lessonStatus, true);
   };
   const runHideReminder = async (
     reminder: NonNullable<BusinessScheduleSurface['reminders'][number]>,
@@ -405,42 +375,12 @@ export const BusinessSchedulePage: React.FC = () => {
                     {calendarCancellation.statusIndicator(lesson.id)}
                   </div>
                   <div className="business-lesson-actions">
-                    {lesson.homework.transcriptResultSessionId ? (
-                      <Link
-                        to={`/?sessionId=${encodeURIComponent(lesson.homework.transcriptResultSessionId)}`}
-                      >
-                        <TextQuote size={16} aria-hidden="true" />
-                        View transcript
-                      </Link>
-                    ) : lesson.homework.htmlUrl ? (
-                      <a href={lesson.homework.htmlUrl} target="_blank" rel="noreferrer">
-                        <BookOpen size={16} aria-hidden="true" />
-                        Open homework
-                      </a>
-                    ) : canAddHomeworkForLesson(lesson) ? (
-                      <button
-                        type="button"
-                        disabled={savingLessonId !== null}
-                        title={
-                          lesson.status !== 'scheduled' || !lessonHasEnded(lesson)
-                            ? undefined
-                            : lesson.plannedCharge == null
-                              ? 'Review lesson charge'
-                              : lessonChargeLabel(lesson)
-                        }
-                        onClick={() => void runStartHomework(lesson.studentId, lesson.id)}
-                      >
-                        <BookOpen size={16} aria-hidden="true" />
-                        {lessonHomeworkActionLabel(lesson.status, lessonHasEnded(lesson))}
-                      </button>
-                    ) : lesson.homework.assignmentSessionId ? (
-                      <Link
-                        to={`/?sessionId=${encodeURIComponent(lesson.homework.assignmentSessionId)}`}
-                      >
-                        <BookOpen size={16} aria-hidden="true" />
-                        Continue assignment
-                      </Link>
-                    ) : null}
+                    <LessonHomeworkAction
+                      lesson={lesson}
+                      disabled={savingLessonId !== null}
+                      run={runHomework}
+                      reviewCharge={requestChargeReview}
+                    />
                     <div
                       className="business-status-actions"
                       onBlur={(event) => {
@@ -588,14 +528,26 @@ export const BusinessSchedulePage: React.FC = () => {
               {reminder.actionIntent === 'complete_lesson_and_start_assignment' &&
               reminder.lessonId ? (
                 <>
-                  <button
-                    type="button"
-                    aria-label={`${followupActionLabel(reminder)} for ${reminder.studentName}`}
+                  <LessonHomeworkAction
+                    lesson={surface.lessons.find(
+                      (item) =>
+                        item.id === reminder.lessonId && item.studentId === reminder.studentId,
+                    )}
+                    followup={{
+                      studentId: reminder.studentId,
+                      lessonId: reminder.lessonId,
+                      description: [
+                        reminder.studentName,
+                        reminder.lessonSummary &&
+                          formatReminderLessonDetail(reminder.lessonSummary, timezone),
+                      ]
+                        .filter(Boolean)
+                        .join(', '),
+                    }}
                     disabled={savingLessonId !== null}
-                    onClick={() => void runStartHomework(reminder.studentId, reminder.lessonId)}
-                  >
-                    {followupActionLabel(reminder)}
-                  </button>
+                    run={runHomework}
+                    reviewCharge={requestChargeReview}
+                  />
                   <button
                     type="button"
                     className="business-quiet"

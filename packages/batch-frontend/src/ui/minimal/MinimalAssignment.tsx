@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Accept } from 'react-dropzone';
+import { Link } from 'react-router-dom';
 
 import {
   type AssignmentMaterial,
@@ -3556,6 +3557,15 @@ export const MinimalAssignment: React.FC = () => {
   const advancedStage = workflowStages[5] ?? reviewStage;
 
   if (resume.initialResumePending) return <PageLoading label="Opening assignment" />;
+
+  if (studioV2 && resume.initialResumeFailed) {
+    return (
+      <section className="assignment-entry-step__error" role="alert">
+        <p>Could not open this assignment.</p>
+        <Link to="/">View assignments</Link>
+      </section>
+    );
+  }
 
   return (
     <div className="minimal-assignment">

@@ -197,32 +197,115 @@ describe('lesson homework action across schedule views', () => {
     expect((rowHomeworkAction()[0] as HTMLElement).title).toBe(title);
   });
 
-  it.each<[string, Overrides, string]>([
-    ['past scheduled', {}, 'Complete & add homework for Alex'],
-    ['completed', { status: 'completed' }, 'Add homework for Alex'],
-  ])('sends a %s follow-up to the same destination', async (_name, overrides, name) => {
-    const lesson = makeLesson(overrides);
-    apiMocks.getStudentLesson.mockResolvedValue(lesson);
-    const destination = ['/?studentId=student-alex&lessonId=lesson-1'];
+  describe.each([
+    ['agenda', renderAgenda],
+    ['student schedule', renderStudentSchedule],
+  ] as const)('%s follow-ups', (_view, renderSchedule) => {
+    it.each([
+      [
+        'session_in_progress',
+        { assignmentSessionId: 's/2' },
+        'Continue assignment',
+        '/?sessionId=s%2F2',
+      ],
+      [
+        'draft_in_progress',
+        { assignmentSessionId: 's/2' },
+        'Continue assignment',
+        '/?sessionId=s%2F2',
+      ],
+      [
+        'publishing',
+        { jobId: 'j/2', assignmentSessionId: 'other' },
+        'View publishing status',
+        '/?jobId=j%2F2',
+      ],
+    ] as const)(
+      'links the lesson and reminder to the exact %s work',
+      async (status, ids, label, to) => {
+        const lesson = makeLesson({
+          id: 'lesson-2',
+          plannedCharge: null,
+          homework: { status, ...ids },
+        });
+        await renderSchedule([makeLesson(), lesson], [makeReminder(lesson)]);
+        rowHomeworkAction();
+        expect(screen.getByRole('link', { name: label }).getAttribute('href')).toBe(to);
+        expect(screen.getByRole('link', { name: `${label} for Alex` }).getAttribute('href')).toBe(
+          to,
+        );
+        expect(apiMocks.getStudentLesson).not.toHaveBeenCalled();
+        expect(apiMocks.updateStudentLesson).not.toHaveBeenCalled();
+      },
+    );
 
-    // Older follow-ups fall outside the loaded agenda.
-    await renderAgenda([], [makeReminder(lesson)]);
-    fireEvent.click(screen.getByRole('button', { name }));
-    await waitFor(() => expect(navigateMock.mock.calls).toEqual([destination]));
-    cleanup();
-
-    await renderStudentSchedule([], [makeReminder(lesson)]);
-    fireEvent.click(screen.getByRole('button', { name: 'Add homework from reminder' }));
-    await waitFor(() => expect(navigateMock.mock.calls).toEqual([destination, destination]));
-    expect(apiMocks.updateStudentLesson).not.toHaveBeenCalled();
-  });
-
-  it('does not offer to add homework that the agenda shows as started', async () => {
-    const lesson = makeLesson({
-      homework: { status: 'draft_in_progress', assignmentSessionId: 'session-1' },
+    it.each<[string, Overrides, string]>([
+      ['past scheduled', {}, '/?studentId=student-alex&lessonId=lesson-1'],
+      ['completed', { status: 'completed' }, '/?studentId=student-alex&lessonId=lesson-1'],
+      [
+        'draft',
+        {
+          plannedCharge: null,
+          homework: { status: 'draft_in_progress', assignmentSessionId: 's1' },
+        },
+        '/?sessionId=s1',
+      ],
+      [
+        'publishing',
+        { plannedCharge: null, homework: { status: 'publishing', jobId: 'j1' } },
+        '/?jobId=j1',
+      ],
+      [
+        'transcript only',
+        { homework: { status: 'not_planned', transcriptResultSessionId: 't1' } },
+        '/?sessionId=t1',
+      ],
+    ])('checks the exact %s lesson outside the loaded window', async (_name, overrides, to) => {
+      const lesson = makeLesson(overrides);
+      apiMocks.getStudentLesson.mockResolvedValue(lesson);
+      await renderSchedule([], [makeReminder(lesson)]);
+      fireEvent.click(screen.getByRole('button', { name: 'Open follow-up for Alex' }));
+      await waitFor(() => expect(navigateMock).toHaveBeenCalledExactlyOnceWith(to));
+      expect(apiMocks.getStudentLesson).toHaveBeenCalledExactlyOnceWith('student-alex', 'lesson-1');
+      expect(apiMocks.updateStudentLesson).not.toHaveBeenCalled();
     });
-    await renderAgenda([lesson], [makeReminder(lesson)]);
-    expect(labels()).toEqual(['Continue assignment']);
-    expect(screen.getByRole('button', { name: 'Open lesson for Alex' })).toBeTruthy();
+
+    it.each(['row', 'reminder'])(
+      'rechecks a stale %s before asking about a charge',
+      async (source) => {
+        const lesson = makeLesson({ plannedCharge: null });
+        apiMocks.getStudentLesson.mockResolvedValue({
+          ...lesson,
+          homework: { status: 'draft_in_progress', assignmentSessionId: 's1' },
+        });
+        await renderSchedule([lesson], [makeReminder(lesson)]);
+        rowHomeworkAction();
+        const name =
+          source === 'row' ? 'Complete & add homework' : 'Complete & add homework for Alex';
+        fireEvent.click(screen.getByRole('button', { name }));
+        await waitFor(() => expect(navigateMock).toHaveBeenCalledExactlyOnceWith('/?sessionId=s1'));
+        expect(apiMocks.updateStudentLesson).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      { studentId: 'other' },
+      { id: 'other' },
+      { status: 'canceled' },
+      { homework: { status: 'draft_in_progress', draftId: 'unrelated' } },
+      { homework: { status: 'publishing', assignmentSessionId: 'other' } },
+    ])('does not guess an unavailable destination for %j', async (overrides) => {
+      apiMocks.getStudentLesson.mockResolvedValue(
+        makeLesson({ plannedCharge: null, ...overrides }),
+      );
+      await renderSchedule([], [makeReminder(makeLesson())]);
+      fireEvent.click(screen.getByRole('button', { name: 'Open follow-up for Alex' }));
+      await screen.findByRole('alert');
+      expect(screen.getByRole('link', { name: /view assignments/i }).getAttribute('href')).toBe(
+        '/',
+      );
+      expect(navigateMock).not.toHaveBeenCalled();
+      expect(apiMocks.updateStudentLesson).not.toHaveBeenCalled();
+    });
   });
 });

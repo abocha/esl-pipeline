@@ -1317,6 +1317,7 @@ describe('StudentScheduleBillingPage', () => {
   });
 
   it('opens an elapsed lesson follow-up without completing it', async () => {
+    apiMocks.getStudentLesson.mockResolvedValue(makeSurface().lessons[0]);
     apiMocks.getStudentScheduleBillingSurface.mockResolvedValue(
       makeSurface({
         nextLesson: null,
@@ -1343,7 +1344,7 @@ describe('StudentScheduleBillingPage', () => {
     );
     renderPage();
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Add homework from reminder' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Add homework for Alex/ }));
 
     await waitFor(() => {
       expect(navigateMock).toHaveBeenCalledWith('/?studentId=student-alex&lessonId=lesson-1');
@@ -1453,8 +1454,11 @@ describe('StudentScheduleBillingPage', () => {
   });
 
   it('opens homework without re-billing a completed non-credit lesson follow-up', async () => {
+    const completed = { ...makeSurface().lessons[0], status: 'completed', plannedCharge: false };
+    apiMocks.getStudentLesson.mockResolvedValue(completed);
     apiMocks.getStudentScheduleBillingSurface.mockResolvedValue(
       makeSurface({
+        lessons: [completed],
         nextLesson: null,
         reminders: [
           {
@@ -1474,7 +1478,7 @@ describe('StudentScheduleBillingPage', () => {
     );
     renderPage();
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Add homework from reminder' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Add homework for Alex/ }));
 
     await waitFor(() => {
       expect(navigateMock).toHaveBeenCalledWith('/?studentId=student-alex&lessonId=lesson-1');

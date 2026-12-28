@@ -235,7 +235,7 @@ html:has(.business-dashboard-page) {
   min-width: 0;
 }
 .business-lesson-identity > a,
-.business-followup-row > :where(div) > a {
+.business-followup-row > :where(div:first-child) > a {
   color: var(--app-ink);
   font-weight: 600;
   text-decoration: none;
@@ -345,7 +345,11 @@ html:has(.business-dashboard-page) {
   gap: 0.3rem;
   min-width: 0;
 }
-.business-followup-row .business-actions > button:first-child {
+.business-followup-row .business-actions > :is(a, button):first-child {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: 0.875rem;
   color: var(--app-blue);
   border-color: transparent;
   font-weight: 500;

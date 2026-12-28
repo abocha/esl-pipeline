@@ -162,6 +162,21 @@ describe('V2 assignment intent', () => {
     );
   });
 
+  it.each(['sessionId', 'jobId'])(
+    'offers recovery when the linked %s is unavailable',
+    async (key) => {
+      vi.mocked(api.fetchAssignmentSession).mockRejectedValue(new Error('Unavailable'));
+      vi.mocked(api.getJobStatus).mockRejectedValue(new Error('Unavailable'));
+      open(`/?${key}=unavailable`);
+      expect((await screen.findByRole('alert')).textContent).toContain(
+        'Could not open this assignment',
+      );
+      expect(screen.getByRole('link', { name: 'View assignments' }).getAttribute('href')).toBe('/');
+      expect(screen.queryByRole('button', { name: 'Start new assignment' })).toBeNull();
+      expectReadOnly();
+    },
+  );
+
   it('uses the saved session rather than a conflicting learner and lesson in the URL', async () => {
     const saved = makeAssignmentSession({
       id: 'session-1',
