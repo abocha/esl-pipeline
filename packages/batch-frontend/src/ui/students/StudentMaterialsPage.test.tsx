@@ -251,35 +251,23 @@ describe('library and save recovery', () => {
       return dialog;
     }
 
-    it('finishes when the list shows the material was stored', async () => {
+    it('never claims success from a matching title, which may be another file', async () => {
       const user = userEvent.setup();
       await screen.findByText('Role cards');
       api.post.mockRejectedValueOnce(lost);
+      // Another tab added a different "Notes" file; this request was never stored.
       api.get.mockResolvedValue(stored());
-      await addNotes(user);
-      expect(await screen.findByText('Added “Notes”.')).toBeTruthy();
-      expect(screen.queryByRole('dialog')).toBeNull();
-      expect(api.post).toHaveBeenCalledTimes(1);
-      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add material' }));
-    });
-
-    it('locks the form until the list can be checked, without sending again', async () => {
-      const user = userEvent.setup();
-      await screen.findByText('Role cards');
-      api.post.mockRejectedValueOnce(lost);
-      api.get.mockRejectedValueOnce(new Error('offline'));
       const dialog = await addNotes(user);
-      const check = await dialog.findByRole('button', { name: 'Check again' });
-      expect(document.activeElement).toBe(check);
+      expect((await dialog.findByRole('alert')).textContent).toContain('may be this one');
+      expect(screen.queryByText('Added “Notes”.')).toBeNull();
       expect(dialog.queryByRole('button', { name: 'Add material' })).toBeNull();
-      expect(dialog.getByLabelText('Title').matches(':disabled')).toBe(true);
-      api.get.mockResolvedValue(stored());
-      await user.click(check);
-      expect(await screen.findByText('Added “Notes”.')).toBeTruthy();
+      await user.click(dialog.getByRole('button', { name: 'View list' }));
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(screen.getByText(/“Notes” may already have been added/)).toBeTruthy();
       expect(api.post).toHaveBeenCalledTimes(1);
     });
 
-    it('looks again before a retry, in case the first save arrived late', async () => {
+    it('stays uncertain when the material is missing, because it can arrive late', async () => {
       const user = userEvent.setup();
       await screen.findByText('Role cards');
       api.post.mockRejectedValueOnce(
@@ -288,38 +276,38 @@ describe('library and save recovery', () => {
         } as AxiosResponse),
       );
       const dialog = await addNotes(user);
-      expect((await dialog.findByRole('alert')).textContent).toContain('isn’t in the list');
+      expect((await dialog.findByRole('alert')).textContent).toContain('may still appear');
+      expect(dialog.queryByRole('button', { name: 'Add material' })).toBeNull();
       api.get.mockResolvedValue(stored());
-      await user.click(dialog.getByRole('button', { name: 'Add material' }));
-      expect(await screen.findByText('Added “Notes”.')).toBeTruthy();
+      await user.click(dialog.getByRole('button', { name: 'Check again' }));
+      expect((await dialog.findByRole('alert')).textContent).toContain('may be this one');
       expect(api.post).toHaveBeenCalledTimes(1);
     });
 
-    it('sends a retry once the material is confirmed missing', async () => {
-      const user = userEvent.setup();
-      await screen.findByText('Role cards');
-      api.post.mockRejectedValueOnce(lost).mockResolvedValueOnce({ data: { id: '3' } });
-      const dialog = await addNotes(user);
-      await dialog.findByRole('alert');
-      await user.click(dialog.getByRole('button', { name: 'Add material' }));
-      expect(await screen.findByText('Added “Notes”.')).toBeTruthy();
-      expect(api.post).toHaveBeenCalledTimes(2);
-    });
-
-    it('keeps later edits and warns when the first version turns out to be stored', async () => {
+    it('only offers another check while the list is unavailable', async () => {
       const user = userEvent.setup();
       await screen.findByText('Role cards');
       api.post.mockRejectedValueOnce(lost);
+      api.get.mockRejectedValueOnce(new Error('offline'));
       const dialog = await addNotes(user);
-      await dialog.findByRole('alert');
-      const title = dialog.getByLabelText('Title') as HTMLInputElement;
-      await user.clear(title);
-      await user.type(title, 'Notes for May');
-      api.get.mockResolvedValue(stored());
-      await user.click(dialog.getByRole('button', { name: 'Add material' }));
-      expect((await dialog.findByRole('alert')).textContent).toContain('creates a second material');
-      expect(title.value).toBe('Notes for May');
+      const check = await dialog.findByRole('button', { name: 'Check again' });
+      expect(document.activeElement).toBe(check);
+      expect(dialog.queryByRole('button', { name: 'Add again' })).toBeNull();
+      expect(dialog.getByLabelText('Title').matches(':disabled')).toBe(true);
+    });
+
+    it('keeps the draft and sends it again only after an explicit choice', async () => {
+      const user = userEvent.setup();
+      await screen.findByText('Role cards');
+      api.post.mockRejectedValueOnce(lost).mockResolvedValueOnce({ data: { id: '4' } });
+      const dialog = await addNotes(user);
+      await user.click(await dialog.findByRole('button', { name: 'Add again' }));
       expect(api.post).toHaveBeenCalledTimes(1);
+      expect(dialog.getByRole('alert').textContent).toContain('second copy');
+      expect((dialog.getByLabelText('Title') as HTMLInputElement).value).toBe('Notes');
+      await user.click(dialog.getByRole('button', { name: 'Add material' }));
+      expect(await screen.findByText('Added “Notes”.')).toBeTruthy();
+      expect(api.post).toHaveBeenCalledTimes(2);
     });
   });
 

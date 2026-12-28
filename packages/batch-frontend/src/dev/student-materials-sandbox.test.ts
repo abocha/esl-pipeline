@@ -49,7 +49,7 @@ it('rehearses each failure once, in order', async () => {
   expect([await get(), await get()]).toEqual([503, seeded]);
   // Stored, but neither the response nor the next list request arrives.
   expect([await save(), await get(), await get()]).toEqual([0, 503, seeded + 1]);
-  // Never stored.
-  expect([await save(), await get()]).toEqual([0, seeded + 1]);
-  expect([await save(), await get(), await get()]).toEqual([201, 503, seeded + 2]);
+  // Stored late, after the list has already been checked once.
+  expect([await save(), await get(), await get()]).toEqual([0, seeded + 1, seeded + 2]);
+  expect([await save(), await get(), await get()]).toEqual([201, 503, seeded + 3]);
 });

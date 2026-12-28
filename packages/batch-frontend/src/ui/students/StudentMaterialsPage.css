@@ -340,7 +340,7 @@
 .sm-footer .product-button {
   flex: none;
 }
-.sm-footer > .product-button {
+.sm-footer > small + .product-button {
   margin-left: auto;
 }
 
@@ -364,6 +364,10 @@
   }
 }
 @media (max-width: 520px) {
+  /* Two choices: give the message its own line. */
+  .sm-footer small:has(+ [type="button"]) {
+    flex-basis: 100%;
+  }
   .sm-heading h2 {
     font-size: 1.4rem;
   }

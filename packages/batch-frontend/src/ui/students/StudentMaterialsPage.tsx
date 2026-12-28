@@ -57,24 +57,6 @@ function linkProblem(value: string): string {
     : '';
 }
 
-type NewMaterial = {
-  title: string;
-  category: string;
-  lessonIds: string[];
-  url: string | null;
-  file?: File;
-};
-
-function sameMaterial(a: NewMaterial, b: NewMaterial): boolean {
-  return (
-    a.title === b.title &&
-    a.category === b.category &&
-    a.url === b.url &&
-    a.file === b.file &&
-    a.lessonIds.join() === b.lessonIds.join()
-  );
-}
-
 /** No answer, or a server/proxy error: the change may or may not have been stored. */
 function outcomeUnknown(cause: unknown): boolean {
   const status = isAxiosError(cause) ? cause.response?.status : undefined;
@@ -288,10 +270,10 @@ function Composer({
   // The list on the page may no longer match the server after an unclear or stale save.
   const [recheck, setRecheck] = useState(false);
   const [discarding, setDiscarding] = useState(false);
-  // Creating cannot be undone or safely repeated, so an unclear attempt is looked up, not resent.
-  const [attempt, setAttempt] = useState<NewMaterial>();
-  const [unverified, setUnverified] = useState(false);
-  const knownIds = useRef(new Set(materials.map(({ id }) => id)));
+  // A create without a clear answer stays uncertain: a matching item can come from another tab, and
+  // a missing one can still arrive. The list only helps the tutor decide.
+  const [unclear, setUnclear] = useState<'unchecked' | 'missing' | 'match'>();
+  const timezone = useWorkspaceTimezone();
   const lessonSearch = useRef<HTMLInputElement>(null);
   const submitButton = useRef<HTMLButtonElement>(null);
   const lastFocus = useRef<HTMLElement | null>(null);
@@ -335,92 +317,71 @@ function Composer({
     category !== 'reference';
   function requestClose() {
     if (paused) return;
-    if (unverified && attempt)
+    if (unclear)
       close(
         true,
-        `“${attempt.title}” may already have been added. Look for it in the list before adding it again.`,
+        `“${name}” may already have been added. Look for it in the list before adding it again.`,
       );
     else if (changed) setDiscarding(true);
     else close(recheck);
   }
+  const linkHref = kind === 'link' && URL.canParse(url.trim()) ? new URL(url.trim()).href : null;
   function newMaterialProblem() {
     const source =
       kind === 'link' ? linkProblem(url.trim()) : file ? fileProblem(file) : 'Choose a file.';
     return source || (name ? '' : 'Enter a title.');
   }
-  /** Returns whether the earlier attempt is missing from the list, so sending is allowed. */
-  async function attemptIsMissing(previous: NewMaterial, next: NewMaterial): Promise<boolean> {
+  async function lookForMaterial() {
     setSaving('Checking…');
-    let found: StudentMaterial | undefined;
     try {
       const { data } = await apiClient.get<Data>(path, { timeout: 15_000 });
-      found = data.materials.find(
+      const match = data.materials.find(
         (m) =>
-          !knownIds.current.has(m.id) &&
-          m.title === previous.title &&
-          m.category === previous.category &&
-          m.url === previous.url,
+          !materials.some(({ id }) => id === m.id) &&
+          m.title === name &&
+          m.category === category &&
+          m.url === linkHref,
+      );
+      setUnclear(match ? 'match' : 'missing');
+      setError(
+        match
+          ? `“${name}”, added ${formatTutorTime(match.createdAt, timezone, lessonDateOptions, 'en-GB')}, is in the list and may be this one.`
+          : `“${name}” isn’t in the list yet. It may still appear.`,
       );
     } catch {
-      setUnverified(true);
-      setError('We couldn’t confirm whether this was added. Check again before you continue.');
-      return false;
+      setUnclear('unchecked');
+      setError('We couldn’t confirm whether this was added.');
     }
-    setUnverified(false);
-    if (!found) return true;
-    if (sameMaterial(previous, next)) {
-      saved(`Added “${previous.title}”.`);
-      return false;
-    }
-    // The form has changed since, so let the tutor decide whether they still want this one.
-    knownIds.current.add(found.id);
-    setAttempt(undefined);
-    setRecheck(true);
-    setError(`“${previous.title}” was already added. Adding this creates a second material.`);
-    return false;
   }
   async function create() {
-    const next: NewMaterial = {
-      title: name,
-      category,
-      lessonIds: selected,
-      url: kind === 'link' ? new URL(url.trim()).href : null,
-      file: kind === 'file' ? file : undefined,
-    };
-    const missing = `“${next.title}” isn’t in the list. Try adding it again.`;
-    if (attempt) {
-      if (!(await attemptIsMissing(attempt, next))) return;
-      if (unverified) {
-        setError(missing);
-        return;
-      }
-    }
-    setSaving('Saving…');
-    const { file: upload, url: link, ...metadata } = next;
+    const metadata = { title: name, category, lessonIds: selected };
     try {
-      if (upload) {
+      if (linkHref) await apiClient.post(path, { ...metadata, url: linkHref });
+      else {
         const body = new FormData();
         body.append('metadata', JSON.stringify(metadata));
-        body.append('file', upload);
+        body.append('file', file!);
         await apiClient.post(path, body, { headers: { 'Content-Type': 'multipart/form-data' } });
-      } else await apiClient.post(path, { ...metadata, url: link });
+      }
     } catch (cause) {
       if (!outcomeUnknown(cause)) throw cause;
-      setAttempt(next);
-      if (await attemptIsMissing(next, next)) setError(missing);
+      setRecheck(true);
+      await lookForMaterial();
       return;
     }
-    saved(`Added “${next.title}”.`);
+    saved(`Added “${name}”.`);
   }
   async function save(event: FormEvent) {
     event.preventDefault();
     if (paused) return;
+    if (unclear === 'match') return requestClose();
     const problem = editing === 'new' ? newMaterialProblem() : '';
     setError(problem);
     if (problem) return;
     setSaving('Saving…');
     try {
-      if (editing === 'new') await create();
+      if (unclear) await lookForMaterial();
+      else if (editing === 'new') await create();
       else {
         await apiClient.put(path + '/' + editing.id + '/lessons', { lessonIds: selected });
         saved('Lesson links saved.');
@@ -469,7 +430,7 @@ function Composer({
           else requestClose();
         }}
       >
-        <fieldset disabled={paused || unverified} className="sm-fields">
+        <fieldset disabled={paused || Boolean(unclear)} className="sm-fields">
           {editing === 'new' && (
             <>
               <div className="sm-source" role="group" aria-label="Source">
@@ -613,9 +574,28 @@ function Composer({
                     ? 'The learner sees this immediately. You can’t rename or remove it later.'
                     : 'Unlinked items stay in Materials.')}
               </small>
+              {(unclear === 'missing' || unclear === 'match') && !saving && (
+                <ProductButton
+                  type="button"
+                  variant="secondary"
+                  onClick={() => {
+                    submitButton.current?.focus();
+                    setUnclear(undefined);
+                    setError('Adding again may create a second copy that you can’t remove.');
+                  }}
+                >
+                  Add again
+                </ProductButton>
+              )}
               <ProductButton ref={submitButton} type="submit" busy={Boolean(saving)}>
                 {saving ??
-                  (unverified ? 'Check again' : editing === 'new' ? 'Add material' : 'Save links')}
+                  (unclear
+                    ? unclear === 'match'
+                      ? 'View list'
+                      : 'Check again'
+                    : editing === 'new'
+                      ? 'Add material'
+                      : 'Save links')}
               </ProductButton>
             </>
           )}
