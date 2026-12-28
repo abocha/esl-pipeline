@@ -55,34 +55,29 @@ Use the runtime blocks in this order:
 - Use typed fields and preserve the learner and source context.
 `;
 
-type PendingDecision = { kind: 'discard' | 'archive'; resolve: (confirmed: boolean) => void };
+interface DecisionSpec {
+  title: string;
+  body: string;
+  confirmLabel: string;
+  cancelLabel: string;
+  destructive: boolean;
+}
+type PendingDecision = DecisionSpec & { resolve: (confirmed: boolean) => void };
 
 function PromptDecisionDialog({
-  kind,
-  templateLabel,
-  dirty,
+  spec,
   onDecide,
 }: {
-  kind: PendingDecision['kind'];
-  templateLabel: string;
-  dirty: boolean;
+  spec: DecisionSpec;
   onDecide: (confirmed: boolean) => void;
 }) {
   const safeActionRef = useRef<HTMLButtonElement>(null);
-  // The native modal focuses its close button first; start on the non-destructive choice.
+  // The native modal focuses its close button first; start on the choice that changes nothing.
   useEffect(() => safeActionRef.current?.focus(), []);
-  const archive = kind === 'archive';
   return (
-    <StudioV2Dialog
-      title={archive ? `Archive ${templateLabel}?` : 'Discard unsaved changes?'}
-      onClose={() => onDecide(false)}
-    >
+    <StudioV2Dialog title={spec.title} onClose={() => onDecide(false)}>
       <div className="studio-v2-dialog__body">
-        <p>
-          {archive
-            ? `Revision history will be preserved.${dirty ? ' Unsaved edits will be discarded.' : ''}`
-            : `Your edits to ${templateLabel} have not been saved.`}
-        </p>
+        <p>{spec.body}</p>
         <div className="studio-v2-dialog__actions">
           <ProductButton
             ref={safeActionRef}
@@ -90,10 +85,14 @@ function PromptDecisionDialog({
             variant="secondary"
             onClick={() => onDecide(false)}
           >
-            {archive ? 'Cancel' : 'Keep editing'}
+            {spec.cancelLabel}
           </ProductButton>
-          <ProductButton type="button" variant="danger" onClick={() => onDecide(true)}>
-            {archive ? 'Archive template' : 'Discard changes'}
+          <ProductButton
+            type="button"
+            variant={spec.destructive ? 'danger' : 'primary'}
+            onClick={() => onDecide(true)}
+          >
+            {spec.confirmLabel}
           </ProductButton>
         </div>
       </div>
@@ -151,10 +150,10 @@ export const PromptTemplatesPage: React.FC = () => {
   const templateDirtyRef = useRef(templateDirty);
   templateDirtyRef.current = templateDirty;
 
-  const askDecision = useCallback((kind: PendingDecision['kind']): Promise<boolean> => {
+  const askDecision = useCallback((spec: DecisionSpec): Promise<boolean> => {
     if (decisionRef.current) return Promise.resolve(false);
     return new Promise<boolean>((resolve) => {
-      decisionRef.current = { kind, resolve };
+      decisionRef.current = { ...spec, resolve };
       setDecision(decisionRef.current);
     });
   }, []);
@@ -168,10 +167,38 @@ export const PromptTemplatesPage: React.FC = () => {
 
   useEffect(() => () => decisionRef.current?.resolve(false), []);
 
+  const selectedTemplateLabelRef = useRef(selectedTemplateLabel);
+  selectedTemplateLabelRef.current = selectedTemplateLabel || 'this template';
   const confirmDiscardDirty = useCallback(
-    async (): Promise<boolean> => !templateDirtyRef.current || askDecision('discard'),
+    async (): Promise<boolean> =>
+      !templateDirtyRef.current ||
+      askDecision({
+        title: 'Discard unsaved changes?',
+        body: `Your edits to ${selectedTemplateLabelRef.current} have not been saved.`,
+        confirmLabel: 'Discard changes',
+        cancelLabel: 'Keep editing',
+        destructive: true,
+      }),
     [askDecision],
   );
+  const unsavedNote = () => (templateDirtyRef.current ? ' Unsaved edits will be discarded.' : '');
+  /** These actions change what every new prompt package for this template uses. */
+  const confirmActivation = (title: string, body: string, confirmLabel: string) =>
+    askDecision({
+      title,
+      body: `${body}${unsavedNote()}`,
+      confirmLabel,
+      cancelLabel: 'Cancel',
+      destructive: false,
+    });
+  const activeLabel = () => controlPlane?.active?.versionLabel;
+  const revisionLabel = (revisionId: string) => {
+    const listed = revisions.find((revision) => revision.id === revisionId);
+    if (listed) return getRevisionLabel(listed);
+    const shipped = controlPlane?.shipped?.matchingRevision;
+    return shipped?.id === revisionId ? shipped.versionLabel : 'this revision';
+  };
+  const replacing = () => (activeLabel() ? ` instead of ${activeLabel()}` : '');
 
   // Workspace links, history navigation and logout all consult this guard through the shell.
   useAssignmentNavigationGuard(confirmDiscardDirty);
@@ -406,7 +433,13 @@ export const PromptTemplatesPage: React.FC = () => {
 
   const handleRestoreRevision = async (revisionId: string) => {
     if (!selectedTemplateId) return;
-    if (!(await confirmDiscardDirty())) return;
+    const label = revisionLabel(revisionId);
+    const confirmed = await confirmActivation(
+      `Restore ${label}?`,
+      `This adds a new active revision with the content of ${label}. New prompt packages for ${selectedTemplateLabelRef.current} will use it${replacing()}.`,
+      'Restore',
+    );
+    if (!confirmed) return;
 
     setBusy('restoring');
     setError(null);
@@ -434,7 +467,13 @@ export const PromptTemplatesPage: React.FC = () => {
 
   const handleActivateRevision = async (revisionId: string) => {
     if (!selectedTemplateId) return;
-    if (!(await confirmDiscardDirty())) return;
+    const label = revisionLabel(revisionId);
+    const confirmed = await confirmActivation(
+      `Activate ${label}?`,
+      `New prompt packages for ${selectedTemplateLabelRef.current} will use ${label}${replacing()}.`,
+      `Activate ${label}`,
+    );
+    if (!confirmed) return;
 
     setBusy('activating');
     setError(null);
@@ -453,7 +492,12 @@ export const PromptTemplatesPage: React.FC = () => {
 
   const handleImportAndActivate = async () => {
     if (!selectedTemplateId || isBusy) return;
-    if (!(await confirmDiscardDirty())) return;
+    const confirmed = await confirmActivation(
+      'Import and activate shipped content?',
+      `New prompt packages for ${selectedTemplateLabelRef.current} will use the shipped content${replacing()}.`,
+      'Import & activate',
+    );
+    if (!confirmed) return;
     setBusy('activating');
     setError(null);
     setSuccess(null);
@@ -479,7 +523,14 @@ export const PromptTemplatesPage: React.FC = () => {
 
   const handleArchiveTemplate = async () => {
     if (!selectedTemplateId) return;
-    if (!(await askDecision('archive'))) return;
+    const confirmed = await askDecision({
+      title: `Archive ${selectedTemplateLabelRef.current}?`,
+      body: `New prompt packages cannot use it until a revision is activated again. Revision history is preserved.${unsavedNote()}`,
+      confirmLabel: 'Archive template',
+      cancelLabel: 'Cancel',
+      destructive: true,
+    });
+    if (!confirmed) return;
 
     const archivedId = selectedTemplateId;
     setBusy('archiving');
@@ -503,6 +554,16 @@ export const PromptTemplatesPage: React.FC = () => {
 
   const handleMakeDefaultTemplate = async () => {
     if (!selectedTemplateId) return;
+    const previous = templates.find((template) => template.id === defaultTemplateId)?.label;
+    // The editor is not reloaded, so a draft is kept.
+    const confirmed = await askDecision({
+      title: `Make ${selectedTemplateLabelRef.current} the default?`,
+      body: `New assignments will use ${selectedTemplateLabelRef.current} by default${previous ? ` instead of ${previous}` : ''}.`,
+      confirmLabel: 'Make default',
+      cancelLabel: 'Cancel',
+      destructive: false,
+    });
+    if (!confirmed) return;
 
     setBusy('defaulting');
     setError(null);
@@ -828,14 +889,7 @@ export const PromptTemplatesPage: React.FC = () => {
           </section>
         </div>
       </div>
-      {decision ? (
-        <PromptDecisionDialog
-          kind={decision.kind}
-          templateLabel={selectedTemplateLabel || 'this template'}
-          dirty={templateDirty}
-          onDecide={settleDecision}
-        />
-      ) : null}
+      {decision ? <PromptDecisionDialog spec={decision} onDecide={settleDecision} /> : null}
     </section>
   );
 };

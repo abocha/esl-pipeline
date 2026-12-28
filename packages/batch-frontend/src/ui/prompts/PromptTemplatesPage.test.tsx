@@ -290,6 +290,11 @@ describe('PromptTemplatesPage', () => {
     });
     await screen.findByDisplayValue('ALTERNATE TEMPLATE');
     await user.click(screen.getByRole('button', { name: /Make Default/i }));
+    const dialog = screen.getByRole('dialog', { name: 'Make Alternate Homework the default?' });
+    expect(dialog.textContent).toContain(
+      'New assignments will use Alternate Homework by default instead of Default Homework.',
+    );
+    await user.click(within(dialog).getByRole('button', { name: 'Make default' }));
 
     await waitFor(() => {
       expect(apiMocks.setDefaultTemplateContent).toHaveBeenCalledWith('hw/alternate.md');
@@ -553,6 +558,12 @@ describe('PromptTemplatesPage', () => {
 
     const revisionList = await screen.findByLabelText(/Template revisions/i);
     await user.click(within(revisionList).getByRole('button', { name: /^Restore$/i }));
+    expect(apiMocks.restoreTemplateRevision).not.toHaveBeenCalled();
+    await user.click(
+      within(screen.getByRole('dialog', { name: 'Restore v1?' })).getByRole('button', {
+        name: 'Restore',
+      }),
+    );
 
     await waitFor(() => {
       expect(apiMocks.restoreTemplateRevision).toHaveBeenCalledWith('hw/default.md', 'revision-1');
@@ -562,6 +573,11 @@ describe('PromptTemplatesPage', () => {
 
     await user.click(within(revisionList).getByText(/More actions/i));
     await user.click(within(revisionList).getByRole('button', { name: /Activate v1/i }));
+    await user.click(
+      within(screen.getByRole('dialog', { name: 'Activate v1?' })).getByRole('button', {
+        name: 'Activate v1',
+      }),
+    );
 
     await waitFor(() => {
       expect(apiMocks.activateTemplateRevision).toHaveBeenCalledWith('hw/default.md', 'revision-1');

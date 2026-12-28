@@ -309,7 +309,8 @@ Admins open Administration → Homework (`/admins`) for the global model switch,
 organization quota. The prompt editor stays at `/admin/prompts`. The dev-only mock-auth scenario
 `/admins?sandboxScenario=homework-admin` uses synthetic data and resets the switch on reload.
 Choosing another model opens an inline confirmation that names both models and that the switch
-applies to every user; Cancel has initial focus and Escape closes it. If the switch response is
+applies to every user's new generations; Cancel has initial focus and Escape closes it. A run
+snapshots the model when it starts, so runs already started keep their model. If the switch response is
 lost, the page re-reads and shows the model the server saved. Quota groups show «Нет данных» unless
 OpenAI reported figures, a failed quota request is reported separately from OpenAI being
 unavailable, and a group above its daily limit shows the excess.
@@ -503,8 +504,12 @@ asset and performs the import and normal activation. Success refreshes active/sh
 history. Failure also refreshes persisted state and shows an actionable error; an imported draft
 remains available for explicit activation if only the import completed.
 Unsaved editor content is protected by a product dialog (**Keep editing** focused) before template
-switching, refresh, create, restore, activation, workspace navigation, router history and logout,
-and by the browser's leave prompt on reload or tab close. Archive asks in the same dialog style.
+switching, refresh, create, workspace navigation, router history and logout, and by the browser's
+leave prompt on reload or tab close. Activate, Restore, Import & activate, Make default and Archive
+change what new prompt packages or new assignments use, so each asks first in one dialog (Cancel
+focused) that names the revision or template and notes when unsaved edits would be discarded.
+Inspect, Load older revisions and Save do not ask; the editor already states that saving activates.
+The `prompt-editor` sandbox scenario handles Activate and Restore with backend-like history.
 
 ## Validation
 

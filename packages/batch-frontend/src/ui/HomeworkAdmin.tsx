@@ -233,7 +233,7 @@ export default function HomeworkAdmin() {
             Редактор промптов
           </Link>
         </div>
-        <p>Для всех пользователей. Уже запущенные задания закончатся на прежней модели.</p>
+        <p>Действует на новые генерации всех пользователей.</p>
         <div className="hw-models">
           {HOMEWORK_MODELS.map((model) => (
             <button
@@ -266,8 +266,8 @@ export default function HomeworkAdmin() {
             }}
           >
             <p>
-              Переключить генерацию на {names[pendingModel]} для всех пользователей? Уже запущенные
-              задания закончатся на {names[data.model]}.
+              Переключить новые генерации всех пользователей на {names[pendingModel]}? Уже начатые
+              генерации останутся на {names[data.model]}.
             </p>
             <div className="hw-models">
               <button ref={cancelSwitchButton} type="button" disabled={busy} onClick={closeSwitch}>

@@ -1364,6 +1364,19 @@ export function createFrontendSandboxApiAdapter(
         .find(({ id }) => path === `${promptTemplatePath}/revisions/${id}`);
       if (revision) return responseFor(config, revision);
     }
+    const revisionAction =
+      promptEditor && method === 'post'
+        ? path.match(/^\/templates\/[^/]+\/revisions\/([^/]+)\/(activate|restore)$/)
+        : null;
+    if (promptEditor && revisionAction && path.startsWith(`${promptTemplatePath}/`)) {
+      const [, revisionId, action] = revisionAction;
+      await delaySandboxResponse();
+      const result =
+        action === 'activate'
+          ? promptEditor.activateRevision(decodeURIComponent(revisionId!))
+          : promptEditor.restoreRevision(decodeURIComponent(revisionId!));
+      if (result) return responseFor(config, result);
+    }
     if (promptEditor && method === 'put' && path === promptTemplatePath) {
       const { content } = readRequestBody(config.data);
       if (typeof content !== 'string')

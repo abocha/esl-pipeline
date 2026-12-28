@@ -131,6 +131,45 @@ describe('PromptTemplatesPage unsaved draft protection', () => {
     expect(afterEdit.defaultPrevented).toBe(true);
   });
 
+  it('asks once before an activation that would also discard the draft', async () => {
+    const user = userEvent.setup();
+    api.listTemplateRevisions.mockResolvedValue({
+      items: [{ ...state.active, status: 'active', versionNumber: 1 }],
+      total: 1,
+    });
+    renderInShell();
+    await editDraft(user);
+
+    const revisions = screen.getByLabelText('Template revisions');
+    await user.click(within(revisions).getByRole('button', { name: 'Restore' }));
+    const dialogs = screen.getAllByRole('dialog');
+    expect(dialogs).toHaveLength(1);
+    expect(dialogs[0]!.textContent).toContain('Unsaved edits will be discarded.');
+    expect(document.activeElement).toBe(
+      within(dialogs[0]!).getByRole('button', { name: 'Cancel' }),
+    );
+    await user.click(within(dialogs[0]!).getByRole('button', { name: 'Cancel' }));
+
+    expect(api.restoreTemplateRevision).not.toHaveBeenCalled();
+    expect(screen.getByDisplayValue('UNSAVED DRAFT')).toBeTruthy();
+  });
+
+  it('does not ask before inspecting a revision', async () => {
+    const user = userEvent.setup();
+    api.listTemplateRevisions.mockResolvedValue({
+      items: [{ ...state.active, status: 'active', versionNumber: 1 }],
+      total: 1,
+    });
+    api.getTemplateRevision.mockResolvedValue({ ...state.active, content: 'OLDER PROMPT' });
+    renderInShell();
+    await editDraft(user);
+
+    await user.click(screen.getByRole('button', { name: 'Inspect v1' }));
+    expect(await screen.findByLabelText('Active vs v1 diff')).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByDisplayValue('UNSAVED DRAFT')).toBeTruthy();
+  });
+
   it('confirms archive in a product dialog with Cancel focused', async () => {
     const user = userEvent.setup();
     const confirmSpy = vi.spyOn(window, 'confirm');
@@ -139,6 +178,7 @@ describe('PromptTemplatesPage unsaved draft protection', () => {
 
     await user.click(screen.getByRole('button', { name: 'Archive Template' }));
     const dialog = await screen.findByRole('dialog', { name: 'Archive Fixture prompt?' });
+    expect(dialog.textContent).toContain('New prompt packages cannot use it');
     expect(within(dialog).getByText(/unsaved edits will be discarded/i)).toBeTruthy();
     expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Cancel' }));
     // jsdom has no native Escape-to-cancel; dispatch the dialog's cancel event instead.

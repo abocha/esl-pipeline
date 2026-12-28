@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -19,6 +19,15 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock('../../utils/api', () => api);
 let state: TemplateControlPlaneDto;
+
+async function confirmDialog(
+  user: ReturnType<typeof userEvent.setup>,
+  title: string,
+  action: string,
+) {
+  const dialog = await screen.findByRole('dialog', { name: title });
+  await user.click(within(dialog).getByRole('button', { name: action }));
+}
 beforeEach(() => {
   vi.clearAllMocks();
   const metadata = {
@@ -172,6 +181,12 @@ describe('prompt control plane workflow', () => {
     expect(container.querySelector('.prompt-control-editor')?.hasAttribute('open')).toBe(false);
     expect(api.activateTemplateRevision).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'Activate shipped v17' }));
+    const dialog = screen.getByRole('dialog', { name: 'Activate v17?' });
+    expect(dialog.textContent).toContain(
+      'New prompt packages for Homework will use v17 instead of v14.',
+    );
+    expect(api.activateTemplateRevision).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole('button', { name: 'Activate v17' }));
     await waitFor(() =>
       expect(api.activateTemplateRevision).toHaveBeenCalledWith('template.md', 'shipped'),
     );
@@ -200,7 +215,7 @@ describe('prompt control plane workflow', () => {
     expect(api.importAndActivateShippedTemplate).not.toHaveBeenCalled();
   });
 
-  it('imports and activates in one click and refreshes shipped, active, and history', async () => {
+  it('imports and activates after confirmation and refreshes shipped, active, and history', async () => {
     const previous = state.active;
     const imported = state.shipped!.matchingRevision!;
     state.shipped!.matchingRevision = null;
@@ -227,6 +242,8 @@ describe('prompt control plane workflow', () => {
     render(<PromptTemplatesPage />);
     const button = await screen.findByRole('button', { name: 'Import & activate' });
     await user.click(button);
+    expect(api.importAndActivateShippedTemplate).not.toHaveBeenCalled();
+    await confirmDialog(user, 'Import and activate shipped content?', 'Import & activate');
     expect((button as HTMLButtonElement).disabled).toBe(true);
     expect(api.importAndActivateShippedTemplate).toHaveBeenCalledExactlyOnceWith('template.md');
     complete();
@@ -250,6 +267,7 @@ describe('prompt control plane workflow', () => {
     const user = userEvent.setup();
     render(<PromptTemplatesPage />);
     await user.click(await screen.findByRole('button', { name: 'Import & activate' }));
+    await confirmDialog(user, 'Import and activate shipped content?', 'Import & activate');
     expect(
       await screen.findByText('Imported v17 but activation failed. Retry activation.'),
     ).toBeTruthy();
@@ -267,6 +285,7 @@ describe('prompt control plane workflow', () => {
     const user = userEvent.setup();
     render(<PromptTemplatesPage />);
     await user.click(await screen.findByRole('button', { name: 'Import & activate' }));
+    await confirmDialog(user, 'Import and activate shipped content?', 'Import & activate');
     expect(
       await screen.findByText(
         'Import and activation completed, but persisted state could not be refreshed. Reload the page.',

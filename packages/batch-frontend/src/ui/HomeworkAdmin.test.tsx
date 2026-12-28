@@ -56,8 +56,9 @@ describe('HomeworkAdmin model switch', () => {
     expect(api.updateHomeworkModel).not.toHaveBeenCalled();
     const confirmation = screen.getByRole('group', { name: 'Подтверждение смены модели' });
     expect(confirmation.textContent).toContain('Sol 6.1');
-    expect(confirmation.textContent).toContain('для всех пользователей');
-    expect(confirmation.textContent).toContain('Astra 6.3');
+    expect(confirmation.textContent).toContain('всех пользователей');
+    // The backend snapshots the model when a run starts (startHomeworkRun).
+    expect(confirmation.textContent).toContain('Уже начатые генерации останутся на Astra 6.3');
     const cancel = within(confirmation).getByRole('button', { name: 'Отмена' });
     expect(document.activeElement).toBe(cancel);
 
