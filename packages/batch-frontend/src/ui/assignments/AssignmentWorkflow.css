@@ -141,6 +141,10 @@
   border-radius: var(--cs-radius-surface);
   background: var(--cs-surface);
 }
+.assignment-workflow__alert {
+  margin: 0 0 1rem;
+  color: var(--cs-error);
+}
 /* Focus lands here when the step changes; the canvas itself is not a control. */
 .assignment-workflow__canvas:focus {
   outline: none;

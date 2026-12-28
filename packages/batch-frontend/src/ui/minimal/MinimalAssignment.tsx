@@ -398,6 +398,7 @@ export const MinimalAssignment: React.FC = () => {
     null,
   );
   const [scheduleSurfaceError, setScheduleSurfaceError] = useState<string | null>(null);
+  const [scheduleRefresh, setScheduleRefresh] = useState(0);
   const [lessonRetry, setLessonRetry] = useState(0);
   const [exactLinkedLesson, setExactLinkedLesson] = useState<{
     studentId: string;
@@ -1465,6 +1466,18 @@ export const MinimalAssignment: React.FC = () => {
         // The tutor may have left while this was saving. Do not rewrite the next page's URL.
         if (!mountedRef.current) return;
         if (!setActiveAssignmentSession(created)) return;
+        if (linkedLessonId) {
+          // This start may have completed the lesson. Drop what was loaded before it and read again.
+          setScheduleSurface(null);
+          setScheduleRefresh((count) => count + 1);
+          void getStudentLesson(studentId, linkedLessonId)
+            .then((lesson) =>
+              setExactLinkedLesson((shown) =>
+                shown?.lesson?.id === lesson.id ? { studentId, lesson } : shown,
+              ),
+            )
+            .catch(() => {});
+        }
         if (studioV2) replaceEntryQueryWithSession(created.id);
         else clearAssignmentResumeQuery();
         setEntrySummary({ learnerName: learner.name, state: 'unfinished', origin: 'new' });
@@ -1873,6 +1886,7 @@ export const MinimalAssignment: React.FC = () => {
     void loadStudentOptions();
   }, [loadJobOptions, loadPromptOptions, loadStudentOptions]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a confirmed start asks for a fresh schedule.
   useEffect(() => {
     const studentId = source.selectedStudentId.trim();
     if (!studentId) {
@@ -1902,7 +1916,7 @@ export const MinimalAssignment: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [source.selectedStudentId, timezone, reconcileTimezone]);
+  }, [source.selectedStudentId, timezone, reconcileTimezone, scheduleRefresh]);
 
   useEffect(() => {
     if (!jobStatus?.jobId || !isActivelyProcessingJobState(jobStatus.state)) return;
@@ -3277,6 +3291,8 @@ export const MinimalAssignment: React.FC = () => {
   useAssignmentNavigationGuard(flushAssignmentRecoveryForNavigation);
   const chooseAnotherStudent = async () => {
     if (startingAssignmentRef.current || !(await flushAssignmentRecoveryForNavigation())) return;
+    // An unsettled start may have saved work that the loaded list does not show yet.
+    if (studentConfirmationRequestRef.current) void resumeLoadResumeJobs();
     resetForNewAssignment('');
     replaceEntryContext();
     setAssignmentSaveState('idle');
@@ -3754,7 +3770,9 @@ export const MinimalAssignment: React.FC = () => {
       >
         {chargeReview}
         {activeStep === 'student' && assignmentRecoveryError ? (
-          <p role="alert">{assignmentRecoveryError}</p>
+          <p role="alert" className="assignment-workflow__alert">
+            {assignmentRecoveryError}
+          </p>
         ) : null}
         <div
           className="assignment-workflow__step-mount"
@@ -3799,8 +3817,8 @@ export const MinimalAssignment: React.FC = () => {
             onEnterNew={() => setEntryView('new')}
             onChangeChoice={() => {
               if (scheduleFollowupContext.startNew) replaceEntryContext();
-              // An unsettled start may have saved work that the loaded list does not show yet.
-              if (studioV2 && studentConfirmationRequestRef.current) void resume.loadResumeJobs();
+              // A start left unsettled may have finished since the list was loaded.
+              if (studioV2) void resume.loadResumeJobs();
               setEntryView('choice');
             }}
             onSelectRecent={resume.setSelectedResumeJobId}

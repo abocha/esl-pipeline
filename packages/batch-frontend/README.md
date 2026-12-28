@@ -212,6 +212,7 @@ Canonical behavior and current status live in:
     - With `VITE_CALM_STUDIO_V2=true`, open `/day?sandboxScenario=lesson-workflow` to walk one
       fictional teaching week from Schedule lesson through the lesson to starting or resuming its
       assignment, up to Create. Changes stay in memory and a reload resets them.
+      Add `&loseStart=1` to save the first lesson start but lose its response.
     - With `VITE_CALM_STUDIO_V2=true`, open
       `/students/student-alex/schedule?sandboxScenario=calendar-setup#teaching-calendar` to try the
       integrated Calendar drawer with a fictional account, calendar selection and lesson setup.

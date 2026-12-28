@@ -39,7 +39,8 @@ let sandboxFirstProfileLessonMemoryHealthPolls = 0;
 
 function responseFor(config: InternalAxiosRequestConfig, data: unknown): AxiosResponse {
   return {
-    data,
+    // Like a real response, this cannot change under the page when the fixtures do.
+    data: structuredClone(data),
     status: 200,
     statusText: 'OK',
     headers: {},
@@ -1307,6 +1308,9 @@ export function createFrontendSandboxApiAdapter(
     (calendarPreview &&
       new URLSearchParams(window.location.search).get('calendarPreview') === 'authorized');
   let calendarSelected = Boolean(workflow);
+  /** `&loseStart=1` saves the first lesson start but loses its reply and both client replays. */
+  let lostStartReplies =
+    workflow && new URLSearchParams(window.location.search).get('loseStart') === '1' ? 3 : 0;
   let demoLastSyncedAt: string | null = workflow ? new Date().toISOString() : null;
   let demoBooking = {
     version: null as string | null,
@@ -1957,6 +1961,10 @@ export function createFrontendSandboxApiAdapter(
           confirmed: { student: { studentId }, source: null, context: null, create: null },
         });
         workflow.startHomework(String(lessonId), session);
+        if (lostStartReplies > 0) {
+          lostStartReplies -= 1;
+          throw scenarioErrorFor(config, 'Synthetic lost response: the start was saved.');
+        }
         return responseFor(config, session);
       }
       if (method === 'get' && path === '/user/assignment-sessions') {

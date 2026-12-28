@@ -64,6 +64,9 @@ export function createLessonWorkflowSandbox() {
     ...patch,
   });
   const at = (day: number, hour: number) => midnight + day * DAY_MS + hour * 3_600_000;
+  // At any hour the walkthrough needs one lesson that has ended but is not completed.
+  const halfHour = 1_800_000;
+  const justEnded = Math.min(at(0, 11), Math.floor((now - 3 * halfHour) / halfHour) * halfHour);
   const lessons = [
     lesson('student-alex', at(-7, 11), {
       status: 'completed',
@@ -79,7 +82,7 @@ export function createLessonWorkflowSandbox() {
         assignmentSessionId: LESSON_WORKFLOW_RESUME_SESSION,
       }),
     }),
-    lesson('student-alex', at(0, 11), { title: 'Travel plans' }),
+    lesson('student-alex', justEnded, { title: 'Travel plans' }),
     lesson('student-cora', at(0, 18), { title: 'Asking for clarification' }),
     lesson('student-alex', at(1, 11)),
     lesson('student-cora', at(3, 15)),

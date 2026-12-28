@@ -115,6 +115,51 @@ describe('V2 assignment intent', () => {
     );
   });
 
+  it.each([true, false])(
+    'shows the lesson this start completed, not the schedule loaded before it (schedule reloads: %s)',
+    async (reloads) => {
+      const completed = { ...lesson, status: 'completed' as const, consumesCredit: false };
+      const confirmed = () => vi.mocked(api.confirmStudentAssignmentSession).mock.calls.length > 0;
+      vi.mocked(api.getStudentLesson).mockImplementation(async () =>
+        confirmed() ? completed : lesson,
+      );
+      vi.mocked(api.getStudentScheduleBillingSurface).mockImplementation(async () => {
+        if (confirmed() && !reloads) throw new Error('Unavailable');
+        return makeScheduleBillingSurface({ lessons: [confirmed() ? completed : lesson] });
+      });
+      const user = open(linked);
+      await user.click(await screen.findByRole('button', { name: chooseSource }));
+      await waitFor(() =>
+        expect(screen.getByRole('link', { name: /^Open the lesson for/ }).textContent).toContain(
+          'Completed',
+        ),
+      );
+      expect(api.confirmStudentAssignmentSession).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('lists work saved by a lost start after Back, without starting it again', async () => {
+    vi.mocked(api.getStudentLesson).mockResolvedValue(lesson);
+    vi.mocked(api.listAssignmentSessions).mockResolvedValue({ sessions: [], total: 0, limit: 20 });
+    vi.mocked(api.confirmStudentAssignmentSession).mockRejectedValueOnce(
+      new Error('Lost response'),
+    );
+    vi.mocked(globalThis.confirm).mockReturnValue(true);
+    const user = open(linked);
+    await user.click(await screen.findByRole('button', { name: chooseSource }));
+    await screen.findByText(/Could not confirm that the assignment was saved/);
+    vi.mocked(api.listAssignmentSessions).mockResolvedValue({
+      sessions: [makeAssignmentSession({ studentId: lesson.studentId, lessonId: lesson.id })],
+      total: 1,
+      limit: 20,
+    });
+    await user.click(screen.getByRole('button', { name: 'Back' }));
+    await user.click(await screen.findByRole('button', { name: 'Change choice' }));
+    await user.click(await screen.findByRole('button', { name: 'Resume recent work' }));
+    await screen.findByRole('radio', { name: /^Alex/ });
+    expect(api.confirmStudentAssignmentSession).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     ['wrong student', { ...lesson, studentId: 'student-bella' }],
     ['wrong lesson', { ...lesson, id: 'lesson-1' }],
