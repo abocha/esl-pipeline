@@ -21,6 +21,7 @@ import assignmentFixture from './assignment-fixture.json';
 import { createBusinessSandbox } from './business-sandbox';
 import type { FrontendSandboxScenario } from './frontend-sandbox';
 import { createProfileMaintenanceSandbox } from './profile-maintenance-sandbox';
+import { createPromptEditorSandbox, sandboxPromptTemplateId } from './prompt-editor-sandbox';
 import { studentActivitySandbox } from './student-activity-sandbox';
 
 const now = '2026-07-03T00:00:00.000Z';
@@ -1335,9 +1336,48 @@ export function createFrontendSandboxApiAdapter(
     },
   };
   let homeworkModel = 'gpt-6.3-astra';
+  const promptEditor =
+    import.meta.env.DEV && scenario === 'prompt-editor' ? createPromptEditorSandbox() : null;
+  const promptTemplatePath = `/templates/${encodeURIComponent(sandboxPromptTemplateId)}`;
+  let initialPromptCatalogDelay: Promise<void> | undefined;
+  let firstPromptSave = true;
   return async (config: InternalAxiosRequestConfig): Promise<AxiosResponse> => {
     const method = (config.method ?? 'get').toLowerCase();
     const path = normalizePath(config.url);
+    if (promptEditor && method === 'get' && path === '/templates/control-plane') {
+      initialPromptCatalogDelay ??= delaySandboxResponse();
+      await initialPromptCatalogDelay;
+      return responseFor(config, promptEditor.catalog());
+    }
+    if (promptEditor && method === 'get' && path === `${promptTemplatePath}/revisions`) {
+      const revisions = promptEditor.revisions();
+      const { limit = 25, offset = 0, order = 'desc' } = config.params ?? {};
+      if (order === 'asc') revisions.reverse();
+      const items = revisions
+        .slice(offset, offset + limit)
+        .map(({ content, ...summary }) => summary);
+      return responseFor(config, { items, total: revisions.length, limit, offset, order });
+    }
+    if (promptEditor && method === 'get' && path.startsWith(`${promptTemplatePath}/revisions/`)) {
+      const revision = promptEditor
+        .revisions()
+        .find(({ id }) => path === `${promptTemplatePath}/revisions/${id}`);
+      if (revision) return responseFor(config, revision);
+    }
+    if (promptEditor && method === 'put' && path === promptTemplatePath) {
+      const { content } = readRequestBody(config.data);
+      if (typeof content !== 'string')
+        throw scenarioErrorFor(config, 'Template content is required.');
+      await delaySandboxResponse();
+      if (firstPromptSave) {
+        firstPromptSave = false;
+        throw scenarioErrorFor(
+          config,
+          'Template storage is temporarily unavailable. Try saving again.',
+        );
+      }
+      return responseFor(config, promptEditor.save(content));
+    }
     if (path === '/admin/homework/model' && method === 'put') {
       homeworkModel = String(readRequestBody(config.data).model);
       return responseFor(config, { model: homeworkModel });
