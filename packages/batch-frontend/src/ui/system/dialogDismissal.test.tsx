@@ -68,6 +68,18 @@ it('keeps editing when Escape answers the discard question, but not while the ke
   expect(discard).not.toHaveBeenCalled();
 });
 
+it('stays open when a file picker inside it is cancelled', () => {
+  const onClose = vi.fn();
+  render(
+    <StudioV2Dialog title="Edit" onClose={onClose}>
+      <input type="file" aria-label="File" />
+    </StudioV2Dialog>,
+  );
+  // Browsers bubble the picker's own cancel event up to the dialog.
+  fireEvent(screen.getByLabelText('File'), new Event('cancel', { bubbles: true }));
+  expect(onClose).not.toHaveBeenCalled();
+});
+
 it('reopens a dialog the browser closed without the app agreeing', () => {
   render(
     <StudioV2Dialog title="Edit" onClose={() => {}}>
