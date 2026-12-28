@@ -216,7 +216,13 @@ describe('lesson homework action across schedule views', () => {
       ],
       [
         'publishing',
-        { jobId: 'j/2', assignmentSessionId: 'other' },
+        { jobId: 'j/2', assignmentSessionId: 'newer', reservedShareSessionId: 'owner/2' },
+        'Resume publishing',
+        '/?sessionId=owner%2F2',
+      ],
+      [
+        'publishing',
+        { jobId: 'j/2', assignmentSessionId: 'other', reservedShareSessionId: null },
         'View publishing status',
         '/?jobId=j%2F2',
       ],
@@ -254,6 +260,19 @@ describe('lesson homework action across schedule views', () => {
         'publishing',
         { plannedCharge: null, homework: { status: 'publishing', jobId: 'j1' } },
         '/?jobId=j1',
+      ],
+      [
+        'failed Share',
+        { plannedCharge: null, homework: { status: 'publication_failed', jobId: 'failed' } },
+        '/?jobId=failed',
+      ],
+      [
+        'reserved Share',
+        {
+          plannedCharge: null,
+          homework: { status: 'publishing', jobId: 'j1', reservedShareSessionId: 'owner' },
+        },
+        '/?sessionId=owner',
       ],
       [
         'transcript only',

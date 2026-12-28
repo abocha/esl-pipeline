@@ -774,6 +774,7 @@ export type StudentLessonHomeworkStatus =
   | 'not_planned'
   | 'session_in_progress'
   | 'draft_in_progress'
+  | 'publication_failed'
   | 'publishing'
   | 'published'
   | 'memory_ready';
@@ -781,6 +782,8 @@ export type StudentLessonHomeworkStatus =
 export interface StudentLessonHomeworkDto {
   status: StudentLessonHomeworkStatus;
   transcriptResultSessionId: string | null;
+  /** Exact unfinished Share owner of the selected publishing job, when recovery is pending. */
+  reservedShareSessionId?: string | null;
   assignmentSessionId: string | null;
   promptPackageId: string | null;
   draftId: string | null;

@@ -1494,7 +1494,7 @@ describeIfPg('application/student-schedule-billing', () => {
     expect(surface?.lessons.find((lesson) => lesson.id === lessonId)?.homework.status).toBe(
       'not_started',
     );
-    let business = await getBusinessScheduleSurface(DEFAULT_WORKSPACE_ID, {
+    const business = await getBusinessScheduleSurface(DEFAULT_WORKSPACE_ID, {
       from: '2030-05-18',
       to: '2030-05-18',
     });
@@ -1531,27 +1531,104 @@ describeIfPg('application/student-schedule-billing', () => {
     await withPgClientSessionContext({ rlsBypass: true }, async (client) => {
       await client.query(
         `INSERT INTO jobs (id, state, student_id, lesson_id, user_id, assignment_artifact, assignment_renderer_version, prompt_package_id, draft_id)
-         VALUES ($1, 'queued', $2, $3, $4, '{"format":"assignment_v1","schemaVersion":1,"serializationVersion":1,"workingVersion":1,"contentHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","storageUri":"local://drafts/content/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json"}'::jsonb, 2, uuid_generate_v4(), uuid_generate_v4())`,
+         VALUES ($1, 'awaiting_approval', $2, $3, $4, '{"format":"assignment_v1","schemaVersion":1,"serializationVersion":1,"workingVersion":1,"contentHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","storageUri":"local://drafts/content/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json"}'::jsonb, 2, uuid_generate_v4(), uuid_generate_v4())`,
         [shareJobId, studentId, lessonId, userId],
       );
       await client.query(
         `UPDATE assignment_sessions
-         SET confirmed_step = 'share', share_job_id = $2, revision = revision + 1
+         SET confirmed_step = 'create', share_job_id = $2, revision = revision + 1
          WHERE id = $1`,
         [session.id, shareJobId],
       );
     });
-    surface = await getStudentScheduleBillingSurface(DEFAULT_WORKSPACE_ID, studentId);
-    expect(surface?.lessons.find((lesson) => lesson.id === lessonId)?.homework.status).toBe(
-      'publishing',
+
+    const checkPublishing = async (
+      assignmentSessionId: string,
+      reservedShareSessionId: string | null,
+    ) => {
+      const student = await getStudentScheduleBillingSurface(DEFAULT_WORKSPACE_ID, studentId);
+      const schedule = await getBusinessScheduleSurface(DEFAULT_WORKSPACE_ID, {
+        from: '2030-05-18',
+        to: '2030-05-18',
+      });
+      const exact = await getStudentLesson(DEFAULT_WORKSPACE_ID, studentId, lessonId);
+      for (const item of [
+        student?.lessons.find((lesson) => lesson.id === lessonId),
+        schedule.lessons.find((lesson) => lesson.id === lessonId),
+        exact,
+      ]) {
+        expect(item?.homework).toMatchObject({
+          status: 'publishing',
+          jobId: shareJobId,
+          assignmentSessionId,
+          reservedShareSessionId,
+        });
+      }
+    };
+    await checkPublishing(session.id, session.id);
+    await withPgClientSessionContext({ rlsBypass: true }, (client) =>
+      client.query('UPDATE jobs SET user_id = NULL WHERE id = $1', [shareJobId]),
     );
-    business = await getBusinessScheduleSurface(DEFAULT_WORKSPACE_ID, {
-      from: '2030-05-18',
-      to: '2030-05-18',
+    await checkPublishing(session.id, null);
+
+    // A more recent session for the same lesson must not steal a Share reservation.
+    const other = await confirmStudentAssignmentSessionForUser(userId, {
+      requestId: randomUUID(),
+      studentId,
+      lessonId,
     });
-    expect(business.lessons.find((lesson) => lesson.id === lessonId)?.homework.status).toBe(
-      'publishing',
+    expect(other.id).not.toBe(session.id);
+    await withPgClientSessionContext({ rlsBypass: true }, (client) =>
+      client.query("UPDATE jobs SET state = 'queued', user_id = $2 WHERE id = $1", [
+        shareJobId,
+        userId,
+      ]),
     );
+    const before = await readStudentBusinessMutationSnapshot(studentId);
+    await checkPublishing(other.id, session.id);
+    expect(await readStudentBusinessMutationSnapshot(studentId)).toEqual(before);
+
+    await withPgClientSessionContext({ rlsBypass: true }, (client) =>
+      client.query(
+        "UPDATE assignment_sessions SET confirmed_step = 'share', revision = revision + 1 WHERE id = $1",
+        [session.id],
+      ),
+    );
+    await checkPublishing(other.id, null);
+  });
+
+  it('recovers a failed original Share without inferring an owner from another failed job', async () => {
+    const { studentId, userId } = await seedStudent();
+    const lessonId = await insertBusinessLesson({
+      studentId,
+      startsAt: '2030-05-18T10:00:00.000Z',
+    });
+    const jobId = await insertFailedHomeworkJob({ studentId, lessonId });
+    const read = () => getStudentLesson(DEFAULT_WORKSPACE_ID, studentId, lessonId);
+    expect((await read())?.homework.status).toBe('not_started');
+    await withPgClientSessionContext({ rlsBypass: true }, async (client) => {
+      await client.query('UPDATE jobs SET user_id = $2 WHERE id = $1', [jobId, userId]);
+      await client.query(
+        `INSERT INTO assignment_sessions (id, student_id, user_id, lesson_id, share_job_id, confirmed_step, confirmed_snapshot)
+         VALUES ($1, $2, $3, $4, $5, 'share', $6::jsonb)`,
+        [
+          randomUUID(),
+          studentId,
+          userId,
+          lessonId,
+          jobId,
+          JSON.stringify({ student: { studentId }, source: null, context: null, create: null }),
+        ],
+      );
+    });
+    await insertFailedHomeworkJob({ studentId, lessonId });
+    expect((await read())?.homework).toMatchObject({
+      status: 'publication_failed',
+      jobId,
+      reservedShareSessionId: null,
+    });
+    const published = await insertSucceededHomeworkJob({ studentId, lessonId });
+    expect((await read())?.homework).toMatchObject({ status: 'published', jobId: published });
   });
 
   it('applies generated lesson titles only to automatic placeholders', async () => {

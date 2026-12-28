@@ -72,6 +72,7 @@ import { useAssignmentNavigationGuard } from '../shell/assignment-navigation-gua
 import { lessonHasEnded, useLessonChargeReview } from '../students/LessonChargeReview';
 import { useStudioV2 } from '../studio-v2/StudioV2Context';
 import { PageLoading } from '../system/LoadingPlaceholder';
+import { ProductButton } from '../system/ProductButton';
 import { assignmentMaterialErrors } from './AssignmentMaterialForm.validation';
 import {
   AdvancedActionsStage,
@@ -3562,6 +3563,9 @@ export const MinimalAssignment: React.FC = () => {
     return (
       <section className="assignment-entry-step__error" role="alert">
         <p>Could not open this assignment.</p>
+        <ProductButton variant="secondary" onClick={() => window.location.reload()}>
+          Try again
+        </ProductButton>
         <Link to="/">View assignments</Link>
       </section>
     );

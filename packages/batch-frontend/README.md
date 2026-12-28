@@ -57,9 +57,11 @@ Canonical behavior and current status live in:
   them. Hiding a lesson follow-up also removes that lesson from new-assignment suggestions until undone.
 - Student and Business schedules show the published assignment title for a Calendar lesson when one
   is available. Lessons without a readable published assignment keep their existing title.
-- Your day and both schedules open unfinished homework by its assignment session and publishing
-  work by its job. Reminders without a loaded lesson check the exact lesson on demand. Only
-  eligible lessons with no homework started enter the lesson-linked new assignment flow.
+- Your day and both schedules open drafts by session and publishing work by job. API 13.3
+  identifies the session that owns an interrupted Share. **Resume publishing** opens that
+  session so the editor can replay the existing request ID. A failed original Share opens its
+  job for review. Retry eligibility stays with the publication workflow. Reminders outside the
+  loaded calendar check the exact lesson on demand. Roll out the backend first for these states.
 - The v2 assignment list loads active work, completed history and jobs in pages. Filters and
   search apply to loaded work and stay in the URL; older work remains available through Load
   older assignments. Exact session/job links open the full native editor and publication

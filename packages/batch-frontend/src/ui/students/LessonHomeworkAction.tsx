@@ -26,8 +26,17 @@ function assignmentLink({ homework }: StudentLessonDto) {
       to: `/?sessionId=${encodeURIComponent(assignmentSessionId)}`,
       label: 'Continue assignment',
     };
-  if (status === 'publishing' && jobId)
+  if (status === 'publishing' && jobId) {
+    // An interrupted Share is replayed by the editor using its reserved job ID.
+    if (homework.reservedShareSessionId)
+      return {
+        to: `/?sessionId=${encodeURIComponent(homework.reservedShareSessionId)}`,
+        label: 'Resume publishing',
+      };
     return { to: `/?jobId=${encodeURIComponent(jobId)}`, label: 'View publishing status' };
+  }
+  if (status === 'publication_failed' && jobId)
+    return { to: `/?jobId=${encodeURIComponent(jobId)}`, label: 'Review failed publication' };
   if ((status === 'published' || status === 'memory_ready') && jobId)
     return { to: `/?jobId=${encodeURIComponent(jobId)}`, label: 'View assignment' };
   return null;
