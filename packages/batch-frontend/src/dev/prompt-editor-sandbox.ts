@@ -53,6 +53,31 @@ export function createPromptEditorSandbox() {
     },
   ];
 
+  const now = () => new Date().toISOString();
+  function activate(next: (typeof history)[number], insert: boolean) {
+    const timestamp = now();
+    if (insert) history.unshift(next);
+    history = history.map((item) => {
+      if (item.id === next.id) {
+        return { ...item, status: 'active', activatedAt: timestamp, deprecatedAt: null };
+      }
+      if (item.status === 'active') {
+        return { ...item, status: 'deprecated', activatedAt: null, deprecatedAt: timestamp };
+      }
+      return item;
+    });
+    return history.find((item) => item.id === next.id) ?? next;
+  }
+  function toContent(active: (typeof history)[number]): TemplateContentResponse {
+    return {
+      id: sandboxPromptTemplateId,
+      label,
+      content: active.content,
+      currentRevisionId: active.id,
+      updatedAt: active.createdAt,
+    };
+  }
+
   return {
     catalog(): TemplateControlPlaneListDto {
       const active = history.find((item) => item.status === 'active') ?? null;
@@ -80,27 +105,31 @@ export function createPromptEditorSandbox() {
       return [...history];
     },
     save(content: string): TemplateContentResponse {
-      const timestamp = new Date().toISOString();
       // History stays in creation order when a save reactivates older content.
       const matchingRevision = history.find((item) => item.content === content);
-      const next = matchingRevision ?? revision(history.length + 1, content, timestamp);
-      if (!matchingRevision) history.unshift(next);
-      history = history.map((item) => {
-        if (item.id === next.id) {
-          return { ...item, status: 'active', activatedAt: timestamp, deprecatedAt: null };
-        }
-        if (item.status === 'active') {
-          return { ...item, status: 'deprecated', activatedAt: null, deprecatedAt: timestamp };
-        }
-        return item;
-      });
-      return {
-        id: sandboxPromptTemplateId,
-        label,
-        content: next.content,
-        currentRevisionId: next.id,
-        updatedAt: next.createdAt,
+      return toContent(
+        activate(
+          matchingRevision ?? revision(history.length + 1, content, now()),
+          !matchingRevision,
+        ),
+      );
+    },
+    /** Mirrors the backend: activation switches the active revision without creating one. */
+    activateRevision(revisionId: string) {
+      const target = history.find((item) => item.id === revisionId);
+      return target ? activate(target, false) : null;
+    },
+    /** Mirrors the backend: restore always records a new revision copied from the old one. */
+    restoreRevision(revisionId: string): TemplateContentResponse | null {
+      const source = history.find((item) => item.id === revisionId);
+      if (!source) return null;
+      const restored = {
+        ...revision(history.length + 1, source.content, now()),
+        contentHash: source.contentHash,
+        source: 'restore' as const,
+        restoredFromRevisionId: source.id,
       };
+      return toContent(activate(restored, true));
     },
   };
 }

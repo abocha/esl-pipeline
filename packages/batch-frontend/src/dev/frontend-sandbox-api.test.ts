@@ -103,6 +103,42 @@ describe('frontend sandbox API adapter', () => {
     });
   });
 
+  it('activates and restores prompt revisions like the backend', async () => {
+    vi.useFakeTimers();
+    const adapter = createFrontendSandboxApiAdapter({ scenario: 'prompt-editor' });
+    const templatePath = '/api/templates/hw%2Fsandbox-conversation.md';
+    const catalogConfig = requestConfig('get', '/api/templates/control-plane');
+    const revisionsConfig = requestConfig('get', `${templatePath}/revisions`);
+    const run = async <T>(pending: Promise<T>) => {
+      await vi.runAllTimersAsync();
+      return pending;
+    };
+    await run(adapter(catalogConfig));
+
+    const activated = await run(
+      adapter(requestConfig('post', `${templatePath}/revisions/sandbox-prompt-v1/activate`)),
+    );
+    expect(activated.data).toMatchObject({ id: 'sandbox-prompt-v1', status: 'active' });
+    expect((await adapter(catalogConfig)).data.items[0]).toMatchObject({
+      active: { id: 'sandbox-prompt-v1' },
+      drift: 'in_sync',
+    });
+    expect((await adapter(revisionsConfig)).data.total).toBe(2);
+
+    const restored = await run(
+      adapter(requestConfig('post', `${templatePath}/revisions/sandbox-prompt-v2/restore`)),
+    );
+    expect(restored.data).toMatchObject({ currentRevisionId: 'sandbox-prompt-v3' });
+    const history = (await adapter(revisionsConfig)).data;
+    expect(history.total).toBe(3);
+    expect(history.items[0]).toMatchObject({
+      id: 'sandbox-prompt-v3',
+      status: 'active',
+      source: 'restore',
+      restoredFromRevisionId: 'sandbox-prompt-v2',
+    });
+  });
+
   it('keeps memory available when the profile reloads after a selective undo', async () => {
     const adapter = createFrontendSandboxApiAdapter();
     const changes = await adapter(
