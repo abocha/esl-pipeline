@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.20.0] - 2026-12-28
+
+### Changed
+
+- Automated release from PR #617: feat: complete Calm Studio workflows and safe homework recovery (ESL-162/164/169) (https://github.com/abocha/esl-pipeline/pull/617)
+
 ## [25.19.13] - 2026-12-28
 
 ### Changed
