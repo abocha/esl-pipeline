@@ -1,5 +1,5 @@
 import { AlertCircle, Check, ChevronDown, ChevronUp, FileCheck2, RefreshCw } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import type { StudentLessonDto } from '@esl-pipeline/contracts';
@@ -16,6 +16,7 @@ import type {
 import { lessonChargeLabel, lessonHasEnded } from '../../students/LessonChargeReview';
 import { LoadingPlaceholder } from '../../system/LoadingPlaceholder';
 import { ProductButton } from '../../system/ProductButton';
+import { ProductNotice } from '../../system/ProductNotice';
 import { StudentStep } from './StudentStep';
 
 export interface AssignmentEntrySummary {
@@ -53,7 +54,7 @@ interface AssignmentEntryStepProps {
   onEnterNew: () => void;
   onChangeChoice: () => void;
   onSelectRecent: (id: string) => void;
-  onRetryRecent: () => void;
+  onRetryRecent: () => Promise<unknown>;
   onLoadMoreRecent: () => Promise<void> | void;
   onOpenRecent: () => void;
   onSelectLearner: (id: string) => void;
@@ -141,6 +142,9 @@ export function AssignmentEntryStep({
   const timezone = useWorkspaceTimezone();
   const [visibleLineageCount, setVisibleLineageCount] = useState(INITIAL_LINEAGE_COUNT);
   const [expandedLineageIds, setExpandedLineageIds] = useState<Set<string>>(() => new Set());
+  const [retryingRecent, setRetryingRecent] = useState(false);
+  const entryRef = useRef<HTMLElement>(null);
+  const entryRegionProps = { ref: entryRef, tabIndex: -1, className: 'assignment-entry-step' };
   const recentItems = useMemo(
     () => recentLineages.flatMap((lineage) => [lineage.latest, ...lineage.olderVersions]),
     [recentLineages],
@@ -175,45 +179,90 @@ export function AssignmentEntryStep({
     if (nextCount > recentLineages.length && recentHasMore) await onLoadMoreRecent();
   };
 
+  // Keep focus in the entry step when an action replaces or disables its trigger.
+  const focusEntry = () => entryRef.current?.focus({ preventScroll: true });
+
+  const changeEntryChoice = () => {
+    focusEntry();
+    onChangeChoice();
+  };
+
+  const retryRecent = async () => {
+    focusEntry();
+    setRetryingRecent(true);
+    try {
+      await onRetryRecent();
+    } finally {
+      setRetryingRecent(false);
+    }
+  };
+
   if (view === 'choice') {
     return (
-      <section className="assignment-entry-step" aria-label="Assignment entry">
+      <section {...entryRegionProps} aria-label="Assignment entry">
         <div className="assignment-entry-step__choices">
           <ProductButton
+            type="button"
             variant="secondary"
-            disabled={recentLoading || recentItems.length === 0}
-            onClick={onEnterResume}
+            disabled={recentLoading || (!recentError && recentItems.length === 0)}
+            onClick={() => {
+              focusEntry();
+              onEnterResume();
+            }}
           >
             Resume recent work
           </ProductButton>
-          <ProductButton variant="primary" disabled={recentLoading} onClick={onEnterNew}>
+          <ProductButton
+            type="button"
+            disabled={recentLoading}
+            onClick={() => {
+              focusEntry();
+              onEnterNew();
+            }}
+          >
             Start new assignment
           </ProductButton>
         </div>
+        {recentLoading || retryingRecent ? (
+          <LoadingPlaceholder label="Loading recent work" kind="inline" count={1} />
+        ) : recentError ? (
+          <p className="assignment-entry-step__status" role="status">
+            Could not load recent work.
+          </p>
+        ) : null}
       </section>
     );
   }
 
   if (view === 'resume') {
     return (
-      <section className="assignment-entry-step" aria-label="Resume recent work">
-        <button
+      <section {...entryRegionProps} aria-label="Resume recent work">
+        <ProductButton
           type="button"
-          className="product-button product-button--quiet"
+          variant="quiet"
           disabled={routeChangeDisabled}
-          onClick={onChangeChoice}
+          onClick={changeEntryChoice}
         >
           Change choice
-        </button>
+        </ProductButton>
         {recentLoading ? (
           <LoadingPlaceholder label="Loading recent work" />
         ) : recentError ? (
-          <div className="assignment-entry-step__error" role="alert">
+          <ProductNotice
+            className="assignment-entry-step__notice"
+            tone="error"
+            title="Could not load recent work"
+          >
             <p>{recentError}</p>
-            <ProductButton variant="secondary" onClick={onRetryRecent}>
-              Try again
+            <ProductButton
+              type="button"
+              variant="secondary"
+              busy={retryingRecent}
+              onClick={() => void retryRecent()}
+            >
+              {retryingRecent ? 'Retrying…' : 'Try again'}
             </ProductButton>
-          </div>
+          </ProductNotice>
         ) : (
           <>
             <fieldset className="assignment-entry-step__recent-list" aria-busy={recentLoadingMore}>
@@ -365,7 +414,6 @@ export function AssignmentEntryStep({
   }
 
   if (view === 'new') {
-    const hasLearners = learners.length > 0;
     const changeChoice =
       context && !starting ? (
         <Link className="product-button product-button--quiet" to="/assignments/new">
@@ -376,11 +424,36 @@ export function AssignmentEntryStep({
           type="button"
           variant="quiet"
           disabled={routeChangeDisabled}
-          onClick={onChangeChoice}
+          onClick={changeEntryChoice}
         >
           Change choice
         </ProductButton>
       );
+    if (learnerError) {
+      return (
+        <section {...entryRegionProps} aria-label="Start new assignment">
+          {changeChoice}
+          <ProductNotice
+            className="assignment-entry-step__notice"
+            tone="error"
+            title="Could not load learners"
+          >
+            <p>{learnerError}</p>
+            <ProductButton
+              type="button"
+              variant="secondary"
+              busy={learnerLoading}
+              onClick={() => {
+                focusEntry();
+                onRetryLearners();
+              }}
+            >
+              {learnerLoading ? 'Retrying…' : 'Try again'}
+            </ProductButton>
+          </ProductNotice>
+        </section>
+      );
+    }
     if (
       context &&
       (context.hasLesson || !learners.some((learner) => learner.id === context.studentId))
@@ -397,24 +470,19 @@ export function AssignmentEntryStep({
       const ended = Boolean(lesson && lessonHasEnded(lesson));
       const completesLesson = available && lesson.status === 'scheduled' && ended;
       return (
-        <section className="assignment-entry-step" aria-label="Start new assignment">
+        <section {...entryRegionProps} aria-label="Start new assignment">
           {changeChoice}
           {checking ? (
             <LoadingPlaceholder label="Checking lesson" count={1} />
-          ) : learnerError || !verified ? (
+          ) : !verified ? (
             <div className="assignment-entry-step__empty">
               <p role="alert">
-                {learnerError ||
-                  (!validLearner
-                    ? 'This learner is unavailable.'
-                    : 'Could not verify this lesson for the selected learner.')}
+                {!validLearner
+                  ? 'This learner is unavailable.'
+                  : 'Could not verify this lesson for the selected learner.'}
               </p>
-              {(learnerError || (validLearner && lessonId)) && (
-                <ProductButton
-                  type="button"
-                  variant="secondary"
-                  onClick={learnerError ? onRetryLearners : context.onRetry}
-                >
+              {validLearner && lessonId && (
+                <ProductButton type="button" variant="secondary" onClick={context.onRetry}>
                   Try again
                 </ProductButton>
               )}
@@ -459,21 +527,12 @@ export function AssignmentEntryStep({
       );
     }
     return (
-      <section className="assignment-entry-step" aria-label="Start new assignment">
+      <section {...entryRegionProps} aria-label="Start new assignment">
         {changeChoice}
-        {learnerLoading ? (
-          <StudentStep
-            students={learners}
-            selectedStudentId={selectedLearnerId}
-            selectionLocked={starting}
-            loading
-            error={null}
-            onSelect={onSelectLearner}
-          />
-        ) : !hasLearners ? (
+        {!learnerLoading && learners.length === 0 ? (
           <div className="assignment-entry-step__empty">
             <p>No learners are available yet.</p>
-            <a href="/students">Manage learners</a>
+            <Link to="/students">Manage learners</Link>
           </div>
         ) : (
           <>
@@ -481,17 +540,15 @@ export function AssignmentEntryStep({
               students={learners}
               selectedStudentId={selectedLearnerId}
               selectionLocked={starting}
-              error={learnerError}
+              loading={learnerLoading}
+              error={null}
               onSelect={onSelectLearner}
             />
-            {learnerError ? (
-              <ProductButton variant="secondary" onClick={onRetryLearners}>
-                Try again
-              </ProductButton>
-            ) : (
+            {!learnerLoading && (
               <ProductButton
+                type="button"
                 busy={starting}
-                disabled={!selectedLearner || starting}
+                disabled={!selectedLearner}
                 onClick={() => onStartNew()}
               >
                 {starting ? 'Starting…' : 'Continue'}
