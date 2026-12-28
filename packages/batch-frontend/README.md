@@ -550,7 +550,7 @@ and a fresh review is required before retry. The request ID/revision recovery pa
 
 `/portal` and `/portal/lessons/:lessonId` use student sessions separately from operator routes.
 The portal defaults to Russian and the device time zone. Language and time zone overrides are local
-to the browser. History filters dates in the selected zone. Payment dates remain calendar dates.
+to the browser. History filters and material dates use the selected zone. Payment dates remain calendar dates.
 See the [backend pilot instructions](../batch-backend/README.md#student-portal-pilot) for the
 two-profile preview and access checks.
 
@@ -560,6 +560,19 @@ browser only. Booking is available only to eligible learners. Notification prefe
 linking live in Settings. Owners and admins grant or revoke access and manage workspace hours in
 Student Overview. Workspace booking hours, date-specific closures and conflict calendars live in Schedule → Teaching calendar → Manage → Learner booking. Only the lesson calendar receives writes. Progress and email changes are not implemented. The learner host uses a separate
 generated HTML entry with no third-party fonts. See [controlled rollout](../../docs/operations/learner-pilot.md).
+
+Schedule keeps the submitted booking request in memory across portal navigation and access
+checks while a previously visible lesson still identifies the same learner. No request is
+automatically replayed. With no prior lesson, returning requires reviewing the same offered time
+again to reuse its key. Reloading the document clears this state. Settings checks pending Telegram
+pairing with the server on return. A replacement link invalidates the previous one and delivery
+still requires confirmation of the named account.
+
+For a local synthetic learner, run `pnpm --filter @esl-pipeline/batch-frontend exec node scripts/portal-preview.mjs`
+and open `http://127.0.0.1:5174/portal`. This separate Vite server has no backend proxy. It uses
+the real portal routes with a delayed home response, a local worksheet and bot, and a booking
+acknowledgement that does not update the calendar. Restart the server to reset pairing and sign-out.
+Provider sign-in, billing writes and real delivery are outside this preview.
 
 Teachers use /students/:studentId/materials next to Billing to attach a file or an external HTTPS
 link immediately and edit its lesson links. Linked lesson times and date search (YYYY-MM-DD or

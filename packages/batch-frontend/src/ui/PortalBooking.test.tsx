@@ -3,7 +3,15 @@ import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { PortalBooking } from './PortalBooking';
+import { useBookingAttempt } from './useBookingAttempt';
 
+const bookingRoute = {
+  path: '/',
+  Component: () => {
+    const booking = useBookingAttempt({ lessons: [] });
+    return <PortalBooking booking={booking} en zone="Asia/Ho_Chi_Minh" />;
+  },
+};
 const view = {
   availability: 'known',
   slots: [],
@@ -17,16 +25,7 @@ const view = {
   noShowCharge: false,
 };
 function open() {
-  return render(
-    <RouterProvider
-      router={createMemoryRouter([
-        {
-          path: '/',
-          element: <PortalBooking en zone="Asia/Ho_Chi_Minh" />,
-        },
-      ])}
-    />,
-  );
+  return render(<RouterProvider router={createMemoryRouter([bookingRoute])} />);
 }
 afterEach(() => vi.unstubAllGlobals());
 it('does not flash booking while capability is unknown, or after a disabled response', async () => {
