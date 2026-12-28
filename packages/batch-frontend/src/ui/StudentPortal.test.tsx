@@ -412,3 +412,58 @@ it('uses the learner time zone for material dates in the library and on the less
   await screen.findByRole('heading', { name: /5 May 2025/ });
   expect(screen.getByText('5 May 2025')).toBeTruthy();
 });
+
+it('reports an unknown result when the check of a lost request is rejected and unlocks only on Refresh', async () => {
+  localStorage.setItem('portal-language', 'en');
+  const writes: string[] = [];
+  openPortal('/portal?tab=schedule', async (path, init) => {
+    if (path === '/api/student/home') return Response.json(schedule);
+    if (init?.method !== 'POST') return Response.json(calendar);
+    writes.push(String(init.body));
+    if (writes.length === 1) throw Error('offline');
+    return Response.json({ error: 'slot_unavailable' }, { status: 409 });
+  });
+  fireEvent.click(await screen.findByText('Cancel'));
+  fireEvent.click(screen.getByText('Confirm cancellation'));
+  fireEvent.click(await screen.findByText('Check the same request'));
+  await screen.findByText(/result is unknown/);
+  expect(screen.queryByText('Check the same request')).toBeNull();
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Move' }).disabled).toBe(true);
+  fireEvent.click(screen.getByText('Lessons'));
+  await screen.findByText('Lessons and homework');
+  fireEvent.click(screen.getByText('Schedule'));
+  await screen.findByText(/result is unknown/);
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Move' }).disabled).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+  await waitFor(() =>
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Move' }).disabled).toBe(false),
+  );
+  expect(screen.queryByText(/result is unknown/)).toBeNull();
+  expect(screen.queryByText('Check the same request')).toBeNull();
+  expect(writes).toEqual([writes[0], writes[0]]);
+});
+
+it('keeps the key of a rejected first booking for a reviewed booking of the same slot after Refresh', async () => {
+  localStorage.setItem('portal-language', 'en');
+  localStorage.setItem('portal-zone', 'Asia/Tokyo');
+  const writes: string[] = [];
+  openPortal('/portal?tab=schedule', async (path, init) => {
+    if (path.endsWith('/home')) return Response.json({ ...home, lessons: [], materials: [] });
+    if (init?.method !== 'POST') return Response.json({ ...calendar, lessons: [] });
+    writes.push(String(init.body));
+    if (writes.length === 1) throw Error('offline');
+    if (writes.length === 2) return Response.json({}, { status: 409 });
+    return Response.json({ state: 'pending' }, { status: 202 });
+  });
+  fireEvent.click(await screen.findByText('22:00'));
+  fireEvent.click(screen.getByText('Book this time'));
+  fireEvent.click(await screen.findByText('Check the same request'));
+  await screen.findByText(/result is unknown/);
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: '22:00' }).disabled).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+  fireEvent.click(await screen.findByText('22:00'));
+  expect(screen.queryByText(/result is unknown/)).toBeNull();
+  fireEvent.click(screen.getByText('Book this time'));
+  await screen.findByText(/Request received/);
+  expect(writes).toEqual([writes[0], writes[0], writes[0]]);
+});

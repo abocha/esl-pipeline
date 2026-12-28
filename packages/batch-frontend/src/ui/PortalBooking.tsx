@@ -46,7 +46,14 @@ export function PortalBooking({
   // A first booking may have no owned lesson. After remount never expose
   // such a request. Reuse its key only for an explicit, freshly reviewed
   // booking of that same slot (the server scopes keys by enrollment).
-  const lost = submitted?.status === 'uncertain' ? submitted.request : undefined;
+  // A rejected check is no proof either way (a slow first request may still
+  // commit), so keep its key for the same reviewed slot after Refresh.
+  const lost =
+    submitted?.status === 'uncertain' ||
+    submitted?.status === 'unknown' ||
+    submitted?.status === 'dismissed'
+      ? submitted.request
+      : undefined;
   const uncertain = attempt?.status === 'uncertain' ? attempt.request : undefined;
   // On a first booking keep the receipt here until explicit Refresh.
   const busyAction =
@@ -54,9 +61,13 @@ export function PortalBooking({
     !!uncertain ||
     attempt?.status === 'changed' ||
     attempt?.status === 'expired' ||
-    (!!attempt && !attempt.lessonId);
+    attempt?.status === 'unknown' ||
+    (!!attempt && !attempt.lessonId && attempt.status !== 'dismissed');
+  // An unanswered request stays until its check resolves. After a rejected
+  // check, Refresh acknowledges the unknown result and unlocks Schedule.
   const clearReceipt = () => {
-    if (!lost) setAttempt(undefined);
+    if (submitted?.status === 'unknown') setAttempt({ ...submitted, status: 'dismissed' });
+    else if (submitted && !lost) setAttempt(undefined);
   };
   const { move } = query;
   const select = (move: string) => setQuery({ move });
@@ -150,7 +161,8 @@ export function PortalBooking({
         finish('expired');
         return;
       }
-      finish(err instanceof Error && err.message === '409' && !retry ? 'changed' : 'uncertain');
+      const rejected = err instanceof Error && err.message === '409';
+      finish(rejected ? (retry ? 'unknown' : 'changed') : 'uncertain');
     } finally {
       flight.current = false;
     }
@@ -184,6 +196,14 @@ export function PortalBooking({
         </p>
       )}
       {sending && <p role="status">{t('Отправляем запрос…', 'Sending request…')}</p>}
+      {attempt?.status === 'unknown' && (
+        <p role="alert">
+          {t(
+            'Проверка не подтвердила запрос, поэтому его результат неизвестен. Обновите расписание и проверьте уроки и запросы, прежде чем отправлять новый.',
+            'The check could not confirm this request, so its result is unknown. Refresh and review your lessons and requests before sending a new one.',
+          )}
+        </p>
+      )}
       {(error || attempt?.status === 'changed' || uncertain) && (
         <p role="alert">
           {error === 'calendar'

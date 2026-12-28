@@ -13,7 +13,15 @@ export type BookingRequest = {
 export type Attempt = {
   request: BookingRequest;
   lessonId?: string;
-  status: 'sending' | 'uncertain' | 'review' | 'received' | 'changed' | 'expired';
+  status:
+    | 'sending'
+    | 'uncertain'
+    | 'unknown'
+    | 'dismissed'
+    | 'review'
+    | 'received'
+    | 'changed'
+    | 'expired';
 };
 
 // Only the submitted operation outlives Schedule. Never persist it or reuse a
