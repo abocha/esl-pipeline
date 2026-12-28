@@ -73,6 +73,7 @@ import { lessonHasEnded, useLessonChargeReview } from '../students/LessonChargeR
 import { useStudioV2 } from '../studio-v2/StudioV2Context';
 import { PageLoading } from '../system/LoadingPlaceholder';
 import { ProductButton } from '../system/ProductButton';
+import { ProductNotice } from '../system/ProductNotice';
 import { assignmentMaterialErrors } from './AssignmentMaterialForm.validation';
 import {
   AdvancedActionsStage,
@@ -3567,13 +3568,16 @@ export const MinimalAssignment: React.FC = () => {
 
   if (studioV2 && resume.initialResumeFailed) {
     return (
-      <section className="assignment-entry-step__error" role="alert">
-        <p>Could not open this assignment.</p>
+      <ProductNotice
+        className="assignment-entry-step__notice"
+        tone="error"
+        title="Could not open this assignment"
+      >
         <ProductButton variant="secondary" onClick={() => window.location.reload()}>
           Try again
         </ProductButton>
         <Link to="/">View assignments</Link>
-      </section>
+      </ProductNotice>
     );
   }
 
