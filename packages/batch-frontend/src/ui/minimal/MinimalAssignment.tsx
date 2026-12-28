@@ -3621,7 +3621,12 @@ export const MinimalAssignment: React.FC = () => {
             : selectedStudentName
         }
         lessonOnly={noHomework}
-        lesson={linkedLesson ?? undefined}
+        lesson={
+          linkedLesson?.id === linkedLessonId &&
+          linkedLesson?.studentId === source.selectedStudentId
+            ? linkedLesson
+            : undefined
+        }
         timezone={timezone}
         onStepRequest={handleFocusedStepRequest}
         onBack={handleFocusedBack}
