@@ -501,6 +501,7 @@ describe('BusinessSchedulePage', () => {
   });
 
   it('opens assignment with lesson context without a billing mutation', async () => {
+    apiMocks.getStudentLesson.mockResolvedValue(makeSurface().lessons[0]);
     apiMocks.getBusinessScheduleSurface.mockResolvedValue(
       makeSurface({
         reminders: [
@@ -534,7 +535,7 @@ describe('BusinessSchedulePage', () => {
       </MemoryRouter>,
     );
     fireEvent.click(
-      await screen.findByRole('button', { name: 'Complete & add homework for Alex' }),
+      await screen.findByRole('button', { name: /^Complete & add homework for Alex, / }),
     );
     await waitFor(() => {
       expect(navigateMock).toHaveBeenCalledWith('/?studentId=student-alex&lessonId=lesson-1');
@@ -548,7 +549,9 @@ describe('BusinessSchedulePage', () => {
     apiMocks.getBusinessScheduleSurface.mockResolvedValue(
       makeSurface({ lessons: [first, second] }),
     );
-    apiMocks.getStudentLesson.mockResolvedValue({ ...first, plannedCharge: true });
+    apiMocks.getStudentLesson
+      .mockResolvedValueOnce(first)
+      .mockResolvedValue({ ...first, plannedCharge: true });
     render(
       <MemoryRouter>
         <BusinessSchedulePage />
@@ -641,8 +644,16 @@ describe('BusinessSchedulePage', () => {
     });
   });
   it('opens homework without re-billing completed non-credit business follow-ups', async () => {
+    const completed = {
+      ...makeSurface().lessons[0],
+      status: 'completed',
+      consumesCredit: false,
+      plannedCharge: false,
+    };
+    apiMocks.getStudentLesson.mockResolvedValue(completed);
     apiMocks.getBusinessScheduleSurface.mockResolvedValue(
       makeSurface({
+        lessons: [completed],
         reminders: [
           {
             studentId: 'student-alex',

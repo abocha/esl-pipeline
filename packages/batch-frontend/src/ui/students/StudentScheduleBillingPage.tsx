@@ -1,14 +1,6 @@
-import {
-  BookOpen,
-  CalendarDays,
-  ChevronDown,
-  Pencil,
-  Plus,
-  RefreshCw,
-  TextQuote,
-} from 'lucide-react';
+import { CalendarDays, ChevronDown, Pencil, Plus, RefreshCw } from 'lucide-react';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, Outlet, useLocation, useMatch, useNavigate } from 'react-router-dom';
+import { Link, Outlet, useLocation, useMatch } from 'react-router-dom';
 
 import {
   formatStudentPaymentAmount as formatMoney,
@@ -48,6 +40,7 @@ import { DiscardChangesPrompt } from '../system/DiscardChangesPrompt';
 import { LoadingPlaceholder, PageLoading } from '../system/LoadingPlaceholder';
 import { ProductButton } from '../system/ProductButton';
 import { lessonChargeLabel, lessonHasEnded, useLessonChargeReview } from './LessonChargeReview';
+import { LessonHomeworkAction } from './LessonHomeworkAction';
 import { useStudentAreaContext } from './StudentAreaContext';
 import {
   StudentAreaActionLink,
@@ -137,7 +130,6 @@ const StudentScheduleBillingContent: React.FC<{ split?: boolean }> = ({ split = 
   const billing = split && Boolean(billingRoute);
   const pageClassName = `student-schedule-billing-page student-area-theme${split ? ' student-operations-v2' : ''}`;
   const { student, studentId, studentLoading } = useStudentAreaContext();
-  const navigate = useNavigate();
   const studentName = student?.student ?? 'this student';
   const { requestChargeReview, chargeReview } = useLessonChargeReview(studentId);
   const [surface, setSurface] = useState<StudentScheduleBillingSurface | null>(null);
@@ -377,46 +369,6 @@ const StudentScheduleBillingContent: React.FC<{ split?: boolean }> = ({ split = 
     }
   };
 
-  const navigateToLessonAssignment = (lessonId: string) => {
-    navigate(
-      `/?studentId=${encodeURIComponent(studentId)}&lessonId=${encodeURIComponent(lessonId)}`,
-    );
-  };
-
-  const canAddHomeworkForLesson = (lesson: StudentScheduleBillingSurface['lessons'][number]) => {
-    if (lesson.homework.status !== 'not_started') return false;
-    if (lesson.status === 'completed') return true;
-    if (lesson.status !== 'scheduled') return false;
-    if (split) return true;
-    const endsAt = new Date(lesson.startsAt).getTime() + lesson.durationMinutes * 60 * 1000;
-    return Number.isFinite(endsAt) && endsAt <= Date.now();
-  };
-
-  const startHomeworkForLesson = async (
-    lessonId: string,
-  ): Promise<StudentScheduleBillingSurface> => {
-    if (!lessonId) {
-      throw new Error('Lesson follow-up is missing lesson context.');
-    }
-    if (!surface) {
-      throw new Error('Schedule surface is not loaded.');
-    }
-    const lesson =
-      [
-        ...surface.lessonWindows.today,
-        ...surface.lessonWindows.recent.items,
-        ...surface.lessonWindows.upcoming.items,
-      ].find((item) => item.id === lessonId) ?? (await getStudentLesson(studentId, lessonId));
-    if (
-      lesson.status === 'scheduled' &&
-      lessonHasEnded(lesson) &&
-      !(await requestChargeReview(studentId, lesson))
-    )
-      return surface;
-    navigateToLessonAssignment(lessonId);
-    return surface;
-  };
-
   const completeLesson = (lesson: StudentScheduleBillingSurface['lessons'][number]) => {
     void runAction(lesson.id, () => {
       const complete = (reviewed: typeof lesson) =>
@@ -454,12 +406,6 @@ const StudentScheduleBillingContent: React.FC<{ split?: boolean }> = ({ split = 
       if (error instanceof StudentLessonConflictApiError) return refreshChangedLesson();
       throw error;
     }
-  };
-
-  const startHomeworkFromReminder = async (
-    reminder: StudentScheduleBillingSurface['reminders'][number],
-  ): Promise<StudentScheduleBillingSurface> => {
-    return startHomeworkForLesson(reminder.lessonId ?? '');
   };
 
   const hideReminder = async (
@@ -508,6 +454,17 @@ const StudentScheduleBillingContent: React.FC<{ split?: boolean }> = ({ split = 
     );
   }
 
+  const runHomework = (lessonId: string, action: () => Promise<void>) => {
+    void runAction(lessonId, async () => {
+      await action();
+      return surface;
+    });
+  };
+  const loadedLessons = [
+    ...surface.lessonWindows.today,
+    ...surface.lessonWindows.recent.items,
+    ...surface.lessonWindows.upcoming.items,
+  ];
   const scheduleTimezone = tutorTimezone ?? surface.lessonWindows.timezone;
   const timezoneDisplay = timezoneName(scheduleTimezone);
   const refreshLessons = (
@@ -1018,11 +975,7 @@ const StudentScheduleBillingContent: React.FC<{ split?: boolean }> = ({ split = 
               items:
                 linkedLesson &&
                 linkedLesson.id === linkedLessonId &&
-                ![
-                  ...surface.lessonWindows.today,
-                  ...surface.lessonWindows.recent.items,
-                  ...surface.lessonWindows.upcoming.items,
-                ].some((lesson) => lesson.id === linkedLessonId)
+                !loadedLessons.some((lesson) => lesson.id === linkedLessonId)
                   ? [linkedLesson, ...surface.lessonWindows.recent.items]
                   : surface.lessonWindows.recent.items,
               empty: 'No earlier lessons.',
@@ -1152,39 +1105,16 @@ const StudentScheduleBillingContent: React.FC<{ split?: boolean }> = ({ split = 
                         }
                       >
                         <div className="student-schedule-billing-actions">
-                          {lesson.homework.transcriptResultSessionId ? (
-                            <Link
-                              to={`/?sessionId=${encodeURIComponent(lesson.homework.transcriptResultSessionId)}`}
-                            >
-                              {split && <TextQuote size={16} aria-hidden="true" />}
-                              View transcript
-                            </Link>
-                          ) : null}
-                          {lesson.homework.htmlUrl ? (
-                            <a href={lesson.homework.htmlUrl} target="_blank" rel="noreferrer">
-                              {split ? <BookOpen size={16} aria-hidden="true" /> : null} Open
-                              homework
-                            </a>
-                          ) : null}
-                          {canAddHomeworkForLesson(lesson) ? (
-                            <button
-                              className={
-                                split ? 'product-button product-button--secondary' : undefined
-                              }
-                              type="button"
-                              disabled={Boolean(saving)}
-                              onClick={() => {
-                                void runAction(lesson.id, () => startHomeworkForLesson(lesson.id));
-                              }}
-                            >
-                              {split ? <BookOpen size={16} aria-hidden="true" /> : null}
-                              {split && lesson.status === 'scheduled'
-                                ? lessonHasEnded(lesson)
-                                  ? 'Complete & add homework'
-                                  : 'Prepare homework'
-                                : 'Add homework'}
-                            </button>
-                          ) : null}
+                          <LessonHomeworkAction
+                            lesson={lesson}
+                            disabled={Boolean(saving)}
+                            run={runHomework}
+                            reviewCharge={requestChargeReview}
+                            legacy={!split}
+                            className={
+                              split ? 'product-button product-button--secondary' : undefined
+                            }
+                          />
                           {lesson.status === 'scheduled' ? (
                             <>
                               <button
@@ -1591,7 +1521,27 @@ const StudentScheduleBillingContent: React.FC<{ split?: boolean }> = ({ split = 
                   </span>
                   {reminder.actionIntent === 'complete_lesson_and_start_assignment' &&
                   reminder.lessonId ? (
-                    <>
+                    <div className="student-schedule-billing-actions">
+                      <LessonHomeworkAction
+                        lesson={loadedLessons.find(
+                          (item) => item.id === reminder.lessonId && item.studentId === studentId,
+                        )}
+                        followup={{
+                          studentId,
+                          lessonId: reminder.lessonId,
+                          description: [
+                            studentName,
+                            reminder.lessonSummary &&
+                              formatReminderLessonDetail(reminder.lessonSummary, workspaceTimezone),
+                          ]
+                            .filter(Boolean)
+                            .join(', '),
+                        }}
+                        legacy={!split}
+                        disabled={Boolean(saving)}
+                        run={runHomework}
+                        reviewCharge={requestChargeReview}
+                      />
                       {reminder.lessonStatus === 'scheduled' ? (
                         <button
                           type="button"
@@ -1608,18 +1558,6 @@ const StudentScheduleBillingContent: React.FC<{ split?: boolean }> = ({ split = 
                       ) : null}
                       <button
                         type="button"
-                        aria-label="Add homework from reminder"
-                        disabled={Boolean(saving)}
-                        onClick={() => {
-                          void runAction(reminder.lessonId ?? reminder.type, () =>
-                            startHomeworkFromReminder(reminder),
-                          );
-                        }}
-                      >
-                        Add homework
-                      </button>
-                      <button
-                        type="button"
                         disabled={Boolean(saving)}
                         onClick={() => {
                           void runAction(`hide-${reminder.lessonId}`, () => hideReminder(reminder));
@@ -1627,7 +1565,7 @@ const StudentScheduleBillingContent: React.FC<{ split?: boolean }> = ({ split = 
                       >
                         Hide
                       </button>
-                    </>
+                    </div>
                   ) : (
                     <textarea
                       aria-label={`Reminder copy for ${studentName}`}

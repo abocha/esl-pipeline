@@ -8,6 +8,7 @@ import {
   createMinimalUser,
   MinimalAssignment,
   makeAssignmentSession,
+  makeJobStatus,
   makeScheduleBillingSurface,
   makeStudentLesson,
   setupMinimalAssignmentTest,
@@ -160,6 +161,58 @@ describe('V2 assignment intent', () => {
         expect.objectContaining({ expectedLessonPlannedCharge: true }),
       ),
     );
+  });
+
+  it.each(['sessionId', 'jobId'])(
+    'offers recovery when the linked %s is unavailable',
+    async (key) => {
+      vi.mocked(api.fetchAssignmentSession).mockRejectedValue(new Error('Unavailable'));
+      vi.mocked(api.getJobStatus).mockRejectedValue(new Error('Unavailable'));
+      open(`/?${key}=unavailable`);
+      expect((await screen.findByRole('alert')).textContent).toContain(
+        'Could not open this assignment',
+      );
+      expect(screen.getByRole('link', { name: 'View assignments' }).getAttribute('href')).toBe('/');
+      expect(screen.queryByRole('button', { name: 'Start new assignment' })).toBeNull();
+      expectReadOnly();
+    },
+  );
+
+  it.each([
+    [
+      'a cancelled Share',
+      { error: 'cancelled' },
+      /Start new homework from the lesson in Schedule with a different recording or transcript.*may already be public\. Contact support/,
+    ],
+    [
+      'an uncertain Share',
+      { error: 'review_required: Share publication outcome unknown' },
+      /may already be public\. Contact support before starting it again/,
+    ],
+    ['a cancelled rerun', { error: 'cancelled', sourceJobId: 'job-root' }, /^cancelled$/],
+  ])('explains the next step for %s without replaying it', async (_name, overrides, text) => {
+    vi.mocked(api.fetchAssignmentSession).mockResolvedValue(
+      makeAssignmentSession({
+        id: 'session-1',
+        lessonId: 'lesson-2',
+        confirmedStep: 'share',
+        shareJobId: 'job-1',
+      }),
+    );
+    vi.mocked(api.getJobStatus).mockResolvedValue(
+      makeJobStatus({
+        jobId: 'job-1',
+        state: 'failed',
+        lessonId: 'lesson-2',
+        assignmentSessionId: 'session-1',
+        ...overrides,
+      }),
+    );
+    open('/?jobId=job-1');
+    await screen.findByText(text);
+    expect(screen.queryByRole('button', { name: /Retry publication/ })).toBeNull();
+    expect(api.shareAssignmentSession).not.toHaveBeenCalled();
+    expectReadOnly();
   });
 
   it('uses the saved session rather than a conflicting learner and lesson in the URL', async () => {

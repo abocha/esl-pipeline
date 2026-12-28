@@ -254,6 +254,7 @@ export function useMinimalAssignmentResume({
   const [resumeJobs, setResumeJobs] = useState<JobStatus[]>([]);
   const [assignmentSessions, setAssignmentSessions] = useState<AssignmentSession[]>([]);
   const [selectedResumeJobId, setSelectedResumeJobId] = useState('');
+  const [initialResumeFailed, setInitialResumeFailed] = useState(false);
   const [initialResumePending, setInitialResumePending] = useState(() =>
     Boolean(readSessionIdFromQuery() || readJobIdFromQuery()),
   );
@@ -673,6 +674,7 @@ export function useMinimalAssignmentResume({
         const message =
           error instanceof Error ? error.message : 'Unable to resume the selected assignment.';
         setResumeError(message);
+        if (isInitialHydration) setInitialResumeFailed(true);
         return { ok: false };
       } finally {
         if (isCurrentHydration(hydration)) {
@@ -875,6 +877,7 @@ export function useMinimalAssignmentResume({
         const message =
           error instanceof Error ? error.message : 'Unable to resume the selected assignment.';
         setResumeError(message);
+        if (isInitialHydration) setInitialResumeFailed(true);
         return { ok: false };
       } finally {
         if (isCurrentHydration(hydration)) {
@@ -948,6 +951,7 @@ export function useMinimalAssignmentResume({
     selectedResumeJobId,
     setSelectedResumeJobId,
     initialResumePending,
+    initialResumeFailed,
     resumeLoading,
     resumeError,
     resumeHasMore:
