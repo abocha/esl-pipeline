@@ -60,13 +60,17 @@ describe('HomeworkAdmin model switch', () => {
     expect(confirmation.textContent).toContain('Sol 6.1');
     expect(confirmation.textContent).toContain('всех пользователей');
     // The backend snapshots the model when a run starts (startHomeworkRun).
-    expect(confirmation.textContent).toContain('Уже начатые генерации останутся на Astra 6.3');
+    expect(confirmation.textContent).toContain('Уже начатые генерации не изменятся');
     const cancel = within(confirmation).getByRole('button', { name: 'Отмена' });
     expect(document.activeElement).toBe(cancel);
 
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('group', { name: 'Подтверждение смены модели' })).toBeNull();
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Sol 6.1' }));
+
+    await user.click(screen.getByRole('button', { name: 'Sol 6.1' }));
+    await user.click(screen.getByRole('button', { name: 'Astra 6.3' }));
+    expect(screen.queryByRole('group', { name: 'Подтверждение смены модели' })).toBeNull();
 
     await user.click(screen.getByRole('button', { name: 'Sol 6.1' }));
     await user.click(screen.getByRole('button', { name: 'Отмена' }));

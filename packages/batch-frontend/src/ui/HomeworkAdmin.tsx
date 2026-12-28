@@ -246,7 +246,11 @@ export default function HomeworkAdmin() {
               disabled={busy || !data}
               aria-pressed={data?.model === model}
               onClick={(event) => {
-                if (!data || data.model === model) return;
+                if (!data) return;
+                if (data.model === model) {
+                  setPendingModel(null);
+                  return;
+                }
                 switchOpener.current = event.currentTarget;
                 setNotice('');
                 setPendingModel(model);
@@ -271,7 +275,7 @@ export default function HomeworkAdmin() {
           >
             <p>
               Переключить новые генерации всех пользователей на {names[pendingModel]}? Уже начатые
-              генерации останутся на {names[data.model]}.
+              генерации не изменятся.
             </p>
             <div className="hw-models">
               <button ref={cancelSwitchButton} type="button" disabled={busy} onClick={closeSwitch}>

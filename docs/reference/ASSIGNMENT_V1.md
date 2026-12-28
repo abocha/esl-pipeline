@@ -282,7 +282,7 @@ the emitted `out/learner-handout/grammar.html` was inspected at 1280 and 390 CSS
 wrapping, spacing and label/example/explanation scanability passed, with no horizontal overflow.
 No unrelated media matrix, live generation or template activation was performed.
 
-Assignment generation admits OpenAI `gpt-6.3-astra` (default) and `gpt-6.1-sol`. Other
+Assignment generation admits OpenAI `gpt-6.3-astra` (default), `gpt-6.1-sol`, and `gpt-5.6-luna`. Other
 assignment overrides fail before budget reservation or dispatch; their other workloads remain
 supported. Requests use Responses `text.format.json_schema` with `strict: true`, medium reasoning
 and medium verbosity, separate instructions/source input, existing timeout and output/budget limits.
