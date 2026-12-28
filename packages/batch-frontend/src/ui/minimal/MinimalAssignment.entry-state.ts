@@ -5,11 +5,7 @@ import { deriveResumeDestination } from './MinimalAssignment.confirmation';
 export type AssignmentEntryView = 'choice' | 'resume' | 'new' | 'summary';
 
 export type RecentAssignmentState =
-  | 'unfinished'
-  | 'in-progress'
-  | 'ready-to-share'
-  | 'published'
-  | 'needs-attention';
+  'unfinished' | 'in-progress' | 'ready-to-share' | 'published' | 'needs-attention';
 
 export interface RecentAssignmentItem {
   id: string;
@@ -122,7 +118,7 @@ export function getSessionRecentAssignmentPresentation(
     destination === 'source'
       ? 'Lesson source in progress'
       : destination === 'context'
-        ? 'Learner context in progress'
+        ? 'Teaching context in progress'
         : destination === 'assignment'
           ? 'Draft in progress'
           : destination === 'review'

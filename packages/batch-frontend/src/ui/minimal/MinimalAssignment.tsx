@@ -622,13 +622,16 @@ export const MinimalAssignment: React.FC = () => {
   }, [fallbackTemplateId, operatorSelectedTemplateId, promptOptions]);
 
   const resetJobShell = useCallback(() => {
-    clearAssignmentResumeQuery();
+    // Adding a source keeps the saved assignment, so a refresh must still reopen it.
+    const sessionId = studioV2 ? activeAssignmentSessionRef.current?.id : undefined;
+    if (sessionId) writeResumeTargetToQuery({ sessionId });
+    else clearAssignmentResumeQuery();
     setTeacherNotes('');
     setMaterial(emptyAssignmentMaterial());
     setMaterialAttempted(false);
     setJobStatusState(null);
     setRerunTargetPronunciationMode(null);
-  }, [setJobStatusState]);
+  }, [setJobStatusState, studioV2]);
 
   const source = useMinimalAssignmentSourceController({
     configuredSttProviders: jobOptions?.sttProviders,

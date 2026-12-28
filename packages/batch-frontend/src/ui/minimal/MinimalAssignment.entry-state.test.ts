@@ -93,7 +93,7 @@ describe('assignment entry state presentation', () => {
 
   it.each([
     ['student', 'Lesson source in progress', 'source'],
-    ['source', 'Learner context in progress', 'context'],
+    ['source', 'Teaching context in progress', 'context'],
     ['context', 'Draft in progress', 'assignment'],
     ['create', 'Ready to preview or share', 'review'],
   ] as const)(

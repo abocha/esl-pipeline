@@ -295,14 +295,6 @@
   justify-self: start;
   padding-inline: 0;
 }
-.lesson-form__email {
-  display: flex;
-  align-items: end;
-  gap: 8px;
-}
-.lesson-form__email > label {
-  flex: 1;
-}
 .lesson-form__submit {
   position: sticky;
   bottom: 0;
@@ -356,13 +348,13 @@
   width: 100%;
   min-height: 52px;
   padding: 8px 4px;
-  font-size: 16px;
   border: 0;
   border-bottom: 1px solid var(--cs-border);
   border-radius: 0;
   background: transparent;
   color: var(--cs-ink);
   font: inherit;
+  font-size: 16px;
   font-weight: 600;
   text-align: left;
   cursor: pointer;

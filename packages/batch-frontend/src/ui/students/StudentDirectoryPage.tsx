@@ -246,6 +246,9 @@ export const StudentDirectoryPage: React.FC = () => {
         setCreateOpen(false);
 
         navigate(`/students/${encodeURIComponent(created.id)}/${destination}`);
+
+        // The directory stays mounted beside the new student, so it must learn about them too.
+        void refreshCurrentPageRef.current();
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Unable to create student.';
 

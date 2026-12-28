@@ -52,6 +52,12 @@ Canonical behavior and current status live in:
   **Cancel lesson**. A cancellation is pending until Calendar confirms it. **Review calendar issues**
   opens current exceptions in Calendar settings. **Past issues** shows historical differences and
   lets the tutor open the lesson or keep its existing ESL record.
+- In v2, `src/ui/lessons/` owns how a lesson looks and what a tutor can do with it. **Schedule lesson**
+  opens the same drawer from Your day (student first) and from the student's Schedule. It starts with
+  one lesson and no preset time, saves a changed student email with the same button, and ends with
+  **Open lesson**. The lesson drawer holds homework, outcome, notes, charge and calendar actions. The
+  lesson stays in the assignment header, and **Continue working** names it. Only a completed lesson
+  is shown as charged.
 - Scheduled legacy lessons can be hidden from the student’s Schedule list and new-assignment
   suggestions in the current browser. **Show hidden legacy lessons** lets the tutor review and restore
   them. Hiding a lesson follow-up also removes that lesson from new-assignment suggestions until undone.
@@ -200,6 +206,9 @@ Canonical behavior and current status live in:
     refresh. `step-one-slow` shows the loading state. The sandbox does not cover the learner portal
     (use the separate portal preview below), storage or authorization.
   - Sandbox scenarios are allow-listed through `sandboxScenario`; unknown values use the default:
+    - With `VITE_CALM_STUDIO_V2=true`, open `/day?sandboxScenario=lesson-workflow` to walk one
+      fictional teaching week from Schedule lesson through the lesson to starting or resuming its
+      assignment, up to Create. Changes stay in memory and a reload resets them.
     - With `VITE_CALM_STUDIO_V2=true`, open
       `/students/student-alex/schedule?sandboxScenario=calendar-setup#teaching-calendar` to try the
       integrated Calendar drawer with a fictional account, calendar selection and lesson setup.

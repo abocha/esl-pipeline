@@ -8,6 +8,7 @@ import {
   getStudentScheduleBillingSurface,
   type StudentOption,
 } from '../../utils/api';
+import { focusOnMount } from '../system/focusOnMount';
 import { LoadingPlaceholder } from '../system/LoadingPlaceholder';
 
 export interface ScheduleStudent {
@@ -100,11 +101,18 @@ export function useScheduleStudent(active: boolean): {
         <label className="lesson-form__search">
           <Search size={18} aria-hidden="true" />
           <input
+            ref={focusOnMount}
             type="search"
             aria-label="Find a student"
             placeholder="Find a student"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key !== 'Enter') return;
+              // The same key press must not reach the lesson form that replaces this field.
+              event.preventDefault();
+              if (matches?.length === 1) void choose(matches[0]!);
+            }}
           />
         </label>
         {openError && opening ? (

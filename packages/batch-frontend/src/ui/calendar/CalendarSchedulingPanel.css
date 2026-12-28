@@ -549,6 +549,11 @@
 }
 .calendar-v2-lesson-footer .calendar-v2-actions > button {
   flex-direction: row;
+  padding-inline: 0 14px;
+  border: 0;
+  background: transparent;
+  color: var(--cs-action);
+  font-weight: 600;
   white-space: nowrap;
 }
 @media (max-width: 520px) {

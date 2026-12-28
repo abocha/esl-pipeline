@@ -303,7 +303,8 @@ describe('StudentDirectoryPage', () => {
     await user.click(screen.getByRole('button', { name: 'Add and open billing' }));
     expect(await screen.findByText('Billing for Sam')).toBeTruthy();
     expect(apiMocks.createStudentProfile).toHaveBeenCalledExactlyOnceWith({ student: 'Sam' });
-    expect(apiMocks.listStudents).toHaveBeenCalledTimes(1);
+    // The directory stays mounted beside the new student, so it must load them.
+    expect(apiMocks.listStudents).toHaveBeenCalledTimes(2);
   });
 
   it('searches names, reaches later pages, and distinguishes no matches from an empty roster', async () => {

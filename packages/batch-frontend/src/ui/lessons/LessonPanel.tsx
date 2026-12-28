@@ -72,10 +72,14 @@ export function LessonPanel({
     setDirty(false);
     setConfirmDiscard(false);
   };
-  const chargeText =
-    scheduled && lesson.plannedCharge == null
+  // Only a completed lesson spends a credit, whatever a canceled one or a no-show has stored.
+  const chargeText = scheduled
+    ? lesson.plannedCharge == null
       ? 'Charge not set'
-      : `${scheduled ? 'Charge' : 'Charged'}: ${lessonChargeLabel(lesson)}`;
+      : `Charge: ${lessonChargeLabel(lesson)}`
+    : lesson.status === 'completed' && lesson.consumesCredit
+      ? `Charged: ${lessonChargeLabel(lesson)}`
+      : 'Not charged';
   return (
     <StudioV2Dialog
       title="Lesson"
@@ -316,7 +320,7 @@ function LessonNotesForm({
             <option value="false">No charge</option>
           </select>
         </label>
-      ) : (
+      ) : scheduled || lesson.status === 'completed' ? (
         <label className="lesson-panel__check">
           <input
             type="checkbox"
@@ -326,7 +330,7 @@ function LessonNotesForm({
           />
           Chargeable lesson
         </label>
-      )}
+      ) : null}
       {error ? (
         <p className="lesson-panel__error" role="alert">
           {error}

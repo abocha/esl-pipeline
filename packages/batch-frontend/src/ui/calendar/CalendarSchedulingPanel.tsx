@@ -131,6 +131,10 @@ const outcomeLabels = {
 };
 
 /** Calendar failures have their own state: they never replace the teaching ledger. */
+// Only a fully created request may be forgotten without asking; anything else is recoverable.
+const allCreated = ({ operations }: CalendarSetupDto) =>
+  operations.some((op) => op.kind !== 'setup') &&
+  operations.every((op) => op.state === 'succeeded');
 export function CalendarSchedulingPanel({
   workspaceId,
   timezone,
@@ -163,7 +167,8 @@ export function CalendarSchedulingPanel({
   const title = titleDraft ?? `English lesson${studentName ? ` — ${studentName}` : ''}`;
   const newLessonSlot = (): CalendarSlotDto => ({
     kind: 'one_off',
-    localTime: '11:00',
+    // Only the tutor knows the time; a guess could be booked by accident.
+    localTime: '',
     startDate: dateInputInTimezone(new Date(Date.now() + 86_400_000), timezone),
     durationMinutes: defaultDurationMinutes,
   });
@@ -195,6 +200,13 @@ export function CalendarSchedulingPanel({
   const draftTimezone = useRef(normalizeTimezone(timezone));
   const [saved, setSaved] = useState<SavedSetup | null>(null);
   const [setup, setSetup] = useState<CalendarSetupDto | null>(null);
+  // The request this panel submitted or already showed unfinished; its result is worth reading.
+  const followedSetup = useRef<string | undefined>(undefined);
+  const forgetSetup = useCallback(() => {
+    localStorage.removeItem(storageKey);
+    setSaved(null);
+    setSetup(null);
+  }, [storageKey]);
   const [review, setReview] = useState<CalendarOperationReviewDto | null>(null);
   const [unlinked, setUnlinked] = useState<CalendarUnlinkedEventDto[]>([]);
   const [unlinkedNextPageToken, setUnlinkedNextPageToken] = useState<string | null>(null);
@@ -216,6 +228,8 @@ export function CalendarSchedulingPanel({
     setSavedRecipient(email ?? '');
     setSendInvitation(Boolean(email));
   }, [email, studentId]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: A typed title names one student's lesson.
+  useEffect(() => setTitle(null), [studentId]);
   useEffect(() => {
     setSetup(null);
     succeeded.current = '';
@@ -253,7 +267,12 @@ export function CalendarSchedulingPanel({
     }
     if (saved?.setupId) {
       const next = await getCalendarSetup(workspaceId, saved.setupId);
-      setSetup(next);
+      const finishedEarlier =
+        studioV2 && allCreated(next) && followedSetup.current !== saved.setupId;
+      if (!finishedEarlier) {
+        followedSetup.current = saved.setupId;
+        setSetup(next);
+      }
       const fingerprint = next.operations
         .filter((op) => op.state === 'succeeded')
         .map((op) => op.id)
@@ -263,8 +282,10 @@ export function CalendarSchedulingPanel({
         succeeded.current = fingerprint;
         await ledgerRefresh.current();
       }
+      // Its lessons are already in the schedule; do not greet the next request with it.
+      if (finishedEarlier) forgetSetup();
     }
-  }, [workspaceId, saved?.setupId, onCalendarStatus]);
+  }, [workspaceId, saved?.setupId, onCalendarStatus, studioV2, forgetSetup]);
   useEffect(() => {
     let active = true;
     const poll = async () => {
@@ -295,11 +316,15 @@ export function CalendarSchedulingPanel({
       setBusy(false);
     }
   };
+  const storeEmail = async () => {
+    const updated = await updateStudentProfile(studentId!, { email: recipient.trim() || null });
+    setSavedRecipient(updated.email ?? '');
+    setRecipient(updated.email ?? '');
+    return updated;
+  };
   const saveEmail = () =>
     void run(async () => {
-      const updated = await updateStudentProfile(studentId!, { email: recipient.trim() || null });
-      setSavedRecipient(updated.email ?? '');
-      setRecipient(updated.email ?? '');
+      const updated = await storeEmail();
       setSendInvitation(Boolean(updated.email));
     });
   const syncNow = async () => {
@@ -327,6 +352,7 @@ export function CalendarSchedulingPanel({
       const result = await createCalendarSetup(workspaceId, studentId!, intent.request, intent.key);
       const persisted = { ...intent, setupId: result.id };
       localStorage.setItem(storageKey, JSON.stringify(persisted));
+      followedSetup.current = result.id;
       setSaved(persisted);
       setSetup(result);
     } catch (cause) {
@@ -360,18 +386,14 @@ export function CalendarSchedulingPanel({
   const [drawerView, setDrawerView] = useState<'schedule' | 'link' | 'settings'>('schedule');
   const manageRef = useRef<HTMLButtonElement>(null);
   const drawerTrigger = useRef<HTMLButtonElement>(null);
-  const forgetSetup = () => {
-    localStorage.removeItem(storageKey);
-    setSaved(null);
-    setSetup(null);
+  const scheduleAnother = () => {
+    // A kept time would make a duplicate lesson one click away.
+    setSlots([newLessonSlot()]);
+    setTitle(null);
+    forgetSetup();
   };
-  // Only a fully created request may be forgotten without asking; anything else is recoverable.
-  const allCreated =
-    setup !== null &&
-    setup.operations.some((op) => op.kind !== 'setup') &&
-    setup.operations.every((op) => op.state === 'succeeded');
   const closeDrawer = () => {
-    if (studioV2 && allCreated) forgetSetup();
+    if (studioV2 && setup && allCreated(setup)) scheduleAnother();
     if (scheduling) {
       scheduling.onClose();
       return;
@@ -434,6 +456,9 @@ export function CalendarSchedulingPanel({
       setExpanded(false);
     }
   }, [presentationActive]);
+  const restoringSetup = Boolean(
+    studioV2 && !error && !setup && saved?.setupId && followedSetup.current !== saved.setupId,
+  );
   const unavailable = studioV2 && connection?.enabled === false;
   const connected = !unavailable && connection?.connection?.status === 'connected';
   const canConnect = connection?.enabled && connection.canManage;
@@ -742,7 +767,7 @@ export function CalendarSchedulingPanel({
                   </span>
                 )}
               </div>
-              {calendarName || choosingCalendar || !studioV2 ? (
+              {calendarName || choosingCalendar || !studioV2 || (scheduling && canConnect) ? (
                 <p className="calendar-subtitle">
                   {choosingCalendar
                     ? connection?.grant?.googleEmail
@@ -1085,8 +1110,13 @@ export function CalendarSchedulingPanel({
                 setSendInvitation(Boolean(value));
               }}
               onSendInvitationChange={setSendInvitation}
-              onSaveEmail={saveEmail}
-              onSubmit={() => void run(submit)}
+              onSubmit={() =>
+                void run(async () => {
+                  // Google invites the saved address, so a failed save must stop the request.
+                  if (recipient.trim() !== savedRecipient) await storeEmail();
+                  await submit();
+                })
+              }
             />
           ) : null}
           {!saved && !studioV2 ? (
@@ -1316,7 +1346,10 @@ export function CalendarSchedulingPanel({
               </form>
             </div>
           ) : null}
-          {saved && studioV2 ? (
+          {restoringSetup ? (
+            <LoadingPlaceholder label="Checking the last request" count={1} />
+          ) : null}
+          {saved && studioV2 && !restoringSetup ? (
             <section className="lesson-form__section" aria-label="Submitted lessons">
               {saved.setupId ? null : (
                 <div className="calendar-notice">
@@ -1392,7 +1425,7 @@ export function CalendarSchedulingPanel({
                         ['pending', 'running', 'retry_wait'].includes(op.state),
                       )
                     }
-                    onClick={forgetSetup}
+                    onClick={scheduleAnother}
                   >
                     Schedule another
                   </button>
@@ -1613,7 +1646,7 @@ export function CalendarSchedulingPanel({
           ) : null}
         </CalendarAssociation>
       )}
-      {lessonView && studentId ? (
+      {lessonView && studentId && !(setup && allCreated(setup)) ? (
         <footer className="calendar-v2-lesson-footer">
           <span>
             {connection?.connection?.calendarName ?? 'Google Calendar'} · {stateLabel}
@@ -1701,10 +1734,16 @@ export function CalendarSchedulingPanel({
             studentId && connected && activeView === 'link'
               ? 'Link existing event'
               : lessonView
-                ? 'Schedule lesson'
+                ? saved && setup && allCreated(setup)
+                  ? saved.request.slots.length > 1
+                    ? 'Lessons scheduled'
+                    : 'Lesson scheduled'
+                  : 'Schedule lesson'
                 : connected
                   ? 'Calendar settings'
-                  : 'Teaching calendar'
+                  : scheduling
+                    ? 'Schedule lesson'
+                    : 'Teaching calendar'
           }
           drawer
           closeDisabled={drawerBusy}

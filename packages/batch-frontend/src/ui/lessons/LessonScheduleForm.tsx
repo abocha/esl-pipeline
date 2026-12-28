@@ -1,9 +1,10 @@
 import { Plus } from 'lucide-react';
-import { type ReactNode, useRef } from 'react';
+import type { ReactNode } from 'react';
 
 import type { CalendarSlotDto } from '@esl-pipeline/contracts';
 
 import { timezoneName } from '../../utils/timezones';
+import { focusOnMount } from '../system/focusOnMount';
 import { DAYS, weekdayOf } from './lesson-facts';
 import './Lessons.css';
 
@@ -34,7 +35,7 @@ export function PlannedLesson({
   title: string;
   state?: ReactNode;
 }) {
-  const wall = new Date(`${slot.startDate}T${slot.localTime}:00Z`);
+  const wall = new Date(`${slot.startDate}T${slot.localTime || '00:00'}:00Z`);
   const valid = !Number.isNaN(wall.getTime());
   const format = (options: Intl.DateTimeFormatOptions) =>
     valid ? new Intl.DateTimeFormat('en-US', { ...options, timeZone: 'UTC' }).format(wall) : '—';
@@ -42,7 +43,9 @@ export function PlannedLesson({
     <span className="lesson-summary">
       <span className="lesson-tile">
         <span>{format({ weekday: 'short', month: 'short', day: 'numeric' })}</span>
-        <strong>{format({ hour: 'numeric', minute: '2-digit' })}</strong>
+        <strong>
+          {slot.localTime ? format({ hour: 'numeric', minute: '2-digit' }) : 'Set time'}
+        </strong>
       </span>
       <span className="lesson-summary__text">
         <strong>{studentName ?? title}</strong>
@@ -76,7 +79,6 @@ export function LessonScheduleForm({
   onTitleChange,
   onRecipientChange,
   onSendInvitationChange,
-  onSaveEmail,
   onSubmit,
 }: {
   slots: CalendarSlotDto[];
@@ -91,10 +93,8 @@ export function LessonScheduleForm({
   onTitleChange: (title: string) => void;
   onRecipientChange: (email: string) => void;
   onSendInvitationChange: (send: boolean) => void;
-  onSaveEmail: () => void;
   onSubmit: () => void;
 }) {
-  const emailRef = useRef<HTMLInputElement>(null);
   const update = (index: number, change: (slot: CalendarSlotDto) => CalendarSlotDto) =>
     onSlotsChange(slots.map((slot, i) => (i === index ? change(slot) : slot)));
   return (
@@ -145,6 +145,7 @@ export function LessonScheduleForm({
             <label>
               {slot.kind === 'weekly' ? 'First lesson' : 'Date'}
               <input
+                ref={index === 0 ? focusOnMount : undefined}
                 required
                 type="date"
                 value={slot.startDate}
@@ -220,30 +221,16 @@ export function LessonScheduleForm({
             onChange={(event) => onTitleChange(event.target.value)}
           />
         </label>
-        <div className="lesson-form__email">
-          <label>
-            Student email (optional)
-            <input
-              ref={emailRef}
-              type="email"
-              maxLength={320}
-              disabled={busy}
-              value={recipient}
-              onChange={(event) => onRecipientChange(event.target.value)}
-            />
-          </label>
-          {emailUnsaved ? (
-            <button
-              type="button"
-              className="product-button product-button--secondary"
-              disabled={busy}
-              onClick={() => emailRef.current?.reportValidity() && onSaveEmail()}
-            >
-              Save email
-            </button>
-          ) : null}
-        </div>
-        {emailUnsaved ? <p>Save the email before scheduling.</p> : null}
+        <label>
+          Student email (optional)
+          <input
+            type="email"
+            maxLength={320}
+            disabled={busy}
+            value={recipient}
+            onChange={(event) => onRecipientChange(event.target.value)}
+          />
+        </label>
         <label className="lesson-panel__check">
           <input
             type="checkbox"
@@ -255,12 +242,10 @@ export function LessonScheduleForm({
         </label>
       </section>
       <footer className="lesson-form__submit">
-        <button
-          type="submit"
-          className="product-button product-button--primary"
-          disabled={busy || emailUnsaved}
-        >
-          {busy ? 'Scheduling…' : slots.length > 1 ? 'Schedule lessons' : 'Schedule lesson'}
+        <button type="submit" className="product-button product-button--primary" disabled={busy}>
+          {busy
+            ? 'Scheduling…'
+            : `${emailUnsaved ? 'Save email and schedule' : 'Schedule'} ${slots.length > 1 ? 'lessons' : 'lesson'}`}
         </button>
       </footer>
     </form>

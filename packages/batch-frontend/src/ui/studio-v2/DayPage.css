@@ -37,25 +37,13 @@
 .studio-v2-continue li > a:hover {
   background: #e7f4f080;
 }
-.studio-v2-continue li > a > span:not(.lesson-tile) {
-  display: grid;
-  gap: 2px;
-}
-.studio-v2-continue li > a > span:last-child {
+.studio-v2-continue__step {
   margin-left: auto;
   display: flex;
   align-items: center;
   gap: 10px;
   color: #0f766e;
   font-size: 14px;
-}
-.studio-v2-continue strong {
-  font-size: 16px;
-  font-weight: 600;
-}
-.studio-v2-continue span > span {
-  font-size: 14px;
-  color: #5d7182;
 }
 @media (max-width: 520px) {
   .studio-v2-day > .business-dashboard-header {

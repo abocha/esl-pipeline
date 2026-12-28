@@ -1338,6 +1338,7 @@ export function createFrontendSandboxApiAdapter(
   >();
 
   const createdSessions = new Map<string, Record<string, unknown>>();
+  const workflowEmails = new Map<string, unknown>();
 
   let manualTranscriptText = '';
   let manualTranscriptStudentId = 'student-alex';
@@ -1517,6 +1518,15 @@ export function createFrontendSandboxApiAdapter(
     }
 
     const studentRoute = path.match(/^\/students\/([^/]+)(.*)$/);
+    if (workflow && studentRoute?.[2] === '') {
+      const id = studentRoute[1]!;
+      const student =
+        createdStudents.get(id)?.student ??
+        (id === sandboxFirstProfileStudentId ? firstProfileStudentProfile() : studentProfile());
+      if (method === 'put') workflowEmails.set(id, readRequestBody(config.data).email ?? null);
+      if (method === 'put' || method === 'get')
+        return responseFor(config, { ...student, email: workflowEmails.get(id) ?? null });
+    }
 
     const createdStudent = studentRoute && createdStudents.get(studentRoute[1]!);
 
@@ -1598,7 +1608,7 @@ export function createFrontendSandboxApiAdapter(
     if (method === 'post' && path === '/assignment-sessions/confirm-student') {
       const body = readRequestBody(config.data);
 
-      if (typeof body.studentId === 'string' && createdStudents.has(body.studentId)) {
+      if (!workflow && typeof body.studentId === 'string' && createdStudents.has(body.studentId)) {
         const session = assignmentSession({
           id: `session-local-${createdSessions.size + 1}`,
 
@@ -1631,7 +1641,28 @@ export function createFrontendSandboxApiAdapter(
 
     const sessionRoute = path.match(/^\/assignment-sessions\/([^/]+)(.*)$/);
 
-    const createdSession = sessionRoute && createdSessions.get(sessionRoute[1]!);
+    if (workflow) {
+      if (!workflow.sessions.has(LESSON_WORKFLOW_RESUME_SESSION)) {
+        const lesson = workflow.lessons.find(
+          (item) => item.homework.assignmentSessionId === LESSON_WORKFLOW_RESUME_SESSION,
+        )!;
+        const saved = assignmentSession({
+          id: LESSON_WORKFLOW_RESUME_SESSION,
+          studentId: sandboxFirstProfileStudentId,
+          lessonId: lesson.id,
+          recordingId: sandboxFirstProfileRecordingId,
+          transcriptId: sandboxFirstProfileTranscriptId,
+          updatedAt: lesson.updatedAt,
+        });
+        saved.confirmed.source.lessonId = lesson.id as never;
+        // Matches the saved transcript, so the assignment resumes after its confirmed source.
+        saved.confirmed.source.transcriptHash = 'e'.repeat(64);
+        workflow.sessions.set(LESSON_WORKFLOW_RESUME_SESSION, saved);
+      }
+    }
+    const createdSession =
+      sessionRoute &&
+      (createdSessions.get(sessionRoute[1]!) ?? workflow?.sessions.get(sessionRoute[1]!));
 
     if (sessionRoute && method === 'post' && sessionRoute[2] === '/material-transcript') {
       const body = readRequestBody(config.data);
@@ -1760,7 +1791,7 @@ export function createFrontendSandboxApiAdapter(
       }
 
       if (method === 'get' && suffix === '/learner-context') {
-        const profile = createdStudents.get(String(createdSession.studentId))!.profile;
+        const profile = profileSandbox.getProfile(String(createdSession.studentId));
 
         return responseFor(config, {
           assignmentSessionId: createdSession.id,
@@ -1928,36 +1959,9 @@ export function createFrontendSandboxApiAdapter(
         workflow.startHomework(String(lessonId), session);
         return responseFor(config, session);
       }
-      if (!workflow.sessions.has(LESSON_WORKFLOW_RESUME_SESSION)) {
-        const lesson = workflow.lessons.find(
-          (item) => item.homework.assignmentSessionId === LESSON_WORKFLOW_RESUME_SESSION,
-        )!;
-        const saved = assignmentSession({
-          id: LESSON_WORKFLOW_RESUME_SESSION,
-          studentId: sandboxFirstProfileStudentId,
-          lessonId: lesson.id,
-          recordingId: sandboxFirstProfileRecordingId,
-          transcriptId: sandboxFirstProfileTranscriptId,
-          updatedAt: lesson.updatedAt,
-        });
-        saved.confirmed.source.lessonId = lesson.id as never;
-        workflow.sessions.set(LESSON_WORKFLOW_RESUME_SESSION, saved);
-      }
       if (method === 'get' && path === '/user/assignment-sessions') {
         const sessions = [...workflow.sessions.values()].reverse();
         return responseFor(config, { sessions, total: sessions.length, limit: 20 });
-      }
-      const sessionRoute = /^\/assignment-sessions\/([^/]+)(\/recovery)?$/.exec(path);
-      const saved = sessionRoute && workflow.sessions.get(sessionRoute[1]!);
-      if (saved && method === 'get') return responseFor(config, saved);
-      if (saved && method === 'patch') {
-        const next = {
-          ...saved,
-          ...(readRequestBody(config.data).patch as object),
-          revision: Number(saved.revision) + 1,
-        };
-        workflow.sessions.set(sessionRoute[1]!, next);
-        return responseFor(config, next);
       }
     }
     const calendarRoute = /^\/workspaces\/([^/]+)\/calendar\/(.+)$/.exec(path);
@@ -2022,7 +2026,12 @@ export function createFrontendSandboxApiAdapter(
       ) {
         const request = calendarSetupRequestSchema.parse(readRequestBody(config.data));
         const id = crypto.randomUUID();
-        workflow?.schedule(path.split('/')[4]!, request);
+        const setupStudentId = path.split('/')[4]!;
+        workflow?.schedule(
+          setupStudentId,
+          request,
+          createdStudents.get(setupStudentId)?.student.student,
+        );
         localStorage.setItem(`calendar-demo-setup:${id}`, String(request.slots.length));
         return responseFor(config, demoCalendarSetup(id, request.slots.length));
       }
@@ -2065,6 +2074,7 @@ export function createFrontendSandboxApiAdapter(
         lastSyncedAt: demoLastSyncedAt,
         errorCode: null,
         operations: [],
+        ...workflow?.calendarOperations(),
       });
     const businessData = businessSandbox(
       method,
@@ -2929,7 +2939,10 @@ export function createFrontendSandboxApiAdapter(
     const scheduleStudentId = studentRoute?.[1];
     if (
       (readScheduleBilling || saveLessonPlan || addPackage || recordPayment || adjustCredits) &&
-      (scheduleStudentId === 'student-alex' || scheduleStudentId === sandboxFirstProfileStudentId)
+      scheduleStudentId &&
+      (scheduleStudentId === 'student-alex' ||
+        scheduleStudentId === sandboxFirstProfileStudentId ||
+        (workflow && createdStudents.has(scheduleStudentId)))
     ) {
       if (saveLessonPlan) {
         const body = readRequestBody(config.data);

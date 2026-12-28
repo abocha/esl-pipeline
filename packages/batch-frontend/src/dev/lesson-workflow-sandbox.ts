@@ -49,7 +49,8 @@ export function createLessonWorkflowSandbox() {
     timezone: 'Asia/Bangkok',
     durationMinutes: 50,
     status: 'scheduled',
-    consumesCredit: true,
+    // The backend stores a credit only once the lesson is completed.
+    consumesCredit: patch.status === 'completed',
     plannedCharge: true,
     title: null,
     notes: null,
@@ -86,13 +87,14 @@ export function createLessonWorkflowSandbox() {
 
   const sessions = new Map<string, Record<string, unknown>>();
 
-  const schedule = (studentId: string, request: CalendarSetupRequestDto) => {
+  const schedule = (studentId: string, request: CalendarSetupRequestDto, studentName?: string) => {
     for (const slot of request.slots) {
       for (const startsAt of occurrences(slot)) {
         lessons.push(
           lesson(studentId, startsAt, {
             title: request.title,
             durationMinutes: slot.durationMinutes,
+            ...(studentName ? { studentName } : {}),
           }),
         );
       }
@@ -129,19 +131,32 @@ export function createLessonWorkflowSandbox() {
     item.updatedAt = new Date().toISOString();
   };
 
+  const cancellations: CalendarOperationDto[] = [];
+  let lastAppliedAt: string | null = null;
   const cancel = (lessonId: string): CalendarOperationDto => {
-    const item = find(lessonId);
-    if (item) item.status = 'canceled';
-    return {
+    const operation: CalendarOperationDto = {
       id: `cancel-${lessonId}`,
       parentId: null,
       kind: 'cancel_lesson',
-      state: 'succeeded',
+      state: 'pending',
       errorCode: null,
       slotIndex: null,
       eventUrl: null,
       lessonId,
     };
+    cancellations.push(operation);
+    return { ...operation };
+  };
+  /** Like the backend, a request is applied later and announced by the next status check. */
+  const calendarOperations = () => {
+    for (const operation of cancellations) {
+      if (operation.state !== 'pending') continue;
+      operation.state = 'succeeded';
+      lastAppliedAt = new Date().toISOString();
+      const item = find(operation.lessonId!);
+      if (item) item.status = 'canceled';
+    }
+    return { operations: cancellations.map((operation) => ({ ...operation })), lastAppliedAt };
   };
 
   /** Starting homework from an ended lesson completes it, as the backend does. */
@@ -157,7 +172,17 @@ export function createLessonWorkflowSandbox() {
     });
   };
 
-  return { lessons, sessions, schedule, windows, find, update, cancel, startHomework };
+  return {
+    lessons,
+    sessions,
+    schedule,
+    windows,
+    find,
+    update,
+    cancel,
+    calendarOperations,
+    startHomework,
+  };
 }
 
 function occurrences(slot: CalendarSlotDto): number[] {
