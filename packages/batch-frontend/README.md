@@ -185,6 +185,11 @@ Canonical behavior and current status live in:
     not evidence of production action recording or authorization.
   - Open `http://localhost:5173/business/schedule` for a fictional, in-memory Business preview;
     status changes and reminder hide/undo affect only that sandbox instance.
+  - Open `http://localhost:5173/students/student-alex/materials` for a fictional loaded library.
+    Search, add and lesson-link edits work in memory and follow the backend's file, link and lesson
+    checks. `/students/student-cora/materials` is empty. Add `?sandboxScenario=materials-errors` to
+    rehearse a failed load, then a save whose response is lost, then a failed refresh after the next
+    save. The sandbox does not cover the learner portal, storage or authorization.
   - Sandbox scenarios are allow-listed through `sandboxScenario`; unknown values use the default:
     - With `VITE_CALM_STUDIO_V2=true`, open
       `/students/student-alex/schedule?sandboxScenario=calendar-setup#teaching-calendar` to try the
@@ -549,7 +554,10 @@ generated HTML entry with no third-party fonts. See [controlled rollout](../../d
 
 Teachers use /students/:studentId/materials next to Billing to attach a file or an external HTTPS
 link immediately and edit its lesson links. Linked lesson times and date search (YYYY-MM-DD or
-DD.MM.YYYY) use the workspace time zone. Learners use /portal?tab=materials to search, sort and
+DD.MM.YYYY) use the workspace time zone. Tutors search by title, website or linked lesson date,
+with the same category, source and order filters as learners, and open external links from the list.
+Tutors cannot open an uploaded file, and nobody can rename or remove a material yet. After an
+unconfirmed save, closing the dialog reloads the list so the tutor can avoid a duplicate. Learners use /portal?tab=materials to search, sort and
 filter by category and source. Each item links to its visible lessons. The synthetic preview gives
 Anna two lesson PDFs, a standalone word list and a dictionary link. Boris cannot access them.
 External sites control access to their own pages. Worksheets stay in Homework.

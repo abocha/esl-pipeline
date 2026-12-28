@@ -1,4 +1,5 @@
-import { CalendarDays, Check, Link2, Paperclip, Plus, Search, X } from 'lucide-react';
+import { isAxiosError } from 'axios';
+import { CalendarDays, Check, ExternalLink, Link2, Paperclip, Plus, Search } from 'lucide-react';
 import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 
@@ -6,23 +7,52 @@ import { useWorkspaceTimezone } from '../../context/WorkspaceTimezoneContext';
 import apiClient, { buildApiProxyPath } from '../../utils/api-client';
 import { dateInputInTimezone } from '../../utils/scheduling-time';
 import { formatTutorTime } from '../../utils/tutor-time';
+import { MaterialFilters } from '../MaterialFilters';
 import { MaterialIcon } from '../MaterialIcon';
+import { allMaterials, categoryNames, materialSource, queryMaterials } from '../materialLibrary';
 import type { StudentMaterial } from '../studentPortalData';
+import { StudioV2Dialog } from '../studio-v2/StudioV2Dialog';
+import { LoadingPlaceholder } from '../system/LoadingPlaceholder';
+import { ProductButton } from '../system/ProductButton';
 import './StudentMaterialsPage.css';
 
-const categories = { reference: 'Reference', practice: 'Optional practice', other: 'Other' };
+const categories = categoryNames(true);
+const maxFileBytes = 5 * 1024 * 1024;
 type Data = {
   materials: StudentMaterial[];
   lessons: { id: string; startsAt: string; status: string }[];
 };
+const dateOptions: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short', year: 'numeric' };
 const lessonDateOptions: Intl.DateTimeFormatOptions = {
-  day: 'numeric',
-  month: 'short',
-  year: 'numeric',
+  ...dateOptions,
   hour: '2-digit',
   minute: '2-digit',
 };
-type LessonChoice = { id: string; label: string; status: string; search: string };
+type LessonChoice = { id: string; label: string; status: string; dates: string; search: string };
+
+function fileProblem(file: File): string {
+  if (!/\.(pdf|txt|md|markdown|jpe?g|png|mp3)$/i.test(file.name))
+    return 'Choose a PDF, TXT, MD, JPG, PNG or MP3 file.';
+  if (!file.size) return 'This file is empty.';
+  return file.size > maxFileBytes ? 'Choose a file up to 5 MB.' : '';
+}
+
+function fileSize(bytes: number): string {
+  return bytes < 1024 * 1024
+    ? Math.max(1, Math.round(bytes / 1024)) + ' KB'
+    : (bytes / 1024 / 1024).toFixed(1) + ' MB';
+}
+
+function linkProblem(value: string): string {
+  if (!URL.canParse(value)) return 'Enter a full link, starting with https://.';
+  const url = new URL(value);
+  if (url.protocol !== 'https:' || url.username || url.password)
+    return 'Use an https:// link without a username or password.';
+  return url.hostname === 'homework.eslpipeline.com' ||
+    (url.hostname === 'learner.eslpipeline.com' && url.pathname.startsWith('/worksheet/'))
+    ? 'Worksheets belong in Homework. Use another link.'
+    : '';
+}
 
 export default function StudentMaterialsPage() {
   const { studentId } = useParams();
@@ -32,8 +62,12 @@ export default function StudentMaterialsPage() {
 function Materials({ studentId }: { studentId: string }) {
   const timezone = useWorkspaceTimezone();
   const path = buildApiProxyPath('/students/' + encodeURIComponent(studentId) + '/materials');
+  const addButton = useRef<HTMLButtonElement>(null);
+  const failure = useRef<HTMLDivElement>(null);
   const [data, setData] = useState<Data>();
   const [editing, setEditing] = useState<StudentMaterial | 'new'>();
+  const [query, setQuery] = useState(allMaterials);
+  const [notice, setNotice] = useState('');
   const [error, setError] = useState(false);
   const [loading, setLoading] = useState(true);
   useEffect(() => {
@@ -42,7 +76,11 @@ function Materials({ studentId }: { studentId: string }) {
     apiClient
       .get<Data>(path, { signal: controller.signal })
       .then(({ data }) => {
-        if (!controller.signal.aborted) setData(data);
+        if (controller.signal.aborted) return;
+        // Retry disappears with the error, so keep the keyboard position on the page.
+        if (failure.current?.contains(document.activeElement)) addButton.current?.focus();
+        setData(data);
+        setError(false);
       })
       .catch(() => {
         if (!controller.signal.aborted) setError(true);
@@ -63,81 +101,125 @@ function Materials({ studentId }: { studentId: string }) {
           : '';
       const numeric = iso.split('-').reverse().join('.');
       const status = rawStatus.replaceAll('_', ' ');
+      const dates = [label, iso, numeric].join(' ').toLowerCase();
       choices.set(id, {
         id,
         label,
         status,
-        search: [label, iso, numeric, status].join(' ').toLowerCase(),
+        dates,
+        search: dates + ' ' + status.toLowerCase(),
       });
     }
     return choices;
   }, [data, timezone]);
+  // Links are replaced as a whole, so never start an edit from a list that may be out of date.
+  // aria-disabled keeps focus on the button the dialog returns to.
+  const blocked = loading || error;
+  function open(target: StudentMaterial | 'new') {
+    if (blocked) return;
+    setNotice('');
+    setEditing(target);
+  }
+  const visible = queryMaterials(data?.materials ?? [], query, true, (m) =>
+    m.lessonIds.map((id) => lessons.get(id)?.dates).join(' '),
+  );
   return (
     <section className="sm-page">
-      <div className="sm-line">
+      <header className="sm-heading">
         <h2>Materials</h2>
-        <button
-          className="sm-primary"
-          disabled={loading || error}
-          type="button"
-          onClick={() => setEditing('new')}
+        <ProductButton
+          ref={addButton}
+          icon={<Plus />}
+          aria-disabled={blocked}
+          onClick={() => open('new')}
         >
-          <Plus size={17} />
           Add material
-        </button>
-      </div>
+        </ProductButton>
+      </header>
+      <p className="sm-notice" role="status">
+        {notice}
+      </p>
       {error && (
-        <div role="alert">
-          Could not refresh materials.{' '}
-          <button
-            onClick={() => {
-              setError(false);
-              setLoading(true);
-            }}
+        <div className="sm-failure" role="alert" ref={failure}>
+          {data ? 'Could not refresh materials.' : 'Could not load materials.'}
+          <ProductButton
+            variant="secondary"
+            aria-disabled={loading}
+            onClick={() => setLoading(true)}
           >
-            Retry
-          </button>
+            {loading ? 'Retrying…' : 'Retry'}
+          </ProductButton>
         </div>
       )}
-      <div className="sm-library" aria-busy={loading}>
-        {!data && loading && (
-          <div className="sm-skeleton" role="status" aria-label="Loading materials" />
-        )}
-        {data?.materials.length === 0 && <p>No materials yet.</p>}
-        {data?.materials.map((m) => (
-          <article key={m.id}>
-            <MaterialIcon format={m.format} />
-            <div>
-              <strong>{m.title}</strong>
-              <small>
-                {categories[m.category]} ·{' '}
-                {m.url ? new URL(m.url).hostname : m.format.toUpperCase()}
-              </small>
+      {!data && !error && <LoadingPlaceholder label="Loading materials" />}
+      {data?.materials.length === 0 && <p className="sm-empty">No materials yet.</p>}
+      {data && data.materials.length > 0 && (
+        <>
+          <MaterialFilters value={query} onChange={setQuery} en />
+          {!visible.length && (
+            <div className="sm-empty">
+              <p role="status">No materials match.</p>
+              <ProductButton variant="quiet" onClick={() => setQuery(allMaterials)}>
+                Clear filters
+              </ProductButton>
             </div>
-            <button
-              className="sm-edit"
-              disabled={loading || error}
-              onClick={() => setEditing(m)}
-              aria-label={'Edit lessons for ' + m.title}
-            >
-              <CalendarDays size={16} />
-              {m.lessonIds.length === 0
-                ? 'Link lesson'
-                : m.lessonIds.length === 1
-                  ? lessons.get(m.lessonIds[0]!)?.label
-                  : m.lessonIds.length + ' lessons'}
-            </button>
-          </article>
-        ))}
-      </div>
+          )}
+          {visible.length > 0 && (
+            <ul className="sm-library" aria-busy={loading}>
+              {visible.map((m) => {
+                const added = formatTutorTime(m.createdAt, timezone, dateOptions, 'en-GB');
+                return (
+                  <li key={m.id}>
+                    <MaterialIcon format={m.format} />
+                    <div>
+                      {m.url ? (
+                        <a href={m.url} target="_blank" rel="noopener noreferrer">
+                          {m.title}
+                          <ExternalLink size={15} role="img" aria-label="Opens in a new tab" />
+                        </a>
+                      ) : (
+                        <strong>{m.title}</strong>
+                      )}
+                      <small>
+                        {categories[m.category]} · {materialSource(m)}
+                        {added !== '—' && ' · Added ' + added}
+                      </small>
+                    </div>
+                    <ProductButton
+                      variant="quiet"
+                      className="sm-edit"
+                      icon={<CalendarDays />}
+                      aria-disabled={blocked}
+                      onClick={() => open(m)}
+                      aria-label={'Edit lessons for ' + m.title}
+                    >
+                      {m.lessonIds.length === 0
+                        ? 'Link lesson'
+                        : m.lessonIds.length === 1
+                          ? lessons.get(m.lessonIds[0]!)?.label
+                          : m.lessonIds.length + ' lessons'}
+                    </ProductButton>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </>
+      )}
       {editing && data && (
         <Composer
           path={path}
           lessons={lessons}
           editing={editing}
-          close={() => setEditing(undefined)}
-          saved={() => {
+          close={(recheck) => {
             setEditing(undefined);
+            if (recheck) setLoading(true);
+          }}
+          saved={(message) => {
+            setEditing(undefined);
+            setNotice(message);
+            // A new material must not be hidden by filters left over from an earlier search.
+            if (editing === 'new') setQuery(allMaterials);
             setLoading(true);
           }}
         />
@@ -156,93 +238,95 @@ function Composer({
   editing: StudentMaterial | 'new';
   lessons: ReadonlyMap<string, LessonChoice>;
   path: string;
-  close: () => void;
-  saved: () => void;
+  close: (recheck: boolean) => void;
+  saved: (message: string) => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const [selected, setSelected] = useState(editing === 'new' ? [] : editing.lessonIds);
   const [lessonQuery, setLessonQuery] = useState('');
   const [onlySelected, setOnlySelected] = useState(false);
   const [kind, setKind] = useState<'file' | 'link'>('file');
   const [url, setUrl] = useState('');
   const [file, setFile] = useState<File>();
-  const [title, setTitle] = useState('');
+  const [title, setTitle] = useState<string>();
   const [category, setCategory] = useState('reference');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  useEffect(() => {
-    const node = dialog.current!;
-    node.showModal();
-    return () => node.close();
-  }, []);
+  // The list on the page may no longer match the server after an unclear or stale save.
+  const [recheck, setRecheck] = useState(false);
   const words = lessonQuery.trim().toLowerCase().split(/\s+/);
-  const visible = Array.from(lessons.values()).filter(
-    (l) =>
-      (!onlySelected || selected.includes(l.id)) && words.every((word) => l.search.includes(word)),
-  );
+  // When editing, start with the lessons already linked instead of leaving them down the list.
+  const linkedBefore = editing === 'new' ? [] : editing.lessonIds;
+  const visible = Array.from(lessons.values())
+    .filter(
+      (l) =>
+        (!onlySelected || selected.includes(l.id)) &&
+        words.every((word) => l.search.includes(word)),
+    )
+    .sort((a, b) => Number(linkedBefore.includes(b.id)) - Number(linkedBefore.includes(a.id)));
   const suggested = kind === 'file' ? file?.name.replace(/\.[^.]+$/, '').slice(0, 160) : undefined;
-  const name = title.trim() || suggested || '';
+  const titleValue = title ?? suggested ?? '';
+  const name = titleValue.trim();
+  function newMaterialProblem() {
+    const source =
+      kind === 'link' ? linkProblem(url.trim()) : file ? fileProblem(file) : 'Choose a file.';
+    return source || (name ? '' : 'Enter a title.');
+  }
   async function save(event: FormEvent) {
     event.preventDefault();
     if (saving) return;
-    setError('');
+    const problem = editing === 'new' ? newMaterialProblem() : '';
+    setError(problem);
+    if (problem) return;
     setSaving(true);
     try {
-      if (editing !== 'new')
+      if (editing !== 'new') {
         await apiClient.put(path + '/' + editing.id + '/lessons', { lessonIds: selected });
-      else {
-        const metadata = { title: name, category, lessonIds: selected };
-        if (!name) {
-          setError('Enter a title.');
-          return;
-        }
-        if (kind === 'link') {
-          const target = new URL(url);
-          if (
-            target.protocol !== 'https:' ||
-            target.username ||
-            target.password ||
-            target.hostname === 'homework.eslpipeline.com'
-          ) {
-            setError('Use an HTTPS resource link. Worksheets belong in Homework.');
-            return;
-          }
-          await apiClient.post(path, { ...metadata, url: target.href });
-        } else {
-          if (!file || !file.size || file.size > 5242880) {
-            setError('Choose a file up to 5 MB.');
-            return;
-          }
-          const body = new FormData();
-          body.append('metadata', JSON.stringify(metadata));
-          body.append('file', file);
-          await apiClient.post(path, body, { headers: { 'Content-Type': 'multipart/form-data' } });
-        }
+        saved('Lesson links saved.');
+        return;
       }
-      saved();
-    } catch {
-      setError('Could not save. Check the material and selected lessons.');
+      const metadata = { title: name, category, lessonIds: selected };
+      if (kind === 'link') {
+        await apiClient.post(path, { ...metadata, url: new URL(url.trim()).href });
+      } else {
+        const body = new FormData();
+        body.append('metadata', JSON.stringify(metadata));
+        body.append('file', file!);
+        await apiClient.post(path, body, { headers: { 'Content-Type': 'multipart/form-data' } });
+      }
+      saved(`Added “${name}”.`);
+    } catch (cause) {
+      const status = isAxiosError(cause) ? cause.response?.status : undefined;
+      if (status === undefined || status >= 500) {
+        setRecheck(true);
+        setError(
+          editing === 'new'
+            ? 'The save wasn’t confirmed. Close this and check the list before adding it again.'
+            : 'The save wasn’t confirmed. Try again.',
+        );
+      } else if (status === 404) {
+        setRecheck(true);
+        setError(
+          (selected.length
+            ? 'A selected lesson'
+            : editing === 'new'
+              ? 'This student'
+              : 'This item') + ' may no longer be available. Close this to refresh the list.',
+        );
+      } else if (status === 413) setError('Choose a file up to 5 MB.');
+      else if (status === 415)
+        setError('This file is damaged or doesn’t match its type. Choose another file.');
+      else setError('Could not save. Check the material and selected lessons.');
     } finally {
       setSaving(false);
     }
   }
   return (
-    <dialog
-      className="sm-dialog"
-      ref={dialog}
-      aria-labelledby="sm-heading"
-      onCancel={(event) => {
-        event.preventDefault();
-        if (!saving) close();
-      }}
+    <StudioV2Dialog
+      title={editing === 'new' ? 'Add material' : editing.title}
+      closeDisabled={saving}
+      onClose={() => close(recheck)}
     >
-      <form onSubmit={save}>
-        <div className="sm-line">
-          <h3 id="sm-heading">{editing === 'new' ? 'Add material' : editing.title}</h3>
-          <button type="button" disabled={saving} aria-label="Cancel" onClick={close}>
-            <X size={19} />
-          </button>
-        </div>
+      <form className="sm-form" onSubmit={save}>
         <fieldset disabled={saving} className="sm-fields">
           {editing === 'new' && (
             <>
@@ -269,12 +353,17 @@ function Composer({
                     aria-label="Choose file"
                     accept=".pdf,.txt,.md,.markdown,.jpg,.jpeg,.png,.mp3"
                     onChange={(e) => {
-                      setFile(e.target.files?.[0]);
-                      setError('');
+                      const next = e.target.files?.[0];
+                      setFile(next);
+                      setError(next ? fileProblem(next) : '');
                     }}
                   />
                   <strong>{file?.name || 'Choose file'}</strong>
-                  <small>PDF, TXT, MD, JPG, PNG or MP3 · Up to 5 MB</small>
+                  <small>
+                    {file
+                      ? fileSize(file.size) + ' · Choose another file'
+                      : 'PDF, TXT, MD, JPG, PNG or MP3 · Up to 5 MB'}
+                  </small>
                 </label>
                 {kind === 'link' && (
                   <input
@@ -292,9 +381,9 @@ function Composer({
                 <label>
                   Title
                   <input
-                    value={title}
-                    placeholder={suggested || 'Material title'}
-                    required={!suggested}
+                    value={titleValue}
+                    placeholder="Material title"
+                    required={kind === 'link'}
                     maxLength={160}
                     onChange={(e) => setTitle(e.target.value)}
                   />
@@ -322,6 +411,10 @@ function Composer({
                 placeholder="Search by date or status"
                 value={lessonQuery}
                 onChange={(e) => setLessonQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  // Enter here must not submit the form and publish the material.
+                  if (e.key === 'Enter') e.preventDefault();
+                }}
               />
               <button
                 type="button"
@@ -371,14 +464,14 @@ function Composer({
           <small role={error ? 'alert' : undefined}>
             {error ||
               (editing === 'new'
-                ? 'Visible to the learner immediately.'
+                ? 'The learner sees this immediately. You can’t rename or remove it later.'
                 : 'Unlinked items stay in Materials.')}
           </small>
-          <button type="submit" className="sm-primary" disabled={saving}>
+          <ProductButton type="submit" busy={saving}>
             {saving ? 'Saving…' : editing === 'new' ? 'Add material' : 'Save links'}
-          </button>
+          </ProductButton>
         </div>
       </form>
-    </dialog>
+    </StudioV2Dialog>
   );
 }
