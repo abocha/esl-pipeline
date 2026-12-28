@@ -263,6 +263,17 @@
   grid-template-columns: auto minmax(0, 1fr);
 }
 
+.student-schedule-billing-reminder .student-schedule-billing-actions {
+  grid-column: 1 / -1;
+  justify-content: flex-start;
+}
+
+.student-schedule-billing-reminder .student-schedule-billing-actions > button:not(:first-child) {
+  background: transparent;
+  color: var(--student-area-blue);
+  border-color: var(--student-area-line);
+}
+
 .student-schedule-billing-reminder textarea {
   grid-column: 1 / -1;
   width: 100%;

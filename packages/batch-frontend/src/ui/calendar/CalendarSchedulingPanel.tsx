@@ -1,6 +1,6 @@
 import { isAxiosError } from 'axios';
 import { CalendarDays, Check, Link2, RefreshCw, Settings2 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { type MouseEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import type {
@@ -40,8 +40,9 @@ import { normalizeTimezone, timezoneName } from '../../utils/timezones';
 import { formatTutorTime } from '../../utils/tutor-time';
 import { useStudioV2 } from '../studio-v2/StudioV2Context';
 import { StudioV2Dialog } from '../studio-v2/StudioV2Dialog';
+import { DiscardChangesPrompt } from '../system/DiscardChangesPrompt';
 import { LoadingPlaceholder } from '../system/LoadingPlaceholder';
-import { LearnerBookingSettings } from './LearnerBookingSettings';
+import { type BookingEdits, LearnerBookingSettings } from './LearnerBookingSettings';
 import './CalendarSchedulingPanel.css';
 
 interface SavedSetup {
@@ -241,6 +242,8 @@ export function CalendarSchedulingPanel({
     };
   }, [refresh]);
   const run = async (action: () => Promise<void>) => {
+    // A leave that was waiting for confirmation could start a second operation during this one.
+    setPendingLeave(null);
     setBusy(true);
     setError(null);
     try {
@@ -316,6 +319,34 @@ export function CalendarSchedulingPanel({
     drawerTrigger.current = null;
     setExpanded(false);
     window.setTimeout(() => trigger?.focus(), 0);
+  };
+  const [bookingEdits, setBookingEdits] = useState<BookingEdits>('none');
+  const [pendingLeave, setPendingLeave] = useState<(() => void) | null>(null);
+  const [bookingDiscards, setBookingDiscards] = useState(0);
+  const leaveConfirmed = useRef(false);
+  const drawerBusy = busy || bookingEdits === 'saving';
+  const reportBookingEdits = (edits: BookingEdits) => {
+    setBookingEdits(edits);
+    if (edits !== 'unsaved') setPendingLeave(null);
+  };
+  // Scheduling drafts live in this panel and survive; booking settings unmount with their view.
+  const leaveSettings = (leave: () => void) => {
+    if (drawerBusy) return;
+    if (bookingEdits === 'unsaved') setPendingLeave(() => leave);
+    else leave();
+  };
+  const openLesson = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (bookingEdits === 'none' || leaveConfirmed.current) {
+      setExpanded(false);
+      return;
+    }
+    event.preventDefault();
+    const link = event.currentTarget;
+    leaveSettings(() => {
+      leaveConfirmed.current = true;
+      link.click();
+      leaveConfirmed.current = false;
+    });
   };
   useEffect(() => {
     const openFromHash = () => {
@@ -483,7 +514,7 @@ export function CalendarSchedulingPanel({
           )}
           <div className="calendar-actions">
             {issue.kind === 'lesson' && issue.studentId && (
-              <Link to={lessonUrl(issue.id, issue.studentId)} onClick={() => setExpanded(false)}>
+              <Link to={lessonUrl(issue.id, issue.studentId)} onClick={openLesson}>
                 Open lesson
               </Link>
             )}
@@ -605,10 +636,8 @@ export function CalendarSchedulingPanel({
             <button
               type="button"
               aria-pressed={activeView === 'schedule'}
-              aria-disabled={busy}
-              onClick={() => {
-                if (!busy) setDrawerView('schedule');
-              }}
+              aria-disabled={drawerBusy}
+              onClick={() => leaveSettings(() => setDrawerView('schedule'))}
             >
               <CalendarDays size={16} aria-hidden="true" /> Schedule lesson
             </button>
@@ -617,12 +646,13 @@ export function CalendarSchedulingPanel({
             <button
               type="button"
               aria-pressed={activeView === 'link'}
-              aria-disabled={busy}
-              onClick={() => {
-                if (busy) return;
-                setDrawerView('link');
-                if (!unlinkedLoaded) void loadUnlinkedEvents();
-              }}
+              aria-disabled={drawerBusy}
+              onClick={() =>
+                leaveSettings(() => {
+                  setDrawerView('link');
+                  if (!unlinkedLoaded) void loadUnlinkedEvents();
+                })
+              }
             >
               <Link2 size={16} aria-hidden="true" /> Link existing event
             </button>
@@ -630,7 +660,7 @@ export function CalendarSchedulingPanel({
           <button
             type="button"
             aria-pressed={activeView === 'settings'}
-            aria-disabled={busy}
+            aria-disabled={drawerBusy}
             onClick={() => {
               if (!busy) setDrawerView('settings');
             }}
@@ -667,10 +697,7 @@ export function CalendarSchedulingPanel({
                       <strong>Cancellation needs review</strong>
                       <p>{attentionCopy(op.errorCode ?? '')}</p>
                       {op.lessonId && op.studentId && (
-                        <Link
-                          to={lessonUrl(op.lessonId, op.studentId)}
-                          onClick={() => setExpanded(false)}
-                        >
+                        <Link to={lessonUrl(op.lessonId, op.studentId)} onClick={openLesson}>
                           Open lesson
                         </Link>
                       )}
@@ -879,9 +906,10 @@ export function CalendarSchedulingPanel({
             ) : null}
             {connected && connection?.canManage && connection.connection && (
               <LearnerBookingSettings
-                key={`${workspaceId}:${connection.connection.id}:${connection.connection.generation}`}
+                key={`${workspaceId}:${connection.connection.id}:${connection.connection.generation}:${bookingDiscards}`}
                 workspaceId={workspaceId}
                 lessonCalendar={connection.connection.calendarName}
+                onEditsChange={reportBookingEdits}
               />
             )}
             {!studioV2 && (
@@ -1411,7 +1439,27 @@ export function CalendarSchedulingPanel({
       ) : null}
     </section>
   );
-  if (!studioV2) return panel;
+  const discardPrompt = pendingLeave ? (
+    <div className="calendar-v2-discard">
+      <DiscardChangesPrompt
+        label="Unsaved booking settings"
+        onKeepEditing={() => setPendingLeave(null)}
+        onDiscard={() => {
+          setPendingLeave(null);
+          // The legacy panel can stay mounted after a leave, so reset the settings explicitly.
+          setBookingDiscards((count) => count + 1);
+          pendingLeave();
+        }}
+      />
+    </div>
+  ) : null;
+  if (!studioV2)
+    return (
+      <>
+        {panel}
+        {discardPrompt}
+      </>
+    );
   return (
     <div id="teaching-calendar" className="calendar-v2-entry">
       <div className="calendar-v2-entry-info">
@@ -1469,8 +1517,8 @@ export function CalendarSchedulingPanel({
                   : 'Teaching calendar'
           }
           drawer
-          closeDisabled={busy}
-          onClose={closeDrawer}
+          closeDisabled={drawerBusy}
+          onClose={() => leaveSettings(closeDrawer)}
         >
           <div className="calendar-v2-drawer">
             {studentName && activeView !== 'settings' && (canSchedule || saved) ? (
@@ -1480,6 +1528,7 @@ export function CalendarSchedulingPanel({
               </div>
             ) : null}
             {panel}
+            {discardPrompt}
           </div>
         </StudioV2Dialog>
       ) : null}

@@ -99,10 +99,17 @@ function Quota({
               <div className="hw-heading">
                 <strong>{title}</strong>
                 <span>
-                  {used == null ? '—' : number.format(used)} из {number.format(limit)}
+                  {used != null
+                    ? `${number.format(used)} из ${number.format(limit)}`
+                    : data === undefined
+                      ? '—'
+                      : 'Нет данных'}
                 </span>
               </div>
               {used != null && <progress aria-label={title} value={used} max={limit} />}
+              {used != null && used > limit && (
+                <p className="hw-over">Лимит превышен на {number.format(used - limit)}</p>
+              )}
             </div>
           );
         })}
@@ -110,13 +117,15 @@ function Quota({
       <p>
         {data === undefined
           ? 'Загрузка…'
-          : data?.status === 'reported'
-            ? `На ${formatTutorTime(data.asOf, timezone, adminDateOptions, 'ru-RU')}. Данные OpenAI могут поступать с задержкой.`
-            : data?.status === 'unconfigured'
-              ? 'Доступ к Usage API организации не настроен.'
-              : data?.status === 'incomplete'
-                ? 'Нет полной разбивки по моделям и тарифам. Сверьте расход в Analytics.'
-                : 'Данные OpenAI временно недоступны.'}
+          : data === null
+            ? 'Не удалось загрузить расход. Нажмите «Обновить».'
+            : data.status === 'reported'
+              ? `На ${formatTutorTime(data.asOf, timezone, adminDateOptions, 'ru-RU')}. Данные OpenAI могут поступать с задержкой.`
+              : data.status === 'unconfigured'
+                ? 'Доступ к Usage API организации не настроен.'
+                : data.status === 'incomplete'
+                  ? 'Нет полной разбивки по моделям и тарифам. Сверьте расход в Analytics.'
+                  : 'Данные OpenAI временно недоступны.'}
       </p>
     </section>
   );
@@ -129,9 +138,15 @@ export default function HomeworkAdmin() {
   const requestId = React.useRef(0);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [pendingModel, setPendingModel] = useState<HomeworkModel | null>(null);
+  const switchOpener = React.useRef<HTMLButtonElement | null>(null);
+  const cancelSwitchButton = React.useRef<HTMLButtonElement>(null);
   const refresh = React.useCallback(() => {
     const id = ++requestId.current;
     setError('');
+    setNotice('');
+    setPendingModel(null);
     setBusy(true);
     setQuota(undefined);
     void fetchOrganizationQuota().then(
@@ -162,17 +177,42 @@ export default function HomeworkAdmin() {
       requestId.current++;
     };
   }, [refresh]);
+  const refocusSwitchOpener = React.useRef(false);
+  useEffect(() => {
+    if (pendingModel) cancelSwitchButton.current?.focus();
+  }, [pendingModel]);
+  useEffect(() => {
+    // The confirmation closes under the keyboard; return focus once the model buttons re-enable.
+    if (busy || !refocusSwitchOpener.current) return;
+    refocusSwitchOpener.current = false;
+    switchOpener.current?.focus();
+  }, [busy]);
+  function closeSwitch() {
+    setPendingModel(null);
+    switchOpener.current?.focus();
+  }
+  // The model applies to every user's next generation, so a switch is a two-step decision.
   async function changeModel(model: HomeworkModel) {
     if (!data || busy || data.model === model) return;
     setBusy(true);
     setError('');
+    setNotice('');
     try {
       await updateHomeworkModel(model);
       setData({ ...data, model });
+      setNotice(`Новые генерации будут использовать ${names[model]}.`);
     } catch {
-      setError('Не удалось подтвердить смену модели. Обновите данные.');
+      // The request may have been applied before its response was lost; show the saved model.
+      try {
+        const saved = await fetchHomeworkAdmin();
+        setData(saved);
+        setError('Не удалось подтвердить смену модели. Показана модель, сохранённая на сервере.');
+      } catch {
+        setError('Не удалось подтвердить смену модели. Обновите данные.');
+      }
     } finally {
       setBusy(false);
+      setPendingModel(null);
     }
   }
   return (
@@ -193,7 +233,7 @@ export default function HomeworkAdmin() {
             Редактор промптов
           </Link>
         </div>
-        <p>Для всех пользователей. Уже запущенные задания закончатся на прежней модели.</p>
+        <p>Действует на новые генерации всех пользователей.</p>
         <div className="hw-models">
           {HOMEWORK_MODELS.map((model) => (
             <button
@@ -201,13 +241,55 @@ export default function HomeworkAdmin() {
               type="button"
               disabled={busy || !data}
               aria-pressed={data?.model === model}
-              onClick={() => void changeModel(model)}
+              onClick={(event) => {
+                if (!data || data.model === model) return;
+                switchOpener.current = event.currentTarget;
+                setNotice('');
+                setPendingModel(model);
+              }}
             >
               {data?.model === model && <Check aria-hidden="true" size={16} />}
               {names[model]}
             </button>
           ))}
         </div>
+        {pendingModel && data && (
+          <div
+            className="hw-confirm"
+            role="group"
+            aria-label="Подтверждение смены модели"
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && !busy) {
+                event.preventDefault();
+                closeSwitch();
+              }
+            }}
+          >
+            <p>
+              Переключить новые генерации всех пользователей на {names[pendingModel]}? Уже начатые
+              генерации останутся на {names[data.model]}.
+            </p>
+            <div className="hw-models">
+              <button ref={cancelSwitchButton} type="button" disabled={busy} onClick={closeSwitch}>
+                Отмена
+              </button>
+              <button
+                type="button"
+                className="hw-primary"
+                disabled={busy}
+                onClick={() => {
+                  refocusSwitchOpener.current = true;
+                  void changeModel(pendingModel);
+                }}
+              >
+                Переключить на {names[pendingModel]}
+              </button>
+            </div>
+          </div>
+        )}
+        <p className="hw-notice" role="status">
+          {notice}
+        </p>
       </section>
       <Quota data={quota} timezone={timezone} />
       <section>

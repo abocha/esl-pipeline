@@ -48,6 +48,7 @@ describe('frontend sandbox mode', () => {
     ['?sandboxScenario=step-one-no-learners', 'step-one-no-learners'],
     ['?sandboxScenario=step-one-learner-error', 'step-one-learner-error'],
     ['?sandboxScenario=step-one-slow', 'step-one-slow'],
+    ['?sandboxScenario=materials-errors', 'materials-errors'],
     ['?sandboxScenario=unknown', 'default'],
   ] as const)('normalizes %s to the allow-listed %s scenario', (search, scenario) => {
     expect(readFrontendSandboxScenario(search)).toBe(scenario);

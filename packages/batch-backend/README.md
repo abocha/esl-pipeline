@@ -125,6 +125,16 @@ Core surfaces:
   ownership checks. Reads do not change lesson state or sync depth. All schedule/billing mutation
   responses return fresh initial windows. API 12.2 retains the deprecated `lessons` array's original
   descending 30-row semantics for existing API consumers; the current UI uses `lessonWindows`.
+- Student and Business lesson reads share the API 13.3 homework projection. An unfinished
+  Share owner must match the selected job, tutor, student and lesson. A failed original
+  Share is a fallback after active work, transcript completion and publication evidence.
+  If the latest original Share was cancelled before publication was authorized, the lesson is
+  available for new homework and older ordinary failures stay hidden. A failed Share with phase
+  `authorized` or `review_required`, a stored URL token or page URL, or no typed artifact may be
+  public. It stays `publication_failed` and outranks newer failures and cancellations. Settle it
+  as a review row; do not clear the row to unlock the lesson.
+  Schedule reads never dispatch a job. The editor handles recovery through the existing
+  authorized Share operation with the original request ID.
 - Workspace Business settings own the tutor clock and fresh Calendar scheduling. Fresh setup
   requests reject a stale/mismatched timezone with `workspace_timezone_changed`; immutable accepted
   setup payloads are compared first, so retries retain their captured event/invitation identity and

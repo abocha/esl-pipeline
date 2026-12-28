@@ -57,6 +57,13 @@ Canonical behavior and current status live in:
   them. Hiding a lesson follow-up also removes that lesson from new-assignment suggestions until undone.
 - Student and Business schedules show the published assignment title for a Calendar lesson when one
   is available. Lessons without a readable published assignment keep their existing title.
+- Your day and both schedules open drafts by session and publishing work by job. API 13.3
+  identifies the session that owns an interrupted Share. **Resume publishing** opens that
+  session so the editor can replay the existing request ID. A failed original Share opens its
+  job for review. Retry eligibility stays with the publication workflow. A clearly cancelled
+  Share offers new homework again; an uncertain one stays under review. The cancelled assignment
+  still owns its source, so new homework needs a different one. Reminders outside the
+  loaded calendar check the exact lesson on demand. Roll out the backend first for these states.
 - The v2 assignment list loads active work, completed history and jobs in pages. Filters and
   search apply to loaded work and stay in the URL; older work remains available through Load
   older assignments. Exact session/job links open the full native editor and publication
@@ -185,6 +192,13 @@ Canonical behavior and current status live in:
     not evidence of production action recording or authorization.
   - Open `http://localhost:5173/business/schedule` for a fictional, in-memory Business preview;
     status changes and reminder hide/undo affect only that sandbox instance.
+  - Open `http://localhost:5173/students/student-alex/materials` for a fictional loaded library.
+    Search, add and lesson-link edits work in memory and follow the backend's file, link and lesson
+    checks. `/students/student-cora/materials` is empty. Add `?sandboxScenario=materials-errors` to
+    rehearse, in order: a failed load; a save that is stored but whose response and follow-up check
+    are lost; a save that is stored only after the follow-up check; and a save followed by a failed
+    refresh. `step-one-slow` shows the loading state. The sandbox does not cover the learner portal
+    (use the separate portal preview below), storage or authorization.
   - Sandbox scenarios are allow-listed through `sandboxScenario`; unknown values use the default:
     - With `VITE_CALM_STUDIO_V2=true`, open
       `/students/student-alex/schedule?sandboxScenario=calendar-setup#teaching-calendar` to try the
@@ -251,6 +265,16 @@ Canonical behavior and current status live in:
   edits. Cancel and failed saves retain the editor; draft saves remain drafts. Candidate-review
   text requires explicit discard or completion in Learning. In-flight writes must finish before
   leaving. This does not redesign student-page content or change backend ownership.
+- Closing the profile editor, Add student, a credit adjustment, lesson or lesson-default edits, the
+  Materials dialog or Learner booking settings with unsaved edits asks **Keep editing** or
+  **Discard changes** (`ui/system/DiscardChangesPrompt`). Escape in that prompt keeps editing. A
+  material whose save is unclear closes to the refreshed list with a warning instead. An unfinished
+  billing entry is kept when its dialog closes; discarding it after an unclear save refreshes billing first.
+  Suggestion edits and calendar scheduling drafts are kept when their drawer closes, without
+  asking. Discarding profile edits after **Keep my edits** also restores their original version
+  baseline, so an older profile cannot be saved over a newer one. `StudioV2Dialog` and
+  `StudentDialog` handle Escape themselves because Chrome closes a dialog on repeated Escape
+  even when `cancel` is prevented.
 - Scheduling requires a connected selected Google Calendar; teaching, history, homework and billing
   remain available without it. Set schedule creates one-offs or several independent weekly series
   in the displayed timezone, with optional Google invitations and per-series outcomes. Later timing
@@ -308,6 +332,12 @@ not resubmit the generation. A successful result follows the normal typed draft 
 Admins open Administration → Homework (`/admins`) for the global model switch, recent runs and
 organization quota. The prompt editor stays at `/admin/prompts`. The dev-only mock-auth scenario
 `/admins?sandboxScenario=homework-admin` uses synthetic data and resets the switch on reload.
+Choosing another model opens an inline confirmation that names both models and that the switch
+applies to every user's new generations; Cancel has initial focus and Escape closes it. A run
+snapshots the model when it starts, so runs already started keep their model. If the switch response is
+lost, the page re-reads and shows the model the server saved. Quota groups show «Нет данных» unless
+OpenAI reported figures, a failed quota request is reported separately from OpenAI being
+unavailable, and a group above its daily limit shows the excess.
 
 ## Assignment material (Step 3)
 
@@ -497,6 +527,16 @@ Unimported shipped content offers **Import & activate** in one click. The backen
 asset and performs the import and normal activation. Success refreshes active/shipped state and
 history. Failure also refreshes persisted state and shows an actionable error; an imported draft
 remains available for explicit activation if only the import completed.
+Unsaved editor content is protected by a product dialog (**Keep editing** focused) before template
+switching, refresh, create, workspace navigation, router history and logout, and by the browser's
+leave prompt on reload or tab close. Activate, Restore, Import & activate, Make default and Archive
+change what new prompt packages or new assignments use, so each asks first in one dialog (Cancel
+focused) that names the revision or template and notes when unsaved edits would be discarded.
+Inspect, Load older revisions and Save do not ask; the editor already states that saving activates.
+Create is disabled for an ID already in the loaded catalog, hidden entries included, because saving
+the starter to an existing ID would replace its active content. Following the active Prompts link
+does not ask, since the page and its draft stay mounted.
+The `prompt-editor` sandbox scenario handles Activate and Restore with backend-like history.
 
 ## Validation
 
@@ -536,7 +576,7 @@ and a fresh review is required before retry. The request ID/revision recovery pa
 
 `/portal` and `/portal/lessons/:lessonId` use student sessions separately from operator routes.
 The portal defaults to Russian and the device time zone. Language and time zone overrides are local
-to the browser. History filters dates in the selected zone. Payment dates remain calendar dates.
+to the browser. History filters and material dates use the selected zone. Payment dates remain calendar dates.
 See the [backend pilot instructions](../batch-backend/README.md#student-portal-pilot) for the
 two-profile preview and access checks.
 
@@ -547,11 +587,30 @@ linking live in Settings. Owners and admins grant or revoke access and manage wo
 Student Overview. Workspace booking hours, date-specific closures and conflict calendars live in Schedule → Teaching calendar → Manage → Learner booking. Only the lesson calendar receives writes. Progress and email changes are not implemented. The learner host uses a separate
 generated HTML entry with no third-party fonts. See [controlled rollout](../../docs/operations/learner-pilot.md).
 
+Schedule keeps the submitted booking request in memory across portal navigation and access
+checks while a previously visible lesson still identifies the same learner. No request is
+automatically replayed. With no prior lesson, returning requires reviewing the same offered time
+again to reuse its key. Reloading the document clears this state. Settings checks pending Telegram
+pairing with the server on return. A replacement link invalidates the previous one and delivery
+still requires confirmation of the named account.
+
+For a local synthetic learner, run `pnpm --filter @esl-pipeline/batch-frontend exec node scripts/portal-preview.mjs`
+and open `http://127.0.0.1:5174/portal`. This separate Vite server has no backend proxy. It uses
+the real portal routes with a delayed home response, a local worksheet and bot, and a booking
+acknowledgement that does not update the calendar. Restart the server to reset pairing and sign-out.
+Provider sign-in, billing writes and real delivery are outside this preview.
+
 Teachers use /students/:studentId/materials next to Billing to attach a file or an external HTTPS
 link immediately and edit its lesson links. Linked lesson times and date search (YYYY-MM-DD or
-DD.MM.YYYY) use the workspace time zone. Learners use /portal?tab=materials to search, sort and
-filter by category and source. Each item links to its visible lessons. The synthetic preview gives
-Anna two lesson PDFs, a standalone word list and a dictionary link. Boris cannot access them.
+DD.MM.YYYY) use the workspace time zone. Tutors search by title, website or linked lesson date,
+with the same category, source and order filters as learners, and open external links from the list.
+Tutors cannot open an uploaded file, and nobody can rename or remove a material yet. When adding a
+material ends without a clear answer, the dialog shows what the list contains but never reports
+success or resends by itself. A matching title can be another file, and a missing one can still
+arrive, so the tutor decides whether to add it again. Ruling out duplicates needs an idempotency key
+in the API. Learners use /portal?tab=materials to search, sort and filter by category and source.
+Each item links to its visible lessons. The synthetic preview gives Anna two lesson PDFs, a
+standalone word list and a dictionary link. Boris cannot access them.
 External sites control access to their own pages. Worksheets stay in Homework.
 
 Lessons and homework share one list. Old `?tab=history` and `?tab=homework` links open that list

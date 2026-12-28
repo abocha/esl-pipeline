@@ -74,3 +74,11 @@ unchanged; typed request authority uses its existing selected-kind and supplied-
 API 13.2 adds optional `AssignmentMaterial.supportLanguage` (`en` or `ru`) for both modes.
 Omission keeps automatic language selection. An explicit value pins the instruction language
 for fresh generation only. It does not change the target language or the learner profile.
+
+API 13.3 adds optional `StudentLessonHomeworkDto.reservedShareSessionId` for a publishing job
+whose owning session has reserved Share and still needs completion. The latest active
+`assignmentSessionId` may be unrelated. A confirmed original Share with a failed job and no
+other lesson progress reports `publication_failed` and the original `jobId`. If the latest such
+Share was cancelled before it could publish, the lesson reports `not_started`, unless an older
+failed Share may be public. That one keeps `publication_failed` with its own `jobId`. These are read
+projections of existing rows. The database contract is unchanged.

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Accept } from 'react-dropzone';
+import { Link } from 'react-router-dom';
 
 import {
   type AssignmentMaterial,
@@ -71,6 +72,8 @@ import { useAssignmentNavigationGuard } from '../shell/assignment-navigation-gua
 import { lessonHasEnded, useLessonChargeReview } from '../students/LessonChargeReview';
 import { useStudioV2 } from '../studio-v2/StudioV2Context';
 import { PageLoading } from '../system/LoadingPlaceholder';
+import { ProductButton } from '../system/ProductButton';
+import { ProductNotice } from '../system/ProductNotice';
 import { assignmentMaterialErrors } from './AssignmentMaterialForm.validation';
 import {
   AdvancedActionsStage,
@@ -278,13 +281,19 @@ function replaceEntryQueryWithSession(sessionId: string): void {
   globalThis.history.replaceState(globalThis.history.state, '', url);
 }
 
-function describeJobFailureReason(job: Pick<JobStatus, 'publishTarget' | 'error'>): string {
+function describeJobFailureReason(
+  job: Pick<JobStatus, 'error' | 'lessonId' | 'sourceJobId'>,
+): string {
   const reason = job.error?.trim();
   if (!reason) {
     return 'Publishing failed. Check service availability and retry.';
   }
   if (reason.toLowerCase().startsWith('review_required:')) {
-    return 'Publication outcome is unknown. Manual review is required before publishing again.';
+    return 'Publication outcome is unknown. Manual review is required because the homework may already be public. Contact support before starting it again.';
+  }
+  // The job does not say whether publication had begun. The schedule does, by offering a restart.
+  if (reason.toLowerCase().startsWith('cancelled') && job.lessonId && !job.sourceJobId) {
+    return 'Publishing was cancelled. Start new homework from the lesson in Schedule with a different recording or transcript. The same one reopens this assignment. If new homework is not offered there, the homework may already be public. Contact support.';
   }
   return reason;
 }
@@ -3557,6 +3566,21 @@ export const MinimalAssignment: React.FC = () => {
 
   if (resume.initialResumePending) return <PageLoading label="Opening assignment" />;
 
+  if (studioV2 && resume.initialResumeFailed) {
+    return (
+      <ProductNotice
+        className="assignment-entry-step__notice"
+        tone="error"
+        title="Could not open this assignment"
+      >
+        <ProductButton variant="secondary" onClick={() => window.location.reload()}>
+          Try again
+        </ProductButton>
+        <Link to="/">View assignments</Link>
+      </ProductNotice>
+    );
+  }
+
   return (
     <div className="minimal-assignment">
       <AssignmentWorkflow
@@ -3725,7 +3749,7 @@ export const MinimalAssignment: React.FC = () => {
               setEntryView('choice');
             }}
             onSelectRecent={resume.setSelectedResumeJobId}
-            onRetryRecent={() => void resume.loadResumeJobs()}
+            onRetryRecent={resume.loadResumeJobs}
             onLoadMoreRecent={resume.loadMoreResumeJobs}
             onOpenRecent={() => void handleOpenRecentAssignment()}
             onSelectLearner={(id) => {

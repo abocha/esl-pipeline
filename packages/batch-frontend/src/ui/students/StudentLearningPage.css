@@ -1296,17 +1296,6 @@ details > .workspace-candidate-summary::-webkit-details-marker {
   justify-content: flex-end;
 }
 
-.student-v2-discard {
-  padding: 14px;
-  border: 1px solid var(--cs-border);
-  border-radius: 6px;
-  background: #fff8eb;
-}
-
-.student-v2-discard .studio-v2-dialog__actions {
-  margin-top: 10px;
-}
-
 .student-v2-profile-versions .student-learning-revision-list {
   gap: 0;
 }

@@ -39,8 +39,14 @@ export function StudioV2Dialog({
       className={`studio-v2-dialog${drawer ? ' studio-v2-dialog--drawer' : ''}${wide ? ' studio-v2-dialog--wide' : ''}`}
       aria-labelledby={titleId}
       onCancel={(event) => {
+        // A cancelled file picker bubbles its own `cancel` event up to the dialog.
+        if (event.target !== ref.current) return;
         event.preventDefault();
         if (!closeDisabled) onClose();
+      }}
+      onClose={(event) => {
+        // The browser may still force a close; a mounted dialog must not vanish with its edits.
+        if (event.target === ref.current && !ref.current.open) ref.current.showModal();
       }}
       {...backdropDismiss}
     >

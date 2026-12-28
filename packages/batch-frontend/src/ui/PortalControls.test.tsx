@@ -5,7 +5,15 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 import { PortalBooking } from './PortalBooking';
 import { StudentAccount, StudentSignIn } from './PortalControls';
+import { useBookingAttempt } from './useBookingAttempt';
 
+const bookingRoute = {
+  path: '/',
+  Component: () => {
+    const booking = useBookingAttempt({ lessons: [] });
+    return <PortalBooking booking={booking} en zone="Asia/Ho_Chi_Minh" />;
+  },
+};
 afterEach(() => vi.unstubAllGlobals());
 it('keeps a neutral response after a code request and handles an expired code', async () => {
   const user = userEvent.setup();
@@ -66,13 +74,7 @@ it('shows the local time, asks for approval inside the cancellation window and n
     Response.json(init.method === 'POST' ? { state: 'review' } : view),
   );
   vi.stubGlobal('fetch', fetcher);
-  render(
-    <RouterProvider
-      router={createMemoryRouter([
-        { path: '/', element: <PortalBooking zone="Asia/Ho_Chi_Minh" en /> },
-      ])}
-    />,
-  );
+  render(<RouterProvider router={createMemoryRouter([bookingRoute])} />);
   await user.click(await screen.findByRole('button', { name: 'Cancel' }));
   expect(screen.queryByText('Confirm cancellation')).toBeNull();
   expect(screen.getByText(/no automatic charge/)).toBeTruthy();

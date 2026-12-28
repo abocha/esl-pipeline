@@ -11,14 +11,11 @@ import type {
   BusinessStatsCurrencyExclusionDto,
   BusinessStatsPipelineItemDto,
   BusinessStatsSurfaceResponse,
-  StudentLessonHomeworkDto,
-  StudentLessonHomeworkStatus,
   StudentLessonStatus,
   StudentReminderLessonSummaryDto,
   UpdateBusinessSettingsRequest,
 } from '@esl-pipeline/contracts';
 
-import { ACTIVE_ASSIGNMENT_SESSION_SQL } from '../domain/assignment-session-repository.js';
 import {
   type BoundOAuthGrant,
   hasIncomeReportScope,
@@ -29,6 +26,12 @@ import {
   postgresWorkspaceTimezone,
 } from '../domain/workspace-timezone.js';
 import { withPgClient } from '../infrastructure/db.js';
+import {
+  LESSON_HOMEWORK_JOINS,
+  LESSON_HOMEWORK_SELECT,
+  type LessonHomeworkRow,
+  mapLessonHomework,
+} from './lesson-homework.js';
 import { projectLessonCreditCoverage } from './project-lesson-credit-coverage.js';
 import { applyPublishedLessonTitles } from './published-lesson-titles.js';
 import { renderTutorIncomeInfographic } from './tutor-income-infographic.js';
@@ -54,7 +57,7 @@ interface BusinessSettingsRow {
   updated_at: Date;
 }
 
-interface BusinessLessonRow {
+interface BusinessLessonRow extends LessonHomeworkRow {
   id: string;
   student_id: string;
   student_name: string;
@@ -73,15 +76,6 @@ interface BusinessLessonRow {
   calendar_event_url: string | null;
   created_at: Date;
   updated_at: Date;
-  homework_status: StudentLessonHomeworkStatus;
-  transcript_result_session_id: string | null;
-  homework_assignment_session_id: string | null;
-  homework_prompt_package_id: string | null;
-  homework_draft_id: string | null;
-  homework_job_id: string | null;
-  homework_memory_entry_id: string | null;
-  homework_html_url: string | null;
-  homework_updated_at: Date | null;
 }
 
 interface BusinessLessonLocalDateRow extends BusinessLessonRow {
@@ -129,94 +123,6 @@ export class TeacherBusinessDashboardError extends Error {
     super(message);
   }
 }
-
-const BUSINESS_LESSON_HOMEWORK_SELECT = `
-  student_lessons.*,
-  calendar_lesson_link.lesson_id AS calendar_lesson_id,
-  calendar_lesson_link.event_url AS calendar_event_url,
-  CASE
-    WHEN lesson_homework_memory.id IS NOT NULL THEN 'memory_ready'
-    WHEN lesson_published_job.id IS NOT NULL THEN 'published'
-    WHEN lesson_active_job.id IS NOT NULL THEN 'publishing'
-    WHEN lesson_assignment_session.draft_id IS NOT NULL THEN 'draft_in_progress'
-    WHEN lesson_assignment_session.id IS NOT NULL THEN 'session_in_progress'
-    WHEN lesson_transcript_result.id IS NOT NULL THEN 'not_planned'
-    ELSE 'not_started'
-  END AS homework_status,
-  lesson_assignment_session.id AS homework_assignment_session_id,
-  CASE WHEN lesson_assignment_session.id IS NULL
-    AND lesson_published_job.id IS NULL AND lesson_active_job.id IS NULL
-    AND lesson_homework_memory.id IS NULL THEN lesson_transcript_result.id
-    ELSE NULL END AS transcript_result_session_id,
-  COALESCE(
-    lesson_homework_memory.prompt_package_id,
-    lesson_published_job.prompt_package_id,
-    lesson_active_job.prompt_package_id,
-    lesson_assignment_session.prompt_package_id
-  ) AS homework_prompt_package_id,
-  COALESCE(
-    lesson_homework_memory.draft_id,
-    lesson_published_job.draft_id,
-    lesson_active_job.draft_id,
-    lesson_assignment_session.draft_id
-  ) AS homework_draft_id,
-  COALESCE(lesson_published_job.id, lesson_active_job.id) AS homework_job_id,
-  lesson_homework_memory.id AS homework_memory_entry_id,
-  lesson_published_job.html_url AS homework_html_url,
-  COALESCE(
-    lesson_homework_memory.generated_at,
-    lesson_published_job.updated_at,
-    lesson_active_job.updated_at,
-    lesson_assignment_session.updated_at,
-    lesson_transcript_result.updated_at
-  ) AS homework_updated_at
-`;
-
-const BUSINESS_LESSON_HOMEWORK_JOINS = `
-  LEFT JOIN calendar_lesson_bindings calendar_lesson_link ON calendar_lesson_link.lesson_id = student_lessons.id
-  LEFT JOIN LATERAL (
-    SELECT id, prompt_package_id, draft_id, updated_at
-    FROM assignment_sessions
-    WHERE lesson_id = student_lessons.id
-      AND ${ACTIVE_ASSIGNMENT_SESSION_SQL}
-    ORDER BY updated_at DESC, id DESC
-    LIMIT 1
-  ) lesson_assignment_session ON TRUE
-  LEFT JOIN LATERAL (
-    SELECT id, updated_at
-    FROM assignment_sessions
-    WHERE lesson_id = student_lessons.id
-      AND homework_intent = 'none' AND transcript_completed_at IS NOT NULL
-    ORDER BY transcript_completed_at DESC, updated_at DESC, id DESC
-    LIMIT 1
-  ) lesson_transcript_result ON TRUE
-  LEFT JOIN LATERAL (
-    SELECT id, prompt_package_id, draft_id, html_url,
-           COALESCE(finished_at, updated_at, created_at) AS updated_at
-    FROM jobs
-    WHERE lesson_id = student_lessons.id
-      AND state = 'succeeded'
-    ORDER BY COALESCE(finished_at, updated_at, created_at) DESC, id DESC
-    LIMIT 1
-  ) lesson_published_job ON TRUE
-  LEFT JOIN LATERAL (
-    SELECT id, prompt_package_id, draft_id,
-           COALESCE(finished_at, updated_at, created_at) AS updated_at
-    FROM jobs
-    WHERE lesson_id = student_lessons.id
-      AND state IN ('queued', 'running', 'awaiting_approval')
-    ORDER BY COALESCE(finished_at, updated_at, created_at) DESC, id DESC
-    LIMIT 1
-  ) lesson_active_job ON TRUE
-  LEFT JOIN LATERAL (
-    SELECT id, prompt_package_id, draft_id, job_id, generated_at
-    FROM homework_memory_entries
-    WHERE lesson_id = student_lessons.id
-      AND status = 'ready'
-    ORDER BY generated_at DESC, created_at DESC, id DESC
-    LIMIT 1
-  ) lesson_homework_memory ON TRUE
-`;
 
 export async function getBusinessSettings(workspaceId: string): Promise<BusinessSettingsDto> {
   return withPgClient(async (client) => getBusinessSettingsForWorkspace(client, workspaceId));
@@ -638,11 +544,11 @@ async function listBusinessLessons(
   const result = await client.query<BusinessLessonLocalDateRow>(
     `
     SELECT
-      ${BUSINESS_LESSON_HOMEWORK_SELECT},
+      ${LESSON_HOMEWORK_SELECT},
       students.student AS student_name,
       (student_lessons.starts_at AT TIME ZONE $3)::date::text AS local_date
     FROM student_lessons
-    ${BUSINESS_LESSON_HOMEWORK_JOINS}
+    ${LESSON_HOMEWORK_JOINS}
     JOIN students ON students.id = student_lessons.student_id
     WHERE ${workspacePredicate('student_lessons.workspace_id', '$4', '$5')}
       AND ${workspacePredicate('students.workspace_id', '$4', '$5')}
@@ -670,10 +576,10 @@ async function listPlanningLessons(
   const result = await client.query<BusinessLessonRow>(
     `
     SELECT
-      ${BUSINESS_LESSON_HOMEWORK_SELECT},
+      ${LESSON_HOMEWORK_SELECT},
       students.student AS student_name
     FROM student_lessons
-    ${BUSINESS_LESSON_HOMEWORK_JOINS}
+    ${LESSON_HOMEWORK_JOINS}
     JOIN students ON students.id = student_lessons.student_id
     WHERE ${workspacePredicate('student_lessons.workspace_id', '$3', '$4')}
       AND ${workspacePredicate('students.workspace_id', '$3', '$4')}
@@ -696,10 +602,10 @@ async function listOverdueBusinessLessonFollowups(
   const result = await client.query<BusinessLessonRow>(
     `
     SELECT
-      ${BUSINESS_LESSON_HOMEWORK_SELECT},
+      ${LESSON_HOMEWORK_SELECT},
       students.student AS student_name
     FROM student_lessons
-    ${BUSINESS_LESSON_HOMEWORK_JOINS}
+    ${LESSON_HOMEWORK_JOINS}
     JOIN students ON students.id = student_lessons.student_id
     WHERE ${workspacePredicate('student_lessons.workspace_id', '$1', '$2')}
       AND ${workspacePredicate('students.workspace_id', '$1', '$2')}
@@ -873,10 +779,10 @@ async function getBusinessLessonRow(
   const result = await client.query<BusinessLessonRow>(
     `
     SELECT
-      ${BUSINESS_LESSON_HOMEWORK_SELECT},
+      ${LESSON_HOMEWORK_SELECT},
       students.student AS student_name
     FROM student_lessons
-    ${BUSINESS_LESSON_HOMEWORK_JOINS}
+    ${LESSON_HOMEWORK_JOINS}
     JOIN students ON students.id = student_lessons.student_id
     WHERE student_lessons.id = $1
       AND ${workspacePredicate('student_lessons.workspace_id', '$2', '$3')}
@@ -1126,23 +1032,9 @@ function mapBusinessLesson(row: BusinessLessonRow): BusinessLessonDto {
     historicalScheduleOrigin: row.schedule_origin_history ?? {},
     schedulingSource: row.calendar_lesson_id ? 'calendar' : 'unmanaged',
     calendarEventUrl: row.calendar_event_url ?? null,
-    homework: mapBusinessLessonHomework(row),
+    homework: mapLessonHomework(row),
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
-  };
-}
-
-function mapBusinessLessonHomework(row: BusinessLessonRow): StudentLessonHomeworkDto {
-  return {
-    status: row.homework_status ?? 'not_started',
-    transcriptResultSessionId: row.transcript_result_session_id ?? null,
-    assignmentSessionId: row.homework_assignment_session_id ?? null,
-    promptPackageId: row.homework_prompt_package_id ?? null,
-    draftId: row.homework_draft_id ?? null,
-    jobId: row.homework_job_id ?? null,
-    homeworkMemoryEntryId: row.homework_memory_entry_id ?? null,
-    htmlUrl: row.homework_html_url ?? null,
-    updatedAt: row.homework_updated_at ? row.homework_updated_at.toISOString() : null,
   };
 }
 

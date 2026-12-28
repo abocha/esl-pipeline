@@ -146,3 +146,37 @@
 .hw-admin [role="alert"] {
   color: #a63228;
 }
+.hw-confirm {
+  margin-top: 1rem;
+  padding: 1rem;
+  border: 1px solid var(--cs-border);
+  border-radius: var(--cs-radius-control);
+  background: var(--cs-surface-muted);
+}
+.hw-confirm p {
+  margin: 0;
+  color: var(--cs-ink);
+}
+.hw-confirm .hw-models {
+  margin-top: 0.85rem;
+}
+.hw-admin .hw-primary {
+  background: var(--cs-action);
+  border-color: var(--cs-action);
+  color: white;
+}
+/* Keep the live region in the accessibility tree while it has nothing to announce. */
+.hw-admin .hw-notice:empty {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.hw-admin .hw-over {
+  margin-top: 0.5rem;
+  color: #825303;
+  font-weight: 600;
+}

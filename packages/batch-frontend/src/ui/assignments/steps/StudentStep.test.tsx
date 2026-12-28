@@ -65,10 +65,9 @@ describe('StudentStep', () => {
     const user = userEvent.setup();
     render(<StudentHarness />);
 
-    await user.selectOptions(
-      screen.getByRole('combobox', { name: /Choose learner/i }),
-      'student-alex',
-    );
+    const picker = screen.getByRole('combobox', { name: /Choose learner/i });
+    picker.focus();
+    await user.selectOptions(picker, 'student-alex');
 
     expect(screen.getByRole('heading', { name: 'Alex' })).toBeTruthy();
     expect(screen.getByText('Selected for this assignment')).toBeTruthy();
@@ -76,7 +75,9 @@ describe('StudentStep', () => {
     expect(screen.getByText('Change')).toBeTruthy();
     expect(screen.queryByText(/^Student$/i)).toBeNull();
 
-    await user.click(screen.getByRole('button', { name: /Change student/i }));
+    const changeStudent = screen.getByRole('button', { name: /Change student/i });
+    expect(document.activeElement).toBe(changeStudent);
+    await user.keyboard('{Enter}');
 
     const studentSelect = screen.getByRole('combobox', { name: /Choose learner/i });
     expect((studentSelect as HTMLSelectElement).value).toBe('student-alex');

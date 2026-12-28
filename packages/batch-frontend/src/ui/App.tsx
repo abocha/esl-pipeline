@@ -502,7 +502,8 @@ function RouteLoadingFallback({ studentTab = false }: { studentTab?: boolean }) 
       tab === 'learning' ||
       tab === 'history' ||
       tab === 'schedule' ||
-      tab === 'billing'
+      tab === 'billing' ||
+      tab === 'materials'
     )
       return <PageLoading page={tab} />;
   }

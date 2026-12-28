@@ -35,6 +35,7 @@ import {
   finishTranscriptAssignmentSessionPersistence,
   startHomeworkAssignmentSessionPersistence,
 } from '../src/domain/assignment-session-repository.js';
+import { updateJobStateAndResult } from '../src/domain/job-repository.js';
 import { archiveStudent, restoreStudent } from '../src/domain/student-repository.js';
 import { closePgPool, withPgClientSessionContext } from '../src/infrastructure/db.js';
 import { seedUnmanagedLesson } from './support/seed-unmanaged-lesson.js';
@@ -1494,7 +1495,7 @@ describeIfPg('application/student-schedule-billing', () => {
     expect(surface?.lessons.find((lesson) => lesson.id === lessonId)?.homework.status).toBe(
       'not_started',
     );
-    let business = await getBusinessScheduleSurface(DEFAULT_WORKSPACE_ID, {
+    const business = await getBusinessScheduleSurface(DEFAULT_WORKSPACE_ID, {
       from: '2030-05-18',
       to: '2030-05-18',
     });
@@ -1531,27 +1532,307 @@ describeIfPg('application/student-schedule-billing', () => {
     await withPgClientSessionContext({ rlsBypass: true }, async (client) => {
       await client.query(
         `INSERT INTO jobs (id, state, student_id, lesson_id, user_id, assignment_artifact, assignment_renderer_version, prompt_package_id, draft_id)
-         VALUES ($1, 'queued', $2, $3, $4, '{"format":"assignment_v1","schemaVersion":1,"serializationVersion":1,"workingVersion":1,"contentHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","storageUri":"local://drafts/content/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json"}'::jsonb, 2, uuid_generate_v4(), uuid_generate_v4())`,
+         VALUES ($1, 'awaiting_approval', $2, $3, $4, '{"format":"assignment_v1","schemaVersion":1,"serializationVersion":1,"workingVersion":1,"contentHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","storageUri":"local://drafts/content/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json"}'::jsonb, 2, uuid_generate_v4(), uuid_generate_v4())`,
         [shareJobId, studentId, lessonId, userId],
       );
       await client.query(
         `UPDATE assignment_sessions
-         SET confirmed_step = 'share', share_job_id = $2, revision = revision + 1
+         SET confirmed_step = 'create', share_job_id = $2, revision = revision + 1
          WHERE id = $1`,
         [session.id, shareJobId],
       );
     });
-    surface = await getStudentScheduleBillingSurface(DEFAULT_WORKSPACE_ID, studentId);
-    expect(surface?.lessons.find((lesson) => lesson.id === lessonId)?.homework.status).toBe(
-      'publishing',
+
+    const checkPublishing = async (
+      assignmentSessionId: string,
+      reservedShareSessionId: string | null,
+    ) => {
+      const student = await getStudentScheduleBillingSurface(DEFAULT_WORKSPACE_ID, studentId);
+      const schedule = await getBusinessScheduleSurface(DEFAULT_WORKSPACE_ID, {
+        from: '2030-05-18',
+        to: '2030-05-18',
+      });
+      const exact = await getStudentLesson(DEFAULT_WORKSPACE_ID, studentId, lessonId);
+      for (const item of [
+        student?.lessons.find((lesson) => lesson.id === lessonId),
+        schedule.lessons.find((lesson) => lesson.id === lessonId),
+        exact,
+      ]) {
+        expect(item?.homework).toMatchObject({
+          status: 'publishing',
+          jobId: shareJobId,
+          assignmentSessionId,
+          reservedShareSessionId,
+        });
+      }
+    };
+    await checkPublishing(session.id, session.id);
+    await withPgClientSessionContext({ rlsBypass: true }, (client) =>
+      client.query('UPDATE jobs SET user_id = NULL WHERE id = $1', [shareJobId]),
     );
-    business = await getBusinessScheduleSurface(DEFAULT_WORKSPACE_ID, {
-      from: '2030-05-18',
-      to: '2030-05-18',
+    await checkPublishing(session.id, null);
+
+    // A more recent session for the same lesson must not steal a Share reservation.
+    const other = await confirmStudentAssignmentSessionForUser(userId, {
+      requestId: randomUUID(),
+      studentId,
+      lessonId,
     });
-    expect(business.lessons.find((lesson) => lesson.id === lessonId)?.homework.status).toBe(
-      'publishing',
+    expect(other.id).not.toBe(session.id);
+    await withPgClientSessionContext({ rlsBypass: true }, (client) =>
+      client.query("UPDATE jobs SET state = 'queued', user_id = $2 WHERE id = $1", [
+        shareJobId,
+        userId,
+      ]),
     );
+    const before = await readStudentBusinessMutationSnapshot(studentId);
+    await checkPublishing(other.id, session.id);
+    expect(await readStudentBusinessMutationSnapshot(studentId)).toEqual(before);
+
+    await withPgClientSessionContext({ rlsBypass: true }, (client) =>
+      client.query(
+        "UPDATE assignment_sessions SET confirmed_step = 'share', revision = revision + 1 WHERE id = $1",
+        [session.id],
+      ),
+    );
+    await checkPublishing(other.id, null);
+  });
+
+  it('recovers a failed original Share without inferring an owner from another failed job', async () => {
+    const { studentId, userId } = await seedStudent();
+    const lessonId = await insertBusinessLesson({
+      studentId,
+      startsAt: '2030-05-18T10:00:00.000Z',
+    });
+    const jobId = await insertFailedHomeworkJob({ studentId, lessonId });
+    const read = () => getStudentLesson(DEFAULT_WORKSPACE_ID, studentId, lessonId);
+    expect((await read())?.homework.status).toBe('not_started');
+    await withPgClientSessionContext({ rlsBypass: true }, async (client) => {
+      await client.query('UPDATE jobs SET user_id = $2 WHERE id = $1', [jobId, userId]);
+      await client.query(
+        `INSERT INTO assignment_sessions (id, student_id, user_id, lesson_id, share_job_id, confirmed_step, confirmed_snapshot)
+         VALUES ($1, $2, $3, $4, $5, 'share', $6::jsonb)`,
+        [
+          randomUUID(),
+          studentId,
+          userId,
+          lessonId,
+          jobId,
+          JSON.stringify({ student: { studentId }, source: null, context: null, create: null }),
+        ],
+      );
+    });
+    await insertFailedHomeworkJob({ studentId, lessonId });
+    expect((await read())?.homework).toMatchObject({
+      status: 'publication_failed',
+      jobId,
+      reservedShareSessionId: null,
+    });
+    const published = await insertSucceededHomeworkJob({ studentId, lessonId });
+    expect((await read())?.homework).toMatchObject({ status: 'published', jobId: published });
+  });
+
+  describe('cancelled original Share', () => {
+    const shareToken = `${'a'.repeat(21)}A`;
+
+    async function seedShare(
+      ids: { studentId: string; userId: string; lessonId: string },
+      share: {
+        state: string;
+        phase?: string;
+        token?: string;
+        error?: string;
+        step?: string;
+        htmlUrl?: string;
+        untyped?: boolean;
+      },
+    ) {
+      const jobId = await insertFailedHomeworkJob(ids);
+      const sessionId = randomUUID();
+      await withPgClientSessionContext({ rlsBypass: true }, async (client) => {
+        await client.query(
+          `UPDATE jobs SET user_id = $2, state = $3, share_phase = $4::text, share_token = $5,
+             error = $6, share_attempt_id = CASE WHEN $4::text IS NULL THEN NULL ELSE $1::uuid END,
+             finished_at = $7, html_url = $8, updated_at = NOW()
+           WHERE id = $1`,
+          [
+            jobId,
+            ids.userId,
+            share.state,
+            share.phase ?? null,
+            share.token ?? null,
+            share.error ?? null,
+            // Same clock as cancel(): this suite freezes application time.
+            share.state === 'failed' ? new Date(Date.now() - 60_000) : null,
+            share.htmlUrl ?? null,
+          ],
+        );
+        if (share.untyped) {
+          // Model a row older than the typed artifact. Current triggers reject creating one.
+          await client.query('ALTER TABLE jobs DISABLE TRIGGER USER');
+          await client.query(
+            `UPDATE jobs SET assignment_artifact = NULL, assignment_renderer_version = NULL
+             WHERE id = $1`,
+            [jobId],
+          );
+          await client.query('ALTER TABLE jobs ENABLE TRIGGER USER');
+        }
+        await client.query(
+          `INSERT INTO assignment_sessions (id, student_id, user_id, lesson_id, share_job_id, confirmed_step, confirmed_snapshot)
+           VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)`,
+          [
+            sessionId,
+            ids.studentId,
+            ids.userId,
+            ids.lessonId,
+            jobId,
+            share.step ?? 'share',
+            JSON.stringify({
+              student: { studentId: ids.studentId },
+              source: null,
+              context: null,
+              create: null,
+            }),
+          ],
+        );
+      });
+      return { jobId, sessionId };
+    }
+
+    const cancel = (id: string, expectedState: 'queued' | 'running') =>
+      updateJobStateAndResult({
+        id,
+        expectedState,
+        nextState: 'failed',
+        cancellation: true,
+        error: 'cancelled',
+        finishedAt: new Date(),
+      });
+
+    async function seedLesson() {
+      const { studentId, userId } = await seedStudent();
+      const lessonId = await insertBusinessLesson({
+        studentId,
+        startsAt: '2026-05-18T10:00:00.000Z',
+        status: 'completed',
+        consumesCredit: true,
+      });
+      return { studentId, userId, lessonId };
+    }
+
+    it.each([
+      ['before a worker claimed it', { state: 'queued' }, 'not_started'],
+      ['while claimed', { state: 'running', phase: 'claimed' }, 'not_started'],
+      ['while preparing', { state: 'running', phase: 'executing' }, 'not_started'],
+      ['before Share was confirmed', { state: 'queued', step: 'create' }, 'not_started'],
+      [
+        'after publication was authorized',
+        { state: 'running', phase: 'authorized', token: shareToken },
+        'publication_failed',
+      ],
+      [
+        'after authorization without a stored URL',
+        { state: 'running', phase: 'authorized' },
+        'publication_failed',
+      ],
+      [
+        'while a retry of an authorized Share was queued',
+        { state: 'queued', token: shareToken },
+        'publication_failed',
+      ],
+      [
+        'while a retry of an authorized Share was preparing',
+        { state: 'running', phase: 'executing', token: shareToken },
+        'publication_failed',
+      ],
+    ] as const)('%s', async (_name, share, status) => {
+      const ids = await seedLesson();
+      const { jobId } = await seedShare(ids, share);
+      expect(await cancel(jobId, share.state)).toMatchObject({ state: 'failed' });
+
+      const exact = await getStudentLesson(DEFAULT_WORKSPACE_ID, ids.studentId, ids.lessonId);
+      const business = await getBusinessScheduleSurface(DEFAULT_WORKSPACE_ID, {
+        from: '2026-05-18',
+        to: '2026-05-18',
+      });
+      const expected = {
+        status,
+        jobId: status === 'not_started' ? null : jobId,
+        assignmentSessionId: null,
+        reservedShareSessionId: null,
+      };
+      expect(exact?.homework).toMatchObject(expected);
+      expect(business.lessons.find(({ id }) => id === ids.lessonId)?.homework).toMatchObject(
+        expected,
+      );
+    });
+
+    it('keeps a Share cancelled before publication checkpoints under review', async () => {
+      const ids = await seedLesson();
+      const { jobId } = await seedShare(ids, {
+        state: 'failed',
+        phase: 'review_required',
+        error: 'cancelled',
+      });
+      expect(
+        (await getStudentLesson(DEFAULT_WORKSPACE_ID, ids.studentId, ids.lessonId))?.homework,
+      ).toMatchObject({ status: 'publication_failed', jobId });
+    });
+
+    it.each([
+      ['under review', { phase: 'review_required', error: 'review_required: unknown' }],
+      ['cancelled after authorization', { phase: 'authorized', error: 'cancelled' }],
+      ['with a stored URL token', { token: shareToken, error: 'Provider failed' }],
+      ['with a page URL', { htmlUrl: 'https://homework.test/a', error: 'Provider failed' }],
+      ['without a typed artifact', { untyped: true, error: 'cancelled' }],
+    ])('keeps an older Share %s ahead of newer cancellations', async (_name, share) => {
+      const ids = await seedLesson();
+      const older = await seedShare(ids, { state: 'failed', ...share });
+      const expected = { status: 'publication_failed', jobId: older.jobId };
+      const read = async () =>
+        (await getStudentLesson(DEFAULT_WORKSPACE_ID, ids.studentId, ids.lessonId))?.homework;
+      expect(await read()).toMatchObject(expected);
+
+      const latest = await seedShare(ids, { state: 'running', phase: 'executing' });
+      expect(await read()).toMatchObject({ status: 'publishing', jobId: latest.jobId });
+      await cancel(latest.jobId, 'running');
+      expect(await read()).toMatchObject(expected);
+      const business = await getBusinessScheduleSurface(DEFAULT_WORKSPACE_ID, {
+        from: '2026-05-18',
+        to: '2026-05-18',
+      });
+      expect(business.lessons.find(({ id }) => id === ids.lessonId)?.homework).toMatchObject(
+        expected,
+      );
+    });
+
+    it('starts new homework without reviving an older failure or charging again', async () => {
+      const ids = await seedLesson();
+      const read = async () =>
+        (await getStudentLesson(DEFAULT_WORKSPACE_ID, ids.studentId, ids.lessonId))?.homework;
+      const older = await seedShare(ids, {
+        state: 'failed',
+        phase: 'executing',
+        error: 'Provider failed',
+      });
+      expect(await read()).toMatchObject({ status: 'publication_failed', jobId: older.jobId });
+      const latest = await seedShare(ids, { state: 'queued' });
+      await cancel(latest.jobId, 'queued');
+      expect(await read()).toMatchObject({ status: 'not_started', jobId: null });
+
+      const before = await readStudentBusinessMutationSnapshot(ids.studentId);
+      const next = await confirmStudentAssignmentSessionForUser(ids.userId, {
+        requestId: randomUUID(),
+        studentId: ids.studentId,
+        lessonId: ids.lessonId,
+        expectedLessonStatus: 'completed',
+      });
+      expect(await read()).toMatchObject({
+        status: 'session_in_progress',
+        assignmentSessionId: next.id,
+      });
+      expect(await readStudentBusinessMutationSnapshot(ids.studentId)).toEqual(before);
+    });
   });
 
   it('applies generated lesson titles only to automatic placeholders', async () => {

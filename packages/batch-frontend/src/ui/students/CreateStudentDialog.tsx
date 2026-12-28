@@ -1,6 +1,7 @@
 import { Plus } from 'lucide-react';
-import { type Dispatch, type SetStateAction, useEffect, useId, useRef } from 'react';
+import { type Dispatch, type SetStateAction, useEffect, useId, useRef, useState } from 'react';
 
+import { DiscardChangesPrompt } from '../system/DiscardChangesPrompt';
 import { StudentDialog } from './StudentDialog';
 import { type CreateStudentFormState } from './StudentProfileUi.logic';
 
@@ -51,7 +52,17 @@ export function CreateStudentDialog({
 
   const errorId = useId();
 
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+
+  // Every starter field begins empty, so any text is the tutor's own.
+  const requestCancel = () => {
+    if (isBusy) return;
+    if (Object.values(createStudentForm).some((value) => value !== '')) setConfirmDiscard(true);
+    else onCancel();
+  };
+
   useEffect(() => {
+    setConfirmDiscard(false);
     if (isOpen) nameInputRef.current?.focus();
     else if (wasOpen.current) toggleRef.current?.focus();
 
@@ -76,14 +87,14 @@ export function CreateStudentDialog({
           {success}
         </span>
       )}
-      <StudentDialog open={isOpen} titleId="create-student-title" onCancel={onCancel}>
+      <StudentDialog open={isOpen} titleId="create-student-title" onCancel={requestCancel}>
         <h2 id="create-student-title">Add student</h2>
         <form
           className="student-workspace-create"
           onSubmit={(event) => {
             event.preventDefault();
 
-            if (isBusy) return;
+            if (isBusy || confirmDiscard) return;
             const submitter = (event.nativeEvent as SubmitEvent).submitter;
             onSubmit(submitter?.getAttribute('value') === 'billing' ? 'billing' : 'learning');
           }}
@@ -281,27 +292,35 @@ export function CreateStudentDialog({
             </div>
           </details>
 
-          <div className="workspace-create-actions">
-            <button type="submit" className="workspace-primary-btn" disabled={isBusy}>
-              {isBusy ? 'Adding…' : 'Add student'}
-            </button>
-            <button
-              type="submit"
-              value="billing"
-              className="workspace-secondary-btn"
-              disabled={isBusy}
-            >
-              Add and open billing
-            </button>
-            <button
-              type="button"
-              className="workspace-secondary-btn"
-              onClick={onCancel}
-              disabled={isBusy}
-            >
-              Cancel
-            </button>
-          </div>
+          {confirmDiscard ? (
+            <DiscardChangesPrompt
+              label="Unsaved new student"
+              onKeepEditing={() => setConfirmDiscard(false)}
+              onDiscard={onCancel}
+            />
+          ) : (
+            <div className="workspace-create-actions">
+              <button type="submit" className="workspace-primary-btn" disabled={isBusy}>
+                {isBusy ? 'Adding…' : 'Add student'}
+              </button>
+              <button
+                type="submit"
+                value="billing"
+                className="workspace-secondary-btn"
+                disabled={isBusy}
+              >
+                Add and open billing
+              </button>
+              <button
+                type="button"
+                className="workspace-secondary-btn"
+                onClick={requestCancel}
+                disabled={isBusy}
+              >
+                Cancel
+              </button>
+            </div>
+          )}
 
           {error ? (
             <p id={errorId} className="workspace-error" role="alert">

@@ -23,6 +23,7 @@ import type { FrontendSandboxScenario } from './frontend-sandbox';
 import { createProfileMaintenanceSandbox } from './profile-maintenance-sandbox';
 import { createPromptEditorSandbox, sandboxPromptTemplateId } from './prompt-editor-sandbox';
 import { studentActivitySandbox } from './student-activity-sandbox';
+import { createStudentMaterialsSandbox } from './student-materials-sandbox';
 
 const now = '2026-07-03T00:00:00.000Z';
 const sandboxFirstProfileStudentId = 'student-cora';
@@ -90,6 +91,7 @@ function isSlowScenarioRequest(
     path === '/config/students' ||
     path === '/user/jobs' ||
     path === '/user/assignment-sessions' ||
+    path.endsWith('/materials') ||
     path.startsWith('/assignment-sessions/') ||
     path.startsWith('/jobs/')
   );
@@ -1165,6 +1167,10 @@ export function createFrontendSandboxApiAdapter(
   sandboxFirstProfileLessonMemoryConfirmed = false;
   sandboxFirstProfileLessonMemoryHealthPolls = 0;
   const businessSandbox = createBusinessSandbox();
+  // The DEV check keeps the fixture out of production bundles.
+  const materialsSandbox = import.meta.env.DEV
+    ? createStudentMaterialsSandbox({ failures: scenario === 'materials-errors' })
+    : null;
   const profileSandbox = createProfileMaintenanceSandbox(
     profileContent() as ProfileContentResponse,
     profileDraftReviewRevision() as ProfileRevisionDetailResponse,
@@ -1293,6 +1299,23 @@ export function createFrontendSandboxApiAdapter(
     new URLSearchParams(window.location.search).get('calendarPreview') === 'authorized';
   let calendarSelected = false;
   let demoLastSyncedAt: string | null = null;
+  let demoBooking = {
+    version: null as string | null,
+    conflictIds: [] as string[],
+    rules: {
+      weekly: [1, 3].map((weekday) => ({ weekday, start: '10:00', end: '16:00' })),
+      overrides: [],
+      duration: 60,
+      buffer: 15,
+      notice: 24,
+      move: 24,
+      cancel: 24,
+      horizon: 30,
+      limit: 5,
+      lateCharge: false,
+      noShowCharge: false,
+    } as Record<string, unknown>,
+  };
 
   // New students belong to this sandbox instance, never to a seeded learner.
 
@@ -1363,6 +1386,19 @@ export function createFrontendSandboxApiAdapter(
         .revisions()
         .find(({ id }) => path === `${promptTemplatePath}/revisions/${id}`);
       if (revision) return responseFor(config, revision);
+    }
+    const revisionAction =
+      promptEditor && method === 'post'
+        ? path.match(/^\/templates\/[^/]+\/revisions\/([^/]+)\/(activate|restore)$/)
+        : null;
+    if (promptEditor && revisionAction && path.startsWith(`${promptTemplatePath}/`)) {
+      const [, revisionId, action] = revisionAction;
+      await delaySandboxResponse();
+      const result =
+        action === 'activate'
+          ? promptEditor.activateRevision(decodeURIComponent(revisionId!))
+          : promptEditor.restoreRevision(decodeURIComponent(revisionId!));
+      if (result) return responseFor(config, result);
     }
     if (promptEditor && method === 'put' && path === promptTemplatePath) {
       const { content } = readRequestBody(config.data);
@@ -1883,6 +1919,23 @@ export function createFrontendSandboxApiAdapter(
         if (calendarSelected) demoLastSyncedAt = new Date().toISOString();
         return responseFor(config, {});
       }
+      if (calendarAction === 'learner-booking' && calendarSelected) {
+        if (method === 'post') {
+          await new Promise((resolve) => setTimeout(resolve, 650));
+          const body = readRequestBody(config.data);
+          demoBooking = {
+            version: crypto.randomUUID(),
+            conflictIds: body.conflictIds as string[],
+            rules: body.rules as Record<string, unknown>,
+          };
+        }
+        return responseFor(config, {
+          ...demoBooking,
+          timezone: getSandboxTimezone(),
+          conflictSelectionNeedsReview: false,
+          connectionId: '08503855-81a2-479d-81fd-2f90e58a63ab',
+        });
+      }
       if (method === 'get' && calendarAction === 'unlinked-events' && calendarSelected)
         return responseFor(config, { events: demoCalendarEvents, nextPageToken: null });
       if (method === 'post' && calendarAction === 'bindings' && calendarSelected) {
@@ -1973,6 +2026,23 @@ export function createFrontendSandboxApiAdapter(
 
     if (isSlowScenarioRequest(scenario, method, path)) {
       await delaySandboxResponse();
+    }
+
+    const materialsResult = await materialsSandbox?.(method, path, config.data);
+    if (materialsResult) {
+      const { status, data } = materialsResult;
+      if (status === 0)
+        throw new AxiosError('Sandbox response lost', AxiosError.ERR_NETWORK, config);
+      const response = { ...responseFor(config, data), status };
+      if (status >= 400)
+        throw new AxiosError(
+          `Sandbox materials request failed (${status})`,
+          status < 500 ? AxiosError.ERR_BAD_REQUEST : AxiosError.ERR_BAD_RESPONSE,
+          config,
+          {},
+          response,
+        );
+      return response;
     }
 
     if (method === 'get' && path === '/config/students') {

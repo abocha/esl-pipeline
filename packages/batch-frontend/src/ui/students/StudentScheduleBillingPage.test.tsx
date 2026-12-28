@@ -568,12 +568,16 @@ describe('StudentScheduleBillingPage', () => {
     fireEvent.change(within(dialog).getByLabelText('Default duration (minutes)'), {
       target: { value: '90' },
     });
+    within(dialog).getByLabelText('Scheduling notes').focus();
     vi.spyOn(dialog, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 100, 200, 200));
     fireEvent(dialog, new MouseEvent('pointerdown', { bubbles: true, clientX: 50, clientY: 150 }));
     fireEvent.click(dialog, { clientX: 50, clientY: 150 });
     const keepEditing = within(dialog).getByRole('button', { name: 'Keep editing' });
     expect(document.activeElement).toBe(keepEditing);
     fireEvent.click(keepEditing);
+    expect(document.activeElement).toBe(
+      within(dialog).getByLabelText('Default duration (minutes)'),
+    );
     expect(
       (within(dialog).getByLabelText('Default duration (minutes)') as HTMLInputElement).value,
     ).toBe('90');
@@ -1317,6 +1321,7 @@ describe('StudentScheduleBillingPage', () => {
   });
 
   it('opens an elapsed lesson follow-up without completing it', async () => {
+    apiMocks.getStudentLesson.mockResolvedValue(makeSurface().lessons[0]);
     apiMocks.getStudentScheduleBillingSurface.mockResolvedValue(
       makeSurface({
         nextLesson: null,
@@ -1343,7 +1348,7 @@ describe('StudentScheduleBillingPage', () => {
     );
     renderPage();
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Add homework from reminder' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Add homework for Alex/ }));
 
     await waitFor(() => {
       expect(navigateMock).toHaveBeenCalledWith('/?studentId=student-alex&lessonId=lesson-1');
@@ -1453,8 +1458,11 @@ describe('StudentScheduleBillingPage', () => {
   });
 
   it('opens homework without re-billing a completed non-credit lesson follow-up', async () => {
+    const completed = { ...makeSurface().lessons[0], status: 'completed', plannedCharge: false };
+    apiMocks.getStudentLesson.mockResolvedValue(completed);
     apiMocks.getStudentScheduleBillingSurface.mockResolvedValue(
       makeSurface({
+        lessons: [completed],
         nextLesson: null,
         reminders: [
           {
@@ -1474,7 +1482,7 @@ describe('StudentScheduleBillingPage', () => {
     );
     renderPage();
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Add homework from reminder' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Add homework for Alex/ }));
 
     await waitFor(() => {
       expect(navigateMock).toHaveBeenCalledWith('/?studentId=student-alex&lessonId=lesson-1');

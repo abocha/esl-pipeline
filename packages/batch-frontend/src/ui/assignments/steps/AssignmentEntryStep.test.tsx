@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 
 import type {
@@ -59,8 +60,11 @@ function EntryHarness({
   recentLoadMoreError = null,
   onLoadMoreRecent = vi.fn(),
   onOpenRecent = vi.fn(),
+  onRetryRecent = vi.fn(async () => {}),
+  learnerOptions = learners,
   learnerLoading = false,
   learnerError = null,
+  onRetryLearners = vi.fn(),
   opening = false,
   starting = false,
   summaryState = 'needs-attention',
@@ -75,8 +79,11 @@ function EntryHarness({
   recentLoadMoreError?: string | null;
   onLoadMoreRecent?: () => Promise<void> | void;
   onOpenRecent?: () => void;
+  onRetryRecent?: () => Promise<unknown>;
+  learnerOptions?: typeof learners;
   learnerLoading?: boolean;
   learnerError?: string | null;
+  onRetryLearners?: () => void;
   opening?: boolean;
   starting?: boolean;
   summaryState?: RecentAssignmentItem['state'];
@@ -94,32 +101,34 @@ function EntryHarness({
   };
 
   return (
-    <AssignmentEntryStep
-      {...lineageProps}
-      view={view}
-      recentLoading={recentLoading}
-      recentError={recentError}
-      selectedRecentId={selectedRecentId}
-      learners={learners}
-      learnerLoading={learnerLoading}
-      learnerError={learnerError}
-      selectedLearnerId={selectedLearnerId}
-      opening={opening}
-      starting={starting}
-      summary={
-        view === 'summary' ? { learnerName: 'Cora', state: summaryState, origin: 'resume' } : null
-      }
-      onEnterResume={() => setView('resume')}
-      onEnterNew={() => setView('new')}
-      onChangeChoice={() => setView('choice')}
-      onSelectRecent={setSelectedRecentId}
-      onRetryRecent={vi.fn()}
-      onOpenRecent={onOpenRecent}
-      onSelectLearner={setSelectedLearnerId}
-      onRetryLearners={vi.fn()}
-      onStartNew={vi.fn()}
-      onChangeAssignment={vi.fn()}
-    />
+    <MemoryRouter>
+      <AssignmentEntryStep
+        {...lineageProps}
+        view={view}
+        recentLoading={recentLoading}
+        recentError={recentError}
+        selectedRecentId={selectedRecentId}
+        learners={learnerOptions}
+        learnerLoading={learnerLoading}
+        learnerError={learnerError}
+        selectedLearnerId={selectedLearnerId}
+        opening={opening}
+        starting={starting}
+        summary={
+          view === 'summary' ? { learnerName: 'Cora', state: summaryState, origin: 'resume' } : null
+        }
+        onEnterResume={() => setView('resume')}
+        onEnterNew={() => setView('new')}
+        onChangeChoice={() => setView('choice')}
+        onSelectRecent={setSelectedRecentId}
+        onRetryRecent={onRetryRecent}
+        onOpenRecent={onOpenRecent}
+        onSelectLearner={setSelectedLearnerId}
+        onRetryLearners={onRetryLearners}
+        onStartNew={vi.fn()}
+        onChangeAssignment={vi.fn()}
+      />
+    </MemoryRouter>
   );
 }
 
@@ -154,6 +163,7 @@ describe('AssignmentEntryStep', () => {
   it('disables both unselected choices while recent work is loading', () => {
     render(<EntryHarness recentLoading />);
 
+    expect(screen.getByRole('status', { name: 'Loading recent work' })).toBeTruthy();
     expect(
       (screen.getByRole('button', { name: 'Resume recent work' }) as HTMLButtonElement).disabled,
     ).toBe(true);
@@ -161,6 +171,36 @@ describe('AssignmentEntryStep', () => {
       (screen.getByRole('button', { name: 'Start new assignment' }) as HTMLButtonElement).disabled,
     ).toBe(true);
     expect(screen.queryByRole('combobox', { name: /Choose learner/i })).toBeNull();
+  });
+
+  it('opens recent-work recovery by keyboard when the failed list returned no rows', async () => {
+    const user = userEvent.setup();
+    const onRetryRecent = vi.fn(() => new Promise<void>(() => {}));
+    render(
+      <EntryHarness
+        recentItems={[]}
+        recentError="Recent work is unavailable."
+        onRetryRecent={onRetryRecent}
+      />,
+    );
+
+    expect(screen.getByRole('status').textContent).toBe('Could not load recent work.');
+    await user.tab();
+    await user.keyboard('{Enter}');
+
+    const region = screen.getByRole('region', { name: 'Resume recent work' });
+    expect(document.activeElement).toBe(region);
+    expect(screen.getByRole('alert').textContent).toContain('Recent work is unavailable.');
+    await user.tab();
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Try again' }));
+    await user.keyboard('{Enter}');
+
+    expect(onRetryRecent).toHaveBeenCalledTimes(1);
+    const retrying = screen.getByRole<HTMLButtonElement>('button', { name: 'Retrying…' });
+    expect(retrying.disabled).toBe(true);
+    expect(retrying.getAttribute('aria-busy')).toBe('true');
+    expect(document.activeElement).toBe(region);
   });
 
   it('disables Resume without an empty-state explanation when there is no recent work', () => {
@@ -331,6 +371,33 @@ describe('AssignmentEntryStep', () => {
       false,
     );
     expect(screen.queryByRole('button', { name: 'Resume recent work' })).toBeNull();
+  });
+
+  it('offers learner retry after a failed empty load, then shows the empty roster after success', async () => {
+    const user = userEvent.setup();
+    const onRetryLearners = vi.fn();
+    const { rerender } = render(
+      <EntryHarness
+        initialView="new"
+        learnerOptions={[]}
+        learnerError="Learners are unavailable."
+        onRetryLearners={onRetryLearners}
+      />,
+    );
+
+    expect(screen.getByRole('alert').textContent).toContain('Learners are unavailable.');
+    expect(screen.queryByText('No learners are available yet.')).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Manage learners' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(onRetryLearners).toHaveBeenCalledTimes(1);
+
+    rerender(<EntryHarness initialView="new" learnerOptions={[]} />);
+
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByText('No learners are available yet.')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Manage learners' }).getAttribute('href')).toBe(
+      '/students',
+    );
   });
 
   it('replaces only failed or loading route content with feedback', () => {

@@ -541,6 +541,14 @@
 .calendar-v2-drawer .calendar-header-actions {
   margin-left: 0;
 }
+.calendar-v2-discard {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  padding: 12px 24px;
+  border-top: 1px solid var(--cs-border);
+  background: var(--cs-surface);
+}
 .calendar-v2-actions {
   display: flex;
   flex-wrap: wrap;
@@ -680,7 +688,8 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 @media (max-width: 440px) {
-  .calendar-v2-context {
+  .calendar-v2-context,
+  .calendar-v2-discard {
     padding-inline: 16px;
   }
   .calendar-v2-actions {
