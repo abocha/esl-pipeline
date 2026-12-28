@@ -78,5 +78,6 @@ for fresh generation only. It does not change the target language or the learner
 API 13.3 adds optional `StudentLessonHomeworkDto.reservedShareSessionId` for a publishing job
 whose owning session has reserved Share and still needs completion. The latest active
 `assignmentSessionId` may be unrelated. A confirmed original Share with a failed job and no
-other lesson progress reports `publication_failed` and the original `jobId`. These are read
+other lesson progress reports `publication_failed` and the original `jobId`. If the latest such
+Share was cancelled before it could publish, the lesson reports `not_started`. These are read
 projections of existing rows. The database contract is unchanged.

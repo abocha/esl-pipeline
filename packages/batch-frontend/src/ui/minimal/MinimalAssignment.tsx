@@ -280,13 +280,19 @@ function replaceEntryQueryWithSession(sessionId: string): void {
   globalThis.history.replaceState(globalThis.history.state, '', url);
 }
 
-function describeJobFailureReason(job: Pick<JobStatus, 'publishTarget' | 'error'>): string {
+function describeJobFailureReason(
+  job: Pick<JobStatus, 'error' | 'lessonId' | 'sourceJobId'>,
+): string {
   const reason = job.error?.trim();
   if (!reason) {
     return 'Publishing failed. Check service availability and retry.';
   }
   if (reason.toLowerCase().startsWith('review_required:')) {
-    return 'Publication outcome is unknown. Manual review is required before publishing again.';
+    return 'Publication outcome is unknown. Manual review is required because the homework may already be public. Contact support before starting it again.';
+  }
+  // The job does not say whether publication had begun. The schedule does, by offering a restart.
+  if (reason.toLowerCase().startsWith('cancelled') && job.lessonId && !job.sourceJobId) {
+    return 'Publishing was cancelled. Start new homework from the lesson in Schedule with a different recording or transcript. The same one reopens this assignment. If new homework is not offered there, the homework may already be public. Contact support.';
   }
   return reason;
 }

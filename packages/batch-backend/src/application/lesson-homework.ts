@@ -18,6 +18,14 @@ export interface LessonHomeworkRow {
   homework_updated_at: Date | null;
 }
 
+// A cancellation frees the lesson only when no page can exist. Cancelling after publication
+// was authorized keeps that phase or the stored URL token, so the outcome stays uncertain.
+// Jobs without a typed artifact predate these checkpoints and prove nothing.
+const CLEARLY_CANCELLED_SHARE_SQL = `(j.state = 'failed' AND j.error ILIKE 'cancelled%'
+  AND j.assignment_artifact IS NOT NULL
+  AND (j.share_phase IS NULL OR j.share_phase = 'cancelled')
+  AND j.share_token IS NULL AND j.html_url IS NULL)`;
+
 export const LESSON_HOMEWORK_SELECT = `
   student_lessons.*,
   calendar_lesson_link.lesson_id AS calendar_lesson_id,
@@ -70,6 +78,11 @@ export const LESSON_HOMEWORK_JOINS = `
     FROM assignment_sessions
     WHERE lesson_id = student_lessons.id
       AND ${ACTIVE_ASSIGNMENT_SESSION_SQL}
+      -- A session cannot replace its Share job, so a cancelled reservation cannot continue.
+      AND NOT EXISTS (
+        SELECT 1 FROM jobs j
+        WHERE j.id = assignment_sessions.share_job_id AND ${CLEARLY_CANCELLED_SHARE_SQL}
+      )
     ORDER BY updated_at DESC, id DESC
     LIMIT 1
   ) lesson_assignment_session ON TRUE
@@ -101,26 +114,31 @@ export const LESSON_HOMEWORK_JOINS = `
   -- The latest edited session need not own this job. Only the unique reservation
   -- can replay Share before completion, never a rerun's ancestor.
   LEFT JOIN LATERAL (
-    SELECT j.id, j.state, j.prompt_package_id, j.draft_id,
-           CASE WHEN owner.confirmed_step = 'create' THEN owner.id END AS reserved_session_id,
-           COALESCE(j.finished_at, j.updated_at, j.created_at) AS updated_at
-    FROM jobs j
-    LEFT JOIN assignment_sessions owner
-      ON owner.share_job_id = j.id
-      AND owner.user_id = j.user_id
-      AND owner.student_id = j.student_id
-      AND owner.student_id = student_lessons.student_id
-      AND owner.lesson_id = student_lessons.id
-    WHERE j.lesson_id = student_lessons.id
-      AND (
-        j.state IN ('queued', 'running', 'awaiting_approval')
-        -- Only recover a failed root Share when this lesson otherwise has no work.
-        OR (j.state = 'failed' AND owner.confirmed_step = 'share'
-            AND lesson_assignment_session.id IS NULL AND lesson_transcript_result.id IS NULL
-            AND lesson_published_job.id IS NULL AND lesson_homework_memory.id IS NULL)
-      )
-    ORDER BY (j.state = 'failed'), COALESCE(j.finished_at, j.updated_at, j.created_at) DESC, j.id DESC
-    LIMIT 1
+    SELECT * FROM (
+      SELECT j.id, j.state, j.prompt_package_id, j.draft_id,
+             CASE WHEN owner.confirmed_step = 'create' THEN owner.id END AS reserved_session_id,
+             ${CLEARLY_CANCELLED_SHARE_SQL} AS clearly_cancelled,
+             COALESCE(j.finished_at, j.updated_at, j.created_at) AS updated_at
+      FROM jobs j
+      LEFT JOIN assignment_sessions owner
+        ON owner.share_job_id = j.id
+        AND owner.user_id = j.user_id
+        AND owner.student_id = j.student_id
+        AND owner.student_id = student_lessons.student_id
+        AND owner.lesson_id = student_lessons.id
+      WHERE j.lesson_id = student_lessons.id
+        AND (
+          j.state IN ('queued', 'running', 'awaiting_approval')
+          -- Only recover a failed root Share when this lesson otherwise has no work.
+          OR (j.state = 'failed' AND owner.id IS NOT NULL
+              AND lesson_assignment_session.id IS NULL AND lesson_transcript_result.id IS NULL
+              AND lesson_published_job.id IS NULL AND lesson_homework_memory.id IS NULL)
+        )
+      ORDER BY (j.state = 'failed'), COALESCE(j.finished_at, j.updated_at, j.created_at) DESC, j.id DESC
+      LIMIT 1
+    ) latest
+    -- Filter after choosing the latest, so a cancellation never revives an older failure.
+    WHERE NOT COALESCE(latest.clearly_cancelled, false)
   ) lesson_publication ON TRUE
 `;
 

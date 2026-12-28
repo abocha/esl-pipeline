@@ -35,6 +35,7 @@ import {
   finishTranscriptAssignmentSessionPersistence,
   startHomeworkAssignmentSessionPersistence,
 } from '../src/domain/assignment-session-repository.js';
+import { updateJobStateAndResult } from '../src/domain/job-repository.js';
 import { archiveStudent, restoreStudent } from '../src/domain/student-repository.js';
 import { closePgPool, withPgClientSessionContext } from '../src/infrastructure/db.js';
 import { seedUnmanagedLesson } from './support/seed-unmanaged-lesson.js';
@@ -1629,6 +1630,159 @@ describeIfPg('application/student-schedule-billing', () => {
     });
     const published = await insertSucceededHomeworkJob({ studentId, lessonId });
     expect((await read())?.homework).toMatchObject({ status: 'published', jobId: published });
+  });
+
+  describe('cancelled original Share', () => {
+    const shareToken = `${'a'.repeat(21)}A`;
+
+    async function seedShare(
+      ids: { studentId: string; userId: string; lessonId: string },
+      share: { state: string; phase?: string; token?: string; error?: string; step?: string },
+    ) {
+      const jobId = await insertFailedHomeworkJob(ids);
+      const sessionId = randomUUID();
+      await withPgClientSessionContext({ rlsBypass: true }, async (client) => {
+        await client.query(
+          `UPDATE jobs SET user_id = $2, state = $3, share_phase = $4::text, share_token = $5,
+             error = $6, share_attempt_id = CASE WHEN $4::text IS NULL THEN NULL ELSE $1::uuid END,
+             finished_at = $7, updated_at = NOW()
+           WHERE id = $1`,
+          [
+            jobId,
+            ids.userId,
+            share.state,
+            share.phase ?? null,
+            share.token ?? null,
+            share.error ?? null,
+            // Same clock as cancel(): this suite freezes application time.
+            share.state === 'failed' ? new Date(Date.now() - 60_000) : null,
+          ],
+        );
+        await client.query(
+          `INSERT INTO assignment_sessions (id, student_id, user_id, lesson_id, share_job_id, confirmed_step, confirmed_snapshot)
+           VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)`,
+          [
+            sessionId,
+            ids.studentId,
+            ids.userId,
+            ids.lessonId,
+            jobId,
+            share.step ?? 'share',
+            JSON.stringify({
+              student: { studentId: ids.studentId },
+              source: null,
+              context: null,
+              create: null,
+            }),
+          ],
+        );
+      });
+      return { jobId, sessionId };
+    }
+
+    const cancel = (id: string, expectedState: 'queued' | 'running') =>
+      updateJobStateAndResult({
+        id,
+        expectedState,
+        nextState: 'failed',
+        cancellation: true,
+        error: 'cancelled',
+        finishedAt: new Date(),
+      });
+
+    async function seedLesson() {
+      const { studentId, userId } = await seedStudent();
+      const lessonId = await insertBusinessLesson({
+        studentId,
+        startsAt: '2026-05-18T10:00:00.000Z',
+        status: 'completed',
+        consumesCredit: true,
+      });
+      return { studentId, userId, lessonId };
+    }
+
+    it.each([
+      ['before a worker claimed it', { state: 'queued' }, 'not_started'],
+      ['while claimed', { state: 'running', phase: 'claimed' }, 'not_started'],
+      ['while preparing', { state: 'running', phase: 'executing' }, 'not_started'],
+      ['before Share was confirmed', { state: 'queued', step: 'create' }, 'not_started'],
+      [
+        'after publication was authorized',
+        { state: 'running', phase: 'authorized', token: shareToken },
+        'publication_failed',
+      ],
+      [
+        'after authorization without a stored URL',
+        { state: 'running', phase: 'authorized' },
+        'publication_failed',
+      ],
+      [
+        'while a retry of an authorized Share was queued',
+        { state: 'queued', token: shareToken },
+        'publication_failed',
+      ],
+      [
+        'while a retry of an authorized Share was preparing',
+        { state: 'running', phase: 'executing', token: shareToken },
+        'publication_failed',
+      ],
+    ] as const)('%s', async (_name, share, status) => {
+      const ids = await seedLesson();
+      const { jobId } = await seedShare(ids, share);
+      expect(await cancel(jobId, share.state)).toMatchObject({ state: 'failed' });
+
+      const exact = await getStudentLesson(DEFAULT_WORKSPACE_ID, ids.studentId, ids.lessonId);
+      const business = await getBusinessScheduleSurface(DEFAULT_WORKSPACE_ID, {
+        from: '2026-05-18',
+        to: '2026-05-18',
+      });
+      const expected = {
+        status,
+        jobId: status === 'not_started' ? null : jobId,
+        assignmentSessionId: null,
+        reservedShareSessionId: null,
+      };
+      expect(exact?.homework).toMatchObject(expected);
+      expect(business.lessons.find(({ id }) => id === ids.lessonId)?.homework).toMatchObject(
+        expected,
+      );
+    });
+
+    it('keeps a Share cancelled before publication checkpoints under review', async () => {
+      const ids = await seedLesson();
+      const { jobId } = await seedShare(ids, {
+        state: 'failed',
+        phase: 'review_required',
+        error: 'cancelled',
+      });
+      expect(
+        (await getStudentLesson(DEFAULT_WORKSPACE_ID, ids.studentId, ids.lessonId))?.homework,
+      ).toMatchObject({ status: 'publication_failed', jobId });
+    });
+
+    it('starts new homework without reviving an older failure or charging again', async () => {
+      const ids = await seedLesson();
+      const read = async () =>
+        (await getStudentLesson(DEFAULT_WORKSPACE_ID, ids.studentId, ids.lessonId))?.homework;
+      const older = await seedShare(ids, { state: 'failed', error: 'Provider failed' });
+      expect(await read()).toMatchObject({ status: 'publication_failed', jobId: older.jobId });
+      const latest = await seedShare(ids, { state: 'queued' });
+      await cancel(latest.jobId, 'queued');
+      expect(await read()).toMatchObject({ status: 'not_started', jobId: null });
+
+      const before = await readStudentBusinessMutationSnapshot(ids.studentId);
+      const next = await confirmStudentAssignmentSessionForUser(ids.userId, {
+        requestId: randomUUID(),
+        studentId: ids.studentId,
+        lessonId: ids.lessonId,
+        expectedLessonStatus: 'completed',
+      });
+      expect(await read()).toMatchObject({
+        status: 'session_in_progress',
+        assignmentSessionId: next.id,
+      });
+      expect(await readStudentBusinessMutationSnapshot(ids.studentId)).toEqual(before);
+    });
   });
 
   it('applies generated lesson titles only to automatic placeholders', async () => {
