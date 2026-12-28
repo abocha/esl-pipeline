@@ -45,6 +45,7 @@ import {
 } from '../calendar/useCalendarLessonCancellation';
 import { StudioV2Dialog } from '../studio-v2/StudioV2Dialog';
 import { LoadingPlaceholder, PageLoading } from '../system/LoadingPlaceholder';
+import { ProductButton } from '../system/ProductButton';
 import { lessonChargeLabel, lessonHasEnded, useLessonChargeReview } from './LessonChargeReview';
 import { useStudentAreaContext } from './StudentAreaContext';
 import {
@@ -127,17 +128,17 @@ function DiscardChangesPrompt({
     <div className="student-operations-v2-discard" role="group" aria-label={label}>
       <strong>Discard unsaved changes?</strong>
       <div className="studio-v2-dialog__actions">
-        <button
+        <ProductButton
           ref={keepEditingRef}
           type="button"
-          className="product-button product-button--secondary"
+          variant="secondary"
           onClick={onKeepEditing}
         >
           Keep editing
-        </button>
-        <button type="button" className="product-button product-button--danger" onClick={onDiscard}>
+        </ProductButton>
+        <ProductButton type="button" variant="danger" onClick={onDiscard}>
           Discard changes
-        </button>
+        </ProductButton>
       </div>
     </div>
   );
