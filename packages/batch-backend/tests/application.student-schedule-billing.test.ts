@@ -1637,7 +1637,15 @@ describeIfPg('application/student-schedule-billing', () => {
 
     async function seedShare(
       ids: { studentId: string; userId: string; lessonId: string },
-      share: { state: string; phase?: string; token?: string; error?: string; step?: string },
+      share: {
+        state: string;
+        phase?: string;
+        token?: string;
+        error?: string;
+        step?: string;
+        htmlUrl?: string;
+        untyped?: boolean;
+      },
     ) {
       const jobId = await insertFailedHomeworkJob(ids);
       const sessionId = randomUUID();
@@ -1645,7 +1653,7 @@ describeIfPg('application/student-schedule-billing', () => {
         await client.query(
           `UPDATE jobs SET user_id = $2, state = $3, share_phase = $4::text, share_token = $5,
              error = $6, share_attempt_id = CASE WHEN $4::text IS NULL THEN NULL ELSE $1::uuid END,
-             finished_at = $7, updated_at = NOW()
+             finished_at = $7, html_url = $8, updated_at = NOW()
            WHERE id = $1`,
           [
             jobId,
@@ -1656,8 +1664,19 @@ describeIfPg('application/student-schedule-billing', () => {
             share.error ?? null,
             // Same clock as cancel(): this suite freezes application time.
             share.state === 'failed' ? new Date(Date.now() - 60_000) : null,
+            share.htmlUrl ?? null,
           ],
         );
+        if (share.untyped) {
+          // Model a row older than the typed artifact. Current triggers reject creating one.
+          await client.query('ALTER TABLE jobs DISABLE TRIGGER USER');
+          await client.query(
+            `UPDATE jobs SET assignment_artifact = NULL, assignment_renderer_version = NULL
+             WHERE id = $1`,
+            [jobId],
+          );
+          await client.query('ALTER TABLE jobs ENABLE TRIGGER USER');
+        }
         await client.query(
           `INSERT INTO assignment_sessions (id, student_id, user_id, lesson_id, share_job_id, confirmed_step, confirmed_snapshot)
            VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)`,
@@ -1760,11 +1779,42 @@ describeIfPg('application/student-schedule-billing', () => {
       ).toMatchObject({ status: 'publication_failed', jobId });
     });
 
+    it.each([
+      ['under review', { phase: 'review_required', error: 'review_required: unknown' }],
+      ['cancelled after authorization', { phase: 'authorized', error: 'cancelled' }],
+      ['with a stored URL token', { token: shareToken, error: 'Provider failed' }],
+      ['with a page URL', { htmlUrl: 'https://homework.test/a', error: 'Provider failed' }],
+      ['without a typed artifact', { untyped: true, error: 'cancelled' }],
+    ])('keeps an older Share %s ahead of newer cancellations', async (_name, share) => {
+      const ids = await seedLesson();
+      const older = await seedShare(ids, { state: 'failed', ...share });
+      const expected = { status: 'publication_failed', jobId: older.jobId };
+      const read = async () =>
+        (await getStudentLesson(DEFAULT_WORKSPACE_ID, ids.studentId, ids.lessonId))?.homework;
+      expect(await read()).toMatchObject(expected);
+
+      const latest = await seedShare(ids, { state: 'running', phase: 'executing' });
+      expect(await read()).toMatchObject({ status: 'publishing', jobId: latest.jobId });
+      await cancel(latest.jobId, 'running');
+      expect(await read()).toMatchObject(expected);
+      const business = await getBusinessScheduleSurface(DEFAULT_WORKSPACE_ID, {
+        from: '2026-05-18',
+        to: '2026-05-18',
+      });
+      expect(business.lessons.find(({ id }) => id === ids.lessonId)?.homework).toMatchObject(
+        expected,
+      );
+    });
+
     it('starts new homework without reviving an older failure or charging again', async () => {
       const ids = await seedLesson();
       const read = async () =>
         (await getStudentLesson(DEFAULT_WORKSPACE_ID, ids.studentId, ids.lessonId))?.homework;
-      const older = await seedShare(ids, { state: 'failed', error: 'Provider failed' });
+      const older = await seedShare(ids, {
+        state: 'failed',
+        phase: 'executing',
+        error: 'Provider failed',
+      });
       expect(await read()).toMatchObject({ status: 'publication_failed', jobId: older.jobId });
       const latest = await seedShare(ids, { state: 'queued' });
       await cancel(latest.jobId, 'queued');

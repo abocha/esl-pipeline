@@ -129,9 +129,10 @@ Core surfaces:
   Share owner must match the selected job, tutor, student and lesson. A failed original
   Share is a fallback after active work, transcript completion and publication evidence.
   If the latest original Share was cancelled before publication was authorized, the lesson is
-  available for new homework and older failures stay hidden. A cancellation with phase
-  `authorized` or `review_required`, or with a stored URL token, stays `publication_failed`
-  because a page may exist. Settle it as a review row; do not clear the row to unlock the lesson.
+  available for new homework and older ordinary failures stay hidden. A failed Share with phase
+  `authorized` or `review_required`, a stored URL token or page URL, or no typed artifact may be
+  public. It stays `publication_failed` and outranks newer failures and cancellations. Settle it
+  as a review row; do not clear the row to unlock the lesson.
   Schedule reads never dispatch a job. The editor handles recovery through the existing
   authorized Share operation with the original request ID.
 - Workspace Business settings own the tutor clock and fresh Calendar scheduling. Fresh setup

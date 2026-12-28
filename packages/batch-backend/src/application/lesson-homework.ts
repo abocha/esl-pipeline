@@ -18,13 +18,16 @@ export interface LessonHomeworkRow {
   homework_updated_at: Date | null;
 }
 
-// A cancellation frees the lesson only when no page can exist. Cancelling after publication
-// was authorized keeps that phase or the stored URL token, so the outcome stays uncertain.
-// Jobs without a typed artifact predate these checkpoints and prove nothing.
+// Once publication is authorized, a Share keeps that phase or its URL token through failure,
+// cancellation and retry, so a page may exist. Jobs without a typed artifact predate these
+// checkpoints and prove nothing.
+const POSSIBLY_PUBLIC_SHARE_SQL = `((j.assignment_artifact IS NULL
+  OR j.share_phase IN ('authorized', 'review_required')
+  OR j.share_token IS NOT NULL OR j.html_url IS NOT NULL) IS TRUE)`;
+
+// A cancellation frees the lesson only when no page can exist.
 const CLEARLY_CANCELLED_SHARE_SQL = `(j.state = 'failed' AND j.error ILIKE 'cancelled%'
-  AND j.assignment_artifact IS NOT NULL
-  AND (j.share_phase IS NULL OR j.share_phase = 'cancelled')
-  AND j.share_token IS NULL AND j.html_url IS NULL)`;
+  AND NOT ${POSSIBLY_PUBLIC_SHARE_SQL})`;
 
 export const LESSON_HOMEWORK_SELECT = `
   student_lessons.*,
@@ -134,11 +137,13 @@ export const LESSON_HOMEWORK_JOINS = `
               AND lesson_assignment_session.id IS NULL AND lesson_transcript_result.id IS NULL
               AND lesson_published_job.id IS NULL AND lesson_homework_memory.id IS NULL)
         )
-      ORDER BY (j.state = 'failed'), COALESCE(j.finished_at, j.updated_at, j.created_at) DESC, j.id DESC
+      -- A failed Share that may be public outranks newer failures until it is settled.
+      ORDER BY (j.state = 'failed'), (j.state = 'failed' AND NOT ${POSSIBLY_PUBLIC_SHARE_SQL}),
+               COALESCE(j.finished_at, j.updated_at, j.created_at) DESC, j.id DESC
       LIMIT 1
-    ) latest
-    -- Filter after choosing the latest, so a cancellation never revives an older failure.
-    WHERE NOT COALESCE(latest.clearly_cancelled, false)
+    ) selected
+    -- Filter after choosing, so a cancellation never revives an older ordinary failure.
+    WHERE NOT COALESCE(selected.clearly_cancelled, false)
   ) lesson_publication ON TRUE
 `;
 
