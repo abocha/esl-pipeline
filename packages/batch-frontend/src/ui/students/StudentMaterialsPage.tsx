@@ -49,10 +49,36 @@ function linkProblem(value: string): string {
   const url = new URL(value);
   if (url.protocol !== 'https:' || url.username || url.password)
     return 'Use an https:// link without a username or password.';
+  // The server limits the encoded link, and non-Latin characters grow when encoded.
+  if (url.href.length > 2048) return 'This link is too long. Use a shorter one.';
   return url.hostname === 'homework.eslpipeline.com' ||
     (url.hostname === 'learner.eslpipeline.com' && url.pathname.startsWith('/worksheet/'))
     ? 'Worksheets belong in Homework. Use another link.'
     : '';
+}
+
+type NewMaterial = {
+  title: string;
+  category: string;
+  lessonIds: string[];
+  url: string | null;
+  file?: File;
+};
+
+function sameMaterial(a: NewMaterial, b: NewMaterial): boolean {
+  return (
+    a.title === b.title &&
+    a.category === b.category &&
+    a.url === b.url &&
+    a.file === b.file &&
+    a.lessonIds.join() === b.lessonIds.join()
+  );
+}
+
+/** No answer, or a server/proxy error: the change may or may not have been stored. */
+function outcomeUnknown(cause: unknown): boolean {
+  const status = isAxiosError(cause) ? cause.response?.status : undefined;
+  return status === undefined || status >= 500;
 }
 
 export default function StudentMaterialsPage() {
@@ -212,8 +238,12 @@ function Materials({ studentId }: { studentId: string }) {
           path={path}
           lessons={lessons}
           editing={editing}
-          close={(recheck) => {
+          materials={data.materials}
+          close={(recheck, message = '') => {
             setEditing(undefined);
+            setNotice(message);
+            // The tutor is asked to look for the item, so do not leave it filtered out.
+            if (message) setQuery(allMaterials);
             if (recheck) setLoading(true);
           }}
           saved={(message) => {
@@ -231,15 +261,17 @@ function Materials({ studentId }: { studentId: string }) {
 
 function Composer({
   editing,
+  materials,
   lessons,
   path,
   close,
   saved,
 }: {
   editing: StudentMaterial | 'new';
+  materials: StudentMaterial[];
   lessons: ReadonlyMap<string, LessonChoice>;
   path: string;
-  close: (recheck: boolean) => void;
+  close: (recheck: boolean, message?: string) => void;
   saved: (message: string) => void;
 }) {
   const [selected, setSelected] = useState(editing === 'new' ? [] : editing.lessonIds);
@@ -251,12 +283,32 @@ function Composer({
   const [file, setFile] = useState<File>();
   const [title, setTitle] = useState<string>();
   const [category, setCategory] = useState('reference');
-  const [saving, setSaving] = useState(false);
+  const [saving, setSaving] = useState<'Saving…' | 'Checking…'>();
   const [error, setError] = useState('');
   // The list on the page may no longer match the server after an unclear or stale save.
   const [recheck, setRecheck] = useState(false);
   const [discarding, setDiscarding] = useState(false);
-  const returnFocus = useRef<HTMLElement | null>(null);
+  // Creating cannot be undone or safely repeated, so an unclear attempt is looked up, not resent.
+  const [attempt, setAttempt] = useState<NewMaterial>();
+  const [unverified, setUnverified] = useState(false);
+  const knownIds = useRef(new Set(materials.map(({ id }) => id)));
+  const lessonSearch = useRef<HTMLInputElement>(null);
+  const submitButton = useRef<HTMLButtonElement>(null);
+  const lastFocus = useRef<HTMLElement | null>(null);
+  const restoreFocus = useRef(false);
+  const paused = Boolean(saving) || discarding;
+  useEffect(() => {
+    // Saving and the discard prompt disable or replace the focused control.
+    if (paused) restoreFocus.current = true;
+    else if (restoreFocus.current) {
+      restoreFocus.current = false;
+      const target = lastFocus.current;
+      (target?.isConnected && !target.matches(':disabled')
+        ? target
+        : submitButton.current
+      )?.focus();
+    }
+  }, [paused]);
   const words = lessonQuery.trim().toLowerCase().split(/\s+/);
   // When editing, start with the lessons already linked instead of leaving them down the list.
   const linkedBefore = editing === 'new' ? [] : editing.lessonIds;
@@ -282,49 +334,103 @@ function Composer({
     Boolean(file || url || title) ||
     category !== 'reference';
   function requestClose() {
-    // After an unconfirmed save the tutor is told to close, so do not ask again.
-    if (!changed || recheck) return close(recheck);
-    if (discarding) return;
-    returnFocus.current = document.activeElement as HTMLElement | null;
-    setDiscarding(true);
+    if (paused) return;
+    if (unverified && attempt)
+      close(
+        true,
+        `“${attempt.title}” may already have been added. Look for it in the list before adding it again.`,
+      );
+    else if (changed) setDiscarding(true);
+    else close(recheck);
   }
   function newMaterialProblem() {
     const source =
       kind === 'link' ? linkProblem(url.trim()) : file ? fileProblem(file) : 'Choose a file.';
     return source || (name ? '' : 'Enter a title.');
   }
+  /** Returns whether the earlier attempt is missing from the list, so sending is allowed. */
+  async function attemptIsMissing(previous: NewMaterial, next: NewMaterial): Promise<boolean> {
+    setSaving('Checking…');
+    let found: StudentMaterial | undefined;
+    try {
+      const { data } = await apiClient.get<Data>(path, { timeout: 15_000 });
+      found = data.materials.find(
+        (m) =>
+          !knownIds.current.has(m.id) &&
+          m.title === previous.title &&
+          m.category === previous.category &&
+          m.url === previous.url,
+      );
+    } catch {
+      setUnverified(true);
+      setError('We couldn’t confirm whether this was added. Check again before you continue.');
+      return false;
+    }
+    setUnverified(false);
+    if (!found) return true;
+    if (sameMaterial(previous, next)) {
+      saved(`Added “${previous.title}”.`);
+      return false;
+    }
+    // The form has changed since, so let the tutor decide whether they still want this one.
+    knownIds.current.add(found.id);
+    setAttempt(undefined);
+    setRecheck(true);
+    setError(`“${previous.title}” was already added. Adding this creates a second material.`);
+    return false;
+  }
+  async function create() {
+    const next: NewMaterial = {
+      title: name,
+      category,
+      lessonIds: selected,
+      url: kind === 'link' ? new URL(url.trim()).href : null,
+      file: kind === 'file' ? file : undefined,
+    };
+    const missing = `“${next.title}” isn’t in the list. Try adding it again.`;
+    if (attempt) {
+      if (!(await attemptIsMissing(attempt, next))) return;
+      if (unverified) {
+        setError(missing);
+        return;
+      }
+    }
+    setSaving('Saving…');
+    const { file: upload, url: link, ...metadata } = next;
+    try {
+      if (upload) {
+        const body = new FormData();
+        body.append('metadata', JSON.stringify(metadata));
+        body.append('file', upload);
+        await apiClient.post(path, body, { headers: { 'Content-Type': 'multipart/form-data' } });
+      } else await apiClient.post(path, { ...metadata, url: link });
+    } catch (cause) {
+      if (!outcomeUnknown(cause)) throw cause;
+      setAttempt(next);
+      if (await attemptIsMissing(next, next)) setError(missing);
+      return;
+    }
+    saved(`Added “${next.title}”.`);
+  }
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (saving || discarding) return;
+    if (paused) return;
     const problem = editing === 'new' ? newMaterialProblem() : '';
     setError(problem);
     if (problem) return;
-    setSaving(true);
+    setSaving('Saving…');
     try {
-      if (editing !== 'new') {
+      if (editing === 'new') await create();
+      else {
         await apiClient.put(path + '/' + editing.id + '/lessons', { lessonIds: selected });
         saved('Lesson links saved.');
-        return;
       }
-      const metadata = { title: name, category, lessonIds: selected };
-      if (kind === 'link') {
-        await apiClient.post(path, { ...metadata, url: new URL(url.trim()).href });
-      } else {
-        const body = new FormData();
-        body.append('metadata', JSON.stringify(metadata));
-        body.append('file', file!);
-        await apiClient.post(path, body, { headers: { 'Content-Type': 'multipart/form-data' } });
-      }
-      saved(`Added “${name}”.`);
     } catch (cause) {
       const status = isAxiosError(cause) ? cause.response?.status : undefined;
-      if (status === undefined || status >= 500) {
+      if (outcomeUnknown(cause)) {
+        // Replacing links with the same selection is safe to repeat.
         setRecheck(true);
-        setError(
-          editing === 'new'
-            ? 'The save wasn’t confirmed. Close this and check the list before adding it again.'
-            : 'The save wasn’t confirmed. Try again.',
-        );
+        setError('The save wasn’t confirmed. Try again.');
       } else if (status === 404) {
         setRecheck(true);
         setError(
@@ -339,17 +445,31 @@ function Composer({
         setError('This file is damaged or doesn’t match its type. Choose another file.');
       else setError('Could not save. Check the material and selected lessons.');
     } finally {
-      setSaving(false);
+      setSaving(undefined);
     }
   }
   return (
     <StudioV2Dialog
       title={editing === 'new' ? 'Add material' : editing.title}
-      closeDisabled={saving}
+      closeDisabled={Boolean(saving)}
       onClose={requestClose}
     >
-      <form className="sm-form" onSubmit={save}>
-        <fieldset disabled={saving} className="sm-fields">
+      <form
+        className="sm-form"
+        noValidate
+        onSubmit={save}
+        onFocus={(event) => {
+          if (!paused) lastFocus.current = event.target;
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape') return;
+          // Chrome closes a dialog itself after repeated Escape presses, even if cancel is prevented.
+          event.preventDefault();
+          if (discarding) setDiscarding(false);
+          else requestClose();
+        }}
+      >
+        <fieldset disabled={paused || unverified} className="sm-fields">
           {editing === 'new' && (
             <>
               <div className="sm-source" role="group" aria-label="Source">
@@ -391,9 +511,7 @@ function Composer({
                   <input
                     type="url"
                     aria-label="HTTPS link"
-                    required
                     value={url}
-                    maxLength={2048}
                     placeholder="https://"
                     onChange={(e) => setUrl(e.target.value)}
                   />
@@ -405,7 +523,6 @@ function Composer({
                   <input
                     value={titleValue}
                     placeholder="Material title"
-                    required={kind === 'link'}
                     maxLength={160}
                     onChange={(e) => setTitle(e.target.value)}
                   />
@@ -428,6 +545,7 @@ function Composer({
             <div className="sm-find">
               <Search size={16} />
               <input
+                ref={lessonSearch}
                 type="search"
                 aria-label="Find a lesson"
                 placeholder="Search by date or status"
@@ -443,6 +561,8 @@ function Composer({
                   type="button"
                   aria-pressed={Boolean(onlySelected)}
                   onClick={() => {
+                    // With nothing selected this button goes away, so move on to the search.
+                    if (!selected.length) lessonSearch.current?.focus();
                     setOnlySelected(onlySelected ? undefined : selected);
                     setLessonQuery('');
                   }}
@@ -482,11 +602,8 @@ function Composer({
           {discarding ? (
             <DiscardChangesPrompt
               label="Unsaved material changes"
-              onKeepEditing={() => {
-                setDiscarding(false);
-                returnFocus.current?.focus();
-              }}
-              onDiscard={() => close(false)}
+              onKeepEditing={() => setDiscarding(false)}
+              onDiscard={() => close(recheck)}
             />
           ) : (
             <>
@@ -496,8 +613,9 @@ function Composer({
                     ? 'The learner sees this immediately. You can’t rename or remove it later.'
                     : 'Unlinked items stay in Materials.')}
               </small>
-              <ProductButton type="submit" busy={saving}>
-                {saving ? 'Saving…' : editing === 'new' ? 'Add material' : 'Save links'}
+              <ProductButton ref={submitButton} type="submit" busy={Boolean(saving)}>
+                {saving ??
+                  (unverified ? 'Check again' : editing === 'new' ? 'Add material' : 'Save links')}
               </ProductButton>
             </>
           )}

@@ -38,11 +38,18 @@ it('applies the backend rules to in-memory materials', async () => {
   expect(await sandbox('get', '/students/student-alex', undefined)).toBeUndefined();
 });
 
-it('rehearses a failed load, a lost response and a failed refresh in order', async () => {
+it('rehearses each failure once, in order', async () => {
   const sandbox = createStudentMaterialsSandbox({ failures: true });
-  const get = async () => (await sandbox('get', path, undefined))?.status;
+  const get = async () => {
+    const result = await sandbox('get', path, undefined);
+    return (result?.data as Library | undefined)?.materials.length ?? result?.status;
+  };
   const save = async () => (await sandbox('post', path, upload(new File(['x'], 'a.txt'))))?.status;
-  expect([await get(), await get()]).toEqual([503, 200]);
-  expect([await save(), await get()]).toEqual([0, 200]);
-  expect([await save(), await get(), await get()]).toEqual([201, 503, 200]);
+  const seeded = 9;
+  expect([await get(), await get()]).toEqual([503, seeded]);
+  // Stored, but neither the response nor the next list request arrives.
+  expect([await save(), await get(), await get()]).toEqual([0, 503, seeded + 1]);
+  // Never stored.
+  expect([await save(), await get()]).toEqual([0, seeded + 1]);
+  expect([await save(), await get(), await get()]).toEqual([201, 503, seeded + 2]);
 });

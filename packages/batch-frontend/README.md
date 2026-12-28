@@ -188,8 +188,9 @@ Canonical behavior and current status live in:
   - Open `http://localhost:5173/students/student-alex/materials` for a fictional loaded library.
     Search, add and lesson-link edits work in memory and follow the backend's file, link and lesson
     checks. `/students/student-cora/materials` is empty. Add `?sandboxScenario=materials-errors` to
-    rehearse a failed load, then a save whose response is lost, then a failed refresh after the next
-    save. `step-one-slow` shows the loading state. The sandbox does not cover the learner portal,
+    rehearse, in order: a failed load; a save that is stored but whose response and follow-up check are
+    lost; a save lost before it is stored; and a save followed by a failed refresh. `step-one-slow`
+    shows the loading state. The sandbox does not cover the learner portal,
     storage or authorization.
   - Sandbox scenarios are allow-listed through `sandboxScenario`; unknown values use the default:
     - With `VITE_CALM_STUDIO_V2=true`, open
@@ -557,9 +558,11 @@ Teachers use /students/:studentId/materials next to Billing to attach a file or 
 link immediately and edit its lesson links. Linked lesson times and date search (YYYY-MM-DD or
 DD.MM.YYYY) use the workspace time zone. Tutors search by title, website or linked lesson date,
 with the same category, source and order filters as learners, and open external links from the list.
-Tutors cannot open an uploaded file, and nobody can rename or remove a material yet. After an
-unconfirmed save, closing the dialog reloads the list so the tutor can avoid a duplicate. Learners use /portal?tab=materials to search, sort and
-filter by category and source. Each item links to its visible lessons. The synthetic preview gives
+Tutors cannot open an uploaded file, and nobody can rename or remove a material yet. When
+adding a material ends without a clear answer, the dialog looks for it in the list before it allows
+another attempt. This lowers the risk of a permanent duplicate but cannot rule it out, because the
+API has no idempotency key. Learners use /portal?tab=materials to search, sort and filter by
+category and source. Each item links to its visible lessons. The synthetic preview gives
 Anna two lesson PDFs, a standalone word list and a dictionary link. Boris cannot access them.
 External sites control access to their own pages. Worksheets stay in Homework.
 

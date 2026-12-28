@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { AxiosError } from 'axios';
+import { AxiosError, type AxiosResponse } from 'axios';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -234,26 +234,140 @@ describe('library and save recovery', () => {
     expect(screen.getByRole('dialog')).toBeTruthy();
   });
 
-  it('rechecks the list after a save with no response', async () => {
+  describe('when adding ends without a clear answer', () => {
+    const stored = (title = 'Notes') => ({
+      data: { ...library, materials: [material('3', title), ...library.materials] },
+    });
+    const lost = new AxiosError('lost', AxiosError.ERR_NETWORK);
+    async function addNotes(user: ReturnType<typeof userEvent.setup>) {
+      await screen.findByText('Role cards');
+      await user.click(screen.getByRole('button', { name: 'Add material' }));
+      await user.upload(
+        screen.getByLabelText('Choose file'),
+        new File(['text'], 'Notes.txt', { type: 'text/plain' }),
+      );
+      const dialog = within(screen.getByRole('dialog'));
+      await user.click(dialog.getByRole('button', { name: 'Add material' }));
+      return dialog;
+    }
+
+    it('finishes when the list shows the material was stored', async () => {
+      const user = userEvent.setup();
+      await screen.findByText('Role cards');
+      api.post.mockRejectedValueOnce(lost);
+      api.get.mockResolvedValue(stored());
+      await addNotes(user);
+      expect(await screen.findByText('Added “Notes”.')).toBeTruthy();
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(api.post).toHaveBeenCalledTimes(1);
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add material' }));
+    });
+
+    it('locks the form until the list can be checked, without sending again', async () => {
+      const user = userEvent.setup();
+      await screen.findByText('Role cards');
+      api.post.mockRejectedValueOnce(lost);
+      api.get.mockRejectedValueOnce(new Error('offline'));
+      const dialog = await addNotes(user);
+      const check = await dialog.findByRole('button', { name: 'Check again' });
+      expect(document.activeElement).toBe(check);
+      expect(dialog.queryByRole('button', { name: 'Add material' })).toBeNull();
+      expect(dialog.getByLabelText('Title').matches(':disabled')).toBe(true);
+      api.get.mockResolvedValue(stored());
+      await user.click(check);
+      expect(await screen.findByText('Added “Notes”.')).toBeTruthy();
+      expect(api.post).toHaveBeenCalledTimes(1);
+    });
+
+    it('looks again before a retry, in case the first save arrived late', async () => {
+      const user = userEvent.setup();
+      await screen.findByText('Role cards');
+      api.post.mockRejectedValueOnce(
+        new AxiosError('timeout', AxiosError.ERR_BAD_RESPONSE, undefined, undefined, {
+          status: 504,
+        } as AxiosResponse),
+      );
+      const dialog = await addNotes(user);
+      expect((await dialog.findByRole('alert')).textContent).toContain('isn’t in the list');
+      api.get.mockResolvedValue(stored());
+      await user.click(dialog.getByRole('button', { name: 'Add material' }));
+      expect(await screen.findByText('Added “Notes”.')).toBeTruthy();
+      expect(api.post).toHaveBeenCalledTimes(1);
+    });
+
+    it('sends a retry once the material is confirmed missing', async () => {
+      const user = userEvent.setup();
+      await screen.findByText('Role cards');
+      api.post.mockRejectedValueOnce(lost).mockResolvedValueOnce({ data: { id: '3' } });
+      const dialog = await addNotes(user);
+      await dialog.findByRole('alert');
+      await user.click(dialog.getByRole('button', { name: 'Add material' }));
+      expect(await screen.findByText('Added “Notes”.')).toBeTruthy();
+      expect(api.post).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps later edits and warns when the first version turns out to be stored', async () => {
+      const user = userEvent.setup();
+      await screen.findByText('Role cards');
+      api.post.mockRejectedValueOnce(lost);
+      const dialog = await addNotes(user);
+      await dialog.findByRole('alert');
+      const title = dialog.getByLabelText('Title') as HTMLInputElement;
+      await user.clear(title);
+      await user.type(title, 'Notes for May');
+      api.get.mockResolvedValue(stored());
+      await user.click(dialog.getByRole('button', { name: 'Add material' }));
+      expect((await dialog.findByRole('alert')).textContent).toContain('creates a second material');
+      expect(title.value).toBe('Notes for May');
+      expect(api.post).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('asks before dropping edits made after an unconfirmed link save', async () => {
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Edit lessons for Role cards' }));
+    api.put.mockRejectedValueOnce(new AxiosError('lost', AxiosError.ERR_NETWORK));
+    const lesson = screen.getByRole('button', { name: /completed/ });
+    await user.click(lesson);
+    await user.click(screen.getByRole('button', { name: 'Save links' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('Try again');
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('button', { name: 'Keep editing' })).toBeTruthy();
+    const loads = api.get.mock.calls.length;
+    await user.click(screen.getByRole('button', { name: 'Discard changes' }));
+    await waitFor(() => expect(api.get.mock.calls.length).toBe(loads + 1));
+  });
+
+  it('returns focus inside the dialog after Keep editing and Show all', async () => {
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Edit lessons for Role cards' }));
+    await user.click(screen.getByRole('button', { name: '1 selected' }));
+    await user.click(screen.getByRole('button', { name: /completed/ }));
+    await user.click(screen.getByRole('button', { name: 'Show all' }));
+    expect(document.activeElement).toBe(screen.getByRole('searchbox', { name: 'Find a lesson' }));
+    screen.getByRole('button', { name: 'Save links' }).focus();
+    await user.keyboard('{Escape}{Escape}');
+    expect(screen.queryByRole('button', { name: 'Keep editing' })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Save links' }));
+  });
+
+  it('explains links the server would reject', async () => {
     const user = userEvent.setup();
     await screen.findByText('Role cards');
-    const add = screen.getByRole('button', { name: 'Add material' });
-    await user.click(add);
-    await user.upload(
-      screen.getByLabelText('Choose file'),
-      new File(['text'], 'Notes.txt', { type: 'text/plain' }),
-    );
-    api.post.mockRejectedValueOnce(new AxiosError('lost', AxiosError.ERR_NETWORK));
+    await user.click(screen.getByRole('button', { name: 'Add material' }));
     const dialog = within(screen.getByRole('dialog'));
-    await user.click(dialog.getByRole('button', { name: 'Add material' }));
-    expect((await dialog.findByRole('alert')).textContent).toMatch(/wasn’t confirmed/);
-    api.get.mockResolvedValue({
-      data: { ...library, materials: [material('3', 'Notes'), ...library.materials] },
-    });
-    await user.click(dialog.getByRole('button', { name: 'Close dialog' }));
-    expect(await screen.findByText('Notes')).toBeTruthy();
-    expect(api.post).toHaveBeenCalledTimes(1);
-    expect(document.activeElement).toBe(add);
+    await user.click(dialog.getByRole('button', { name: 'Link' }));
+    const link = dialog.getByLabelText('HTTPS link');
+    for (const [value, message] of [
+      ['dictionary.cambridge.org', 'full link'],
+      ['https://example.test/' + 'я'.repeat(600), 'too long'],
+      ['https://example.test/' + 'a'.repeat(3000), 'too long'],
+    ] as const) {
+      fireEvent.change(link, { target: { value } });
+      await user.click(dialog.getByRole('button', { name: 'Add material' }));
+      expect(dialog.getByRole('alert').textContent).toContain(message);
+    }
+    expect(api.post).not.toHaveBeenCalled();
   });
 
   it('confirms a save separately from a failed refresh and blocks stale edits', async () => {

@@ -120,7 +120,11 @@ function resourceUrl(value: unknown): string | null {
   const worksheet =
     url.hostname === 'homework.eslpipeline.com' ||
     (url.hostname === 'learner.eslpipeline.com' && url.pathname.startsWith('/worksheet/'));
-  return url.protocol === 'https:' && !url.username && !url.password && !worksheet
+  return url.protocol === 'https:' &&
+    !url.username &&
+    !url.password &&
+    url.href.length <= 2048 &&
+    !worksheet
     ? url.href
     : null;
 }
@@ -142,12 +146,14 @@ async function fileFormat(file: File): Promise<StudentMaterial['format'] | null>
 }
 
 /**
- * In-memory stand-in for the tutor Materials routes. With `failures`, the first load fails, the first
- * save is stored but its response is lost, and the refresh after the next save fails once.
+ * In-memory stand-in for the tutor Materials routes. With `failures`, the first load fails. Then the
+ * first save is stored but its response and the next list request are lost, the second save is lost
+ * before it is stored, and the third succeeds but the list request after it fails.
  */
 export function createStudentMaterialsSandbox({ failures = false } = {}) {
   const libraries = new Map([['student-alex', alexLibrary()]]);
-  const pending = new Set(failures ? ['load', 'response'] : []);
+  let failNextLoad = failures;
+  let saves = 0;
   let added = 0;
 
   return async (
@@ -162,7 +168,10 @@ export function createStudentMaterialsSandbox({ failures = false } = {}) {
     libraries.set(studentId, library);
 
     if (method === 'get' && !route[2]) {
-      if (pending.delete('load') || pending.delete('refresh')) return { status: 503 };
+      if (failNextLoad) {
+        failNextLoad = false;
+        return { status: 503 };
+      }
       return { status: 200, data: structuredClone(library) };
     }
 
@@ -172,10 +181,12 @@ export function createStudentMaterialsSandbox({ failures = false } = {}) {
     const lessonIds = library.lessons.map(({ id }) => id).filter((id) => linked.includes(id));
     const allLessonsFound = lessonIds.length === linked.length;
     let id: string;
+    const lostBeforeStored = () => ++saves === 2 && failures;
 
     if (method === 'put' && route[2]) {
       const material = library.materials.find((item) => item.id === route[2]);
       if (!material || !allLessonsFound) return { status: 404 };
+      if (lostBeforeStored()) return { status: 0 };
       material.lessonIds = lessonIds;
       id = material.id;
     } else if (method === 'post' && !route[2]) {
@@ -192,6 +203,7 @@ export function createStudentMaterialsSandbox({ failures = false } = {}) {
       const title = typeof fields.title === 'string' ? fields.title.trim() : '';
       if (!title || title.length > 160) return { status: 400 };
       if (!allLessonsFound) return { status: 404 };
+      if (lostBeforeStored()) return { status: 0 };
       id = uuid(3, ++added);
       library.materials.unshift({
         id,
@@ -204,11 +216,8 @@ export function createStudentMaterialsSandbox({ failures = false } = {}) {
       });
     } else return undefined;
 
-    if (pending.delete('response')) {
-      pending.add('after-next-save');
-      return { status: 0 };
-    }
-    if (pending.delete('after-next-save')) pending.add('refresh');
+    if (failures && (saves === 1 || saves === 3)) failNextLoad = true;
+    if (failures && saves === 1) return { status: 0 };
     return { status: method === 'post' ? 201 : 200, data: { id } };
   };
 }

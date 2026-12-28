@@ -157,6 +157,9 @@
   border: 0;
   min-width: 0;
 }
+.sm-fields:disabled :is(input:not([type="file"]), .sm-file) {
+  opacity: 0.62;
+}
 .sm-form .sm-fields {
   display: grid;
   gap: 1rem;
@@ -341,13 +344,15 @@
   margin-left: auto;
 }
 
-@media (max-width: 760px) {
+@media (max-width: 1040px) {
   .sm-page .sp-material-filters {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
   .sm-page .sp-find {
     grid-column: 1 / -1;
   }
+}
+@media (max-width: 760px) {
   .sm-library li {
     grid-template-columns: auto minmax(0, 1fr);
     gap: 0 0.75rem;
