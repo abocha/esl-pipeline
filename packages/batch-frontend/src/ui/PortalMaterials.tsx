@@ -1,4 +1,4 @@
-import { ArrowLeft, ChevronRight, Download, Search, CalendarDays } from 'lucide-react';
+import { ArrowLeft, CalendarDays, ChevronRight, Download, Search } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 
@@ -6,7 +6,7 @@ import { MaterialIcon } from './MaterialIcon';
 import { MaterialPreview } from './MaterialPreview';
 import type { Home, Lesson, StudentMaterial } from './studentPortalData';
 
-type Props = { home: Home; en: boolean; label: (l: Lesson) => string };
+type Props = { timeZone: string; home: Home; en: boolean; label: (l: Lesson) => string };
 function categoryNames(en: boolean) {
   return {
     reference: en ? 'Reference' : 'Памятка',
@@ -14,7 +14,15 @@ function categoryNames(en: boolean) {
     other: en ? 'Other' : 'Другое',
   };
 }
-function MaterialRows({ items, en }: { items: StudentMaterial[]; en: boolean }) {
+function MaterialRows({
+  items,
+  en,
+  timeZone,
+}: {
+  timeZone: string;
+  items: StudentMaterial[];
+  en: boolean;
+}) {
   const names = categoryNames(en);
   return (
     <ul className="sp-material-list">
@@ -30,6 +38,7 @@ function MaterialRows({ items, en }: { items: StudentMaterial[]; en: boolean }) 
             </span>
             <time dateTime={m.createdAt}>
               {new Date(m.createdAt).toLocaleDateString(en ? 'en-GB' : 'ru-RU', {
+                timeZone,
                 day: 'numeric',
                 month: 'short',
                 year: 'numeric',
@@ -46,10 +55,12 @@ function MaterialRows({ items, en }: { items: StudentMaterial[]; en: boolean }) 
 export function LessonMaterials({
   items,
   en,
+  timeZone,
   lessonId,
 }: {
   items: StudentMaterial[];
   en: boolean;
+  timeZone: string;
   lessonId: string;
 }) {
   const matching = items.filter((m) => m.lessonIds.includes(lessonId));
@@ -57,12 +68,12 @@ export function LessonMaterials({
   return (
     <section>
       <h2>{en ? 'Materials' : 'Материалы'}</h2>
-      <MaterialRows en={en} items={matching} />
+      <MaterialRows timeZone={timeZone} en={en} items={matching} />
     </section>
   );
 }
 
-export function PortalMaterials({ home, en, label }: Props) {
+export function PortalMaterials({ home, en, label, timeZone }: Props) {
   const [params] = useSearchParams();
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('');
@@ -196,7 +207,7 @@ export function PortalMaterials({ home, en, label }: Props) {
               </select>
             </div>
             {visible.length ? (
-              <MaterialRows items={visible} en={en} />
+              <MaterialRows timeZone={timeZone} items={visible} en={en} />
             ) : (
               <p role="status">{en ? 'No matches.' : 'Ничего не найдено.'}</p>
             )}

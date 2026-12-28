@@ -17,6 +17,7 @@ import {
   Link,
   ScrollRestoration,
   useLoaderData,
+  useLocation,
   useNavigation,
   useParams,
   useRevalidator,
@@ -27,6 +28,7 @@ import { PortalBooking } from './PortalBooking';
 import { StudentAccount, StudentSignIn } from './PortalControls';
 import { LessonMaterials, PortalMaterials } from './PortalMaterials';
 import type { Home, Lesson, loadStudentPortal } from './studentPortalData';
+import { useBookingAttempt } from './useBookingAttempt';
 import './StudentPortal.css';
 
 function Transcript({ id, en }: { id: string; en: boolean }) {
@@ -190,6 +192,8 @@ export function StudentPortal() {
   const [reserved, setReserved] = useState(0);
   const { lessonId } = useParams();
   const state = useLoaderData<typeof loadStudentPortal>();
+  const booking = useBookingAttempt(state);
+  const location = useLocation();
   const navigation = useNavigation();
   const { revalidate, state: validation } = useRevalidator();
   const [en, setEn] = useState(() => localStorage.getItem('portal-language') === 'en');
@@ -366,7 +370,12 @@ export function StudentPortal() {
               {sheets(l)}
             </section>
           )}
-          <LessonMaterials items={home.materials ?? []} en={en} lessonId={l.id} />
+          <LessonMaterials
+            timeZone={timeZone}
+            items={home.materials ?? []}
+            en={en}
+            lessonId={l.id}
+          />
           {Date.parse(l.startsAt) <= now && <Transcript key={l.id} id={l.id} en={en} />}
         </>
       );
@@ -476,11 +485,11 @@ export function StudentPortal() {
               </Link>
               {list(upcoming())}
             </section>
-            <PortalBooking en={en} zone={timeZone} />
+            <PortalBooking key={location.key} booking={booking} en={en} zone={timeZone} />
           </>
         );
       case 'materials':
-        return <PortalMaterials home={home} en={en} label={label} />;
+        return <PortalMaterials timeZone={timeZone} home={home} en={en} label={label} />;
       case 'progress':
         return (
           <>
@@ -532,7 +541,7 @@ export function StudentPortal() {
                 )}
               </small>
             </section>
-            <StudentAccount en={en} />
+            <StudentAccount key={location.key} en={en} />
           </>
         );
       case 'payments':

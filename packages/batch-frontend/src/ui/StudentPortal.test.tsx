@@ -64,10 +64,12 @@ const home = {
   balance: 7,
   payments: [],
 };
-function openPortal(path: string) {
-  const request = vi.fn(async (path: string) =>
+function openPortal(
+  path: string,
+  handler: (path: string, init?: RequestInit) => Promise<Response> = async (path) =>
     Response.json(path === '/api/student/home' ? home : { text: 'Confirmed transcript' }),
-  );
+) {
+  const request = vi.fn(handler);
   vi.stubGlobal('fetch', request);
   vi.stubGlobal('scrollTo', vi.fn());
   const router = createMemoryRouter(
@@ -231,11 +233,13 @@ it('lets the learner read the worksheet while a slow transcript loads and retry 
   const toggle = await screen.findByRole('button', { name: 'Показать расшифровку' });
   expect(toggle.getAttribute('aria-expanded')).toBe('false');
   expect(screen.queryByText(/Загружаем/)).toBeNull();
-  expect(request.mock.calls.map(([path]) => path)).toEqual([
-    '/api/student/home',
-    '/api/student/home',
-    '/api/student/lessons/own/transcript',
-  ]);
+  await waitFor(() =>
+    expect(request.mock.calls.map(([path]) => path)).toEqual([
+      '/api/student/home',
+      '/api/student/home',
+      '/api/student/lessons/own/transcript',
+    ]),
+  );
   fireEvent.click(toggle);
   expect(screen.getByRole('status').textContent).toContain('Загружаем');
   expect(screen.getByRole('link', { name: /Открыть задание/ }).getAttribute('href')).toBe(url);
@@ -247,4 +251,164 @@ it('lets the learner read the worksheet while a slow transcript loads and retry 
   fireEvent.click(toggle);
   expect(screen.getByText('Confirmed transcript')).toBeDefined();
   expect(request).toHaveBeenCalledTimes(4);
+});
+
+const calendar = {
+  slots: ['2030-03-20T13:00:00Z'],
+  lessons: [{ id: 'own', startsAt: '2030-03-20T12:00:00Z', duration: 50 }],
+  duration: 50,
+  notice: 12,
+  move: 12,
+  cancel: 12,
+  lateCharge: false,
+  noShowCharge: false,
+  pending: [],
+};
+const schedule = {
+  ...home,
+  lessons: [
+    {
+      ...home.lessons[0],
+      startsAt: calendar.lessons[0]!.startsAt,
+      status: 'scheduled',
+      homework: [],
+    },
+  ],
+};
+function returnToTab() {
+  fireEvent(document, new Event('visibilitychange'));
+}
+it('keeps the submitted request across a slow POST, tab return and navigation, then shows its receipt after revalidation', async () => {
+  localStorage.setItem('portal-language', 'en');
+  const writes: string[] = [];
+  let loseResponse!: () => void;
+  openPortal('/portal?tab=schedule', async (path, init) => {
+    if (path === '/api/student/home') return Response.json(schedule);
+    if (init?.method !== 'POST') return Response.json(calendar);
+    writes.push(String(init.body));
+    if (writes.length === 1)
+      return new Promise<Response>((_, reject) => {
+        loseResponse = () => reject(Error('offline'));
+      });
+    return Response.json({ state: 'review' }, { status: 202 });
+  });
+  fireEvent.click(await screen.findByText('Cancel'));
+  expect(writes).toHaveLength(0);
+  fireEvent.click(screen.getByText('Confirm cancellation'));
+  await screen.findByText('Sending request…');
+  returnToTab();
+  await waitFor(() =>
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Move' }).disabled).toBe(true),
+  );
+  loseResponse();
+  await screen.findByText('Check the same request');
+  fireEvent.click(screen.getByText('Lessons'));
+  await screen.findByText('Lessons and homework');
+  fireEvent.click(screen.getByText('Schedule'));
+  const retry = await screen.findByText('Check the same request');
+  expect(writes).toHaveLength(1);
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Cancel' }).disabled).toBe(true);
+  fireEvent.click(retry);
+  await screen.findByText(/Request sent for review/);
+  await screen.findByText('Move');
+  expect(screen.getByText(/original lesson stays scheduled/)).toBeTruthy();
+  expect(writes).toEqual([writes[0], writes[0]]);
+  expect(JSON.parse(writes[0]!)).toEqual({
+    key: expect.any(String),
+    action: 'cancel',
+    lessonId: 'own',
+    expectedStartsAt: calendar.lessons[0]!.startsAt,
+  });
+});
+
+it('drops a lost request when access changes and never replays against another learner', async () => {
+  localStorage.setItem('portal-language', 'en');
+  let switched = false;
+  const request = openPortal('/portal?tab=schedule', async (path, init) => {
+    if (path === '/api/student/home')
+      return Response.json(switched ? { ...home, lessons: [], materials: [] } : schedule);
+    if (init?.method === 'POST') throw Error('lost');
+    return Response.json(switched ? { ...calendar, lessons: [], slots: [] } : calendar);
+  });
+  fireEvent.click(await screen.findByText('Cancel'));
+  fireEvent.click(screen.getByText('Confirm cancellation'));
+  await screen.findByText('Check the same request');
+  switched = true;
+  returnToTab();
+  await screen.findByText('No slots available right now.');
+  expect(screen.queryByText('Check the same request')).toBeNull();
+  expect(screen.queryByText(/Cancelling/)).toBeNull();
+  expect(request.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
+});
+
+it('restores server pairing progress without retaining a previous secret link or consenting automatically', async () => {
+  localStorage.setItem('portal-language', 'en');
+  let paired = false;
+  const request = openPortal('/portal?tab=settings', async (path, init) => {
+    if (path.endsWith('/home')) return Response.json(home);
+    if (path.endsWith('/account'))
+      return Response.json({
+        verified: true,
+        linked: true,
+        telegram: true,
+        canMessage: true,
+        messages: false,
+      });
+    if (init?.method === 'POST') {
+      paired = true;
+      return Response.json({ url: '/bot' });
+    }
+    return Response.json({ state: paired ? 'pending' : 'idle' });
+  });
+  fireEvent.click(await screen.findByText('Connect Telegram notifications'));
+  await screen.findByText('Open bot');
+  returnToTab();
+  await screen.findByText(/Waiting for the bot/);
+  expect(screen.queryByText('Open bot')).toBeNull();
+  expect(screen.getByText('Create a new link')).toBeTruthy();
+  expect(request.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
+});
+
+it('requires fresh review when there is no owned lesson and reuses the lost key for the same slot', async () => {
+  localStorage.setItem('portal-language', 'en');
+  localStorage.setItem('portal-zone', 'Asia/Tokyo');
+  const writes: string[] = [];
+  openPortal('/portal?tab=schedule', async (path, init) => {
+    if (path.endsWith('/home')) return Response.json({ ...home, lessons: [], materials: [] });
+    if (init?.method !== 'POST') return Response.json({ ...calendar, lessons: [] });
+    writes.push(String(init.body));
+    if (writes.length === 1) throw Error('offline');
+    return Response.json({ state: 'pending' }, { status: 202 });
+  });
+  fireEvent.click(await screen.findByText('22:00'));
+  fireEvent.click(screen.getByText('Book this time'));
+  await screen.findByText('Check the same request');
+  fireEvent.click(screen.getByText('Lessons'));
+  await screen.findByText('Lessons and homework');
+  fireEvent.click(screen.getByText('Schedule'));
+  fireEvent.click(await screen.findByText('22:00'));
+  expect(screen.queryByText('Check the same request')).toBeNull();
+  expect(writes).toHaveLength(1);
+  fireEvent.click(screen.getByText('Book this time'));
+  await screen.findByText(/Request received/);
+  expect(writes).toEqual([writes[0], writes[0]]);
+  expect(JSON.parse(writes[0]!)).toEqual({
+    key: expect.any(String),
+    action: 'book',
+    startsAt: calendar.slots[0],
+  });
+});
+
+it('uses the learner time zone for material dates in the library and on the lesson', async () => {
+  localStorage.setItem('portal-language', 'en');
+  localStorage.setItem('portal-zone', 'Asia/Tokyo');
+  const reading = { ...home.materials[0], createdAt: '2025-05-04T21:00:00Z' };
+  openPortal('/portal?tab=materials', async (path) =>
+    Response.json(path.endsWith('/home') ? { ...home, materials: [reading] } : { text: null }),
+  );
+  await screen.findByText('5 May 2025');
+  fireEvent.click(screen.getByText('Extra practice'));
+  fireEvent.click(await screen.findByRole('link', { name: /Lesson · 5 May 2025/ }));
+  await screen.findByRole('heading', { name: /5 May 2025/ });
+  expect(screen.getByText('5 May 2025')).toBeTruthy();
 });

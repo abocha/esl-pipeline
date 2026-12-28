@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useRevalidator } from 'react-router-dom';
 
 import { portalRequest } from './portalRequest';
+import type { Attempt, BookingRequest, useBookingAttempt } from './useBookingAttempt';
 
 type Entry = { id: string; startsAt: string; duration: number };
 type View = {
@@ -16,7 +17,15 @@ type View = {
   noShowCharge: boolean;
   pending: { id: string; state: string; originalStart: string | null; startsAt: string | null }[];
 };
-export function PortalBooking({ zone, en }: { zone: string; en: boolean }) {
+export function PortalBooking({
+  zone,
+  en,
+  booking,
+}: {
+  zone: string;
+  en: boolean;
+  booking: ReturnType<typeof useBookingAttempt>;
+}) {
   const t = (ru: string, eng: string) => (en ? eng : ru);
   const { revalidate } = useRevalidator();
   const [data, set] = useState<View>(),
@@ -25,13 +34,30 @@ export function PortalBooking({ zone, en }: { zone: string; en: boolean }) {
     [day, chooseDay] = useState(''),
     [busy, working] = useState(false),
     [error, fail] = useState(''),
-    [sending, send] = useState(false),
     [selected, setSelected] = useState<Entry>(),
-    [message, show] = useState(''),
-    [key, remember] = useState(''),
-    [uncertain, setUncertain] = useState<object | null>(null);
+    [key, remember] = useState('');
+  const { attempt: submitted, setAttempt, lessonId } = booking;
   const flight = useRef(false);
-  const busyAction = sending || uncertain !== null;
+  const attempt = submitted?.lessonId || submitted?.request.key === key ? submitted : undefined;
+  const sending = submitted?.status === 'sending';
+  useEffect(() => {
+    if (attempt?.status === 'expired') window.location.replace('/portal');
+  }, [attempt]);
+  // A first booking may have no owned lesson. After remount never expose
+  // such a request. Reuse its key only for an explicit, freshly reviewed
+  // booking of that same slot (the server scopes keys by enrollment).
+  const lost = submitted?.status === 'uncertain' ? submitted.request : undefined;
+  const uncertain = attempt?.status === 'uncertain' ? attempt.request : undefined;
+  // On a first booking keep the receipt here until explicit Refresh.
+  const busyAction =
+    sending ||
+    !!uncertain ||
+    attempt?.status === 'changed' ||
+    attempt?.status === 'expired' ||
+    (!!attempt && !attempt.lessonId);
+  const clearReceipt = () => {
+    if (!lost) setAttempt(undefined);
+  };
   const { move } = query;
   const select = (move: string) => setQuery({ move });
   const date = new Intl.DateTimeFormat(en ? 'en-GB' : 'ru-RU', {
@@ -71,6 +97,10 @@ export function PortalBooking({ zone, en }: { zone: string; en: boolean }) {
       })
       .catch((err) => {
         if (c.signal.aborted) return;
+        if (err.message === '401') {
+          window.location.replace('/portal');
+          return;
+        }
         if (err.message === '404' && !requested) set(undefined);
         else fail('calendar');
       })
@@ -80,6 +110,7 @@ export function PortalBooking({ zone, en }: { zone: string; en: boolean }) {
     return () => c.abort();
   }, [query]);
   const refresh = () => {
+    clearReceipt();
     select('');
     setSelected(undefined);
     choose('');
@@ -92,41 +123,36 @@ export function PortalBooking({ zone, en }: { zone: string; en: boolean }) {
     source && cutoff !== undefined && Date.parse(source.startsAt) - Date.now() < cutoff * 3600000,
   );
   async function submit() {
-    if (!key || flight.current) return;
-    const request = uncertain ?? {
+    if (flight.current || sending || (!key && !uncertain)) return;
+    const retry =
+      uncertain ??
+      (!source && !move && lost?.action === 'book' && lost.startsAt === slot ? lost : undefined);
+    const request: BookingRequest = retry ?? {
       key,
       action: move ? 'move' : source ? 'cancel' : 'book',
       ...(source ? { lessonId: source.id, expectedStartsAt: source.startsAt } : {}),
       ...(!source || move ? { startsAt: slot } : {}),
     };
     flight.current = true;
-    send(true);
+    remember(request.key);
+    setAttempt({ request, lessonId, status: 'sending' });
     fail('');
-    show('');
+    const finish = (status: Attempt['status']) => {
+      setAttempt((current) => (current?.request === request ? { ...current, status } : current));
+    };
     try {
       const result = await portalRequest<{ state: string }>('booking', 'POST', request);
-      setUncertain(null);
-      show(
-        result.state === 'review'
-          ? t(
-              'Запрос передан преподавателю. До согласования урок остаётся в расписании.',
-              'Request sent for review. The original lesson stays scheduled.',
-            )
-          : t(
-              'Запрос принят. Обновите расписание через несколько секунд для проверки.',
-              'Request received. Refresh the schedule in a few seconds to check.',
-            ),
-      );
-      refresh();
+      finish(result.state === 'review' ? 'review' : 'received');
+      setSelected(undefined);
+      choose('');
     } catch (err) {
-      if (err instanceof Error && err.message === '409' && !uncertain) fail('changed');
-      else {
-        setUncertain(request);
-        fail('uncertain');
+      if (err instanceof Error && err.message === '401') {
+        finish('expired');
+        return;
       }
+      finish(err instanceof Error && err.message === '409' && !retry ? 'changed' : 'uncertain');
     } finally {
       flight.current = false;
-      send(false);
     }
   }
   const slots = data?.slots?.filter((s) => s !== source?.startsAt) ?? [];
@@ -137,19 +163,35 @@ export function PortalBooking({ zone, en }: { zone: string; en: boolean }) {
     <section className="sp-controls sp-booking" aria-busy={busy || sending}>
       <div className="sp-choice">
         <h2>{t('Запись на урок', 'Book a lesson')}</h2>
-        <button disabled={busyAction || busy} onClick={refresh}>
+        <button disabled={sending || busy} onClick={refresh}>
           {t('Обновить', 'Refresh')}
         </button>
       </div>
-      {message && <p role="status">{message}</p>}
-      {error && (
+      {attempt?.status === 'review' && (
+        <p role="status">
+          {t(
+            'Запрос передан преподавателю. До согласования урок остаётся в расписании.',
+            'Request sent for review. The original lesson stays scheduled.',
+          )}
+        </p>
+      )}
+      {attempt?.status === 'received' && (
+        <p role="status">
+          {t(
+            'Запрос принят. Обновите расписание через несколько секунд для проверки.',
+            'Request received. Refresh the schedule in a few seconds to check.',
+          )}
+        </p>
+      )}
+      {sending && <p role="status">{t('Отправляем запрос…', 'Sending request…')}</p>}
+      {(error || attempt?.status === 'changed' || uncertain) && (
         <p role="alert">
           {error === 'calendar'
             ? t(
                 'Календарь недоступен. Свободное время пока не подтверждено.',
                 'Calendar unavailable. Availability is not confirmed.',
               )
-            : error === 'changed'
+            : attempt?.status === 'changed'
               ? t(
                   'Время или правила изменились. Обновите расписание.',
                   'Availability or rules changed. Refresh the schedule.',
@@ -160,15 +202,35 @@ export function PortalBooking({ zone, en }: { zone: string; en: boolean }) {
                 )}
         </p>
       )}
-      {uncertain && (
-        <button
-          type="button"
-          className="sp-action"
-          disabled={sending}
-          onClick={() => void submit()}
-        >
-          {t('Проверить тот же запрос', 'Check the same request')}
-        </button>
+      {uncertain && data && !busy && (
+        <>
+          <strong>
+            {uncertain.action === 'move'
+              ? t('Перенос', 'Moving')
+              : uncertain.action === 'cancel'
+                ? t('Отмена', 'Cancelling')
+                : t('Запись', 'Booking')}
+            {' · '}
+            {[uncertain.expectedStartsAt, uncertain.startsAt]
+              .flatMap((s) => (s ? [label(s)] : []))
+              .join(' → ')}{' '}
+            · {zone}
+          </strong>
+          <small>
+            {t(
+              'Если запрос не дошёл, проверка отправит его снова. Если результат по-прежнему неясен, свяжитесь с преподавателем.',
+              'Checking sends this request again if it was not received. If the result stays unclear, contact your teacher.',
+            )}
+          </small>
+          <button
+            type="button"
+            className="sp-action"
+            disabled={sending || !!error}
+            onClick={() => void submit()}
+          >
+            {t('Проверить тот же запрос', 'Check the same request')}
+          </button>
+        </>
       )}
       {busy ? (
         <small>{t('Проверяем календарь…', 'Checking calendar…')}</small>
@@ -207,7 +269,7 @@ export function PortalBooking({ zone, en }: { zone: string; en: boolean }) {
                         setSelected(undefined);
                         select(l.id);
                         choose('');
-                        show('');
+                        clearReceipt();
                         remember('');
                       }}
                     >
@@ -220,7 +282,7 @@ export function PortalBooking({ zone, en }: { zone: string; en: boolean }) {
                         if (move) select('');
                         setSelected(l);
                         choose('');
-                        show('');
+                        clearReceipt();
                         remember(crypto.randomUUID());
                       }}
                     >
@@ -275,6 +337,7 @@ export function PortalBooking({ zone, en }: { zone: string; en: boolean }) {
                             disabled={busyAction}
                             onClick={() => {
                               choose(s);
+                              clearReceipt();
                               remember(crypto.randomUUID());
                             }}
                           >
@@ -311,7 +374,7 @@ export function PortalBooking({ zone, en }: { zone: string; en: boolean }) {
                 .
               </small>
             )}
-            {(slot || selected) && (
+            {!uncertain && (slot || selected) && (
               <div className="sp-choice">
                 {slot && <strong>{label(slot)}</strong>}
                 <button

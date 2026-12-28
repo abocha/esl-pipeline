@@ -127,8 +127,7 @@ type Account = {
   scheduleAvailable: boolean;
 };
 type Pairing =
-  | { state: 'idle' | 'pending' }
-  | { state: 'confirm'; account: string; pairing: string };
+  { state: 'idle' | 'pending' } | { state: 'confirm'; account: string; pairing: string };
 
 export function StudentAccount({ en }: { en: boolean }) {
   const t = (ru: string, eng: string) => (en ? eng : ru);
@@ -259,12 +258,19 @@ export function StudentAccount({ en }: { en: boolean }) {
                       </button>
                     </div>
                   )}
-                  {pairing.state === 'pending' && botUrl && (
+                  {pairing.state === 'pending' && (
                     <>
-                      <a href={botUrl} target="_blank" rel="noopener noreferrer">
-                        {t('Открыть бота', 'Open bot')}
-                      </a>
+                      {botUrl && (
+                        <a href={botUrl} target="_blank" rel="noopener noreferrer">
+                          {t('Открыть бота', 'Open bot')}
+                        </a>
+                      )}
                       <small role="status">
+                        {!botUrl &&
+                          t(
+                            'Ждём ответа от бота. Если ссылка потерялась, создайте новую. ',
+                            'Waiting for the bot. If you lost the link, create a new one. ',
+                          )}
                         {t(
                           'Нажмите «Старт» в Telegram и вернитесь сюда.',
                           'Tap Start in Telegram, then return here.',
