@@ -223,20 +223,30 @@ html:has(.calm-shell--v2:not(.calm-shell--students)) {
     min-height: 0;
   }
   .calm-shell__rail {
+    visibility: hidden;
     transform: translateX(-100%);
     transition: transform var(--cs-motion-fast);
     box-shadow: 8px 0 28px rgb(29 41 53 / 16%);
+    z-index: calc(var(--cs-z-nav) + 1);
   }
   .calm-shell--menu-open .calm-shell__rail {
+    visibility: visible;
     transform: translateX(0);
   }
   .calm-shell__scrim {
     display: block;
     position: fixed;
-    inset: 58px 0 0;
-    z-index: calc(var(--cs-z-nav) - 1);
+    inset: 0;
+    width: 100%;
+    z-index: var(--cs-z-nav);
     border: 0;
+    border-radius: 0;
     background: rgb(29 41 53 / 35%);
+  }
+  /* Hold the page still, and drop the reserved gutter so the backdrop reaches the edge. */
+  html:has(.calm-shell.calm-shell--menu-open) {
+    overflow: hidden;
+    scrollbar-gutter: auto;
   }
   .calm-shell__main {
     width: auto;
@@ -287,37 +297,40 @@ html:has(.calm-shell--v2:not(.calm-shell--students)) {
   width: 21px;
   height: 21px;
 }
-.calm-shell--collapsed {
-  --rail-width: 60px;
-}
-.calm-shell--collapsed .calm-shell__brand {
-  padding: 0;
-  justify-content: center;
-}
-.calm-shell--collapsed .calm-shell__brand strong,
-.calm-shell--collapsed .calm-shell__nav-label,
-.calm-shell--collapsed .calm-shell__nav-link span,
-.calm-shell--collapsed .calm-shell__rail-footer .legal-links,
-.calm-shell--collapsed .calm-shell__rail-email,
-.calm-shell--collapsed .calm-shell__sandbox,
-.calm-shell--collapsed .calm-shell__logout span {
-  display: none;
-}
-.calm-shell--collapsed .calm-shell__nav {
-  padding: 12px 6px;
-}
-.calm-shell--collapsed .calm-shell__nav-link {
-  padding: 12px;
-  justify-content: center;
-}
-.calm-shell--collapsed .calm-shell__rail-footer {
-  padding: 12px 6px;
-}
-.calm-shell--collapsed .calm-shell__logout {
-  width: 44px;
-  height: 44px;
-  justify-content: center;
-  padding: 0;
+/* The mobile drawer always shows full labels, whatever density is saved for the rail. */
+@media (width > 720px) {
+  .calm-shell--collapsed {
+    --rail-width: 60px;
+  }
+  .calm-shell--collapsed .calm-shell__brand {
+    padding: 0;
+    justify-content: center;
+  }
+  .calm-shell--collapsed .calm-shell__brand strong,
+  .calm-shell--collapsed .calm-shell__nav-label,
+  .calm-shell--collapsed .calm-shell__nav-link span,
+  .calm-shell--collapsed .calm-shell__rail-footer .legal-links,
+  .calm-shell--collapsed .calm-shell__rail-email,
+  .calm-shell--collapsed .calm-shell__sandbox,
+  .calm-shell--collapsed .calm-shell__logout span {
+    display: none;
+  }
+  .calm-shell--collapsed .calm-shell__nav {
+    padding: 12px 6px;
+  }
+  .calm-shell--collapsed .calm-shell__nav-link {
+    padding: 12px;
+    justify-content: center;
+  }
+  .calm-shell--collapsed .calm-shell__rail-footer {
+    padding: 12px 6px;
+  }
+  .calm-shell--collapsed .calm-shell__logout {
+    width: 44px;
+    height: 44px;
+    justify-content: center;
+    padding: 0;
+  }
 }
 .calm-shell--students {
   height: 100dvh;
@@ -349,37 +362,30 @@ html:has(.calm-shell--v2:not(.calm-shell--students)) {
     height: auto;
     flex: 1;
   }
-  .calm-shell--menu-open .calm-shell__rail {
-    width: 208px;
+  .calm-shell__rail {
+    width: min(280px, calc(100vw - 56px));
+    overscroll-behavior: contain;
   }
-  .calm-shell--menu-open .calm-shell__brand strong,
-  .calm-shell--menu-open .calm-shell__nav-link span,
-  .calm-shell--menu-open .calm-shell__rail-email,
-  .calm-shell--menu-open .calm-shell__sandbox,
-  .calm-shell--menu-open .calm-shell__logout span {
-    display: initial;
+  .calm-shell__brand {
+    padding-right: 6px;
   }
-  .calm-shell--menu-open .calm-shell__nav-link {
+  .calm-shell__rail-toggle {
+    width: 44px;
+    height: 44px;
+  }
+  .calm-shell__rail-footer .legal-links {
+    flex-direction: row;
+    gap: 0 0.25rem;
+  }
+  .calm-shell__rail-footer .legal-links a {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    padding-inline: 0.65rem;
+  }
+  .calm-shell__logout {
     justify-content: flex-start;
-    gap: 12px;
-  }
-  .calm-shell--menu-open .calm-shell__brand {
-    justify-content: space-between;
-    padding: 0 14px;
-  }
-  .calm-shell--students .calm-shell__scrim {
-    inset: 44px 0 0;
-  }
-}
-
-@media (max-width: 720px) {
-  .calm-shell--menu-open .calm-shell__rail-footer .legal-links {
-    display: flex;
-  }
-  .calm-shell--menu-open .calm-shell__logout {
-    width: 100%;
-    justify-content: flex-start;
-    gap: 12px;
+    padding-inline: 0.65rem;
   }
 }
 
