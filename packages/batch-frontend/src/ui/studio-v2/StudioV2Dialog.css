@@ -78,6 +78,10 @@
   margin-top: 20px;
 }
 
+.studio-v2-discard .studio-v2-dialog__actions {
+  margin-top: 8px;
+}
+
 @media (max-width: 520px) {
   .studio-v2-dialog__header,
   .studio-v2-dialog__body {

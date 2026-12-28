@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AxiosError } from 'axios';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
@@ -271,5 +271,38 @@ describe('library and save recovery', () => {
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
     await user.click(edit);
     expect(screen.getByRole('dialog')).toBeTruthy();
+  });
+
+  it('keeps focus and the row when a lesson is unchecked in the selected view', async () => {
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Edit lessons for Role cards' }));
+    await user.click(screen.getByRole('button', { name: '1 selected' }));
+    const row = screen.getByRole('button', { name: /completed/, pressed: true });
+    row.focus();
+    await user.keyboard(' ');
+    expect(document.activeElement).toBe(row);
+    expect(row.getAttribute('aria-pressed')).toBe('false');
+    expect(screen.getByRole('button', { name: 'Show all' })).toBeTruthy();
+  });
+
+  it('asks before discarding changes and closes untouched forms at once', async () => {
+    const user = userEvent.setup();
+    await screen.findByText('Role cards');
+    await user.click(screen.getByRole('button', { name: 'Add material' }));
+    await user.click(screen.getByRole('button', { name: 'Close dialog' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Add material' }));
+    const title = screen.getByLabelText('Title') as HTMLInputElement;
+    await user.type(title, 'Draft');
+    fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
+    const keep = screen.getByRole('button', { name: 'Keep editing' });
+    expect(document.activeElement).toBe(keep);
+    await user.click(keep);
+    expect(document.activeElement).toBe(title);
+    expect(title.value).toBe('Draft');
+    await user.click(screen.getByRole('button', { name: 'Close dialog' }));
+    await user.click(screen.getByRole('button', { name: 'Discard changes' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(api.post).not.toHaveBeenCalled();
   });
 });

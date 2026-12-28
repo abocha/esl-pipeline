@@ -91,6 +91,7 @@ function isSlowScenarioRequest(
     path === '/config/students' ||
     path === '/user/jobs' ||
     path === '/user/assignment-sessions' ||
+    path.endsWith('/materials') ||
     path.startsWith('/assignment-sessions/') ||
     path.startsWith('/jobs/')
   );
@@ -1412,23 +1413,6 @@ export function createFrontendSandboxApiAdapter(
     const profileResult = profileSandbox.handle(config, path);
     if (profileResult !== undefined) return responseFor(config, profileResult);
 
-    const materialsResult = await materialsSandbox?.(method, path, config.data);
-    if (materialsResult) {
-      const { status, data } = materialsResult;
-      if (status === 0)
-        throw new AxiosError('Sandbox response lost', AxiosError.ERR_NETWORK, config);
-      const response = { ...responseFor(config, data), status };
-      if (status >= 400)
-        throw new AxiosError(
-          `Sandbox materials request failed (${status})`,
-          status < 500 ? AxiosError.ERR_BAD_REQUEST : AxiosError.ERR_BAD_RESPONSE,
-          config,
-          {},
-          response,
-        );
-      return response;
-    }
-
     if (method === 'post' && path === '/students') {
       const body = readRequestBody(config.data);
 
@@ -1995,6 +1979,23 @@ export function createFrontendSandboxApiAdapter(
 
     if (isSlowScenarioRequest(scenario, method, path)) {
       await delaySandboxResponse();
+    }
+
+    const materialsResult = await materialsSandbox?.(method, path, config.data);
+    if (materialsResult) {
+      const { status, data } = materialsResult;
+      if (status === 0)
+        throw new AxiosError('Sandbox response lost', AxiosError.ERR_NETWORK, config);
+      const response = { ...responseFor(config, data), status };
+      if (status >= 400)
+        throw new AxiosError(
+          `Sandbox materials request failed (${status})`,
+          status < 500 ? AxiosError.ERR_BAD_REQUEST : AxiosError.ERR_BAD_RESPONSE,
+          config,
+          {},
+          response,
+        );
+      return response;
     }
 
     if (method === 'get' && path === '/config/students') {

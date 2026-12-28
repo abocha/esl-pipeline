@@ -189,9 +189,6 @@
   flex-wrap: wrap;
   gap: 8px;
 }
-.student-operations-v2-discard .studio-v2-dialog__actions {
-  margin-top: 8px;
-}
 .student-operations-v2-schedule-footer {
   display: flex;
   justify-content: flex-end;

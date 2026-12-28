@@ -189,7 +189,8 @@ Canonical behavior and current status live in:
     Search, add and lesson-link edits work in memory and follow the backend's file, link and lesson
     checks. `/students/student-cora/materials` is empty. Add `?sandboxScenario=materials-errors` to
     rehearse a failed load, then a save whose response is lost, then a failed refresh after the next
-    save. The sandbox does not cover the learner portal, storage or authorization.
+    save. `step-one-slow` shows the loading state. The sandbox does not cover the learner portal,
+    storage or authorization.
   - Sandbox scenarios are allow-listed through `sandboxScenario`; unknown values use the default:
     - With `VITE_CALM_STUDIO_V2=true`, open
       `/students/student-alex/schedule?sandboxScenario=calendar-setup#teaching-calendar` to try the

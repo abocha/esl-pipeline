@@ -11,6 +11,7 @@ import { MaterialFilters } from '../MaterialFilters';
 import { MaterialIcon } from '../MaterialIcon';
 import { allMaterials, categoryNames, materialSource, queryMaterials } from '../materialLibrary';
 import type { StudentMaterial } from '../studentPortalData';
+import { DiscardChangesPrompt } from '../studio-v2/DiscardChangesPrompt';
 import { StudioV2Dialog } from '../studio-v2/StudioV2Dialog';
 import { LoadingPlaceholder } from '../system/LoadingPlaceholder';
 import { ProductButton } from '../system/ProductButton';
@@ -107,7 +108,7 @@ function Materials({ studentId }: { studentId: string }) {
         label,
         status,
         dates,
-        search: dates + ' ' + status.toLowerCase(),
+        search: [dates, status, rawStatus.replaceAll('_', '-')].join(' ').toLowerCase(),
       });
     }
     return choices;
@@ -243,7 +244,8 @@ function Composer({
 }) {
   const [selected, setSelected] = useState(editing === 'new' ? [] : editing.lessonIds);
   const [lessonQuery, setLessonQuery] = useState('');
-  const [onlySelected, setOnlySelected] = useState(false);
+  // Selected when the filter was turned on. Unchecked rows stay, so focus and undo are kept.
+  const [onlySelected, setOnlySelected] = useState<string[]>();
   const [kind, setKind] = useState<'file' | 'link'>('file');
   const [url, setUrl] = useState('');
   const [file, setFile] = useState<File>();
@@ -253,19 +255,39 @@ function Composer({
   const [error, setError] = useState('');
   // The list on the page may no longer match the server after an unclear or stale save.
   const [recheck, setRecheck] = useState(false);
+  const [discarding, setDiscarding] = useState(false);
+  const returnFocus = useRef<HTMLElement | null>(null);
   const words = lessonQuery.trim().toLowerCase().split(/\s+/);
   // When editing, start with the lessons already linked instead of leaving them down the list.
   const linkedBefore = editing === 'new' ? [] : editing.lessonIds;
   const visible = Array.from(lessons.values())
     .filter(
       (l) =>
-        (!onlySelected || selected.includes(l.id)) &&
+        (!onlySelected || onlySelected.includes(l.id)) &&
         words.every((word) => l.search.includes(word)),
     )
     .sort((a, b) => Number(linkedBefore.includes(b.id)) - Number(linkedBefore.includes(a.id)));
-  const suggested = kind === 'file' ? file?.name.replace(/\.[^.]+$/, '').slice(0, 160) : undefined;
+  const suggested =
+    kind === 'file'
+      ? file?.name
+          .replace(/\.[^.]+$/, '')
+          .trim()
+          .slice(0, 160)
+      : undefined;
   const titleValue = title ?? suggested ?? '';
   const name = titleValue.trim();
+  const changed =
+    selected.length !== linkedBefore.length ||
+    selected.some((id) => !linkedBefore.includes(id)) ||
+    Boolean(file || url || title) ||
+    category !== 'reference';
+  function requestClose() {
+    // After an unconfirmed save the tutor is told to close, so do not ask again.
+    if (!changed || recheck) return close(recheck);
+    if (discarding) return;
+    returnFocus.current = document.activeElement as HTMLElement | null;
+    setDiscarding(true);
+  }
   function newMaterialProblem() {
     const source =
       kind === 'link' ? linkProblem(url.trim()) : file ? fileProblem(file) : 'Choose a file.';
@@ -273,7 +295,7 @@ function Composer({
   }
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (saving) return;
+    if (saving || discarding) return;
     const problem = editing === 'new' ? newMaterialProblem() : '';
     setError(problem);
     if (problem) return;
@@ -324,7 +346,7 @@ function Composer({
     <StudioV2Dialog
       title={editing === 'new' ? 'Add material' : editing.title}
       closeDisabled={saving}
-      onClose={() => close(recheck)}
+      onClose={requestClose}
     >
       <form className="sm-form" onSubmit={save}>
         <fieldset disabled={saving} className="sm-fields">
@@ -402,7 +424,7 @@ function Composer({
             </>
           )}
           <fieldset className="sm-picker">
-            <legend>Linked lessons</legend>
+            <legend>Linked lessons{editing === 'new' && ' (optional)'}</legend>
             <div className="sm-find">
               <Search size={16} />
               <input
@@ -416,23 +438,20 @@ function Composer({
                   if (e.key === 'Enter') e.preventDefault();
                 }}
               />
-              <button
-                type="button"
-                aria-pressed={onlySelected}
-                disabled={!selected.length}
-                onClick={() => {
-                  setOnlySelected(!onlySelected);
-                  setLessonQuery('');
-                }}
-              >
-                {onlySelected
-                  ? 'Show all'
-                  : selected.length
-                    ? selected.length + ' selected'
-                    : 'Optional'}
-              </button>
+              {(selected.length > 0 || onlySelected) && (
+                <button
+                  type="button"
+                  aria-pressed={Boolean(onlySelected)}
+                  onClick={() => {
+                    setOnlySelected(onlySelected ? undefined : selected);
+                    setLessonQuery('');
+                  }}
+                >
+                  {onlySelected ? 'Show all' : selected.length + ' selected'}
+                </button>
+              )}
             </div>
-            <div className="sm-matches" key={lessonQuery + onlySelected}>
+            <div className="sm-matches" key={lessonQuery + Boolean(onlySelected)}>
               {visible.map((l) => {
                 const checked = selected.includes(l.id);
                 return (
@@ -442,7 +461,6 @@ function Composer({
                     aria-pressed={checked}
                     disabled={!checked && selected.length >= 100}
                     onClick={() => {
-                      if (checked && selected.length === 1) setOnlySelected(false);
                       setSelected(
                         checked ? selected.filter((v) => v !== l.id) : [...selected, l.id],
                       );
@@ -461,15 +479,28 @@ function Composer({
           </fieldset>
         </fieldset>
         <div className="sm-footer">
-          <small role={error ? 'alert' : undefined}>
-            {error ||
-              (editing === 'new'
-                ? 'The learner sees this immediately. You can’t rename or remove it later.'
-                : 'Unlinked items stay in Materials.')}
-          </small>
-          <ProductButton type="submit" busy={saving}>
-            {saving ? 'Saving…' : editing === 'new' ? 'Add material' : 'Save links'}
-          </ProductButton>
+          {discarding ? (
+            <DiscardChangesPrompt
+              label="Unsaved material changes"
+              onKeepEditing={() => {
+                setDiscarding(false);
+                returnFocus.current?.focus();
+              }}
+              onDiscard={() => close(false)}
+            />
+          ) : (
+            <>
+              <small role={error ? 'alert' : undefined}>
+                {error ||
+                  (editing === 'new'
+                    ? 'The learner sees this immediately. You can’t rename or remove it later.'
+                    : 'Unlinked items stay in Materials.')}
+              </small>
+              <ProductButton type="submit" busy={saving}>
+                {saving ? 'Saving…' : editing === 'new' ? 'Add material' : 'Save links'}
+              </ProductButton>
+            </>
+          )}
         </div>
       </form>
     </StudioV2Dialog>
