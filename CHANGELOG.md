@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.19.13] - 2026-12-28
+
+### Changed
+
+- Automated release from PR #616: fix: consolidate Calm Studio usability and profile safety (ESL-158–168) (https://github.com/abocha/esl-pipeline/pull/616)
+
 ## [25.19.12] - 2026-12-27
 
 ### Changed
