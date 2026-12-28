@@ -101,3 +101,63 @@ it('distinguishes regular, closed, and custom times and persists only deliberate
   await user.click(await screen.findByText('Learner booking'));
   expect(screen.queryByLabelText('Hours for this date')).toBeNull();
 });
+
+it('reports edits only while the choices differ from what was loaded or saved', async () => {
+  const user = userEvent.setup();
+  const policy = {
+    rules: {
+      weekly: [
+        { weekday: 1, start: '09:00', end: '17:00' },
+        { weekday: 2, start: '09:00', end: '17:00' },
+      ],
+      overrides: [],
+      duration: 50,
+      buffer: 0,
+      limit: 3,
+      horizon: 21,
+      notice: 12,
+      move: 12,
+      cancel: 12,
+      lateCharge: true,
+      noShowCharge: true,
+    },
+    version: 'first',
+    connectionId: 'selected',
+    conflictIds: [],
+    timezone: 'UTC',
+    conflictSelectionNeedsReview: false,
+  };
+  api.get.mockResolvedValue({ data: policy });
+  let finish = (_response: unknown) => {};
+  api.post.mockImplementation(
+    (_path, change) =>
+      new Promise((resolve) => {
+        finish = () => resolve({ data: { ...policy, ...change, version: 'second' } });
+      }),
+  );
+  const onEditsChange = vi.fn();
+  const view = render(
+    <LearnerBookingSettings
+      workspaceId="w"
+      lessonCalendar="Lessons"
+      onEditsChange={onEditsChange}
+    />,
+  );
+  await user.click(await screen.findByText('Learner booking'));
+  expect(onEditsChange).toHaveBeenLastCalledWith('none');
+  const start = screen.getByLabelText('Monday start 1');
+  fireEvent.change(start, { target: { value: '08:00' } });
+  expect(onEditsChange).toHaveBeenLastCalledWith('unsaved');
+  // Editing reorders the weekly rows; restoring the value is still not an edit.
+  fireEvent.change(screen.getByLabelText('Monday start 1'), { target: { value: '09:00' } });
+  expect(onEditsChange).toHaveBeenLastCalledWith('none');
+  fireEvent.change(screen.getByLabelText('Monday start 1'), { target: { value: '08:00' } });
+  await user.click(screen.getByRole('button', { name: 'Save booking settings' }));
+  expect(onEditsChange).toHaveBeenLastCalledWith('saving');
+  finish(undefined);
+  await screen.findByText('Booking settings saved.');
+  expect(onEditsChange).toHaveBeenLastCalledWith('none');
+  fireEvent.change(screen.getByLabelText('Monday start 1'), { target: { value: '07:00' } });
+  view.unmount();
+  expect(onEditsChange).toHaveBeenLastCalledWith('none');
+});

@@ -42,6 +42,10 @@ export function StudioV2Dialog({
         event.preventDefault();
         if (!closeDisabled) onClose();
       }}
+      onClose={(event) => {
+        // The browser may still force a close; a mounted dialog must not vanish with its edits.
+        if (event.target === ref.current && !ref.current.open) ref.current.showModal();
+      }}
       {...backdropDismiss}
     >
       <header className="studio-v2-dialog__header">

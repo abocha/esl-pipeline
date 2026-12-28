@@ -258,6 +258,13 @@ Canonical behavior and current status live in:
   edits. Cancel and failed saves retain the editor; draft saves remain drafts. Candidate-review
   text requires explicit discard or completion in Learning. In-flight writes must finish before
   leaving. This does not redesign student-page content or change backend ownership.
+- Closing the profile editor, Add student, a credit adjustment or Learner booking settings with
+  unsaved edits asks **Keep editing** or **Discard changes** (`ui/system/DiscardChangesPrompt`).
+  Suggestion edits and calendar scheduling drafts are kept when their drawer closes, without
+  asking. Discarding profile edits after **Keep my edits** also restores their original version
+  baseline, so an older profile cannot be saved over a newer one. `StudioV2Dialog` and
+  `StudentDialog` handle Escape themselves because Chrome closes a dialog on repeated Escape
+  even when `cancel` is prevented.
 - Scheduling requires a connected selected Google Calendar; teaching, history, homework and billing
   remain available without it. Set schedule creates one-offs or several independent weekly series
   in the displayed timezone, with optional Google invitations and per-series outcomes. Later timing
