@@ -23,6 +23,7 @@ import type { FrontendSandboxScenario } from './frontend-sandbox';
 import { createProfileMaintenanceSandbox } from './profile-maintenance-sandbox';
 import { createPromptEditorSandbox, sandboxPromptTemplateId } from './prompt-editor-sandbox';
 import { studentActivitySandbox } from './student-activity-sandbox';
+import { createStudentMaterialsSandbox } from './student-materials-sandbox';
 
 const now = '2026-07-03T00:00:00.000Z';
 const sandboxFirstProfileStudentId = 'student-cora';
@@ -90,6 +91,7 @@ function isSlowScenarioRequest(
     path === '/config/students' ||
     path === '/user/jobs' ||
     path === '/user/assignment-sessions' ||
+    path.endsWith('/materials') ||
     path.startsWith('/assignment-sessions/') ||
     path.startsWith('/jobs/')
   );
@@ -1165,6 +1167,10 @@ export function createFrontendSandboxApiAdapter(
   sandboxFirstProfileLessonMemoryConfirmed = false;
   sandboxFirstProfileLessonMemoryHealthPolls = 0;
   const businessSandbox = createBusinessSandbox();
+  // The DEV check keeps the fixture out of production bundles.
+  const materialsSandbox = import.meta.env.DEV
+    ? createStudentMaterialsSandbox({ failures: scenario === 'materials-errors' })
+    : null;
   const profileSandbox = createProfileMaintenanceSandbox(
     profileContent() as ProfileContentResponse,
     profileDraftReviewRevision() as ProfileRevisionDetailResponse,
@@ -1973,6 +1979,23 @@ export function createFrontendSandboxApiAdapter(
 
     if (isSlowScenarioRequest(scenario, method, path)) {
       await delaySandboxResponse();
+    }
+
+    const materialsResult = await materialsSandbox?.(method, path, config.data);
+    if (materialsResult) {
+      const { status, data } = materialsResult;
+      if (status === 0)
+        throw new AxiosError('Sandbox response lost', AxiosError.ERR_NETWORK, config);
+      const response = { ...responseFor(config, data), status };
+      if (status >= 400)
+        throw new AxiosError(
+          `Sandbox materials request failed (${status})`,
+          status < 500 ? AxiosError.ERR_BAD_REQUEST : AxiosError.ERR_BAD_RESPONSE,
+          config,
+          {},
+          response,
+        );
+      return response;
     }
 
     if (method === 'get' && path === '/config/students') {

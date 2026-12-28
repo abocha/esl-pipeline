@@ -34,6 +34,7 @@ const pageTitles = {
   history: 'History',
   schedule: 'Schedule',
   billing: 'Billing',
+  materials: 'Materials',
   day: 'Your day',
   assignments: 'Assignments',
   students: 'Students',

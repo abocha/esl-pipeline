@@ -24,6 +24,15 @@ function requestConfig(
 }
 
 describe('frontend sandbox API adapter', () => {
+  it('loads Materials except in the student availability preview', async () => {
+    const config = requestConfig('get', '/api/students/student-alex/materials');
+    const loaded = await createFrontendSandboxApiAdapter()(config);
+    expect(loaded.data.materials.length).toBeGreaterThan(0);
+    await expect(
+      createFrontendSandboxApiAdapter({ scenario: 'student-availability' })(config),
+    ).rejects.toThrow('unavailable in this preview');
+  });
+
   it('keeps failed saves out of prompt history and reuses an existing revision for repeat content', async () => {
     vi.useFakeTimers();
     const adapter = createFrontendSandboxApiAdapter({ scenario: 'prompt-editor' });

@@ -1,19 +1,14 @@
-import { ArrowLeft, ChevronRight, Download, Search, CalendarDays } from 'lucide-react';
+import { ArrowLeft, CalendarDays, ChevronRight, Download } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 
+import { MaterialFilters } from './MaterialFilters';
 import { MaterialIcon } from './MaterialIcon';
 import { MaterialPreview } from './MaterialPreview';
+import { allMaterials, categoryNames, materialSource, queryMaterials } from './materialLibrary';
 import type { Home, Lesson, StudentMaterial } from './studentPortalData';
 
 type Props = { home: Home; en: boolean; label: (l: Lesson) => string };
-function categoryNames(en: boolean) {
-  return {
-    reference: en ? 'Reference' : 'Памятка',
-    practice: en ? 'Optional practice' : 'Дополнительная практика',
-    other: en ? 'Other' : 'Другое',
-  };
-}
 function MaterialRows({ items, en }: { items: StudentMaterial[]; en: boolean }) {
   const names = categoryNames(en);
   return (
@@ -25,7 +20,7 @@ function MaterialRows({ items, en }: { items: StudentMaterial[]; en: boolean }) 
             <span className="sp-resource-name">
               <strong>{m.title}</strong>
               <small>
-                {names[m.category]} · {m.url ? new URL(m.url).hostname : m.format.toUpperCase()}
+                {names[m.category]} · {materialSource(m)}
               </small>
             </span>
             <time dateTime={m.createdAt}>
@@ -64,10 +59,7 @@ export function LessonMaterials({
 
 export function PortalMaterials({ home, en, label }: Props) {
   const [params] = useSearchParams();
-  const [search, setSearch] = useState('');
-  const [category, setCategory] = useState('');
-  const [source, setSource] = useState('');
-  const [order, setOrder] = useState('new');
+  const [query, setQuery] = useState(allMaterials);
   const item = params.get('item');
   const names = categoryNames(en);
   const heading = en ? 'Materials' : 'Материалы';
@@ -91,7 +83,7 @@ export function PortalMaterials({ home, en, label }: Props) {
                 <div>
                   <h1>{m.title}</h1>
                   <small>
-                    {names[m.category]} · {m.url ? new URL(m.url).hostname : m.format.toUpperCase()}
+                    {names[m.category]} · {materialSource(m)}
                   </small>
                 </div>
                 {m.url ? (
@@ -130,21 +122,7 @@ export function PortalMaterials({ home, en, label }: Props) {
       </>
     );
   }
-  const query = search.trim().toLocaleLowerCase();
-  const visible = items.filter(
-    (m) =>
-      (!source || source === (m.url ? 'link' : 'file')) &&
-      (!category || m.category === category) &&
-      (m.title + ' ' + names[m.category] + ' ' + (m.url ?? m.format))
-        .toLocaleLowerCase()
-        .includes(query),
-  );
-  if (order === 'name')
-    visible.sort((a, b) => a.title.localeCompare(b.title, en ? 'en' : 'ru', { numeric: true }));
-  else
-    visible.sort(
-      (a, b) => (order === 'old' ? 1 : -1) * (Date.parse(a.createdAt) - Date.parse(b.createdAt)),
-    );
+  const visible = queryMaterials(items, query, en);
   return (
     <>
       <h1>{heading}</h1>
@@ -153,48 +131,7 @@ export function PortalMaterials({ home, en, label }: Props) {
           <p>{en ? 'No materials yet.' : 'Материалов пока нет.'}</p>
         ) : (
           <>
-            <div className="sp-material-filters">
-              <label className="sp-find">
-                <Search size={17} aria-hidden="true" />
-                <input
-                  type="search"
-                  aria-label={en ? 'Search materials' : 'Поиск материалов'}
-                  placeholder={en ? 'Search materials' : 'Поиск материалов'}
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                />
-              </label>
-              <select
-                aria-label={en ? 'Category' : 'Категория'}
-                value={category}
-                onChange={(e) => setCategory(e.target.value)}
-              >
-                <option value="">{en ? 'All categories' : 'Все категории'}</option>
-                {Object.entries(names).map(([id, name]) => (
-                  <option value={id} key={id}>
-                    {name}
-                  </option>
-                ))}
-              </select>
-              <select
-                aria-label={en ? 'Source' : 'Тип материала'}
-                value={source}
-                onChange={(e) => setSource(e.target.value)}
-              >
-                <option value="">{en ? 'All types' : 'Все типы'}</option>
-                <option value="file">{en ? 'Files' : 'Файлы'}</option>
-                <option value="link">{en ? 'Links' : 'Ссылки'}</option>
-              </select>
-              <select
-                aria-label={en ? 'Sort by' : 'Сортировка'}
-                value={order}
-                onChange={(e) => setOrder(e.target.value)}
-              >
-                <option value="new">{en ? 'Newest first' : 'Сначала новые'}</option>
-                <option value="old">{en ? 'Oldest first' : 'Сначала старые'}</option>
-                <option value="name">{en ? 'Title' : 'По названию'}</option>
-              </select>
-            </div>
+            <MaterialFilters value={query} onChange={setQuery} en={en} />
             {visible.length ? (
               <MaterialRows items={visible} en={en} />
             ) : (
