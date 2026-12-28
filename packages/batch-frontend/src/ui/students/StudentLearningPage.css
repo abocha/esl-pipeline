@@ -1312,7 +1312,105 @@ details > .workspace-candidate-summary::-webkit-details-marker {
 }
 
 .student-v2-profile-versions .workspace-list-item-stack {
+  flex-direction: row;
+  flex-wrap: wrap;
   align-items: center;
+}
+
+.student-v2-profile-versions .workspace-list-item-stack > div:first-child {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+
+.student-v2-version-tag {
+  margin-left: 8px;
+  padding: 1px 7px;
+  border: 1px solid var(--cs-border);
+  border-radius: var(--cs-radius-control);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.student-v2-version-tag--active {
+  border-color: transparent;
+  background: #e7f4f0;
+  color: #115e59;
+}
+
+.student-v2-version-tag--draft {
+  color: var(--cs-warning);
+}
+
+.student-v2-decisions {
+  padding: 14px 18px 4px;
+  border: 1px solid var(--cs-border);
+  border-left: 3px solid var(--cs-warning);
+  border-radius: var(--cs-radius-surface);
+  background: var(--cs-surface);
+}
+
+.student-v2-decisions h3 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 650;
+}
+
+.student-v2-decisions ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.student-v2-decisions li,
+.student-v2-viewing-version {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.student-v2-decisions li {
+  padding: 10px 0;
+}
+
+.student-v2-decisions li + li {
+  border-top: 1px solid var(--cs-border);
+}
+
+.student-v2-decisions li > div {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+
+.student-v2-decisions strong {
+  font-weight: 600;
+}
+
+.student-v2-decisions p,
+.student-v2-viewing-version p {
+  margin: 0;
+  color: var(--cs-ink-muted);
+  font-size: var(--cs-text-support);
+}
+
+.student-v2-viewing-version {
+  padding: 10px 14px;
+  border: 1px solid var(--cs-border);
+  border-radius: var(--cs-radius-surface);
+}
+
+.student-v2-profile-records {
+  margin-inline: -10px;
+}
+
+.student-learning-layout.student-v2 .student-v2-profile-suggestions .workspace-candidate-item {
+  border-color: var(--cs-border);
+  border-radius: var(--cs-radius-surface);
+}
+
+.student-learning-layout.student-v2 .student-v2-profile-suggestions .workspace-pill {
+  border-radius: var(--cs-radius-control);
 }
 
 .student-learning-layout.student-v2

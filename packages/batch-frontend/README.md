@@ -266,7 +266,16 @@ Canonical behavior and current status live in:
   catalog, manual profile selection, or student-profile binding controls. Historical prompt
   snapshot profile identifiers remain obsolete provenance metadata.
 - Ordinary Learning page profile edits save directly as active revisions. Draft review controls
-  remain available for candidate-derived drafts.
+  remain available for candidate-derived drafts. Profile versions offers Restore only for past
+  versions; a draft, however old, becomes current only through review and activation.
+- Learning lists profile work that needs the tutor under "Waiting for your decision": drafts newer
+  than the active version, suggestions to review, and approved suggestions not applied yet. The
+  block is absent only when every suggestion was checked and nothing is waiting. The
+  page opens with the newest suggestions and then requests up to the latest 200 separately; while
+  older ones are loading, left out or unavailable, it says how many of the total are loaded and
+  keeps them usable. Automatic updates are already applied and stay out
+  of it. Approving a suggestion does not change the profile; activating a draft that contains it
+  does.
 - Approved-candidate draft refresh opens a review-mediated profile draft with selected approved
   wording preserved in its mapped fields. Generation shows selected/applied/omitted counts and
   omission reasons; activation shows actual linked/promoted/omitted counts and reasons. Facts

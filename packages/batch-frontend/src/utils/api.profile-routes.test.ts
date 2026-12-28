@@ -14,7 +14,7 @@ import {
   undoProfileChange,
   upsertProfileContent,
 } from './api';
-import apiClient, { buildApiProxyPath } from './api-client';
+import apiClient, { buildApiProxyPath, handleApiError } from './api-client';
 
 vi.mock('./api-client', () => ({
   __esModule: true,
@@ -240,6 +240,28 @@ describe('utils/api profile route encoding', () => {
       name: 'ProfileRevisionConflictApiError',
       code: 'profile_revision_conflict',
       activeRevisionId: 'new-head',
+    });
+  });
+
+  it('reports a refused draft restore in words instead of as a head conflict', async () => {
+    const actual = await vi.importActual<typeof import('./api-client')>('./api-client');
+    vi.mocked(handleApiError).mockImplementationOnce(actual.handleApiError);
+    vi.mocked(apiClient.post).mockRejectedValueOnce({
+      isAxiosError: true,
+      response: {
+        status: 409,
+        data: {
+          error: 'profile_draft_not_restorable',
+          code: 'profile_draft_not_restorable',
+          message: 'Review and activate this draft instead of restoring it.',
+        },
+      },
+    });
+    await expect(
+      restoreProfileRevision(studentId, 'draft', { expectedActiveRevisionId: revisionId }),
+    ).rejects.toMatchObject({
+      name: 'Error',
+      message: 'Review and activate this draft instead of restoring it.',
     });
   });
 });

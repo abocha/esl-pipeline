@@ -141,6 +141,54 @@ Responsive behavior should preserve information roles, not mechanically squeeze 
 When width is limited, move secondary context below the stable identity/state line and keep related
 items visually grouped.
 
+## Calm Studio Implementation Reference
+
+Start with the integrated V2 routes. The [frontend Dockerfile](../../packages/batch-frontend/Dockerfile)
+selects V2 for the standard production build. Plain local Vite starts in V1, so set
+`VITE_CALM_STUDIO_V2=true` when reviewing current UI. Keep explicit `false` available as a
+presentation fallback on a schema-compatible release bundle. Review actual rollback needs and
+route parity before retiring V1. See the [switch plan](../plans/calm-studio-v2-switch.md).
+
+- **Tokens**. Start with the semantic `--cs-*` variables in
+  [CalmStudio.tokens.css](../../packages/batch-frontend/src/ui/system/CalmStudio.tokens.css) for
+  shared colors, spacing of controls, borders and focus. Check the cascade and compare computed
+  styles and screenshots in affected views before consolidating any aliases.
+- **Actions**. Use [ProductButton](../../packages/batch-frontend/src/ui/system/ProductButton.tsx)
+  for ordinary labeled actions. Use primary for the next decision, secondary for alternatives, quiet
+  for low-emphasis actions, and danger for an explicit destructive confirmation. Links still own
+  navigation, and native or specialized controls can keep their established behavior. Inside a form,
+  declare `type="button"` for other actions and `type="submit"` for submission. Use an icon as
+  decoration alongside a visible label or give an icon-only control an accessible name. A busy
+  button is disabled.
+- **Form fields**. Follow the labeled, native fields and local validation in
+  [StudentScheduleBillingPage](../../packages/batch-frontend/src/ui/students/StudentScheduleBillingPage.tsx).
+  Keep the draft on recoverable errors and state consequential effects near the action. Its discard
+  prompt focuses **Keep editing** through a native button ref and returns focus to the field when
+  editing continues.
+- **Dialogs and drawers**. Use
+  [StudioV2Dialog](../../packages/batch-frontend/src/ui/studio-v2/StudioV2Dialog.tsx) for a blocking
+  decision or focused task. Use a drawer for a longer task that benefits from surrounding context.
+  Verify initial focus, Tab, Escape, and focus return to the opener in the browser. Keep small row
+  edits inline where the record should stay visible.
+- **Disclosure**. Use a native `details`/`summary` for inline depth, or
+  [SupportDetails](../../packages/batch-frontend/src/ui/system/SupportDetails.tsx) for technical
+  material. Follow the assignment versions disclosure for bounded lists.
+- **Status and feedback**. Pair status color with a label and use
+  [ProductNotice](../../packages/batch-frontend/src/ui/system/ProductNotice.tsx) for a grouped
+  message with context.
+  [AssignmentListPage](../../packages/batch-frontend/src/ui/studio-v2/AssignmentListPage.tsx)
+  distinguishes loading, no results, filtered-empty and unavailable work. Retain usable rows when a
+  later page fails and put recovery beside the failed operation.
+- **Mobile**. Keep identity, status and actions reachable when rows wrap. Use the narrow-width
+  assignment list and the full-width drawer treatment as references. Check the rendered layout with
+  long labels, keyboard focus and zoom as well as a phone viewport.
+
+The [mock-auth recipe](../../packages/batch-frontend/README.md#runtime-notes) uses the integrated app
+and fictional data. With V2 enabled, open `/students/student-alex/billing`, choose **Lesson defaults**,
+edit the notes, then press Escape. **Keep editing** should have visible focus and preserve the draft.
+**Discard changes** should close the dialog and return focus to its opener. Use `/?sandboxScenario=step-one-slow`,
+`step-one-no-recent`, or `step-one-resume-error` to inspect assignment loading, empty, and error states.
+
 ## Patterns to Abstain From
 
 Avoid these unless a screen provides strong task-specific evidence for them:

@@ -5,6 +5,7 @@ export type FrontendSandboxScenario =
   | 'calm-studio-v2'
   | 'calendar-setup'
   | 'homework-admin'
+  | 'prompt-editor'
   | 'assignment-editor'
   | 'default'
   | 'step-one-no-recent'
@@ -19,6 +20,7 @@ const frontendSandboxScenarios = new Set<FrontendSandboxScenario>([
   'calm-studio-v2',
   'calendar-setup',
   'homework-admin',
+  'prompt-editor',
   'assignment-editor',
   'default',
   'step-one-no-recent',
@@ -56,11 +58,12 @@ export function readFrontendSandboxScenario(search: string): FrontendSandboxScen
 }
 
 export function getFrontendSandboxUser() {
+  const scenario = readFrontendSandboxScenario(window.location.search);
   return {
     id: 'sandbox-tutor',
     email: 'sandbox.tutor@example.test',
     role:
-      readFrontendSandboxScenario(window.location.search) === 'homework-admin'
+      scenario === 'homework-admin' || scenario === 'prompt-editor'
         ? ('admin' as const)
         : ('user' as const),
     isActive: true,

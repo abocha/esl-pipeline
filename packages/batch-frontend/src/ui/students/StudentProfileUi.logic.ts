@@ -1,5 +1,7 @@
 import type {
   FoundationalProfile,
+  ProfileContentResponse,
+  ProfileRevisionSummaryResponse,
   StarterProfileInput,
   StudentProfileCandidate,
   StudentProfileInput,
@@ -257,6 +259,87 @@ function normalizeProfileDiffValue(value: string): string {
   return splitProfileDiffLines(value).join('\n');
 }
 
+function getCurrentActiveRevision(args: {
+  profile: ProfileContentResponse | null;
+  revisions: readonly ProfileRevisionSummaryResponse[];
+}): ProfileRevisionSummaryResponse | null {
+  if (!args.profile) return null;
+  if (args.profile.currentRevisionId?.trim()) {
+    const matchingRevision = args.revisions.find(
+      (revision) => revision.id === args.profile?.currentRevisionId,
+    );
+    if (matchingRevision) return matchingRevision;
+  }
+  return args.revisions.find((revision) => revision.status === 'active') ?? null;
+}
+
+function isRevisionNewerThanActiveDraftCandidate(
+  revision: ProfileRevisionSummaryResponse,
+  activeRevision: ProfileRevisionSummaryResponse | null,
+): boolean {
+  if (revision.status !== 'draft') return false;
+  if (!activeRevision) return true;
+  if (
+    typeof revision.versionNumber === 'number' &&
+    typeof activeRevision.versionNumber === 'number'
+  ) {
+    return revision.versionNumber > activeRevision.versionNumber;
+  }
+  return new Date(revision.createdAt).getTime() > new Date(activeRevision.createdAt).getTime();
+}
+
+/** Drafts newer than the active version: saved, but not yet activated or superseded. */
+export function getActionableDraftRevisions(args: {
+  profile: ProfileContentResponse | null;
+  revisions: readonly ProfileRevisionSummaryResponse[];
+}): ProfileRevisionSummaryResponse[] {
+  const activeRevision = getCurrentActiveRevision(args);
+  return args.revisions.filter((revision) =>
+    isRevisionNewerThanActiveDraftCandidate(revision, activeRevision),
+  );
+}
+
+/** How a version came to exist, from its recorded source and lineage. */
+export function describeRevisionOrigin(
+  revision: ProfileRevisionSummaryResponse,
+  revisions: readonly ProfileRevisionSummaryResponse[],
+): string | null {
+  switch (revision.source) {
+    case 'create': {
+      return 'Created';
+    }
+    case 'starter_profile_form': {
+      return 'Starter profile';
+    }
+    case 'update': {
+      return 'Edited';
+    }
+    case 'restore': {
+      const restoredFrom = revisions.find((item) => item.id === revision.restoredFromRevisionId);
+      return restoredFrom?.versionLabel ? `Restored from ${restoredFrom.versionLabel}` : 'Restored';
+    }
+    case 'candidate_promotion':
+    case 'profile_revision_refresh': {
+      return 'From approved suggestions';
+    }
+    case 'lesson_population': {
+      return 'Filled from lessons';
+    }
+    case 'automatic_maintenance': {
+      return 'Automatic update';
+    }
+    case 'maintenance_undo': {
+      return 'Automatic update undone';
+    }
+    case 'legacy_normalization': {
+      return 'Converted from earlier format';
+    }
+    default: {
+      return null;
+    }
+  }
+}
+
 export function isPendingCandidate(candidate: StudentProfileCandidate): boolean {
   return candidate.status === 'pending_review' && candidate.reviewState === 'unreviewed';
 }
@@ -265,7 +348,7 @@ export function isReviewedCandidate(candidate: StudentProfileCandidate): boolean
   return !isPendingCandidate(candidate);
 }
 
-function isVisibleForCandidateFilter(
+export function isVisibleForCandidateFilter(
   candidate: StudentProfileCandidate,
   filter: ProfileCandidateFilter,
 ): boolean {

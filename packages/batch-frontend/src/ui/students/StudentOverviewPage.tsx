@@ -19,6 +19,7 @@ import { useStudioV2 } from '../studio-v2/StudioV2Context';
 import { PageLoading } from '../system/LoadingPlaceholder';
 import { StudentAccess } from './StudentAccess';
 import { useStudentAreaContext } from './StudentAreaContext';
+import { getActionableDraftRevisions } from './StudentProfileUi.logic';
 import { StudentRecentAssignments } from './StudentRecentAssignments';
 import './StudentOverviewPage.css';
 
@@ -93,45 +94,6 @@ function getStudentSummary(profile: FoundationalProfile | null | undefined): str
   if (goal) return compactDisplayText(goal, 145);
   if (context) return compactDisplayText(`Practicing English for ${context.toLowerCase()}.`, 130);
   return 'Learner context is available to review and update in Learning.';
-}
-
-function getCurrentActiveRevision(args: {
-  profile: ProfileContentResponse | null;
-  revisions: readonly ProfileRevisionSummaryResponse[];
-}): ProfileRevisionSummaryResponse | null {
-  if (!args.profile) return null;
-  if (args.profile.currentRevisionId?.trim()) {
-    const matchingRevision = args.revisions.find(
-      (revision) => revision.id === args.profile?.currentRevisionId,
-    );
-    if (matchingRevision) return matchingRevision;
-  }
-  return args.revisions.find((revision) => revision.status === 'active') ?? null;
-}
-
-function isRevisionNewerThanActiveDraftCandidate(
-  revision: ProfileRevisionSummaryResponse,
-  activeRevision: ProfileRevisionSummaryResponse | null,
-): boolean {
-  if (revision.status !== 'draft') return false;
-  if (!activeRevision) return true;
-  if (
-    typeof revision.versionNumber === 'number' &&
-    typeof activeRevision.versionNumber === 'number'
-  ) {
-    return revision.versionNumber > activeRevision.versionNumber;
-  }
-  return new Date(revision.createdAt).getTime() > new Date(activeRevision.createdAt).getTime();
-}
-
-function getActionableDraftRevisions(args: {
-  profile: ProfileContentResponse | null;
-  revisions: readonly ProfileRevisionSummaryResponse[];
-}): ProfileRevisionSummaryResponse[] {
-  const activeRevision = getCurrentActiveRevision(args);
-  return args.revisions.filter((revision) =>
-    isRevisionNewerThanActiveDraftCandidate(revision, activeRevision),
-  );
 }
 
 function getProfileStatus(args: {
@@ -622,7 +584,7 @@ export const StudentOverviewPage: React.FC = () => {
               <Link to={studentAreaPath('billing')}>View billing</Link>
             </div>
             <div className="student-v2-overview-glance-item">
-              <Link to={studentAreaPath('learning')}>Learning profile</Link>
+              <Link to={studentAreaPath('learning')}>Learner profile</Link>
               <p>{profileStatus.label}</p>
               {profileStatus.tone === 'attention' && (
                 <p className="student-v2-overview-detail">{attentionItem.detail}</p>

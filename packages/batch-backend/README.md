@@ -96,7 +96,9 @@ Core surfaces:
   null for no active profile). Missing authority returns 428; stale authority returns 409 without
   writes. Drafts record `baseActiveRevisionId` plus `baseActiveRevisionKnown`; a historical unknown
   base cannot be silently activated against a freshly read head. Learning surfaces expose the
-  active head independently of the revision selected in an editor.
+  active head independently of the revision selected in an editor. Restore copies a historical
+  revision into a new active revision. Drafts return 409 `profile_draft_not_restorable` and
+  require review and activation against their recorded base.
 - Deterministic profile maintenance appends eligible communication context, interests, study
   preferences and corroborated strengths from verified original lesson facts. Existing tutor
   goals, level, constraints and notes stay protected, including initial enrichment. Empty-seed

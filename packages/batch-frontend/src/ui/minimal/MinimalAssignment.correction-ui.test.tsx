@@ -20,6 +20,30 @@ import {
   typedDraftFields,
 } from './MinimalAssignment.typed-test-fixtures';
 
+const publishedDraft = {
+  ...typedDraftFields(makeAssignmentText('# Published draft')),
+  id: 'draft-1',
+  promptPackageId: 'prompt-1',
+  studentId: 'student-alex',
+  lessonId: null,
+  storageUri: 'memory://draft-1',
+  createdBy: 'user-1',
+  text: makeAssignmentText('# Published draft'),
+  workingVersion: 1,
+  contentHash: 'b'.repeat(64),
+  createdAt: '2026-08-14T00:00:00.000Z',
+  updatedAt: '2026-08-14T00:00:00.000Z',
+};
+const correctedText = makeAssignmentText('# Corrected draft');
+const savedCorrection = {
+  ...publishedDraft,
+  ...typedDraftFields(correctedText),
+  text: correctedText,
+  workingVersion: 2,
+  contentHash: 'c'.repeat(64),
+  updatedAt: '2026-08-14T00:01:00.000Z',
+};
+
 function prepareCompletedSession() {
   const status = makeJobStatus({
     state: 'succeeded',
@@ -58,20 +82,7 @@ function prepareCompletedSession() {
     createdAt: '2026-08-14T00:00:00.000Z',
     updatedAt: '2026-08-14T00:00:00.000Z',
   });
-  vi.mocked(api.fetchDraft).mockResolvedValue({
-    ...typedDraftFields(makeAssignmentText('# Published draft')),
-    id: 'draft-1',
-    promptPackageId: 'prompt-1',
-    studentId: 'student-alex',
-    lessonId: null,
-    storageUri: 'memory://draft-1',
-    createdBy: 'user-1',
-    text: makeAssignmentText('# Published draft'),
-    workingVersion: 1,
-    contentHash: 'b'.repeat(64),
-    createdAt: '2026-08-14T00:00:00.000Z',
-    updatedAt: '2026-08-14T00:00:00.000Z',
-  });
+  vi.mocked(api.fetchDraft).mockResolvedValue(publishedDraft);
   return status;
 }
 
@@ -97,6 +108,7 @@ describe('MinimalAssignment post-share correction UI', () => {
       screen.getByRole('button', { name: /Review assignment|Review progress|Open assignment/i }),
     );
     await screen.findByRole('heading', { name: /Review and share/i });
+    expect(screen.getByRole('heading', { name: 'Historical assignment' })).toBeTruthy();
     expect(
       screen
         .getAllByRole('link', { name: /Open shared assignment/i })
@@ -349,25 +361,47 @@ describe('MinimalAssignment post-share correction UI', () => {
     expect(ancestorLoads).toBe(1);
   });
 
+  it('distinguishes the saved correction preview from the published handout after exiting', async () => {
+    setupMinimalAssignmentTest();
+    const published = prepareCompletedSession();
+    const user = createMinimalUser();
+    const previewHtml = '<html><body><h1>Corrected draft</h1></body></html>';
+    vi.mocked(api.updateDraft).mockResolvedValue(savedCorrection);
+    vi.mocked(api.renderHtmlPreview).mockResolvedValue({ html: previewHtml });
+
+    renderMinimalAssignment();
+    await user.click(await screen.findByRole('button', { name: /Resume recent work/i }));
+    await user.click((await screen.findAllByRole('radio'))[0]!);
+    await user.click(screen.getByRole('button', { name: /Open assignment/i }));
+    await user.click(await screen.findByRole('button', { name: 'Correct published assignment' }));
+    const title = screen.getByRole('textbox', { name: 'Assignment title' });
+    title.textContent = 'Corrected draft';
+    fireEvent.input(title);
+    await user.click(screen.getByRole('button', { name: /Review & share/i }));
+    await screen.findByText('Unpublished changes saved');
+    expect(api.updateDraft).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole('button', { name: 'Preview assignment' }));
+    expect(await screen.findByTitle('Draft preview')).toHaveProperty('srcdoc', previewHtml);
+    await user.click(screen.getByRole('button', { name: 'Exit correction mode' }));
+
+    const preview = screen.getByTitle('Draft preview');
+    const notice = screen.getByText('Unpublished changes saved');
+    expect(preview).toHaveProperty('srcdoc', previewHtml);
+    expect(preview.closest('details')?.open).toBe(true);
+    expect(notice.compareDocumentPosition(preview)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(screen.getByRole('heading', { name: 'Preview corrected assignment' })).toBeTruthy();
+    const link = screen.getByRole('link', { name: 'Open previous published version' });
+    expect(link.getAttribute('href')).toBe(published.htmlUrl);
+    expect(screen.queryByRole('button', { name: 'Publish corrected version' })).toBeNull();
+    expect(api.publishAssignmentCorrection).not.toHaveBeenCalled();
+    expect(api.shareAssignmentSession).not.toHaveBeenCalled();
+  });
+
   it('drains draft autosave and publishes the authoritative saved version/hash', async () => {
     setupMinimalAssignmentTest();
     prepareCompletedSession();
     const user = createMinimalUser();
-    const updatedDraft = {
-      ...typedDraftFields(makeAssignmentText('# Corrected draft')),
-      id: 'draft-1',
-      promptPackageId: 'prompt-1',
-      studentId: 'student-alex',
-      lessonId: null,
-      storageUri: 'memory://draft-1',
-      createdBy: 'user-1',
-      text: makeAssignmentText('# Corrected draft'),
-      workingVersion: 2,
-      contentHash: 'c'.repeat(64),
-      createdAt: '2026-08-14T00:00:00.000Z',
-      updatedAt: '2026-08-14T00:00:00.000Z',
-    };
-    vi.mocked(api.updateDraft).mockResolvedValue(updatedDraft);
+    vi.mocked(api.updateDraft).mockResolvedValue(savedCorrection);
     vi.mocked(api.publishAssignmentCorrection)
       .mockRejectedValueOnce(new Error('Network Error'))
       .mockResolvedValueOnce({
@@ -385,10 +419,15 @@ describe('MinimalAssignment post-share correction UI', () => {
     screen.getByRole('textbox', { name: /^Assignment title$/i }).textContent = 'Corrected draft';
     fireEvent.input(screen.getByRole('textbox', { name: /^Assignment title$/i }));
     await user.click(screen.getByRole('button', { name: /Review & share/i }));
-    await screen.findByRole('heading', { name: /Review and share/i });
+    await screen.findByRole('heading', { name: 'Preview corrected assignment' });
+    const publishedLink = await screen.findByRole('link', {
+      name: 'Open previous published version',
+    });
+    expect(publishedLink.getAttribute('href')).toBe('https://example.test/assignment');
     await waitFor(() => {
       const publishButton = screen.getByRole('button', { name: /Publish corrected version/i });
       expect((publishButton as HTMLButtonElement).disabled).toBe(false);
+      expect(publishButton.classList.contains('minimal-primary')).toBe(true);
     });
     await user.click(screen.getByRole('button', { name: /Publish corrected version/i }));
     await screen.findByText(/Network Error/i);
