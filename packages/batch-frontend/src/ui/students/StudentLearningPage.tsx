@@ -1419,6 +1419,7 @@ export const StudentLearningPage: React.FC = () => {
       setProfileLegacyNotice(null);
       setProfileRevisions([{ ...activated }]);
       setBufferActiveRevisionId(activated.id);
+      setKeptEditsBase(null);
       setLatestProfile({
         studentId,
         content: activated.content,
@@ -1556,7 +1557,8 @@ export const StudentLearningPage: React.FC = () => {
   };
 
   const handleRefreshDraftFromCandidates = async (candidateIds: string[]) => {
-    if (profileDirty || draftNeedsSave || reviewDirty || profileBusy !== null) {
+    // A kept but unsaved comparison pairs older content with the newest baseline.
+    if (profileDirty || keptEditsBase || reviewDirty || profileBusy !== null) {
       setProfileCandidatePromotionError('Save or cancel your edits before opening a new draft.');
       return;
     }

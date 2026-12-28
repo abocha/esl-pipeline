@@ -588,6 +588,27 @@ describe('StudentLearningPage', () => {
     );
   });
 
+  it('does not generate a draft from older content after a comparison is kept without saving', async () => {
+    const user = userEvent.setup();
+    apiMocks.getStudentLearningSurface.mockResolvedValueOnce(surfaceWithDecisions());
+    renderLearningPage(undefined, true);
+    await screen.findByRole('button', { name: 'Review draft' });
+    apiMocks.getProfileContent.mockResolvedValue({
+      ...makeLearningSurface().profile,
+      currentRevisionId: 'revision-active-2',
+      activeRevisionId: 'revision-active-2',
+    });
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    await user.click(await screen.findByRole('button', { name: 'Review changes' }));
+    await user.click(await screen.findByRole('button', { name: 'Keep my edits' }));
+    await user.click(screen.getByRole('button', { name: 'Profile suggestions' }));
+    await user.click(screen.getByRole('button', { name: 'Select a1' }));
+    await user.click(screen.getByRole('button', { name: 'Generate Draft Revision' }));
+    expect(apiMocks.refreshProfileDraftFromApprovedCandidates).not.toHaveBeenCalled();
+  });
+
   it('asks before closing a draft whose compared edits still need saving', async () => {
     const surface = surfaceWithDecisions();
     const draft = { ...surface.revisions.items[0], baseActiveRevisionId: 'head-old' };
