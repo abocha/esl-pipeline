@@ -385,6 +385,15 @@ export async function restoreProfileRevision(
   const revision = await dependencies.revisions.getById(studentId, revisionId);
   if (!revision) return null;
 
+  // Historical revisions can lack activatedAt. Drafts still require base and promotion checks.
+  if (revision.status === 'draft') {
+    throw new ProfileContentError(
+      'Review and activate this draft instead of restoring it.',
+      'profile_draft_not_restorable',
+      409,
+    );
+  }
+
   return upsertProfileContentWithRevision(studentId, revision.content, overrides, {
     expectedActiveRevisionId: overrides?.expectedActiveRevisionId,
     source: 'restore',

@@ -1,4 +1,7 @@
-import { getActiveProfileRevision } from '../src/domain/profile-revision-repository.js';
+import {
+  getActiveProfileRevision,
+  listProfileRevisions,
+} from '../src/domain/profile-revision-repository.js';
 import './support/bootstrap-pg-test-env.js';
 
 import { randomUUID } from 'node:crypto';
@@ -8,6 +11,7 @@ import { createEmptyFoundationalProfile } from '../src/application/foundational-
 import { processStudentProfileCandidateRefreshJob } from '../src/application/process-student-profile-candidate-refresh-job.js';
 import {
   activateProfileRevisionForStudent,
+  restoreProfileRevision,
   saveProfileRevisionContent,
 } from '../src/application/profile-content.js';
 import { refreshProfileDraftFromApprovedCandidates } from '../src/application/profile-draft-refresh.js';
@@ -1050,6 +1054,80 @@ describeIfPg('domain/student-profile-candidate-repository', () => {
       expect(retry?.candidatePromotion).toEqual(activated?.candidatePromotion);
     },
   );
+
+  async function checkDraftRestoreRejected(stale: boolean) {
+    const { studentId, params } = await refreshFixture();
+    const candidate = await insertStudentProfileCandidate({
+      ...params.proposals[0]!,
+      status: 'approved',
+      reviewState: 'approved',
+    });
+    const base = await saveProfileRevisionContent(studentId, 'Original', {
+      expectedActiveRevisionId: null,
+    });
+    const draft = await saveProfileRevisionContent(studentId, candidate.fact, {
+      status: 'draft',
+      expectedActiveRevisionId: base.id,
+      structuredContent: {
+        ...createEmptyFoundationalProfile(),
+        studyPreferences: [candidate.fact],
+      },
+    });
+    await linkStudentProfileCandidatesToDraftRevision({
+      studentId,
+      candidateIds: [candidate.id],
+      draftRevisionId: draft.id,
+    });
+    const head = stale
+      ? await saveProfileRevisionContent(studentId, 'Newer', { expectedActiveRevisionId: base.id })
+      : base;
+    const authority = { expectedActiveRevisionId: head.id };
+    const history = await listProfileRevisions({ studentId });
+    await expect(restoreProfileRevision(studentId, draft.id, authority)).rejects.toMatchObject({
+      code: 'profile_draft_not_restorable',
+      status: 409,
+    });
+    expect(await listProfileRevisions({ studentId })).toEqual(history);
+    expect((await getActiveProfileRevision(studentId))?.id).toBe(head.id);
+    expect(await getStudentProfileCandidateById(studentId, candidate.id)).toMatchObject({
+      status: 'approved',
+      promotedRevisionId: null,
+    });
+
+    return { studentId, base, draft, candidate, authority };
+  }
+
+  it('requires activation to apply a linked draft and promote its represented fact', async () => {
+    const { studentId, draft, candidate, authority } = await checkDraftRestoreRejected(false);
+    await activateProfileRevisionForStudent(studentId, draft.id, authority);
+    expect((await getActiveProfileRevision(studentId))?.id).toBe(draft.id);
+    expect(await getStudentProfileCandidateById(studentId, candidate.id)).toMatchObject({
+      status: 'promoted',
+      promotedRevisionId: draft.id,
+    });
+  });
+
+  it('blocks stale drafts even with a fresh head but still restores previously active history', async () => {
+    const { studentId, draft, base, authority } = await checkDraftRestoreRejected(true);
+    await expect(
+      activateProfileRevisionForStudent(studentId, draft.id, authority),
+    ).rejects.toMatchObject({
+      code: 'profile_revision_conflict',
+    });
+    await expect(
+      restoreProfileRevision(studentId, base.id, { expectedActiveRevisionId: base.id }),
+    ).rejects.toMatchObject({
+      code: 'profile_revision_conflict',
+    });
+    const restored = await restoreProfileRevision(studentId, base.id, authority);
+    expect(restored?.activeRevisionId).not.toBe(base.id);
+    expect(await getActiveProfileRevision(studentId)).toMatchObject({
+      id: restored?.activeRevisionId,
+      source: 'restore',
+      restoredFromRevisionId: base.id,
+      content: base.content,
+    });
+  });
 
   it('fences an active profile change before candidate insertion', async () => {
     const { params, studentId } = await refreshFixture();
