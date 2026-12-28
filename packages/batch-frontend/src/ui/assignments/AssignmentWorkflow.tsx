@@ -11,6 +11,8 @@ import type React from 'react';
 import { useLayoutEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 
+import { LessonSummary } from '../lessons/LessonSummary';
+import type { LessonFacts } from '../lessons/lesson-facts';
 import { useStudioV2 } from '../studio-v2/StudioV2Context';
 import { ProductButton } from '../system/ProductButton';
 import type { AssignmentStepId, AssignmentWorkflowStep } from './assignment-workflow';
@@ -25,6 +27,9 @@ export interface AssignmentWorkflowProps {
   saveState: null | 'idle' | 'saving' | 'saved' | 'error' | 'conflict' | 'ambiguous';
   studentName?: string | null;
   lessonOnly?: boolean;
+  /** The lesson this work belongs to, kept in view from entry to sharing. */
+  lesson?: { id: string; studentId: string } & LessonFacts;
+  timezone?: string | null;
   guidance?: React.ReactNode;
   postFooter?: React.ReactNode;
   support?: React.ReactNode;
@@ -64,6 +69,8 @@ export function AssignmentWorkflow({
   saveState,
   studentName,
   lessonOnly = false,
+  lesson,
+  timezone = null,
   guidance,
   postFooter,
   support,
@@ -111,9 +118,17 @@ export function AssignmentWorkflow({
           Assignments
         </Link>
       ) : null}
-      {!editorActive && (studentName?.trim() || saveState) && (
+      {!editorActive && (studentName?.trim() || saveState || (studioV2 && lesson)) && (
         <div className="assignment-workflow__status">
-          {studentName?.trim() ? (
+          {studioV2 && lesson ? (
+            <Link
+              className="assignment-workflow__lesson"
+              to={`/students/${encodeURIComponent(lesson.studentId)}/schedule#lesson-${encodeURIComponent(lesson.id)}`}
+              aria-label={`Open the lesson for ${studentName?.trim() || 'this assignment'}`}
+            >
+              <LessonSummary lesson={lesson} timezone={timezone} studentName={studentName} />
+            </Link>
+          ) : studentName?.trim() ? (
             <span className="assignment-workflow__identity">
               {lessonOnly ? 'Lesson' : 'Assignment'} for {studentName.trim()}
             </span>

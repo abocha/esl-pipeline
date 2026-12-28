@@ -183,6 +183,11 @@ function renderSplitPage(initialTab = 'schedule') {
   );
 }
 
+async function openLesson(name: RegExp = /^Open lesson/) {
+  fireEvent.click(await screen.findByRole('button', { name }));
+  return within(screen.getByRole('dialog', { name: 'Lesson' }));
+}
+
 describe('StudentScheduleBillingPage', () => {
   afterEach(() => vi.useRealTimers());
   beforeEach(() => {
@@ -244,8 +249,9 @@ describe('StudentScheduleBillingPage', () => {
       }),
     );
     const view = renderSplitPage();
-    fireEvent.click((await screen.findByText('Old scheduled lesson')).closest('summary')!);
-    fireEvent.click(screen.getByRole('button', { name: 'Hide from schedule list' }));
+    const panel = await openLesson(/Old scheduled lesson/);
+    fireEvent.click(panel.getByRole('button', { name: 'Hide from schedule list' }));
+    fireEvent.click(panel.getByRole('button', { name: 'Close dialog' }));
     expect(screen.queryByText('Old scheduled lesson')).toBeNull();
     expect(screen.getByText('Google lesson')).toBeTruthy();
     view.unmount();
@@ -254,8 +260,9 @@ describe('StudentScheduleBillingPage', () => {
     await screen.findByText('Google lesson');
     expect(screen.queryByText('Old scheduled lesson')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Show hidden legacy lessons' }));
-    fireEvent.click(screen.getByText('Old scheduled lesson').closest('summary')!);
-    fireEvent.click(screen.getByRole('button', { name: 'Restore to schedule list' }));
+    const restored = await openLesson(/Old scheduled lesson/);
+    fireEvent.click(restored.getByRole('button', { name: 'Restore to schedule list' }));
+    fireEvent.click(restored.getByRole('button', { name: 'Close dialog' }));
     expect(screen.getByText('Old scheduled lesson')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Show hidden legacy lessons' })).toBeNull();
     expect(apiMocks.updateStudentLesson).not.toHaveBeenCalled();
@@ -328,8 +335,7 @@ describe('StudentScheduleBillingPage', () => {
     );
     renderSplitPage();
     await screen.findByRole('heading', { name: 'Schedule', level: 1 });
-    fireEvent.click(screen.getByText('Details'));
-    fireEvent.click(screen.getByRole('button', { name: 'Complete' }));
+    fireEvent.click((await openLesson()).getByRole('button', { name: 'Complete' }));
     fireEvent.click(screen.getByRole('link', { name: 'Billing tab' }));
     const completedLesson = {
       ...makeSurface().lessons[0],
@@ -350,7 +356,7 @@ describe('StudentScheduleBillingPage', () => {
       within(screen.getByRole('table', { name: 'Billing activity' })).getByText('USD 120.00'),
     ).toBeTruthy();
     fireEvent.click(screen.getByRole('link', { name: 'Schedule tab' }));
-    expect(screen.getByText('completed')).toBeTruthy();
+    expect(screen.getAllByText(/· Completed/).length).toBeGreaterThan(0);
     expect(screen.queryByRole('button', { name: 'Complete' })).toBeNull();
     expect(apiMocks.getStudentScheduleBillingSurface).toHaveBeenCalledTimes(1);
     expect(apiMocks.updateStudentLesson).toHaveBeenCalledExactlyOnceWith(
@@ -736,22 +742,20 @@ describe('StudentScheduleBillingPage', () => {
       .mockRejectedValueOnce(new Error('Lesson notes could not be saved.'))
       .mockResolvedValueOnce(makeSurface());
     renderSplitPage();
-    const toggle = await screen.findByText('Details');
-    const details = toggle.closest('details')!;
-    fireEvent.click(toggle);
-    const edit = within(details).getByRole('button', { name: 'Edit' });
-    fireEvent.click(edit);
-    const notes = within(details).getByLabelText('Notes') as HTMLTextAreaElement;
+    const panel = await openLesson();
+    fireEvent.click(panel.getByRole('button', { name: 'Edit' }));
+    const notes = panel.getByLabelText('Notes') as HTMLTextAreaElement;
     fireEvent.change(notes, { target: { value: 'Repeat the speaking exercise.' } });
-    fireEvent.click(within(details).getByRole('button', { name: 'Save' }));
-    expect((await within(details).findByRole('alert')).textContent).toBe(
-      'Lesson notes could not be saved.',
-    );
+    fireEvent.click(panel.getByRole('button', { name: 'Save' }));
+    expect((await panel.findByRole('alert')).textContent).toBe('Lesson notes could not be saved.');
     expect(notes.value).toBe('Repeat the speaking exercise.');
-    fireEvent.click(within(details).getByRole('button', { name: 'Save' }));
+    fireEvent.click(panel.getByRole('button', { name: 'Close dialog' }));
+    fireEvent.click(panel.getByRole('button', { name: 'Keep editing' }));
+    expect(notes.value).toBe('Repeat the speaking exercise.');
+    fireEvent.click(panel.getByRole('button', { name: 'Save' }));
     await waitFor(() => {
-      expect(within(details).queryByLabelText('Notes')).toBeNull();
-      expect(document.activeElement).toBe(edit);
+      expect(panel.queryByLabelText('Notes')).toBeNull();
+      expect(document.activeElement).toBe(panel.getByRole('button', { name: 'Edit' }));
     });
     expect(apiMocks.updateStudentLesson).toHaveBeenLastCalledWith('student-alex', 'lesson-1', {
       notes: 'Repeat the speaking exercise.',
@@ -991,21 +995,19 @@ describe('StudentScheduleBillingPage', () => {
       .mockResolvedValue({ ...linked, notes: 'Updated linked lesson notes' });
     apiMocks.updateStudentLesson.mockResolvedValue(makeSurface());
     renderSplitPage(`schedule#lesson-${lessonId}`);
-    const lesson = await screen.findByText('Older linked lesson');
-    const row = lesson.closest('article')!;
-    expect(row.id).toBe(`lesson-${lessonId}`);
+    const panel = within(await screen.findByRole('dialog', { name: 'Lesson' }));
+    expect(panel.getByText(/Older linked lesson/)).toBeTruthy();
+    expect(document.getElementById(`lesson-${lessonId}`)?.textContent).toContain(
+      'Older linked lesson',
+    );
     expect(apiMocks.getStudentLesson).toHaveBeenCalledWith('student-alex', lessonId);
-    fireEvent.click(within(row).getByText('Details'));
-    fireEvent.click(within(row).getByRole('button', { name: 'Edit' }));
-    fireEvent.change(within(row).getByLabelText('Notes'), {
+    fireEvent.click(panel.getByRole('button', { name: 'Edit' }));
+    fireEvent.change(panel.getByLabelText('Notes'), {
       target: { value: 'Updated linked lesson notes' },
     });
-    fireEvent.click(within(row).getByRole('button', { name: 'Save' }));
+    fireEvent.click(panel.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(apiMocks.getStudentLesson).toHaveBeenCalledTimes(2));
-    fireEvent.click(await within(row).findByRole('button', { name: 'Edit' }));
-    expect((within(row).getByLabelText('Notes') as HTMLTextAreaElement).value).toBe(
-      'Updated linked lesson notes',
-    );
+    expect(await panel.findByText('Updated linked lesson notes')).toBeTruthy();
   });
 
   it('marks scheduled lessons complete and chargeable', async () => {
@@ -1032,10 +1034,10 @@ describe('StudentScheduleBillingPage', () => {
       .mockResolvedValueOnce(makeSurface({ lessons: [free] }))
       .mockResolvedValueOnce(makeSurface({ lessons: [{ ...free, status: 'completed' }] }));
     renderSplitPage();
-    await screen.findByRole('heading', { name: 'Schedule' });
-    fireEvent.click(screen.getByText('Details'));
-    fireEvent.click(screen.getByRole('button', { name: 'Complete' }));
-    const review = await screen.findByRole('region', { name: 'Review lesson charge' });
+    const panel = await openLesson();
+    fireEvent.click(panel.getByRole('button', { name: 'Complete' }));
+    // The question must sit inside the modal, or the tutor could not reach it.
+    const review = await panel.findByRole('region', { name: 'Review lesson charge' });
     expect(apiMocks.updateStudentLesson).not.toHaveBeenCalled();
     fireEvent.click(within(review).getByRole('radio', { name: 'No charge' }));
     fireEvent.click(within(review).getByRole('button', { name: 'Confirm charge' }));
@@ -1063,8 +1065,7 @@ describe('StudentScheduleBillingPage', () => {
     apiMocks.updateStudentLesson.mockResolvedValue(surface);
     renderSplitPage();
 
-    fireEvent.click(await screen.findByText('Details'));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    fireEvent.click((await openLesson()).getByRole('button', { name: 'Edit' }));
     expect((screen.getByLabelText('Lesson charge') as HTMLSelectElement).value).toBe('');
     fireEvent.change(screen.getByLabelText('Notes'), { target: { value: 'Lesson notes' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -1082,12 +1083,11 @@ describe('StudentScheduleBillingPage', () => {
     const future = { ...makeSurface().lessons[0], startsAt: '9999-01-01T10:00:00.000Z' };
     apiMocks.getStudentScheduleBillingSurface.mockResolvedValue(makeSurface({ lessons: [future] }));
     renderSplitPage();
-    await screen.findByRole('heading', { name: 'Schedule' });
-    fireEvent.click(screen.getByText('Details'));
-    const complete = screen.getByRole('button', { name: 'Complete' }) as HTMLButtonElement;
+    const panel = await openLesson();
+    const complete = panel.getByRole('button', { name: 'Complete' }) as HTMLButtonElement;
     expect(complete.disabled).toBe(true);
-    expect(complete.title).toBe('Available once the lesson starts');
-    fireEvent.click(screen.getByRole('button', { name: 'Prepare homework' }));
+    expect(panel.getByText('Available once the lesson starts')).toBeTruthy();
+    fireEvent.click(panel.getByRole('button', { name: 'Prepare homework' }));
     await waitFor(() =>
       expect(navigateMock).toHaveBeenCalledWith('/?studentId=student-alex&lessonId=lesson-1'),
     );

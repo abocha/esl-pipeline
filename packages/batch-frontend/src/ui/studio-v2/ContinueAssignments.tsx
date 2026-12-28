@@ -6,6 +6,7 @@ import { useWorkspaceTimezone } from '../../context/WorkspaceTimezoneContext';
 import { fetchStudentOptions, listAssignmentSessions } from '../../utils/api';
 import type { RecentAssignmentItem } from '../minimal/MinimalAssignment.entry-state';
 import { buildRecentAssignmentItems } from '../minimal/MinimalAssignment.resume-presentation';
+import '../lessons/Lessons.css';
 import { LoadingPlaceholder } from '../system/LoadingPlaceholder';
 
 export function ContinueAssignments() {
@@ -68,7 +69,9 @@ export function ContinueAssignments() {
         {items?.map((item) => (
           <li key={item.id}>
             <Link to={`/?sessionId=${encodeURIComponent(item.id.slice('session:'.length))}`}>
-              <BookOpen size={19} aria-hidden="true" />
+              <span className="lesson-tile lesson-tile--work">
+                <BookOpen size={20} aria-hidden="true" />
+              </span>
               <span>
                 <strong>{item.learnerName}</strong>
                 <span>{item.activityLabel}</span>

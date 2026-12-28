@@ -69,6 +69,7 @@ export function createLessonWorkflowSandbox() {
       title: 'Workplace updates',
       homework: homework({ status: 'published', jobId: 'job-sandbox' }),
     }),
+    lesson('student-alex', at(-4, 11), { status: 'completed', title: 'Phone calls' }),
     lesson('student-cora', at(-2, 15), {
       status: 'completed',
       title: 'Client follow-ups',

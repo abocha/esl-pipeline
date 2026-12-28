@@ -69,33 +69,39 @@ export function createBusinessSandbox(workflowLessons?: BusinessLessonDto[]) {
     lesson(5, 3, 8),
     lesson(6, 5, 10),
   ];
-  const followups: BusinessReminderDto[] = Array.from(
-    { length: workflowLessons ? 0 : 6 },
-    (_, index) => {
-      const item = lesson(index + 10, -index - 1, 8);
-      return {
-        studentId: item.studentId,
-        studentName: item.studentName,
-        studentScheduleBillingPath: item.studentScheduleBillingPath,
-        remainingCredits: 0,
-        type: 'lesson_followup',
-        channel: 'manual',
-        actionIntent: 'complete_lesson_and_start_assignment',
-        severity: 'attention',
+  // The workflow scenario derives follow-ups from its own week of lessons.
+  const followupLessons =
+    workflowLessons?.filter(
+      (item) => item.status === 'completed' && item.homework.status === 'not_started',
+    ) ??
+    Array.from({ length: 6 }, (_, index) =>
+      Object.assign(lesson(index + 10, -index - 1, 8), {
+        title: index === 0 ? 'Travel plans and past experiences' : null,
+      }),
+    );
+  const followups = followupLessons.map(
+    (item): BusinessReminderDto => ({
+      studentId: item.studentId,
+      studentName: item.studentName,
+      studentScheduleBillingPath: item.studentScheduleBillingPath,
+      remainingCredits: 0,
+      type: 'lesson_followup',
+      channel: 'manual',
+      actionIntent: 'complete_lesson_and_start_assignment',
+      severity: 'attention',
+      lessonId: item.id,
+      lessonStatus: 'completed',
+      lessonConsumesCredit: true,
+      lessonSummary: {
         lessonId: item.id,
-        lessonStatus: 'completed',
-        lessonConsumesCredit: true,
-        lessonSummary: {
-          lessonId: item.id,
-          startsAt: item.startsAt,
-          durationMinutes: 50,
-          title: index === 0 ? 'Travel plans and past experiences' : null,
-        },
-        title: 'Finish lesson follow-up',
-        message: 'Homework is not published yet.',
-        copyText: '',
-      };
-    },
+        startsAt: item.startsAt,
+        durationMinutes: 50,
+        title: item.title,
+      },
+      title: 'Finish lesson follow-up',
+      message: 'Homework is not published yet.',
+      copyText: '',
+    }),
   );
   const hidden = new Set<string>();
   let latestHiddenReminder: BusinessScheduleSurfaceResponse['latestHiddenReminder'] = null;
@@ -205,9 +211,7 @@ export function createBusinessSandbox(workflowLessons?: BusinessLessonDto[]) {
       return {};
     }
     const hideMatch =
-      /^\/students\/([^/]+)\/operations\/reminders\/lesson-followup\/(business-lesson-\d+)\/hide$/.exec(
-        path,
-      );
+      /^\/students\/([^/]+)\/operations\/reminders\/lesson-followup\/([^/]+)\/hide$/.exec(path);
     if (method === 'put' && hideMatch) {
       const item = followups.find((entry) => entry.lessonId === hideMatch[2]);
       if (item) {

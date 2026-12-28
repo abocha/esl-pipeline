@@ -6,7 +6,7 @@ import type { StudentLessonDto } from '@esl-pipeline/contracts';
 
 import { useWorkspaceTimezone } from '../../../context/WorkspaceTimezoneContext';
 import type { StudentOption } from '../../../utils/api';
-import { formatTutorTime } from '../../../utils/tutor-time';
+import { LessonSummary } from '../../lessons/LessonSummary';
 import type {
   AssignmentEntryView,
   RecentAssignmentItem,
@@ -40,6 +40,8 @@ interface AssignmentEntryStepProps {
     studentId: string;
     lessonId: string;
     lesson: StudentLessonDto | null;
+    /** The workflow header already shows this exact lesson. */
+    lessonInHeader?: boolean;
     retrying: boolean;
     loading: boolean;
     onRetry: () => void;
@@ -62,13 +64,6 @@ interface AssignmentEntryStepProps {
   onStartNew: (displayed?: { lesson: StudentLessonDto; ended: boolean }) => void;
   onChangeAssignment: () => void;
 }
-
-const lessonStatus = {
-  scheduled: 'Scheduled',
-  completed: 'Completed',
-  no_show: 'No-show',
-  canceled: 'Canceled',
-} as const;
 
 const INITIAL_LINEAGE_COUNT = 4;
 const LINEAGE_REVEAL_COUNT = 8;
@@ -470,7 +465,11 @@ export function AssignmentEntryStep({
       const ended = Boolean(lesson && lessonHasEnded(lesson));
       const completesLesson = available && lesson.status === 'scheduled' && ended;
       return (
-        <section {...entryRegionProps} aria-label="Start new assignment">
+        <section
+          {...entryRegionProps}
+          className="assignment-entry-step assignment-entry-step--lesson"
+          aria-label="Start new assignment"
+        >
           {changeChoice}
           {checking ? (
             <LoadingPlaceholder label="Checking lesson" count={1} />
@@ -489,22 +488,24 @@ export function AssignmentEntryStep({
             </div>
           ) : (
             <>
-              <div className="assignment-student-choice assignment-entry-step__lesson">
-                <h3>{selectedLearner.name}</h3>
-                {lesson.title?.trim() && <strong>{lesson.title.trim()}</strong>}
+              {context.lessonInHeader ? null : (
+                <LessonSummary
+                  lesson={lesson}
+                  timezone={timezone}
+                  studentName={selectedLearner.name}
+                />
+              )}
+              {available ? (
+                <h2>
+                  {completesLesson ? 'Complete the lesson and add homework' : 'Start homework'}
+                </h2>
+              ) : null}
+              {completesLesson && (
                 <p>
-                  {formatTutorTime(lesson.startsAt, timezone)} · {lesson.durationMinutes} min ·{' '}
-                  {lessonStatus[lesson.status]}
+                  Completes the lesson ·{' '}
+                  {lesson.plannedCharge == null ? 'Review charge first' : lessonChargeLabel(lesson)}
                 </p>
-                {completesLesson && (
-                  <p>
-                    Completes the lesson ·{' '}
-                    {lesson.plannedCharge == null
-                      ? 'Review charge first'
-                      : lessonChargeLabel(lesson)}
-                  </p>
-                )}
-              </div>
+              )}
               {available ? (
                 <ProductButton
                   type="button"

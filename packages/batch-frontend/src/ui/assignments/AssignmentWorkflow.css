@@ -460,11 +460,6 @@
   border-radius: var(--cs-radius-surface);
   background: var(--cs-surface-muted);
 }
-.assignment-entry-step__lesson {
-  grid-template-columns: minmax(0, 1fr);
-  gap: 0.35rem;
-  overflow-wrap: anywhere;
-}
 .assignment-student-choice--open {
   grid-template-columns: minmax(0, 1fr) minmax(240px, 0.8fr);
   align-items: center;
@@ -747,6 +742,40 @@
 .assignment-workflow--v2 .assignment-workflow__status {
   margin-bottom: 14px;
 }
+.assignment-workflow--v2 .assignment-workflow__lesson {
+  margin-right: auto;
+  border-radius: 8px;
+  color: inherit;
+  text-decoration: none;
+}
+.assignment-workflow--v2 .assignment-workflow__lesson:hover strong {
+  color: var(--cs-action);
+}
+.assignment-entry-step--lesson {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.assignment-entry-step--lesson > * {
+  flex: 1 1 100%;
+}
+.assignment-entry-step--lesson > :is(h2, p) {
+  margin: 0;
+}
+.assignment-entry-step--lesson > h2 {
+  font-size: 1.25rem;
+}
+.assignment-entry-step--lesson > .product-button {
+  flex: none;
+}
+.assignment-entry-step--lesson > .product-button--quiet {
+  order: 1;
+  margin-left: auto;
+}
+.assignment-entry-step--lesson > .product-button:last-child:not(.product-button--quiet) {
+  order: 2;
+}
 .assignment-workflow--v2 .assignment-workflow__back-list {
   display: inline-flex;
   align-items: center;
@@ -762,7 +791,7 @@
   border: 0;
   border-bottom: 1px solid var(--cs-border);
   border-radius: 0;
-  background: var(--cs-surface);
+  background: transparent;
 }
 .assignment-workflow--v2 .assignment-workflow__progress ol {
   gap: 6px;

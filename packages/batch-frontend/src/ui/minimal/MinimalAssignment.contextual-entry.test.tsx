@@ -93,8 +93,9 @@ describe('V2 assignment intent', () => {
       limit: 20,
     });
     const user = open(linked);
-    await screen.findByText(lesson.title!);
-    expect(screen.getByText(/3:00 PM · 60 min · Scheduled/)).toBeTruthy();
+    const header = await screen.findByRole('link', { name: /^Open the lesson for/ });
+    expect(header.textContent).toContain('3:00 PM');
+    expect(header.textContent).toContain(`${lesson.title} · 60 min · Ended`);
     expect(screen.queryByText('Unsaved changes')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Change student' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Continue assignment' })).toBeNull();
@@ -127,7 +128,7 @@ describe('V2 assignment intent', () => {
     open(linked);
     await screen.findByRole('alert');
     expect(screen.queryByRole('button', { name: 'Continue' })).toBeNull();
-    expect(Boolean(screen.queryByText(lesson.title!))).toBe(
+    expect(Boolean(screen.queryByText(new RegExp(lesson.title!)))).toBe(
       result.studentId === lesson.studentId && result.id === lesson.id,
     );
     expectReadOnly();
@@ -141,7 +142,7 @@ describe('V2 assignment intent', () => {
     const user = open(linked);
     await user.click(await screen.findByRole('button', { name: 'Continue' }));
     await user.click(await screen.findByRole('button', { name: 'Try again' }));
-    await screen.findByText(lesson.title!);
+    await screen.findByText(new RegExp(lesson.title!));
     expect(screen.queryByText('Saving needs attention')).toBeNull();
     expectReadOnly();
   });

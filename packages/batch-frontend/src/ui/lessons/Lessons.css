@@ -1,0 +1,419 @@
+/* One lesson, one shape: lists, the lesson panel, scheduling and the assignment header. */
+.lesson-summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+  color: var(--cs-ink);
+  text-align: left;
+}
+.lesson-tile {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 1px;
+  width: 104px;
+  min-height: 52px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: #e7f4f0;
+  color: #115e59;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+.lesson-tile > span {
+  font-size: 13px;
+  font-weight: 400;
+}
+.lesson-tile > strong {
+  font-size: 16px;
+  font-weight: 600;
+}
+.lesson-tile--work {
+  flex: none;
+  width: 52px;
+}
+.lesson-summary__text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.lesson-summary__text > strong {
+  font-size: 16px;
+  font-weight: 600;
+}
+.lesson-summary__text > span {
+  color: var(--cs-ink-muted);
+  font-size: 14px;
+  font-weight: 400;
+}
+
+.lesson-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--cs-border);
+}
+.business-day .lesson-row:last-child {
+  border-bottom: 0;
+}
+.lesson-row:focus {
+  outline: none;
+}
+.lesson-row .lesson-row__open {
+  display: block;
+  min-width: 0;
+  min-height: 0;
+  padding: 4px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.lesson-row .lesson-row__open:hover {
+  background: var(--cs-control-hover-surface);
+}
+.lesson-row__next {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* The app has one button; surrounding page styles must not restyle it inside this workflow. */
+:is(.lesson-row, .lesson-panel, .lesson-form, .lesson-form__section, .lesson-panel__summary)
+  .product-button {
+  min-height: 42px;
+  padding: 8px 14px;
+  border-radius: 5px;
+  font-size: 15px;
+  font-weight: 600;
+  text-decoration: none;
+}
+:is(.lesson-row, .lesson-panel, .lesson-form, .lesson-form__section) .product-button--primary {
+  border-color: var(--cs-action);
+  background: var(--cs-action);
+  color: #fff;
+}
+:is(.lesson-row, .lesson-panel, .lesson-form, .lesson-form__section) .product-button--secondary {
+  border-color: var(--cs-border);
+  background: var(--cs-surface);
+  color: var(--cs-ink);
+}
+:is(.lesson-row, .lesson-panel, .lesson-form, .lesson-form__section) .product-button--quiet {
+  border-color: transparent;
+  background: transparent;
+  color: var(--cs-action);
+}
+
+.lesson-panel__summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 22px;
+  border-bottom: 1px solid var(--cs-border);
+}
+.lesson-panel__summary > a {
+  flex: none;
+  color: var(--cs-action);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.lesson-panel__section,
+.lesson-form__section {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding: 18px 22px;
+  border-bottom: 1px solid var(--cs-border);
+}
+.lesson-panel__section:last-child {
+  border-bottom: 0;
+}
+:is(.lesson-panel__section, .lesson-form__section) > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+:is(.lesson-panel__section, .lesson-form__section) h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+:is(.lesson-panel__section, .lesson-form__section) > header > span,
+.lesson-form__section > p {
+  margin: 0;
+  color: var(--cs-ink-muted);
+  font-size: 14px;
+}
+.lesson-panel__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.lesson-panel__actions:empty {
+  display: none;
+}
+.lesson-panel .lesson-panel__danger {
+  color: var(--cs-error);
+}
+.lesson-panel__notes {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.lesson-panel__error {
+  margin: 0;
+  padding: 12px 22px;
+  color: var(--cs-error);
+  font-size: 14px;
+}
+:is(.lesson-panel__section, .lesson-form__section) .lesson-panel__error {
+  padding: 0;
+}
+.lesson-panel .lesson-charge-review {
+  margin: 18px 22px;
+}
+
+.lesson-form,
+.lesson-panel__form {
+  display: grid;
+  min-width: 0;
+}
+.lesson-panel__form {
+  gap: 12px;
+}
+:is(.lesson-form, .lesson-panel__form) label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  color: var(--cs-ink);
+  font-size: 14px;
+  font-weight: 500;
+}
+:is(.lesson-form, .lesson-panel__form)
+  :is(input:not([type="checkbox"], [type="radio"]), select, textarea) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  margin: 0;
+  padding: 9px 11px;
+  border: 1px solid #cad7dd;
+  border-radius: 5px;
+  background: var(--cs-surface);
+  box-shadow: none;
+  color: var(--cs-ink);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 400;
+}
+.lesson-panel__form textarea {
+  min-height: 96px;
+  resize: vertical;
+}
+:is(.lesson-form, .lesson-panel__form) .lesson-panel__check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  font-weight: 400;
+}
+.lesson-panel__check input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--cs-action);
+}
+.lesson-form__slot {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 0.7fr);
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.lesson-form__slot + .lesson-form__slot {
+  padding-top: 16px;
+  border-top: 1px solid var(--cs-border);
+}
+.lesson-form__repeat {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.lesson-form__segments {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 6px;
+  background: #eef3f4;
+}
+.lesson-form .lesson-form__segments label {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.lesson-form__segments label:has(:checked) {
+  background: var(--cs-surface);
+  color: var(--cs-action);
+  font-weight: 600;
+}
+.lesson-form__segments label:has(:focus-visible) {
+  outline: 2px solid var(--cs-action);
+  outline-offset: 1px;
+}
+.lesson-form__segments input {
+  position: absolute;
+  opacity: 0;
+}
+.lesson-form__until {
+  grid-column: 1 / 2;
+}
+.lesson-form .lesson-form__add {
+  justify-self: start;
+  padding-inline: 0;
+}
+.lesson-form__email {
+  display: flex;
+  align-items: end;
+  gap: 8px;
+}
+.lesson-form__email > label {
+  flex: 1;
+}
+.lesson-form__submit {
+  position: sticky;
+  bottom: 0;
+  padding: 14px 22px;
+  border-bottom: 1px solid var(--cs-border);
+  background: var(--cs-surface);
+}
+.lesson-form__submit .product-button {
+  width: 100%;
+}
+.lesson-panel__summary .lesson-form__change {
+  flex: none;
+  padding-inline: 0;
+  color: var(--cs-action);
+}
+.lesson-form__search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+  border: 1px solid #cad7dd;
+  border-radius: 5px;
+  color: var(--cs-ink-muted);
+}
+.lesson-form__search:focus-within {
+  outline: 2px solid var(--cs-action);
+  outline-offset: 1px;
+}
+.lesson-form__search input[type="search"] {
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  outline: none;
+  font: inherit;
+}
+.lesson-form__students,
+.lesson-form__submitted {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.lesson-form__section .lesson-form__students button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 52px;
+  padding: 8px 4px;
+  font-size: 16px;
+  border: 0;
+  border-bottom: 1px solid var(--cs-border);
+  border-radius: 0;
+  background: transparent;
+  color: var(--cs-ink);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.lesson-form__section .lesson-form__students button > svg {
+  color: var(--cs-action);
+}
+.lesson-form__section .lesson-form__students button:is(:hover, [aria-busy="true"]) {
+  background: #e7f4f0;
+}
+.lesson-form__submitted {
+  display: grid;
+  gap: 14px;
+}
+.lesson-form__submitted > li {
+  display: grid;
+  gap: 14px;
+  justify-items: start;
+}
+.lesson-summary__text > .lesson-form__outcome[data-state="succeeded"] {
+  color: var(--cs-success);
+}
+.lesson-summary__text > .lesson-form__outcome[data-state="needs_review"] {
+  color: var(--cs-warning);
+}
+
+@media (max-width: 520px) {
+  .lesson-summary {
+    gap: 12px;
+  }
+  .lesson-tile {
+    width: 88px;
+  }
+  .lesson-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  .lesson-row__next {
+    justify-content: flex-start;
+    padding-left: 104px;
+  }
+  .lesson-panel__summary,
+  .lesson-panel__section,
+  .lesson-form__section,
+  .lesson-form__submit {
+    padding-inline: 16px;
+  }
+  .lesson-panel__summary {
+    flex-wrap: wrap;
+  }
+  .lesson-form__slot {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

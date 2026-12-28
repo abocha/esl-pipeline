@@ -3616,9 +3616,13 @@ export const MinimalAssignment: React.FC = () => {
             : undefined
         }
         studentName={
-          studioV2 && activeStep === 'student' && !hasStartedFlow ? null : selectedStudentName
+          studioV2 && activeStep === 'student' && !hasStartedFlow && !linkedLesson
+            ? null
+            : selectedStudentName
         }
         lessonOnly={noHomework}
+        lesson={linkedLesson ?? undefined}
+        timezone={timezone}
         onStepRequest={handleFocusedStepRequest}
         onBack={handleFocusedBack}
         {...(activeStep === 'review' ||
@@ -3729,6 +3733,7 @@ export const MinimalAssignment: React.FC = () => {
                     studentId: scheduleFollowupContext.studentId,
                     lessonId: scheduleFollowupContext.lessonId,
                     lesson: linkedLesson,
+                    lessonInHeader: true,
                     retrying: Boolean(studentConfirmationRequestRef.current),
                     loading: !exactLinkedLesson && !linkedLesson,
                     onRetry: () => setLessonRetry((count) => count + 1),
@@ -3775,7 +3780,7 @@ export const MinimalAssignment: React.FC = () => {
             manualSaving={source.manualTranscriptSaving}
             manualError={source.manualTranscriptError}
             transcriptReady={transcriptReady}
-            lessonSummary={lessonSummary}
+            lessonSummary={studioV2 && linkedLesson ? undefined : lessonSummary}
             manualSource={source.recording?.source === 'manual_transcript'}
             uploading={source.uploading}
             sourcePrepared={Boolean(source.recording || source.transcript)}
