@@ -146,3 +146,30 @@
 .hw-admin [role="alert"] {
   color: #a63228;
 }
+.hw-confirm {
+  margin-top: 1rem;
+  padding: 1rem;
+  border: 1px solid var(--cs-border);
+  border-radius: var(--cs-radius-control);
+  background: var(--cs-surface-muted);
+}
+.hw-confirm p {
+  margin: 0;
+  color: var(--cs-ink);
+}
+.hw-confirm .hw-models {
+  margin-top: 0.85rem;
+}
+.hw-admin .hw-primary {
+  background: var(--cs-action);
+  border-color: var(--cs-action);
+  color: white;
+}
+.hw-admin .hw-notice:empty {
+  display: none;
+}
+.hw-admin .hw-over {
+  margin-top: 0.5rem;
+  color: #825303;
+  font-weight: 600;
+}

@@ -570,7 +570,6 @@ describe('PromptTemplatesPage', () => {
 
   it('requires confirmation before archiving a template and clears the editor after archive', async () => {
     const user = userEvent.setup();
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
     apiMocks.listTemplateContents
       .mockResolvedValueOnce({
         defaultTemplateId: 'hw/default.md',
@@ -584,19 +583,18 @@ describe('PromptTemplatesPage', () => {
     renderPromptTemplatesPage();
     await screen.findByDisplayValue('DEFAULT TEMPLATE');
     await user.click(screen.getByRole('button', { name: /Archive Template/i }));
+    expect(apiMocks.deleteTemplateContent).not.toHaveBeenCalled();
+    const dialog = screen.getByRole('dialog', { name: 'Archive Default Homework?' });
+    await user.click(within(dialog).getByRole('button', { name: 'Archive template' }));
 
     await waitFor(() => {
       expect(apiMocks.deleteTemplateContent).toHaveBeenCalledWith('hw/default.md');
     });
-    expect(confirmSpy).toHaveBeenCalled();
     expect(screen.getByText(/No active assignment templates/i)).toBeTruthy();
-
-    confirmSpy.mockRestore();
   });
 
   it('keeps unsaved edits when template switching is cancelled', async () => {
     const user = userEvent.setup();
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
     renderPromptTemplatesPage();
 
     const editor = (await screen.findByLabelText(/Template content/i)) as HTMLTextAreaElement;
@@ -605,14 +603,17 @@ describe('PromptTemplatesPage', () => {
     fireEvent.change(screen.getByRole('combobox', { name: /Template/i }), {
       target: { value: 'hw/alternate.md' },
     });
+    await user.click(
+      within(screen.getByRole('dialog', { name: 'Discard unsaved changes?' })).getByRole('button', {
+        name: 'Keep editing',
+      }),
+    );
 
     expect((screen.getByRole('combobox', { name: /Template/i }) as HTMLSelectElement).value).toBe(
       'hw/default.md',
     );
     expect(screen.getByDisplayValue('UNSAVED TEMPLATE')).toBeTruthy();
     expect(apiMocks.listTemplateControlPlane).toHaveBeenCalledTimes(1);
-
-    confirmSpy.mockRestore();
   });
 
   it('shows loading errors without clearing the existing editor content', async () => {
@@ -621,7 +622,6 @@ describe('PromptTemplatesPage', () => {
     await screen.findByDisplayValue('DEFAULT TEMPLATE');
 
     apiMocks.listTemplateControlPlane.mockRejectedValueOnce(new Error('Template unavailable'));
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
     fireEvent.change(screen.getByRole('combobox', { name: /Template/i }), {
       target: { value: 'hw/alternate.md' },
     });
@@ -630,8 +630,6 @@ describe('PromptTemplatesPage', () => {
     expect(screen.getByDisplayValue('DEFAULT TEMPLATE')).toBeTruthy();
     await user.click(screen.getByRole('button', { name: /Refresh/i }));
     expect(apiMocks.listTemplateContents).toHaveBeenCalled();
-
-    confirmSpy.mockRestore();
   });
 
   it('does not save stale editor content into a template that failed to load', async () => {
@@ -640,7 +638,6 @@ describe('PromptTemplatesPage', () => {
     await screen.findByDisplayValue('DEFAULT TEMPLATE');
 
     apiMocks.listTemplateControlPlane.mockRejectedValueOnce(new Error('Template unavailable'));
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
     fireEvent.change(screen.getByRole('combobox', { name: /Template/i }), {
       target: { value: 'hw/alternate.md' },
     });
@@ -662,30 +659,25 @@ describe('PromptTemplatesPage', () => {
       'hw/alternate.md',
       'STALE EDIT',
     );
-
-    confirmSpy.mockRestore();
   });
 
   it('keeps unsaved edits when refresh is cancelled', async () => {
     const user = userEvent.setup();
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
     renderPromptTemplatesPage();
 
     const editor = (await screen.findByLabelText(/Template content/i)) as HTMLTextAreaElement;
     await user.clear(editor);
     await user.type(editor, 'UNSAVED BEFORE REFRESH');
     await user.click(screen.getByRole('button', { name: /Refresh/i }));
+    await user.click(screen.getByRole('button', { name: 'Keep editing' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
 
-    expect(confirmSpy).toHaveBeenCalled();
     expect(screen.getByDisplayValue('UNSAVED BEFORE REFRESH')).toBeTruthy();
     expect(apiMocks.listTemplateContents).toHaveBeenCalledTimes(1);
-
-    confirmSpy.mockRestore();
   });
 
   it('does not create and switch templates when unsaved edits are not discarded', async () => {
     const user = userEvent.setup();
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
     renderPromptTemplatesPage();
 
     const editor = (await screen.findByLabelText(/Template content/i)) as HTMLTextAreaElement;
@@ -693,14 +685,12 @@ describe('PromptTemplatesPage', () => {
     await user.type(editor, 'UNSAVED BEFORE CREATE');
     await user.type(screen.getByLabelText(/New template ID/i), 'hw/custom.md');
     await user.click(screen.getByRole('button', { name: /Create Template/i }));
+    await user.click(screen.getByRole('button', { name: 'Keep editing' }));
 
-    expect(confirmSpy).toHaveBeenCalled();
     expect(apiMocks.upsertTemplateContent).not.toHaveBeenCalledWith(
       'hw/custom.md',
       expect.any(String),
     );
     expect(screen.getByDisplayValue('UNSAVED BEFORE CREATE')).toBeTruthy();
-
-    confirmSpy.mockRestore();
   });
 });

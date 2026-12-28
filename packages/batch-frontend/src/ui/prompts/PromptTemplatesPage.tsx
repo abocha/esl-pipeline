@@ -20,6 +20,9 @@ import {
   upsertTemplateContent,
 } from '../../utils/api';
 import { formatTutorTime } from '../../utils/tutor-time';
+import { useAssignmentNavigationGuard } from '../shell/assignment-navigation-guard';
+import { StudioV2Dialog } from '../studio-v2/StudioV2Dialog';
+import { ProductButton } from '../system/ProductButton';
 import { TemplateContentComparison, TemplateControlPlane } from './TemplateControlPlane';
 import './PromptTemplatesPage.css';
 
@@ -51,6 +54,52 @@ Use the runtime blocks in this order:
 - Return an AssignmentV1 object matching the supplied Structured Outputs JSON schema.
 - Use typed fields and preserve the learner and source context.
 `;
+
+type PendingDecision = { kind: 'discard' | 'archive'; resolve: (confirmed: boolean) => void };
+
+function PromptDecisionDialog({
+  kind,
+  templateLabel,
+  dirty,
+  onDecide,
+}: {
+  kind: PendingDecision['kind'];
+  templateLabel: string;
+  dirty: boolean;
+  onDecide: (confirmed: boolean) => void;
+}) {
+  const safeActionRef = useRef<HTMLButtonElement>(null);
+  // The native modal focuses its close button first; start on the non-destructive choice.
+  useEffect(() => safeActionRef.current?.focus(), []);
+  const archive = kind === 'archive';
+  return (
+    <StudioV2Dialog
+      title={archive ? `Archive ${templateLabel}?` : 'Discard unsaved changes?'}
+      onClose={() => onDecide(false)}
+    >
+      <div className="studio-v2-dialog__body">
+        <p>
+          {archive
+            ? `Revision history will be preserved.${dirty ? ' Unsaved edits will be discarded.' : ''}`
+            : `Your edits to ${templateLabel} have not been saved.`}
+        </p>
+        <div className="studio-v2-dialog__actions">
+          <ProductButton
+            ref={safeActionRef}
+            type="button"
+            variant="secondary"
+            onClick={() => onDecide(false)}
+          >
+            {archive ? 'Cancel' : 'Keep editing'}
+          </ProductButton>
+          <ProductButton type="button" variant="danger" onClick={() => onDecide(true)}>
+            {archive ? 'Archive template' : 'Discard changes'}
+          </ProductButton>
+        </div>
+      </div>
+    </StudioV2Dialog>
+  );
+}
 
 type TemplateBusyState =
   'loading' | 'saving' | 'creating' | 'restoring' | 'activating' | 'defaulting' | 'archiving';
@@ -97,9 +146,44 @@ export const PromptTemplatesPage: React.FC = () => {
   const selectedTemplateIsDefault =
     Boolean(selectedTemplateId) && selectedTemplateId === defaultTemplateId;
 
-  const confirmDiscardDirty = useCallback((): boolean => {
-    if (!templateDirty) return true;
-    return window.confirm('Discard unsaved template changes?');
+  const [decision, setDecision] = useState<PendingDecision | null>(null);
+  const decisionRef = useRef<PendingDecision | null>(null);
+  const templateDirtyRef = useRef(templateDirty);
+  templateDirtyRef.current = templateDirty;
+
+  const askDecision = useCallback((kind: PendingDecision['kind']): Promise<boolean> => {
+    if (decisionRef.current) return Promise.resolve(false);
+    return new Promise<boolean>((resolve) => {
+      decisionRef.current = { kind, resolve };
+      setDecision(decisionRef.current);
+    });
+  }, []);
+
+  const settleDecision = useCallback((confirmed: boolean) => {
+    const pending = decisionRef.current;
+    decisionRef.current = null;
+    setDecision(null);
+    pending?.resolve(confirmed);
+  }, []);
+
+  useEffect(() => () => decisionRef.current?.resolve(false), []);
+
+  const confirmDiscardDirty = useCallback(
+    async (): Promise<boolean> => !templateDirtyRef.current || askDecision('discard'),
+    [askDecision],
+  );
+
+  // Workspace links, history navigation and logout all consult this guard through the shell.
+  useAssignmentNavigationGuard(confirmDiscardDirty);
+
+  useEffect(() => {
+    if (!templateDirty) return;
+    const keepDraft = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', keepDraft);
+    return () => window.removeEventListener('beforeunload', keepDraft);
   }, [templateDirty]);
 
   const loadTemplate = useCallback(
@@ -248,12 +332,10 @@ export const PromptTemplatesPage: React.FC = () => {
     void loadTemplates();
   }, [loadTemplates]);
 
-  const handleSelectedTemplateChange = (event: React.ChangeEvent<HTMLSelectElement>) => {
+  const handleSelectedTemplateChange = async (event: React.ChangeEvent<HTMLSelectElement>) => {
     const nextTemplateId = event.target.value;
     if (nextTemplateId === selectedTemplateId) return;
-    if (!confirmDiscardDirty()) {
-      return;
-    }
+    if (!(await confirmDiscardDirty())) return;
 
     setSuccess(null);
     void loadTemplate(nextTemplateId, { commitSelection: true });
@@ -265,7 +347,7 @@ export const PromptTemplatesPage: React.FC = () => {
       setError('Template ID is required.');
       return;
     }
-    if (!confirmDiscardDirty()) return;
+    if (!(await confirmDiscardDirty())) return;
 
     setBusy('creating');
     setError(null);
@@ -324,7 +406,7 @@ export const PromptTemplatesPage: React.FC = () => {
 
   const handleRestoreRevision = async (revisionId: string) => {
     if (!selectedTemplateId) return;
-    if (!confirmDiscardDirty()) return;
+    if (!(await confirmDiscardDirty())) return;
 
     setBusy('restoring');
     setError(null);
@@ -352,7 +434,7 @@ export const PromptTemplatesPage: React.FC = () => {
 
   const handleActivateRevision = async (revisionId: string) => {
     if (!selectedTemplateId) return;
-    if (!confirmDiscardDirty()) return;
+    if (!(await confirmDiscardDirty())) return;
 
     setBusy('activating');
     setError(null);
@@ -371,7 +453,7 @@ export const PromptTemplatesPage: React.FC = () => {
 
   const handleImportAndActivate = async () => {
     if (!selectedTemplateId || isBusy) return;
-    if (!confirmDiscardDirty()) return;
+    if (!(await confirmDiscardDirty())) return;
     setBusy('activating');
     setError(null);
     setSuccess(null);
@@ -397,9 +479,7 @@ export const PromptTemplatesPage: React.FC = () => {
 
   const handleArchiveTemplate = async () => {
     if (!selectedTemplateId) return;
-    if (!window.confirm(`Archive ${selectedTemplateId}? Revision history will be preserved.`)) {
-      return;
-    }
+    if (!(await askDecision('archive'))) return;
 
     const archivedId = selectedTemplateId;
     setBusy('archiving');
@@ -484,8 +564,8 @@ export const PromptTemplatesPage: React.FC = () => {
   const isBusy = busy !== null || listLoading;
   const hasTemplates = templates.length > 0;
 
-  const handleRefresh = () => {
-    if (!confirmDiscardDirty()) return;
+  const handleRefresh = async () => {
+    if (!(await confirmDiscardDirty())) return;
     void loadTemplates(selectedTemplateId, { refreshing: true });
   };
 
@@ -500,7 +580,7 @@ export const PromptTemplatesPage: React.FC = () => {
         <button
           type="button"
           className="prompt-templates-secondary"
-          onClick={handleRefresh}
+          onClick={() => void handleRefresh()}
           disabled={isBusy}
         >
           {listLoading ? 'Refreshing...' : 'Refresh'}
@@ -519,7 +599,7 @@ export const PromptTemplatesPage: React.FC = () => {
                 Template
                 <select
                   value={selectedTemplateId}
-                  onChange={handleSelectedTemplateChange}
+                  onChange={(event) => void handleSelectedTemplateChange(event)}
                   disabled={isBusy}
                 >
                   {templates.map((template) => (
@@ -748,6 +828,14 @@ export const PromptTemplatesPage: React.FC = () => {
           </section>
         </div>
       </div>
+      {decision ? (
+        <PromptDecisionDialog
+          kind={decision.kind}
+          templateLabel={selectedTemplateLabel || 'this template'}
+          dirty={templateDirty}
+          onDecide={settleDecision}
+        />
+      ) : null}
     </section>
   );
 };

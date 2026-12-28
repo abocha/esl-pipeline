@@ -308,6 +308,11 @@ not resubmit the generation. A successful result follows the normal typed draft 
 Admins open Administration → Homework (`/admins`) for the global model switch, recent runs and
 organization quota. The prompt editor stays at `/admin/prompts`. The dev-only mock-auth scenario
 `/admins?sandboxScenario=homework-admin` uses synthetic data and resets the switch on reload.
+Choosing another model opens an inline confirmation that names both models and that the switch
+applies to every user; Cancel has initial focus and Escape closes it. If the switch response is
+lost, the page re-reads and shows the model the server saved. Quota groups show «Нет данных» unless
+OpenAI reported figures, a failed quota request is reported separately from OpenAI being
+unavailable, and a group above its daily limit shows the excess.
 
 ## Assignment material (Step 3)
 
@@ -497,6 +502,9 @@ Unimported shipped content offers **Import & activate** in one click. The backen
 asset and performs the import and normal activation. Success refreshes active/shipped state and
 history. Failure also refreshes persisted state and shows an actionable error; an imported draft
 remains available for explicit activation if only the import completed.
+Unsaved editor content is protected by a product dialog (**Keep editing** focused) before template
+switching, refresh, create, restore, activation, workspace navigation, router history and logout,
+and by the browser's leave prompt on reload or tab close. Archive asks in the same dialog style.
 
 ## Validation
 
