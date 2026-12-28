@@ -107,6 +107,17 @@ describe('PromptTemplatesPage unsaved draft protection', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe('/admins'));
   });
 
+  it('does not ask when the active Prompts link keeps the page and its draft', async () => {
+    const user = userEvent.setup();
+    const router = renderInShell();
+    await editDraft(user);
+
+    await user.click(screen.getByRole('link', { name: 'Prompts' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/admin/prompts'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByDisplayValue('UNSAVED DRAFT')).toBeTruthy();
+  });
+
   it('leaves without a prompt when there is no draft', async () => {
     const user = userEvent.setup();
     const router = renderInShell();

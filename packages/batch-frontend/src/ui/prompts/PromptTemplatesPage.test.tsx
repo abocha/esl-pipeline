@@ -552,6 +552,29 @@ describe('PromptTemplatesPage', () => {
     expect(apiMocks.listTemplateControlPlane).toHaveBeenCalled();
   });
 
+  it.each(['hw/default.md', '/hw/./default.md ', 'hw\\default.md'])(
+    'does not create over the existing template ID %j',
+    async (templateId) => {
+      const user = userEvent.setup();
+      renderPromptTemplatesPage();
+      await screen.findByDisplayValue('DEFAULT TEMPLATE');
+
+      const input = screen.getByLabelText(/New template ID/i);
+      await user.type(input, templateId);
+      const create = screen.getByRole('button', { name: /Create Template/i }) as HTMLButtonElement;
+
+      expect(create.disabled).toBe(true);
+      expect(input.getAttribute('aria-invalid')).toBe('true');
+      expect(input.getAttribute('aria-describedby')).toBe('prompt-template-id-exists');
+      expect(screen.getByText(/This ID is already in use/)).toBeTruthy();
+      await user.clear(input);
+      await user.type(input, 'hw/new.md');
+      expect(create.disabled).toBe(false);
+      expect(screen.queryByText(/This ID is already in use/)).toBeNull();
+      expect(apiMocks.upsertTemplateContent).not.toHaveBeenCalled();
+    },
+  );
+
   it('restores and activates revisions from the revision list', async () => {
     const user = userEvent.setup();
     renderPromptTemplatesPage();

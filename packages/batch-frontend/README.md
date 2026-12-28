@@ -509,6 +509,9 @@ leave prompt on reload or tab close. Activate, Restore, Import & activate, Make 
 change what new prompt packages or new assignments use, so each asks first in one dialog (Cancel
 focused) that names the revision or template and notes when unsaved edits would be discarded.
 Inspect, Load older revisions and Save do not ask; the editor already states that saving activates.
+Create is disabled for an ID already in the loaded catalog, hidden entries included, because saving
+the starter to an existing ID would replace its active content. Following the active Prompts link
+does not ask, since the page and its draft stay mounted.
 The `prompt-editor` sandbox scenario handles Activate and Restore with backend-like history.
 
 ## Validation

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 
 import type { TemplateControlPlaneDto } from '@esl-pipeline/contracts';
 
@@ -107,6 +108,18 @@ function getRevisionLabel(revision: TemplateRevisionSummaryResponse): string {
   return revision.versionLabel || `v${revision.versionNumber ?? '?'}`;
 }
 
+/** Client mirror of the backend's template ID normalization, used only to warn before overwriting. */
+function normalizeTemplateIdForComparison(id: string): string {
+  const raw = id.replaceAll('\\', '/').replace(/^\/+/, '').trim();
+  const segments: string[] = [];
+  for (const segment of raw.split('/')) {
+    if (segment === '' || segment === '.') continue;
+    if (segment === '..' && segments.length && segments.at(-1) !== '..') segments.pop();
+    else segments.push(segment);
+  }
+  return `${segments.join('/')}${raw.endsWith('/') && segments.length ? '/' : ''}`;
+}
+
 function getErrorMessage(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
 }
@@ -115,6 +128,8 @@ export const PromptTemplatesPage: React.FC = () => {
   const timezone = useWorkspaceTimezone();
   const formatDateTime = (value?: string | null) => formatTutorTime(value, timezone);
   const [templates, setTemplates] = useState<TemplateContentOption[]>([]);
+  // Includes templates this page hides, so Create cannot silently replace them.
+  const [catalogTemplateIds, setCatalogTemplateIds] = useState<ReadonlySet<string>>(new Set());
   const [defaultTemplateId, setDefaultTemplateId] = useState<string | null>(null);
   const [selectedTemplateId, setSelectedTemplateId] = useState('');
   const [newTemplateId, setNewTemplateId] = useState('');
@@ -200,8 +215,15 @@ export const PromptTemplatesPage: React.FC = () => {
   };
   const replacing = () => (activeLabel() ? ` instead of ${activeLabel()}` : '');
 
+  const pathnameRef = useRef('');
+  pathnameRef.current = useLocation().pathname;
   // Workspace links, history navigation and logout all consult this guard through the shell.
-  useAssignmentNavigationGuard(confirmDiscardDirty);
+  // Following the active Prompts link keeps this page and its draft, so it needs no decision.
+  const confirmLeave = useCallback(
+    async (nextPathname?: string) => nextPathname === pathnameRef.current || confirmDiscardDirty(),
+    [confirmDiscardDirty],
+  );
+  useAssignmentNavigationGuard(confirmLeave);
 
   useEffect(() => {
     if (!templateDirty) return;
@@ -329,6 +351,9 @@ export const PromptTemplatesPage: React.FC = () => {
         }
         setDefaultTemplateId(response.defaultTemplateId ?? null);
         setTemplates(nextTemplates);
+        setCatalogTemplateIds(
+          new Set(response.items.map((item) => normalizeTemplateIdForComparison(item.templateId))),
+        );
 
         if (nextSelected && options.loadSelectedTemplate !== false) {
           const state = response.items.find((item) => item.templateId === nextSelected);
@@ -368,12 +393,18 @@ export const PromptTemplatesPage: React.FC = () => {
     void loadTemplate(nextTemplateId, { commitSelection: true });
   };
 
+  const newTemplateExists =
+    newTemplateId.trim() !== '' &&
+    catalogTemplateIds.has(normalizeTemplateIdForComparison(newTemplateId));
+
   const handleCreateTemplate = async () => {
     const templateId = newTemplateId.trim();
     if (!templateId) {
       setError('Template ID is required.');
       return;
     }
+    // Saving to an existing ID would replace its active content with the starter scaffold.
+    if (newTemplateExists) return;
     if (!(await confirmDiscardDirty())) return;
 
     setBusy('creating');
@@ -696,13 +727,21 @@ export const PromptTemplatesPage: React.FC = () => {
                 onChange={(event) => setNewTemplateId(event.target.value)}
                 placeholder="hw/custom-template.md"
                 disabled={isBusy}
+                aria-invalid={newTemplateExists || undefined}
+                aria-describedby={newTemplateExists ? 'prompt-template-id-exists' : undefined}
               />
             </label>
+            {newTemplateExists ? (
+              <p id="prompt-template-id-exists" className="prompt-templates-field-error">
+                This ID is already in use. Choose another ID; to change that template, edit it
+                instead.
+              </p>
+            ) : null}
             <button
               type="button"
               className="prompt-templates-primary"
               onClick={() => void handleCreateTemplate()}
-              disabled={isBusy || !newTemplateId.trim()}
+              disabled={isBusy || !newTemplateId.trim() || newTemplateExists}
             >
               {busy === 'creating' ? 'Creating...' : 'Create Template'}
             </button>

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
@@ -72,6 +74,16 @@ describe('HomeworkAdmin model switch', () => {
     expect(screen.getByRole('button', { name: 'Astra 6.3' }).getAttribute('aria-pressed')).toBe(
       'true',
     );
+  });
+
+  it('keeps an empty status live region in the accessibility tree', async () => {
+    renderAdmin();
+    await modelButton('Sol 6.1');
+    expect(screen.getByRole('status').textContent).toBe('');
+    const css = readFileSync(join(process.cwd(), 'src/ui/HomeworkAdmin.css'), 'utf8');
+    const emptyNotice = css.match(/\.hw-notice:empty\s*\{([^}]*)\}/)?.[1] ?? '';
+    expect(emptyNotice).toContain('clip-path: inset(50%)');
+    expect(emptyNotice).not.toMatch(/display:\s*none|visibility:\s*hidden/);
   });
 
   it('switches after confirmation and announces the result', async () => {

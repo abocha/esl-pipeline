@@ -165,8 +165,15 @@
   border-color: var(--cs-action);
   color: white;
 }
+/* Keep the live region in the accessibility tree while it has nothing to announce. */
 .hw-admin .hw-notice:empty {
-  display: none;
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 .hw-admin .hw-over {
   margin-top: 0.5rem;
