@@ -334,7 +334,7 @@
 .sm-footer small {
   flex: 1 1 10rem;
 }
-.sm-footer .studio-v2-discard {
+.sm-footer .discard-changes-prompt {
   flex: 1;
 }
 .sm-footer .product-button {

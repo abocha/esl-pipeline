@@ -568,12 +568,16 @@ describe('StudentScheduleBillingPage', () => {
     fireEvent.change(within(dialog).getByLabelText('Default duration (minutes)'), {
       target: { value: '90' },
     });
+    within(dialog).getByLabelText('Scheduling notes').focus();
     vi.spyOn(dialog, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 100, 200, 200));
     fireEvent(dialog, new MouseEvent('pointerdown', { bubbles: true, clientX: 50, clientY: 150 }));
     fireEvent.click(dialog, { clientX: 50, clientY: 150 });
     const keepEditing = within(dialog).getByRole('button', { name: 'Keep editing' });
     expect(document.activeElement).toBe(keepEditing);
     fireEvent.click(keepEditing);
+    expect(document.activeElement).toBe(
+      within(dialog).getByLabelText('Default duration (minutes)'),
+    );
     expect(
       (within(dialog).getByLabelText('Default duration (minutes)') as HTMLInputElement).value,
     ).toBe('90');

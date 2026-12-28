@@ -11,8 +11,8 @@ import { MaterialFilters } from '../MaterialFilters';
 import { MaterialIcon } from '../MaterialIcon';
 import { allMaterials, categoryNames, materialSource, queryMaterials } from '../materialLibrary';
 import type { StudentMaterial } from '../studentPortalData';
-import { DiscardChangesPrompt } from '../studio-v2/DiscardChangesPrompt';
 import { StudioV2Dialog } from '../studio-v2/StudioV2Dialog';
+import { DiscardChangesPrompt } from '../system/DiscardChangesPrompt';
 import { LoadingPlaceholder } from '../system/LoadingPlaceholder';
 import { ProductButton } from '../system/ProductButton';
 import './StudentMaterialsPage.css';
@@ -421,13 +421,6 @@ function Composer({
         onSubmit={save}
         onFocus={(event) => {
           if (!paused) lastFocus.current = event.target;
-        }}
-        onKeyDown={(event) => {
-          if (event.key !== 'Escape') return;
-          // Chrome closes a dialog itself after repeated Escape presses, even if cancel is prevented.
-          event.preventDefault();
-          if (discarding) setDiscarding(false);
-          else requestClose();
         }}
       >
         <fieldset disabled={paused || Boolean(unclear)} className="sm-fields">

@@ -190,8 +190,8 @@ Canonical behavior and current status live in:
     checks. `/students/student-cora/materials` is empty. Add `?sandboxScenario=materials-errors` to
     rehearse, in order: a failed load; a save that is stored but whose response and follow-up check
     are lost; a save that is stored only after the follow-up check; and a save followed by a failed
-    refresh. `step-one-slow` shows the loading state. The sandbox does not cover the learner portal,
-    storage or authorization.
+    refresh. `step-one-slow` shows the loading state. The sandbox does not cover the learner portal
+    (use the separate portal preview below), storage or authorization.
   - Sandbox scenarios are allow-listed through `sandboxScenario`; unknown values use the default:
     - With `VITE_CALM_STUDIO_V2=true`, open
       `/students/student-alex/schedule?sandboxScenario=calendar-setup#teaching-calendar` to try the
@@ -258,8 +258,11 @@ Canonical behavior and current status live in:
   edits. Cancel and failed saves retain the editor; draft saves remain drafts. Candidate-review
   text requires explicit discard or completion in Learning. In-flight writes must finish before
   leaving. This does not redesign student-page content or change backend ownership.
-- Closing the profile editor, Add student, a credit adjustment or Learner booking settings with
-  unsaved edits asks **Keep editing** or **Discard changes** (`ui/system/DiscardChangesPrompt`).
+- Closing the profile editor, Add student, a credit adjustment, lesson or lesson-default edits, the
+  Materials dialog or Learner booking settings with unsaved edits asks **Keep editing** or
+  **Discard changes** (`ui/system/DiscardChangesPrompt`). Escape in that prompt keeps editing. A
+  material whose save is unclear closes to the refreshed list with a warning instead. An unfinished
+  billing entry is kept when its dialog closes; discarding it after an unclear save refreshes billing first.
   Suggestion edits and calendar scheduling drafts are kept when their drawer closes, without
   asking. Discarding profile edits after **Keep my edits** also restores their original version
   baseline, so an older profile cannot be saved over a newer one. `StudioV2Dialog` and

@@ -43,8 +43,8 @@ import {
   isUpcomingScheduledLesson,
   useCalendarLessonCancellation,
 } from '../calendar/useCalendarLessonCancellation';
-import { DiscardChangesPrompt } from '../studio-v2/DiscardChangesPrompt';
 import { StudioV2Dialog } from '../studio-v2/StudioV2Dialog';
+import { DiscardChangesPrompt } from '../system/DiscardChangesPrompt';
 import { LoadingPlaceholder, PageLoading } from '../system/LoadingPlaceholder';
 import { ProductButton } from '../system/ProductButton';
 import { lessonChargeLabel, lessonHasEnded, useLessonChargeReview } from './LessonChargeReview';

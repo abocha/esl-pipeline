@@ -5,7 +5,10 @@ import './DiscardChangesPrompt.css';
 
 const FIELDS = 'input:not(:disabled), select:not(:disabled), textarea:not(:disabled)';
 
-/** Asks inside the open form, and puts the tutor back in a field when they keep editing. */
+/**
+ * Asks inside the open form, and puts the tutor back in a field when they keep editing.
+ * `onKeepEditing` runs last, so a caller can choose a different field.
+ */
 export function DiscardChangesPrompt({
   label,
   onKeepEditing,
@@ -41,7 +44,19 @@ export function DiscardChangesPrompt({
   };
 
   return (
-    <div ref={promptRef} className="discard-changes-prompt" role="group" aria-label={label}>
+    <div
+      ref={promptRef}
+      className="discard-changes-prompt"
+      role="group"
+      aria-label={label}
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape') return;
+        // Answers the question instead of asking the dialog to close again.
+        event.preventDefault();
+        // A held key must not flick between the form and the question.
+        if (!event.repeat) keepEditing();
+      }}
+    >
       <strong>Discard unsaved changes?</strong>
       <div className="discard-changes-prompt__actions">
         <ProductButton ref={keepEditingRef} type="button" variant="secondary" onClick={keepEditing}>
