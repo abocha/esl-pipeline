@@ -84,7 +84,7 @@ describe('ProfileUpdatesDialog', () => {
     );
     const undo = await screen.findByRole('button', { name: 'Undo Prefers short review loops' });
     const row = undo.closest('li')!;
-    expect(within(row).getByText('New')).toBeTruthy();
+    expect(within(row).getByText('Applied')).toBeTruthy();
     expect(
       within(within(row).getByRole('region', { name: 'Before' })).getByText('Likes examples'),
     ).toBeTruthy();

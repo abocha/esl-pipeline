@@ -62,7 +62,7 @@ export function ProfileUpdatesDialog({
         setActiveHead(result.activeRevisionId);
         setCursor(result.nextCursor);
       } catch {
-        if (request === generation.current) setError('Profile updates unavailable.');
+        if (request === generation.current) setError('Automatic updates unavailable.');
       } finally {
         if (request === generation.current) setLoading(false);
       }
@@ -133,10 +133,10 @@ export function ProfileUpdatesDialog({
       }}
     >
       <header>
-        <h2 id="profile-updates-title">{evidenceItem ? 'Lesson evidence' : 'Profile updates'}</h2>
+        <h2 id="profile-updates-title">{evidenceItem ? 'Lesson evidence' : 'Automatic updates'}</h2>
         <button
           type="button"
-          aria-label="Close profile updates"
+          aria-label="Close automatic updates"
           disabled={Boolean(busyId)}
           onClick={dismiss}
         >
@@ -191,7 +191,7 @@ export function ProfileUpdatesDialog({
                 <div className="profile-updates-item-heading">
                   <strong>{fieldLabels[item.field]}</strong>
                   <span className={`profile-updates-tag profile-updates-tag--${item.status}`}>
-                    {item.status === 'undone' ? 'Undone' : 'New'}
+                    {item.status === 'undone' ? 'Undone' : 'Applied'}
                   </span>
                   <time dateTime={item.appliedAt}>{formatTutorTime(item.appliedAt, timezone)}</time>
                 </div>
