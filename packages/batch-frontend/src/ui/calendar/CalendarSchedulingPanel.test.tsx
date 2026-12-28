@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -31,7 +31,17 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock('../../utils/api', () => api);
 vi.mock('./LearnerBookingSettings', () => ({
-  LearnerBookingSettings: () => <p>Learner booking settings</p>,
+  LearnerBookingSettings: ({ onEditsChange }: { onEditsChange?: (edits: string) => void }) => (
+    <>
+      <p>Learner booking settings</p>
+      <button type="button" onClick={() => onEditsChange?.('unsaved')}>
+        Edit booking
+      </button>
+      <button type="button" onClick={() => onEditsChange?.('saving')}>
+        Save booking
+      </button>
+    </>
+  ),
 }));
 const refreshLedger = vi.fn().mockResolvedValue(undefined);
 const child = (id: string, slotIndex: number, state = 'succeeded') => ({
@@ -182,6 +192,76 @@ describe('Google Calendar scheduling panel', () => {
     );
     expect(api.createCalendarSetup).not.toHaveBeenCalled();
   });
+  it('asks before a view switch or close drops booking edits, and waits for a save', async () => {
+    render(
+      <StudioV2Provider enabled>
+        <CalendarSchedulingPanel {...props} />
+      </StudioV2Provider>,
+    );
+    await screen.findByText('Up to date');
+    fireEvent.click(screen.getByRole('button', { name: /Manage/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit booking' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Schedule lesson' }));
+    expect(screen.getByRole('group', { name: 'Unsaved booking settings' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
+    expect(screen.getByText('Learner booking settings')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Schedule lesson' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
+    expect(screen.getByLabelText('Invitation title')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Calendar settings' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save booking' }));
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Close dialog' }).disabled).toBe(
+      true,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Schedule lesson' }));
+    expect(screen.getByText('Learner booking settings')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit booking' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('holds an issue link until booking edits are kept or discarded', async () => {
+    api.getCalendarSchedulingStatus.mockResolvedValue({
+      state: 'needs_attention',
+      errorCode: 'lesson_attention_required',
+      operations: [],
+      issues: {
+        items: [
+          {
+            id: 'lesson-2',
+            studentId: 'student-2',
+            studentName: 'Jordan',
+            kind: 'lesson',
+            startsAt: '2026-11-02T08:00:00Z',
+            errorCode: 'invitation_declined',
+            eventUrl: null,
+          },
+        ],
+        hasMore: false,
+      },
+    });
+    const Location = () => <output>{useLocation().pathname}</output>;
+    render(
+      <MemoryRouter initialEntries={['/start']}>
+        <Location />
+        <StudioV2Provider enabled>
+          <CalendarSchedulingPanel {...props} />
+        </StudioV2Provider>
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Review calendar issues' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit booking' }));
+    fireEvent.click(screen.getByRole('link', { name: 'Open lesson' }));
+    expect(screen.getByText('/start')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
+    expect(screen.getByText('/students/student-2/schedule')).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
   it('opens the v2 event picker directly and links only the chosen event', async () => {
     api.getCalendarUnlinkedEvents.mockResolvedValue({
       events: [

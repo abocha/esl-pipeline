@@ -33,6 +33,7 @@ import {
 import { formatTutorTime } from '../../utils/tutor-time';
 import { useStudioV2 } from '../studio-v2/StudioV2Context';
 import { StudioV2Dialog } from '../studio-v2/StudioV2Dialog';
+import { DiscardChangesPrompt } from '../system/DiscardChangesPrompt';
 import { LoadingPlaceholder, PageLoading } from '../system/LoadingPlaceholder';
 import { LearningLessonContext } from './LearningLessonContext';
 import { LessonTranscriptDisclosure } from './LessonTranscriptDisclosure';
@@ -716,7 +717,11 @@ export const StudentLearningPage: React.FC = () => {
   const [comparisonOpen, setComparisonOpen] = useState(false);
   const [comparisonBusy, setComparisonBusy] = useState(false);
   const [comparisonError, setComparisonError] = useState<string | null>(null);
-  const [draftNeedsSave, setDraftNeedsSave] = useState(false);
+  // "Keep my edits" moves those edits onto the newest version; discarding them must undo the move.
+  const [keptEditsBase, setKeptEditsBase] = useState<{
+    activeRevisionId: string | null | undefined;
+  } | null>(null);
+  const draftNeedsSave = keptEditsBase !== null && currentRevision?.status === 'draft';
   const [updatesOpen, setUpdatesOpen] = useState(false);
   const profileRefreshRequestRef = useRef(0);
 
@@ -832,7 +837,7 @@ export const StudentLearningPage: React.FC = () => {
     setComparisonOpen(false);
     setComparisonError(null);
     setComparisonBusy(false);
-    setDraftNeedsSave(false);
+    setKeptEditsBase(null);
     setUpdatesOpen(false);
     setEditing(false);
     setProfilePanel(null);
@@ -868,7 +873,7 @@ export const StudentLearningPage: React.FC = () => {
   }, [approvedCandidateIdsReadyForPromotion]);
 
   useEffect(() => {
-    if (!profileDirty && !draftNeedsSave) return undefined;
+    if (!profileDirty && !draftNeedsSave && !reviewDirty) return undefined;
 
     const beforeUnloadHandler = (event: BeforeUnloadEvent) => {
       event.preventDefault();
@@ -877,7 +882,7 @@ export const StudentLearningPage: React.FC = () => {
 
     window.addEventListener('beforeunload', beforeUnloadHandler);
     return () => window.removeEventListener('beforeunload', beforeUnloadHandler);
-  }, [profileDirty, draftNeedsSave]);
+  }, [profileDirty, draftNeedsSave, reviewDirty]);
 
   const isCurrentPageLoadRequest = useCallback(
     (requestId: number) => latestPageLoadRequestRef.current === requestId,
@@ -916,7 +921,7 @@ export const StudentLearningPage: React.FC = () => {
         setBufferActiveRevisionId(activeRevisionId);
         setComparisonOpen(false);
       }
-      setDraftNeedsSave(false);
+      setKeptEditsBase(null);
       return revision;
     },
     [isCurrentPageLoadRequest, latestProfile],
@@ -988,7 +993,7 @@ export const StudentLearningPage: React.FC = () => {
             (!revision.baseActiveRevisionKnown ||
               revision.baseActiveRevisionId !== profile.activeRevisionId),
         );
-        setDraftNeedsSave(false);
+        setKeptEditsBase(null);
       } catch (error) {
         if (!isCurrentPageLoadRequest(requestId)) {
           return;
@@ -1307,7 +1312,7 @@ export const StudentLearningPage: React.FC = () => {
       setProfileForm(form);
       setLoadedProfileForm(form);
       setProfileLegacyNotice(null);
-      setDraftNeedsSave(false);
+      setKeptEditsBase(null);
       setComparisonOpen(false);
       const revisions = await listProfileRevisions(profileStudentId, {
         limit: 25,
@@ -1360,6 +1365,15 @@ export const StudentLearningPage: React.FC = () => {
     }
   };
 
+  const discardProfileEdits = () => {
+    setProfileForm(loadedProfileForm);
+    if (keptEditsBase) {
+      // Otherwise the older content still on the page could be saved over the newer version.
+      setBufferActiveRevisionId(keptEditsBase.activeRevisionId);
+      setKeptEditsBase(null);
+    }
+  };
+
   useStudentPageEdits({
     dirty: profileDirty || draftNeedsSave || reviewDirty,
     busy:
@@ -1374,8 +1388,7 @@ export const StudentLearningPage: React.FC = () => {
             )
         : undefined,
     discard: () => {
-      setProfileForm(loadedProfileForm);
-      setDraftNeedsSave(false);
+      discardProfileEdits();
       setProfileCandidateDrafts({});
       setProfileCandidatePromotionNote('');
     },
@@ -1505,7 +1518,7 @@ export const StudentLearningPage: React.FC = () => {
       setBufferActiveRevisionId(restored.activeRevisionId);
       setLatestProfile(restored);
       setComparisonOpen(false);
-      setDraftNeedsSave(false);
+      setKeptEditsBase(null);
       const revisions = await listProfileRevisions(profileStudentId, {
         limit: 25,
         offset: 0,
@@ -1588,7 +1601,7 @@ export const StudentLearningPage: React.FC = () => {
         setBufferActiveRevisionId(
           revision.baseActiveRevisionKnown ? revision.baseActiveRevisionId : undefined,
         );
-        setDraftNeedsSave(false);
+        setKeptEditsBase(null);
       }
       const revisions = await listProfileRevisions(studentId, {
         limit: 25,
@@ -1807,13 +1820,13 @@ export const StudentLearningPage: React.FC = () => {
     setProfilePanel('suggestions');
   };
   const discardEditorChanges = () => {
-    setProfileForm(loadedProfileForm);
+    discardProfileEdits();
     setConfirmDiscard(false);
     setEditing(false);
     setProfileError(null);
   };
   const closeEditor = () => {
-    if (profileDirty) setConfirmDiscard(true);
+    if (profileDirty || draftNeedsSave) setConfirmDiscard(true);
     else discardEditorChanges();
   };
   const unresolvedIssues = latestSnapshot?.unresolvedIssues ?? [];
@@ -2366,8 +2379,10 @@ export const StudentLearningPage: React.FC = () => {
                   className="workspace-secondary-btn"
                   disabled={profileBusy !== null}
                   onClick={() => {
+                    setKeptEditsBase(
+                      (base) => base ?? { activeRevisionId: bufferActiveRevisionId },
+                    );
                     setBufferActiveRevisionId(latestProfile.activeRevisionId);
-                    setDraftNeedsSave(currentRevision?.status === 'draft');
                     setComparisonOpen(false);
                     setProfileError(null);
                   }}
@@ -2390,7 +2405,7 @@ export const StudentLearningPage: React.FC = () => {
                       ),
                     );
                     setBufferActiveRevisionId(latestProfile.activeRevisionId);
-                    setDraftNeedsSave(false);
+                    setKeptEditsBase(null);
                     setComparisonOpen(false);
                     setProfileDraftDiffBase(null);
                     setProfileError(null);
@@ -2704,29 +2719,14 @@ export const StudentLearningPage: React.FC = () => {
             {profileFields}
             <footer className="student-learning-editor-footer">
               {confirmDiscard ? (
-                <div
-                  className="student-v2-discard"
-                  role="group"
-                  aria-label="Unsaved profile changes"
-                >
-                  <strong>Discard unsaved changes?</strong>
-                  <div className="studio-v2-dialog__actions">
-                    <button
-                      type="button"
-                      className="product-button product-button--secondary"
-                      onClick={() => setConfirmDiscard(false)}
-                    >
-                      Keep editing
-                    </button>
-                    <button
-                      type="button"
-                      className="product-button product-button--danger"
-                      onClick={discardEditorChanges}
-                    >
-                      Discard changes
-                    </button>
-                  </div>
-                </div>
+                <DiscardChangesPrompt
+                  label="Unsaved profile changes"
+                  onKeepEditing={() => setConfirmDiscard(false)}
+                  onDiscard={() => {
+                    setComparisonOpen(false);
+                    discardEditorChanges();
+                  }}
+                />
               ) : (
                 <>
                   {profileDirty && <strong>Unsaved profile changes</strong>}

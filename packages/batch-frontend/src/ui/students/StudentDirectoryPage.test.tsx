@@ -267,6 +267,25 @@ describe('StudentDirectoryPage', () => {
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add student' }));
   });
 
+  it('asks before dropping a typed new student and keeps the text when editing continues', async () => {
+    const user = userEvent.setup();
+    renderDirectory();
+    await user.click(screen.getByRole('button', { name: 'Add student' }));
+    await user.type(screen.getByRole('textbox', { name: 'Student Name' }), 'Nadia');
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('group', { name: 'Unsaved new student' })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Keep editing' }));
+    const name = screen.getByRole<HTMLInputElement>('textbox', { name: 'Student Name' });
+    expect(name.value).toBe('Nadia');
+    expect(document.activeElement).toBe(name);
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await user.click(screen.getByRole('button', { name: 'Discard changes' }));
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add student' }));
+    expect(apiMocks.createStudentProfile).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Add student' }));
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Student Name' }).value).toBe('');
+  });
+
   it('opens billing after creating a name-only student', async () => {
     const user = userEvent.setup();
     apiMocks.createStudentProfile.mockResolvedValue({ id: 'student-sam', student: 'Sam' });

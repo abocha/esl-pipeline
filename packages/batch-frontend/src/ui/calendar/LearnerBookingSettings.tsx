@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import apiClient, { buildApiProxyPath } from '../../utils/api-client';
 import { dateInputInTimezone } from '../../utils/scheduling-time';
@@ -26,6 +26,7 @@ type Policy = {
   conflictSelectionNeedsReview: boolean;
   connectionId: string | null;
 };
+export type BookingEdits = 'none' | 'unsaved' | 'saving';
 type Calendar = { id: string; summary: string; timeZone: string };
 type DateRow = {
   key: string;
@@ -53,6 +54,33 @@ function dateRows(rules: Rules): DateRow[] {
       key: row.date,
       kind: row.ranges.length ? 'custom' : 'closed',
     }));
+}
+/** The choices a save would send, so opening hours or reordering them is not an edit. */
+function savedChoices({ rules, conflictIds }: Policy, dates: DateRow[]) {
+  return {
+    conflictIds,
+    rules: {
+      ...rules,
+      overrides: dates
+        .filter((d) => d.kind !== 'regular')
+        .map((d) => ({
+          date: d.date,
+          ranges: d.kind === 'closed' ? [] : d.ranges,
+        })),
+    },
+  };
+}
+function choicesSnapshot(policy: Policy, dates: DateRow[]) {
+  const { conflictIds, rules } = savedChoices(policy, dates);
+  const sorted = <T,>(values: T[]) => values.map((value) => JSON.stringify(value)).sort();
+  return JSON.stringify([
+    sorted(conflictIds),
+    sorted(rules.weekly.map(({ weekday, start, end }) => [weekday, start, end])),
+    sorted(rules.overrides.map((d) => [d.date, sorted(d.ranges.map((r) => [r.start, r.end]))])),
+    limits.map(([id]) => rules[id]),
+    rules.lateCharge,
+    rules.noShowCharge,
+  ]);
 }
 function describe(windows: Range[]) {
   return windows.length
@@ -123,9 +151,11 @@ function TimeRanges({
 export function LearnerBookingSettings({
   workspaceId,
   lessonCalendar,
+  onEditsChange,
 }: {
   workspaceId: string;
   lessonCalendar: string;
+  onEditsChange?: (edits: BookingEdits) => void;
 }) {
   const path = buildApiProxyPath(
     `/workspaces/${encodeURIComponent(workspaceId)}/calendar/learner-booking`,
@@ -137,6 +167,7 @@ export function LearnerBookingSettings({
   const [loadingChoices, setLoadingChoices] = useState(false);
   const [problem, setProblem] = useState('');
   const [saved, setSaved] = useState(false);
+  const [loadedChoices, setLoadedChoices] = useState('');
   useEffect(() => {
     const ctrl = new AbortController();
     apiClient
@@ -145,6 +176,7 @@ export function LearnerBookingSettings({
         if (ctrl.signal.aborted || !data?.rules) return;
         setPolicy(data);
         setDates(dateRows(data.rules));
+        setLoadedChoices(choicesSnapshot(data, dateRows(data.rules)));
       })
       .catch((error) => {
         if (!ctrl.signal.aborted && ![403, 404].includes(error?.response?.status))
@@ -152,6 +184,21 @@ export function LearnerBookingSettings({
       });
     return () => ctrl.abort();
   }, [path]);
+  const edits: BookingEdits = saving
+    ? 'saving'
+    : policy && choicesSnapshot(policy, dates) !== loadedChoices
+      ? 'unsaved'
+      : 'none';
+  const reportEdits = useRef(onEditsChange);
+  reportEdits.current = onEditsChange;
+  useEffect(() => reportEdits.current?.(edits), [edits]);
+  useEffect(() => () => reportEdits.current?.('none'), []);
+  useEffect(() => {
+    if (edits === 'none') return undefined;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [edits]);
   if (!policy) return problem ? <p role="alert">{problem}</p> : null;
 
   const { rules, timezone, version, conflictIds, connectionId } = policy;
@@ -196,19 +243,11 @@ export function LearnerBookingSettings({
       const response = await apiClient.post<Policy>(path, {
         version,
         connectionId,
-        conflictIds,
-        rules: {
-          ...rules,
-          overrides: dates
-            .filter((d) => d.kind !== 'regular')
-            .map((d) => ({
-              date: d.date,
-              ranges: d.kind === 'closed' ? [] : d.ranges,
-            })),
-        },
+        ...savedChoices(policy!, dates),
       });
       setPolicy(response.data);
       setDates(dateRows(response.data.rules));
+      setLoadedChoices(choicesSnapshot(response.data, dateRows(response.data.rules)));
       setSaved(true);
     } catch (error) {
       const status = (error as { response?: { status?: number } })?.response?.status;

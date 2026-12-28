@@ -44,6 +44,8 @@ vi.mock('./ProfileCandidatesPanel', () => ({
     selectedCandidateIds: string[];
     profileCandidatesError: string | null;
     profileCandidatePromotionSuccess: string | null;
+    profileCandidateDrafts: Record<string, { reviewerNote: string }>;
+    updateProfileCandidateDraft: (id: string, patch: { reviewerNote: string }) => void;
     setSelectedCandidateIds: (next: string[] | ((current: string[]) => string[])) => void;
     onPromoteProfileCandidates: () => void | Promise<void>;
     onReviewProfileCandidate: (
@@ -76,6 +78,13 @@ vi.mock('./ProfileCandidatesPanel', () => ({
           >
             Reject {candidate.id}
           </button>
+          <input
+            aria-label={`Note ${candidate.id}`}
+            value={props.profileCandidateDrafts[candidate.id]?.reviewerNote ?? ''}
+            onChange={(event) =>
+              props.updateProfileCandidateDraft(candidate.id, { reviewerNote: event.target.value })
+            }
+          />
         </div>
       ))}
       <button type="button" onClick={() => void props.onPromoteProfileCandidates()}>
@@ -546,6 +555,76 @@ describe('StudentLearningPage', () => {
       expect.objectContaining({ teacherNotes: 'My local teaching context' }),
       { expectedActiveRevisionId: 'revision-active-2' },
     );
+  });
+
+  it('does not save older content over a newer profile after rebased edits are discarded', async () => {
+    const user = userEvent.setup();
+    renderLearningPage(undefined, true);
+    await user.click(await screen.findByRole('button', { name: 'Edit profile' }));
+    await user.type(screen.getByLabelText('Teacher Notes'), ' Mine');
+    const original = makeLearningSurface().profile;
+    apiMocks.getProfileContent.mockResolvedValue({
+      ...original,
+      currentRevisionId: 'revision-active-2',
+      activeRevisionId: 'revision-active-2',
+    });
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    await user.click(await screen.findByRole('button', { name: 'Review changes' }));
+    await user.click(await screen.findByRole('button', { name: 'Keep my edits' }));
+    await user.click(screen.getByRole('button', { name: 'Cancel editing' }));
+    await user.click(screen.getByRole('button', { name: 'Discard changes' }));
+    expect(screen.getByRole('button', { name: 'Review changes' })).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Edit profile' }));
+    await user.type(screen.getByLabelText('Teacher Notes'), ' Later');
+    await user.click(screen.getByRole('button', { name: 'Save learner profile' }));
+    expect(apiMocks.upsertProfileContent).toHaveBeenLastCalledWith(
+      'student-alex',
+      null,
+      expect.anything(),
+      { expectedActiveRevisionId: 'revision-active-1' },
+    );
+  });
+
+  it('asks before closing a draft whose compared edits still need saving', async () => {
+    const surface = surfaceWithDecisions();
+    const draft = { ...surface.revisions.items[0], baseActiveRevisionId: 'head-old' };
+    apiMocks.getStudentLearningSurface.mockResolvedValueOnce(surface);
+    apiMocks.getProfileRevision.mockResolvedValueOnce({
+      ...draft,
+      content: 'draft',
+      structuredContent: surface.profile.structuredContent,
+    });
+    const user = userEvent.setup();
+    renderLearningPage(undefined, true);
+    await user.click(await screen.findByRole('button', { name: 'Review draft' }));
+    await user.click(await screen.findByRole('button', { name: 'Keep my edits' }));
+    await user.click(screen.getByRole('button', { name: 'Cancel editing' }));
+    expect(screen.getByRole('group', { name: 'Unsaved profile changes' })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Discard changes' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    // The draft is stale again, so it still cannot be activated without another comparison.
+    await user.click(screen.getByRole('button', { name: 'Edit draft' }));
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Activate Draft' }).disabled).toBe(
+      true,
+    );
+  });
+
+  it('keeps suggestion edits when their drawer closes and warns before a reload', async () => {
+    const user = userEvent.setup();
+    apiMocks.getStudentLearningSurface.mockResolvedValueOnce(surfaceWithDecisions());
+    renderLearningPage(undefined, true);
+    await user.click(await screen.findByRole('button', { name: 'Profile suggestions' }));
+    await user.type(await screen.findByLabelText('Note p1'), 'Check next lesson');
+    await user.click(screen.getByRole('button', { name: 'Close dialog' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    const reload = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(reload);
+    expect(reload.defaultPrevented).toBe(true);
+    await user.click(screen.getByRole('button', { name: 'Profile suggestions' }));
+    expect(screen.getByLabelText<HTMLInputElement>('Note p1').value).toBe('Check next lesson');
   });
 
   it('keeps unsaved edits when a historical Open or Restore action is requested', async () => {

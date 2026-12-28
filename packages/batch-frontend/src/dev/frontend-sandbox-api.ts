@@ -1293,6 +1293,23 @@ export function createFrontendSandboxApiAdapter(
     new URLSearchParams(window.location.search).get('calendarPreview') === 'authorized';
   let calendarSelected = false;
   let demoLastSyncedAt: string | null = null;
+  let demoBooking = {
+    version: null as string | null,
+    conflictIds: [] as string[],
+    rules: {
+      weekly: [1, 3].map((weekday) => ({ weekday, start: '10:00', end: '16:00' })),
+      overrides: [],
+      duration: 60,
+      buffer: 15,
+      notice: 24,
+      move: 24,
+      cancel: 24,
+      horizon: 30,
+      limit: 5,
+      lateCharge: false,
+      noShowCharge: false,
+    } as Record<string, unknown>,
+  };
 
   // New students belong to this sandbox instance, never to a seeded learner.
 
@@ -1882,6 +1899,23 @@ export function createFrontendSandboxApiAdapter(
         await new Promise((resolve) => setTimeout(resolve, 650));
         if (calendarSelected) demoLastSyncedAt = new Date().toISOString();
         return responseFor(config, {});
+      }
+      if (calendarAction === 'learner-booking' && calendarSelected) {
+        if (method === 'post') {
+          await new Promise((resolve) => setTimeout(resolve, 650));
+          const body = readRequestBody(config.data);
+          demoBooking = {
+            version: crypto.randomUUID(),
+            conflictIds: body.conflictIds as string[],
+            rules: body.rules as Record<string, unknown>,
+          };
+        }
+        return responseFor(config, {
+          ...demoBooking,
+          timezone: getSandboxTimezone(),
+          conflictSelectionNeedsReview: false,
+          connectionId: '08503855-81a2-479d-81fd-2f90e58a63ab',
+        });
       }
       if (method === 'get' && calendarAction === 'unlinked-events' && calendarSelected)
         return responseFor(config, { events: demoCalendarEvents, nextPageToken: null });
