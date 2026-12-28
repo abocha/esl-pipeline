@@ -34,6 +34,7 @@ vi.mock('./LearnerBookingSettings', () => ({
   LearnerBookingSettings: ({ onEditsChange }: { onEditsChange?: (edits: string) => void }) => (
     <>
       <p>Learner booking settings</p>
+      <input aria-label="Booking hours" />
       <button type="button" onClick={() => onEditsChange?.('unsaved')}>
         Edit booking
       </button>
@@ -224,42 +225,90 @@ describe('Google Calendar scheduling panel', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('holds an issue link until booking edits are kept or discarded', async () => {
-    api.getCalendarSchedulingStatus.mockResolvedValue({
-      state: 'needs_attention',
-      errorCode: 'lesson_attention_required',
-      operations: [],
-      issues: {
-        items: [
-          {
-            id: 'lesson-2',
-            studentId: 'student-2',
-            studentName: 'Jordan',
-            kind: 'lesson',
-            startsAt: '2026-11-02T08:00:00Z',
-            errorCode: 'invitation_declined',
-            eventUrl: null,
-          },
-        ],
-        hasMore: false,
-      },
-    });
-    const Location = () => <output>{useLocation().pathname}</output>;
-    render(
-      <MemoryRouter initialEntries={['/start']}>
-        <Location />
-        <StudioV2Provider enabled>
-          <CalendarSchedulingPanel {...props} />
-        </StudioV2Provider>
-      </MemoryRouter>,
+  it.each([
+    { layout: 'v2', studioV2: true, section: 'schedule' },
+    { layout: 'legacy', studioV2: false, section: 'schedule-billing' },
+  ])(
+    'holds an issue link in the $layout layout until booking edits are kept or discarded',
+    async ({ studioV2, section }) => {
+      api.getCalendarSchedulingStatus.mockResolvedValue({
+        state: 'needs_attention',
+        errorCode: 'lesson_attention_required',
+        operations: [],
+        issues: {
+          items: [
+            {
+              id: 'lesson-2',
+              studentId: 'student-2',
+              studentName: 'Jordan',
+              kind: 'lesson',
+              startsAt: '2026-11-02T08:00:00Z',
+              errorCode: 'invitation_declined',
+              eventUrl: null,
+            },
+          ],
+          hasMore: false,
+        },
+      });
+      const Location = () => <output>{useLocation().pathname}</output>;
+      render(
+        <MemoryRouter initialEntries={['/start']}>
+          <Location />
+          <StudioV2Provider enabled={studioV2}>
+            <CalendarSchedulingPanel {...props} />
+          </StudioV2Provider>
+        </MemoryRouter>,
+      );
+      if (studioV2)
+        fireEvent.click(await screen.findByRole('button', { name: 'Review calendar issues' }));
+      const link = await screen.findByRole('link', { name: 'Open lesson' });
+      fireEvent.change(screen.getByLabelText('Booking hours'), { target: { value: '08:15' } });
+      fireEvent.click(screen.getByText('Edit booking'));
+      link.focus();
+      fireEvent.click(link);
+      expect(screen.getByText('/start')).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
+      expect(screen.getByLabelText<HTMLInputElement>('Booking hours').value).toBe('08:15');
+      expect(document.activeElement).toBe(studioV2 ? screen.getByLabelText('Booking hours') : link);
+
+      fireEvent.click(link);
+      fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
+      expect(screen.getByText(`/students/student-2/${section}`)).toBeTruthy();
+      expect(screen.queryByRole('dialog')).toBeNull();
+      // The legacy panel stays mounted, so discarding has to reset the settings itself.
+      expect(screen.queryByDisplayValue('08:15')).toBeNull();
+    },
+  );
+
+  it('drops a pending discard when another calendar operation starts', async () => {
+    let finishSync = () => {};
+    api.requestCalendarSync.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          finishSync = resolve;
+        }),
     );
-    fireEvent.click(await screen.findByRole('button', { name: 'Review calendar issues' }));
+    api.getCalendarUnlinkedEvents.mockResolvedValue({ events: [], nextPageToken: null });
+    render(
+      <StudioV2Provider enabled>
+        <CalendarSchedulingPanel {...props} />
+      </StudioV2Provider>,
+    );
+    await screen.findByText('Up to date');
+    fireEvent.click(screen.getByRole('button', { name: /Manage/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Edit booking' }));
-    fireEvent.click(screen.getByRole('link', { name: 'Open lesson' }));
-    expect(screen.getByText('/start')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Link existing event' }));
+    expect(screen.getByRole('button', { name: 'Discard changes' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Sync now' }));
+    expect(screen.queryByRole('button', { name: 'Discard changes' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Link existing event' }));
+    expect(api.getCalendarUnlinkedEvents).not.toHaveBeenCalled();
+    expect(screen.getByText('Learner booking settings')).toBeTruthy();
+
+    await act(async () => finishSync());
+    fireEvent.click(screen.getByRole('button', { name: 'Link existing event' }));
     fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
-    expect(screen.getByText('/students/student-2/schedule')).toBeTruthy();
-    expect(screen.queryByRole('dialog')).toBeNull();
+    await waitFor(() => expect(api.getCalendarUnlinkedEvents).toHaveBeenCalledOnce());
   });
 
   it('opens the v2 event picker directly and links only the chosen event', async () => {

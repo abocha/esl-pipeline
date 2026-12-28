@@ -28,7 +28,7 @@ export function DiscardChangesPrompt({
     const field =
       opener?.isConnected && opener.matches(FIELDS)
         ? opener
-        : promptRef.current?.closest('dialog')?.querySelector(FIELDS);
+        : (promptRef.current?.closest('dialog')?.querySelector(FIELDS) ?? opener);
     if (field instanceof HTMLElement) {
       // A collapsed section would refuse focus and hide the edits being kept.
       for (let section = field.closest('details'); section; ) {

@@ -242,6 +242,8 @@ export function CalendarSchedulingPanel({
     };
   }, [refresh]);
   const run = async (action: () => Promise<void>) => {
+    // A leave that was waiting for confirmation could start a second operation during this one.
+    setPendingLeave(null);
     setBusy(true);
     setError(null);
     try {
@@ -320,6 +322,7 @@ export function CalendarSchedulingPanel({
   };
   const [bookingEdits, setBookingEdits] = useState<BookingEdits>('none');
   const [pendingLeave, setPendingLeave] = useState<(() => void) | null>(null);
+  const [bookingDiscards, setBookingDiscards] = useState(0);
   const leaveConfirmed = useRef(false);
   const drawerBusy = busy || bookingEdits === 'saving';
   const reportBookingEdits = (edits: BookingEdits) => {
@@ -903,7 +906,7 @@ export function CalendarSchedulingPanel({
             ) : null}
             {connected && connection?.canManage && connection.connection && (
               <LearnerBookingSettings
-                key={`${workspaceId}:${connection.connection.id}:${connection.connection.generation}`}
+                key={`${workspaceId}:${connection.connection.id}:${connection.connection.generation}:${bookingDiscards}`}
                 workspaceId={workspaceId}
                 lessonCalendar={connection.connection.calendarName}
                 onEditsChange={reportBookingEdits}
@@ -1436,7 +1439,27 @@ export function CalendarSchedulingPanel({
       ) : null}
     </section>
   );
-  if (!studioV2) return panel;
+  const discardPrompt = pendingLeave ? (
+    <div className="calendar-v2-discard">
+      <DiscardChangesPrompt
+        label="Unsaved booking settings"
+        onKeepEditing={() => setPendingLeave(null)}
+        onDiscard={() => {
+          setPendingLeave(null);
+          // The legacy panel can stay mounted after a leave, so reset the settings explicitly.
+          setBookingDiscards((count) => count + 1);
+          pendingLeave();
+        }}
+      />
+    </div>
+  ) : null;
+  if (!studioV2)
+    return (
+      <>
+        {panel}
+        {discardPrompt}
+      </>
+    );
   return (
     <div id="teaching-calendar" className="calendar-v2-entry">
       <div className="calendar-v2-entry-info">
@@ -1505,18 +1528,7 @@ export function CalendarSchedulingPanel({
               </div>
             ) : null}
             {panel}
-            {pendingLeave ? (
-              <div className="calendar-v2-discard">
-                <DiscardChangesPrompt
-                  label="Unsaved booking settings"
-                  onKeepEditing={() => setPendingLeave(null)}
-                  onDiscard={() => {
-                    setPendingLeave(null);
-                    pendingLeave();
-                  }}
-                />
-              </div>
-            ) : null}
+            {discardPrompt}
           </div>
         </StudioV2Dialog>
       ) : null}
