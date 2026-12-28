@@ -14,7 +14,8 @@ export type FrontendSandboxScenario =
   | 'step-one-no-learners'
   | 'step-one-learner-error'
   | 'student-availability'
-  | 'step-one-slow';
+  | 'step-one-slow'
+  | 'materials-errors';
 
 const frontendSandboxScenarios = new Set<FrontendSandboxScenario>([
   'calm-studio-v2',
@@ -30,6 +31,7 @@ const frontendSandboxScenarios = new Set<FrontendSandboxScenario>([
   'step-one-learner-error',
   'student-availability',
   'step-one-slow',
+  'materials-errors',
 ]);
 
 export interface FrontendSandboxEnv {
