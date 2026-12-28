@@ -22,7 +22,11 @@ const labels = {
   interrupted: 'Прервано',
   checking: 'Нет связи',
 };
-const names = { 'gpt-6.3-astra': 'Astra 6.3', 'gpt-6.1-sol': 'Sol 6.1' };
+const names: Record<HomeworkModel, string> = {
+  'gpt-6.3-astra': 'Astra 6.3',
+  'gpt-6.1-sol': 'Sol 6.1',
+  'gpt-5.6-luna': 'Luna 5.6',
+};
 const number = new Intl.NumberFormat('ru-RU');
 const adminDateOptions: Intl.DateTimeFormatOptions = {
   day: '2-digit',

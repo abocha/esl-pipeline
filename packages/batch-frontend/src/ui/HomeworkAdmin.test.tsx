@@ -106,6 +106,24 @@ describe('HomeworkAdmin model switch', () => {
     expect(screen.queryByRole('group', { name: 'Подтверждение смены модели' })).toBeNull();
   });
 
+  it('supports switching to Luna 5.6 after confirmation', async () => {
+    const user = userEvent.setup();
+    renderAdmin();
+
+    await user.click(await modelButton('Luna 5.6'));
+    await user.click(screen.getByRole('button', { name: 'Переключить на Luna 5.6' }));
+
+    await waitFor(() => expect(api.updateHomeworkModel).toHaveBeenCalledWith('gpt-5.6-luna'));
+    await waitFor(() =>
+      expect(screen.getByRole('status').textContent).toBe(
+        'Новые генерации будут использовать Luna 5.6.',
+      ),
+    );
+    expect(screen.getByRole('button', { name: 'Luna 5.6' }).getAttribute('aria-pressed')).toBe(
+      'true',
+    );
+  });
+
   it('re-reads the saved model when a switch cannot be confirmed', async () => {
     const user = userEvent.setup();
     renderAdmin();

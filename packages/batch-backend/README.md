@@ -553,7 +553,7 @@ High-signal env groups for this package:
 - optional ChatGPT OAuth foundation: `MCP_OAUTH_*` (see below)
 - optional ops control: `BATCH_BACKEND_OPS_CONTROL_*`
 - Web homework defaults to `gpt-6.3-astra` at medium reasoning. Admins can switch all future runs to
-  `gpt-6.1-sol` or back in `/admins`. Memory/profile workloads use
+  `gpt-6.1-sol`, `gpt-5.6-luna`, or back in `/admins`. Memory/profile workloads use
   `gpt-5.6-luna` at medium or high reasoning according to the versioned request envelope
 
 Each generation workload resolves one provider/model target via `resolveGenerationTarget()`.
