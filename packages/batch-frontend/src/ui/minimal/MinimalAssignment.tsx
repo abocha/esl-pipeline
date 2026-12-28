@@ -3725,7 +3725,7 @@ export const MinimalAssignment: React.FC = () => {
               setEntryView('choice');
             }}
             onSelectRecent={resume.setSelectedResumeJobId}
-            onRetryRecent={() => void resume.loadResumeJobs()}
+            onRetryRecent={resume.loadResumeJobs}
             onLoadMoreRecent={resume.loadMoreResumeJobs}
             onOpenRecent={() => void handleOpenRecentAssignment()}
             onSelectLearner={(id) => {

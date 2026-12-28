@@ -14,20 +14,26 @@ export function StudentStep({
 }: StudentStepProps) {
   const [isChangingStudent, setIsChangingStudent] = useState(false);
   const studentSelectRef = useRef<HTMLSelectElement>(null);
+  const changeStudentRef = useRef<HTMLButtonElement>(null);
+  const returnFocusToSummary = useRef(false);
   const selectedStudent = students.find((student) => student.id === selectedStudentId) ?? null;
   const showSelector = !selectedStudent || isChangingStudent;
 
   useEffect(() => {
     if (isChangingStudent) {
       studentSelectRef.current?.focus();
+    } else if (!showSelector && returnFocusToSummary.current) {
+      returnFocusToSummary.current = false;
+      changeStudentRef.current?.focus();
     }
-  }, [isChangingStudent]);
+  }, [isChangingStudent, showSelector]);
 
   const handleStudentChange = (studentId: string) => {
-    onSelect(studentId);
     if (students.some((student) => student.id === studentId)) {
+      returnFocusToSummary.current = document.activeElement === studentSelectRef.current;
       setIsChangingStudent(false);
     }
+    onSelect(studentId);
   };
 
   if (loading) {
@@ -82,6 +88,7 @@ export function StudentStep({
             </div>
           </div>
           <button
+            ref={changeStudentRef}
             type="button"
             className="product-button product-button--quiet"
             disabled={selectionLocked}
