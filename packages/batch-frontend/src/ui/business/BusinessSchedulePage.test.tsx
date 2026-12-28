@@ -533,7 +533,9 @@ describe('BusinessSchedulePage', () => {
         <BusinessSchedulePage />
       </MemoryRouter>,
     );
-    fireEvent.click(await screen.findByRole('button', { name: 'Open lesson for Alex' }));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Complete & add homework for Alex' }),
+    );
     await waitFor(() => {
       expect(navigateMock).toHaveBeenCalledWith('/?studentId=student-alex&lessonId=lesson-1');
     });
@@ -666,7 +668,7 @@ describe('BusinessSchedulePage', () => {
         <BusinessSchedulePage />
       </MemoryRouter>,
     );
-    fireEvent.click(await screen.findByRole('button', { name: 'Open lesson for Alex' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Add homework for Alex' }));
     await waitFor(() => {
       expect(navigateMock).toHaveBeenCalledWith('/?studentId=student-alex&lessonId=lesson-1');
     });
