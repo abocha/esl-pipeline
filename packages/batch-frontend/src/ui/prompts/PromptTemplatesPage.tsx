@@ -53,13 +53,7 @@ Use the runtime blocks in this order:
 `;
 
 type TemplateBusyState =
-  | 'loading'
-  | 'saving'
-  | 'creating'
-  | 'restoring'
-  | 'activating'
-  | 'defaulting'
-  | 'archiving';
+  'loading' | 'saving' | 'creating' | 'restoring' | 'activating' | 'defaulting' | 'archiving';
 
 function getRevisionLabel(revision: TemplateRevisionSummaryResponse): string {
   return revision.versionLabel || `v${revision.versionNumber ?? '?'}`;
@@ -87,7 +81,7 @@ export const PromptTemplatesPage: React.FC = () => {
   const [editorText, setEditorText] = useState('');
   const [loadedText, setLoadedText] = useState('');
   const [revisions, setRevisions] = useState<TemplateRevisionSummaryResponse[]>([]);
-  const [revisionTotal, setRevisionTotal] = useState(0);
+  const [revisionTotal, setRevisionTotal] = useState<number | null>(0);
   const [busy, setBusy] = useState<TemplateBusyState | null>(null);
   const [listLoading, setListLoading] = useState(true);
   const [listFailed, setListFailed] = useState(false);
@@ -115,6 +109,7 @@ export const PromptTemplatesPage: React.FC = () => {
         commitSelection?: boolean;
         state?: TemplateControlPlaneDto;
         preserveDisplayedTemplate?: boolean;
+        preserveDraft?: boolean;
       } = {},
     ): Promise<boolean> => {
       const requestId = ++requestIdRef.current;
@@ -129,24 +124,18 @@ export const PromptTemplatesPage: React.FC = () => {
         setEditorText('');
         setLoadedText('');
         setRevisions([]);
+        setRevisionTotal(0);
         setError(null);
         return true;
       }
 
-      setBusy('loading');
+      if (!options.preserveDraft) setBusy('loading');
       setError(null);
       try {
         const state =
           options.state ??
           (await listTemplateControlPlane()).items.find((item) => item.templateId === templateId);
         if (!state) throw new Error('Template is no longer available. Refresh the catalog.');
-        const revisionList = state.databasePresent
-          ? await listTemplateRevisions(templateId, {
-              limit: REVISION_LIMIT,
-              offset: 0,
-              order: 'desc',
-            })
-          : { items: [], total: 0 };
         const template: TemplateContentResponse = {
           id: state.templateId,
           label: state.label,
@@ -155,14 +144,30 @@ export const PromptTemplatesPage: React.FC = () => {
           updatedAt: state.active?.createdAt ?? null,
         };
         if (requestId !== requestIdRef.current) return false;
+        // The post-save catalog is current even if the separate history request fails.
+        if (options.preserveDraft) {
+          setControlPlane(state);
+          setCurrentTemplate(template);
+          setLoadedText(template.content);
+        }
+        const revisionList = state.databasePresent
+          ? await listTemplateRevisions(templateId, {
+              limit: REVISION_LIMIT,
+              offset: 0,
+              order: 'desc',
+            })
+          : { items: [], total: 0 };
+        if (requestId !== requestIdRef.current) return false;
         if (options.commitSelection) {
           setSelectedTemplateId(templateId);
         }
         setInspectedRevision(null);
         setControlPlane(state);
         setCurrentTemplate(template);
-        setEditorText(template.content ?? '');
-        setLoadedText(template.content ?? '');
+        if (!options.preserveDraft) {
+          setEditorText(template.content ?? '');
+          setLoadedText(template.content ?? '');
+        }
         setRevisions(revisionList.items ?? []);
         setRevisionTotal(revisionList.total);
         return true;
@@ -171,7 +176,7 @@ export const PromptTemplatesPage: React.FC = () => {
         setError(getErrorMessage(loadError, 'Unable to load selected template.'));
         return false;
       } finally {
-        if (requestId === requestIdRef.current) {
+        if (requestId === requestIdRef.current && !options.preserveDraft) {
           setBusy(null);
         }
       }
@@ -182,7 +187,7 @@ export const PromptTemplatesPage: React.FC = () => {
   const loadTemplates = useCallback(
     async (
       preferredTemplateId?: string,
-      options: { loadSelectedTemplate?: boolean; refreshing?: boolean } = {},
+      options: { loadSelectedTemplate?: boolean; refreshing?: boolean; afterSave?: boolean } = {},
     ) => {
       setListLoading(true);
       setListFailed(false);
@@ -201,9 +206,6 @@ export const PromptTemplatesPage: React.FC = () => {
             id: item.templateId,
             label: item.label,
           }));
-        setDefaultTemplateId(response.defaultTemplateId ?? null);
-        setTemplates(nextTemplates);
-
         const nextSelected =
           [preferredTemplateId, response.defaultTemplateId].find(
             (id) => id && nextTemplates.some((template) => template.id === id),
@@ -211,12 +213,22 @@ export const PromptTemplatesPage: React.FC = () => {
           nextTemplates[0]?.id ??
           '';
 
+        if (options.afterSave && nextSelected !== preferredTemplateId) {
+          throw new Error('Saved template is missing from the catalog.');
+        }
+        setDefaultTemplateId(response.defaultTemplateId ?? null);
+        setTemplates(nextTemplates);
+
         if (nextSelected && options.loadSelectedTemplate !== false) {
+          const state = response.items.find((item) => item.templateId === nextSelected);
           await loadTemplate(nextSelected, {
             commitSelection: true,
-            state: response.items.find((item) => item.templateId === nextSelected),
-            preserveDisplayedTemplate: options.refreshing && nextSelected === preferredTemplateId,
+            state,
+            preserveDisplayedTemplate:
+              options.afterSave || (options.refreshing && nextSelected === preferredTemplateId),
+            preserveDraft: options.afterSave,
           });
+          return state;
         } else if (!nextSelected) {
           await loadTemplate('');
         } else {
@@ -277,23 +289,32 @@ export const PromptTemplatesPage: React.FC = () => {
       return;
     }
 
+    const submittedText = editorText;
     setBusy('saving');
     setError(null);
     setSuccess(null);
     try {
-      const saved = await upsertTemplateContent(selectedTemplateId, editorText);
+      const saved = await upsertTemplateContent(selectedTemplateId, submittedText);
+      const savedText = saved.content ?? '';
       setCurrentTemplate(saved);
-      setEditorText(saved.content ?? '');
-      setLoadedText(saved.content ?? '');
-      const revisionList = await listTemplateRevisions(saved.id, {
-        limit: REVISION_LIMIT,
-        offset: 0,
-        order: 'desc',
-      });
-      setRevisions(revisionList.items ?? []);
-      await loadTemplate(saved.id);
-      setSuccess('Template saved.');
-      await loadTemplates(saved.id, { loadSelectedTemplate: false });
+      setLoadedText(savedText);
+      inspectionRequestRef.current++;
+      setInspectedRevision(null);
+      setControlPlane(null);
+      setRevisions([]);
+      setRevisionTotal(null);
+      // The save response is the baseline until the catalog confirms what is active.
+      setEditorText((draft) => (draft === submittedText ? savedText : draft));
+      const refreshed = await loadTemplates(saved.id, { afterSave: true });
+      const activeChanged =
+        refreshed &&
+        ((refreshed.active?.id ?? null) !== saved.currentRevisionId ||
+          (refreshed.active?.content ?? '') !== savedText);
+      setSuccess(
+        activeChanged
+          ? 'Template saved. The active revision has since changed.'
+          : 'Template saved.',
+      );
     } catch (saveError) {
       setError(getErrorMessage(saveError, 'Unable to save template.'));
     } finally {
@@ -595,7 +616,10 @@ export const PromptTemplatesPage: React.FC = () => {
                   value={editorText}
                   onChange={(event) => setEditorText(event.target.value)}
                   rows={22}
-                  disabled={!selectedTemplateId || listLoading || busy === 'loading'}
+                  disabled={
+                    !selectedTemplateId ||
+                    (busy !== 'saving' && (listLoading || busy === 'loading'))
+                  }
                   placeholder="Select a template to edit."
                 />
               </label>
@@ -708,10 +732,10 @@ export const PromptTemplatesPage: React.FC = () => {
                   );
                 })}
               </div>
-            ) : (
+            ) : revisionTotal !== null ? (
               <p className="prompt-templates-muted">No template revisions to show.</p>
-            )}
-            {revisions.length < revisionTotal ? (
+            ) : null}
+            {revisionTotal !== null && revisions.length < revisionTotal ? (
               <button
                 type="button"
                 className="prompt-templates-secondary"
