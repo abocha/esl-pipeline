@@ -184,6 +184,9 @@
   font-size: var(--cs-text-support);
   text-align: right;
 }
+.assignment-workflow__footer-feedback [role="status"] {
+  color: var(--text-secondary);
+}
 .assignment-workflow__post-footer {
   margin-top: 1rem;
 }

@@ -216,8 +216,32 @@ describe('assignment learner-context presentation', () => {
     expect(screen.getByRole('link', { name: 'Edit in Learning' })).toBeTruthy();
   });
 
+  it('names the stage in progress and never claims an update that did not happen', () => {
+    const stages = (operationState: AssignmentLearnerContext['operationState']) => {
+      const view = mount({ ...baseContext, state: 'preparing', operationState });
+      const shown = screen.getAllByRole('listitem').map((item) => item.dataset.state);
+      view.unmount();
+      return shown;
+    };
+    expect(stages('waiting_evidence')).toEqual(['active', 'next']);
+    expect(stages('queued')).toEqual(['done', 'next']);
+    expect(stages('submitting')).toEqual(['done', 'active']);
+
+    // A finished analysis leaves the learner eligible only when it added nothing.
+    const unchanged = mount({ ...baseContext, state: 'completed', operationState: 'succeeded' });
+    expect(screen.getByRole('status').textContent).toMatch(/nothing new/);
+    unchanged.unmount();
+    mount({ ...baseContext, state: 'not_applicable', operationState: 'superseded' });
+    expect(screen.getByRole('status').textContent).toMatch(/was not added/);
+  });
+
   it('shows completion and failure as concise assignment states', () => {
-    const view = mount({ ...baseContext, state: 'completed', operationState: 'succeeded' });
+    const view = mount({
+      ...baseContext,
+      eligibility: 'already_enriched',
+      state: 'completed',
+      operationState: 'succeeded',
+    });
     expect(screen.getByText(/Learner context updated from this lesson/i)).toBeTruthy();
     view.rerender(
       <ContextStageSection

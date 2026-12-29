@@ -207,6 +207,9 @@ Canonical behavior and current status live in:
   - Homework runs from an ended lesson to the learner's worksheet. Generation always returns the
     same sample. Learning memory still uses the older fixtures, Telegram stays off, and files over
     400 KB keep only their record.
+  - Confirming the first lesson of a new student starts a pretend profile analysis of about twenty
+    seconds, with the backend's own states. It survives a reload and leaving the page. No model runs:
+    the findings are sentences picked from the transcript. The panel can make it fail.
   - `pnpm --filter @esl-pipeline/batch-frontend sandbox:build [folder]` writes a static copy.
   - Code: `src/dev/offline`. It answers on top of `src/dev/frontend-sandbox-api.ts`. Assignment
     requests go to that adapter first, and only the ones it does not implement are answered here.

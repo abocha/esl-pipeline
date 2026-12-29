@@ -122,7 +122,8 @@ export function registerConfigRoutes(app: FastifyInstance, context: ExtendedRout
         }
         const workspaceId = await resolvePrimaryWorkspaceIdForUser(authenticatedUser.id);
         const students = await getStudentProfiles({ workspaceId });
-        reply.header('Cache-Control', 'private, max-age=60');
+        // A learner added a moment ago must be there when their first assignment starts.
+        reply.header('Cache-Control', 'private, no-store');
 
         logger.info('HTTP request handled', {
           event: 'http_request',

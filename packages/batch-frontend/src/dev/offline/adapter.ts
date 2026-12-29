@@ -5,6 +5,7 @@ import type { AssignmentV1 } from '@esl-pipeline/contracts';
 
 import { bridgeAssignments } from './assignment-bridge';
 import { settleCalendar } from './calendar';
+import { settleAnalyses } from './lesson-analysis';
 import {
   addEffect,
   loadOffline,
@@ -41,6 +42,7 @@ export function createOfflineAdapter(
     await restored;
     const request = readRequest(config);
     await pause();
+    await settleAnalyses(base);
     const reply = await withOffline((state) => {
       settleCalendar(state);
       settlePublications(state);
