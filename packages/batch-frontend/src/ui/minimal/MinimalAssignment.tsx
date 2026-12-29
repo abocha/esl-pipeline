@@ -60,6 +60,7 @@ import {
   type AssignmentStepId,
   deriveAssignmentWorkflow,
   deriveHistoricalAssignmentOutputWorkflow,
+  openEarlierSteps,
 } from '../assignments/assignment-workflow';
 import {
   AssignmentEntryStep,
@@ -2392,7 +2393,10 @@ export const MinimalAssignment: React.FC = () => {
     if (!activeAssignmentSession && jobReady) {
       return deriveHistoricalAssignmentOutputWorkflow();
     }
-    const steps = deriveAssignmentWorkflow(activeAssignmentSession, assignmentWorkingArtifacts);
+    const steps = openEarlierSteps(
+      deriveAssignmentWorkflow(activeAssignmentSession, assignmentWorkingArtifacts),
+      activeStep,
+    );
     if (activeAssignmentSession?.homeworkIntent === 'none') {
       return steps.map((step) =>
         step.id === 'review' && reviewedTranscript && !transcriptCompleted
@@ -2406,6 +2410,7 @@ export const MinimalAssignment: React.FC = () => {
     );
   }, [
     activeAssignmentSession,
+    activeStep,
     assignmentWorkingArtifacts,
     reviewedTranscript,
     transcriptCompleted,
@@ -3824,7 +3829,7 @@ export const MinimalAssignment: React.FC = () => {
                   <span role="status">
                     {learnerContextError
                       ? 'Learner context is unavailable.'
-                      : 'Preparing learner context\u2026'}
+                      : 'You can continue when the learner context is ready.'}
                   </span>
                 ) : assignmentConfirmationError ? (
                   <span role="alert">{assignmentConfirmationError}</span>

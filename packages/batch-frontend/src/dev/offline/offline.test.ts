@@ -212,6 +212,41 @@ describe('offline sandbox', () => {
     expect(page(job.jobId)).toBe('Asking about a deadline');
   });
 
+  it('fills a new learner profile from the first confirmed lesson, across a reload', async () => {
+    const tutor = openTutor();
+    const { id: studentId } = await ask(tutor, 'post', '/students', { student: 'Nadia' });
+    const teach = async (text: string) => {
+      const start = { requestId: crypto.randomUUID(), studentId };
+      const { id } = await ask(tutor, 'post', '/assignment-sessions/confirm-student', start);
+      const source = await ask(tutor, 'post', '/recordings/transcript-source', { studentId, text });
+      await ask(tutor, 'post', `/assignment-sessions/${id}/source-attachment`, source);
+      const confirm = { step: 'source', lessonId: null, transcriptWorkingVersion: 1, ...source };
+      const { session } = await ask(tutor, 'post', `/assignment-sessions/${id}/confirm`, confirm);
+      // The header compares these two; a mismatch showed the next step as locked.
+      const saved = await ask(tutor, 'get', `/recordings/${source.recordingId}/transcript`);
+      expect(session.confirmed.source.transcriptHash).toBe(saved.contentHash);
+      return `/assignment-sessions/${id}/learner-context`;
+    };
+    const first = await teach('Tutor: Why English?\nNadia: I want to pass a job interview.');
+    expect(await ask(openTutor(), 'get', first)).toMatchObject({
+      state: 'preparing',
+      operationState: 'waiting_evidence',
+      confirmationAvailable: false,
+      profile: null,
+    });
+    await skip(20_000);
+    expect(await ask(openTutor(), 'get', first)).toMatchObject({
+      state: 'completed',
+      eligibility: 'already_enriched',
+      profile: { structuredContent: { primaryGoals: ['I want to pass a job interview.'] } },
+    });
+    // Later lessons no longer change the profile by themselves.
+    expect(await ask(tutor, 'get', await teach('Nadia: I like films.'))).toMatchObject({
+      state: 'not_applicable',
+      confirmationAvailable: true,
+    });
+  });
+
   it('sends new lessons to another calendar and holds learner booking until it is reviewed', async () => {
     const path = '/workspaces/offline/calendar';
     const tutor = openTutor();

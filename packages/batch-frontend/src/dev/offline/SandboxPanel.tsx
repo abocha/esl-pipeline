@@ -189,6 +189,19 @@ export function SandboxPanel() {
               />
               Slow connection
             </label>
+            <label>
+              First lesson
+              <select
+                value={state.faults.analysis}
+                onChange={(event) =>
+                  void setFaults({ analysis: event.target.value as OfflineFaults['analysis'] })
+                }
+              >
+                <option value="ok">Fills profile (simulated)</option>
+                <option value="nothing_new">Nothing for typed profile</option>
+                <option value="fail">Analysis fails</option>
+              </select>
+            </label>
           </section>
           <section>
             <h2>Files</h2>

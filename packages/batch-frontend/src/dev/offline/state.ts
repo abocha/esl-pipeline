@@ -14,6 +14,7 @@ import type {
 
 import type { StudentMaterial } from '../../ui/studentPortalData';
 import { dateInputInTimezone } from '../../utils/scheduling-time';
+import type { OfflineAnalysis } from './lesson-analysis';
 
 /**
  * One fictional teaching business shared by the tutor app and the learner portal.
@@ -22,7 +23,7 @@ import { dateInputInTimezone } from '../../utils/scheduling-time';
  * tab or the other role always sees the same facts. Nothing here reaches a server.
  */
 /** Raise the version when `OfflineState` changes shape, so old browsers start from a fresh seed. */
-export const OFFLINE_STORAGE_KEY = 'esl-offline-sandbox:v4';
+export const OFFLINE_STORAGE_KEY = 'esl-offline-sandbox:v5';
 export const OFFLINE_WORKSPACE_ID = '0ff11e00-0000-4000-8000-000000000001';
 const seedId = (group: number, index: number) =>
   `0ff11e00-0000-4000-8${String(group).padStart(3, '0')}-${String(index).padStart(12, '0')}`;
@@ -51,6 +52,8 @@ export type OfflineFaults = {
   /** The next change is stored, but its answer never arrives. */
   loseNextReply: boolean;
   slow: boolean;
+  /** What the pretend analysis of a new student's first lesson comes to. */
+  analysis: 'ok' | 'nothing_new' | 'fail';
   /** A file button takes a built-in sample instead of opening the computer's file window. */
   sampleFiles: boolean;
 };
@@ -62,6 +65,8 @@ export type OfflineStudent = {
   defaultDurationMinutes: number;
   schedulingNotes: string | null;
   planUpdatedAt: string | null;
+  /** A lesson has filled the learning profile, so later lessons no longer change it by themselves. */
+  profileFromLesson?: boolean;
 };
 export type OfflineLesson = Omit<StudentLessonDto, 'calendarEventUrl' | 'timezone'> & {
   eventId: string | null;
@@ -220,6 +225,7 @@ export type OfflineState = {
   assignments: Record<string, { adopted: boolean; session: AssignmentSessionDto }>;
   drafts: Record<string, OfflineDraft>;
   recordings: Record<string, OfflineRecording>;
+  analyses: OfflineAnalysis[];
 };
 
 export const emptyHomework: StudentLessonHomeworkDto = {
@@ -276,7 +282,7 @@ function seedState(seed: OfflineSeed): OfflineState {
   const state: OfflineState = {
     seed,
     clockOffset: readClockOffset(),
-    faults: { google: 'ok', loseNextReply: false, slow: false, sampleFiles: false },
+    faults: { google: 'ok', loseNextReply: false, slow: false, analysis: 'ok', sampleFiles: false },
     settings: {
       workspaceId: OFFLINE_WORKSPACE_ID,
       defaultCurrency: 'USD',
@@ -368,6 +374,7 @@ function seedState(seed: OfflineSeed): OfflineState {
     assignments: {},
     drafts: {},
     recordings: {},
+    analyses: [],
   };
   if (seed === 'new') return state;
 
@@ -382,7 +389,7 @@ function seedState(seed: OfflineSeed): OfflineState {
   });
   // These two IDs also have learning profiles, memory and assignments in the older adapter.
   state.students = [
-    student('student-alex', 'Alex', 'alex.learner@example.test'),
+    { ...student('student-alex', 'Alex', 'alex.learner@example.test'), profileFromLesson: true },
     student('student-cora', 'Cora Preview', 'cora.learner@example.test'),
   ];
   let index = 0;

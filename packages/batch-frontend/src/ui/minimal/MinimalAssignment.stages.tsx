@@ -3,7 +3,9 @@ import {
   AudioLines,
   BarChart3,
   BookOpenText,
+  Check,
   ChevronRight,
+  Circle,
   FileText,
   Heart,
   LoaderCircle,
@@ -1117,6 +1119,86 @@ function LearnerContextSection({ section }: { section: ProfileDossierSection }) 
   );
 }
 
+const SLOW_ANALYSIS_MS = 90_000;
+
+/** Where the analysis of the confirmed lesson stands, in the stages the backend reports. */
+function LessonAnalysisStatus({
+  context,
+  hasProfile,
+}: {
+  context: NonNullable<ContextStageSectionProps['learnerContext']>;
+  hasProfile: boolean;
+}) {
+  const { state, operationState } = context;
+  const preparing = state === 'preparing';
+  const [slow, setSlow] = React.useState(false);
+  React.useEffect(() => {
+    setSlow(false);
+    if (!preparing) return;
+    const timer = setTimeout(() => setSlow(true), SLOW_ANALYSIS_MS);
+    return () => clearTimeout(timer);
+  }, [preparing]);
+
+  if (preparing) {
+    const lessonRead = operationState !== null && operationState !== 'waiting_evidence';
+    const queued = operationState === 'queued';
+    const stages = [
+      { label: 'Reading the lesson', status: lessonRead ? 'done' : 'active' },
+      {
+        label: queued ? 'Waiting to update the learner profile' : 'Updating the learner profile',
+        status: lessonRead && !queued ? 'active' : 'next',
+      },
+    ];
+    return (
+      <div className="assignment-learner-status" role="status">
+        <strong>Preparing learner context from this lesson…</strong>
+        <ul>
+          {stages.map(({ label, status }) => (
+            <li key={label} data-state={status}>
+              {status === 'done' ? (
+                <Check role="img" aria-label="Done" />
+              ) : status === 'active' ? (
+                <LoaderCircle className="lesson-source-spinner" aria-hidden="true" />
+              ) : (
+                <Circle aria-hidden="true" />
+              )}
+              <span>{label}</span>
+            </li>
+          ))}
+        </ul>
+        <p>
+          {slow ? 'This is taking longer than usual.' : 'You can write lesson guidance meanwhile.'}{' '}
+          The work continues if you leave this page.
+        </p>
+      </div>
+    );
+  }
+
+  const message =
+    state === 'completed'
+      ? context.eligibility === 'eligible'
+        ? 'This lesson had nothing new for the learner profile.'
+        : 'Learner context updated from this lesson.'
+      : state === 'failed'
+        ? `Learner context could not be prepared from this lesson. You can continue ${
+            hasProfile ? 'with the profile below' : 'without it, or fill it in yourself in Learning'
+          }.`
+        : operationState === 'superseded'
+          ? 'The learner profile changed while this lesson was being read, so the lesson was not added to it.'
+          : null;
+  if (!message) return null;
+  return (
+    <p className="assignment-learner-status" data-tone={state} role="status">
+      {state === 'completed' ? (
+        <Check aria-hidden="true" />
+      ) : state === 'failed' ? (
+        <TriangleAlert aria-hidden="true" />
+      ) : null}
+      <span>{message}</span>
+    </p>
+  );
+}
+
 export function ContextStageSection({
   stage,
   sectionRef,
@@ -1147,6 +1229,9 @@ export function ContextStageSection({
       )
     : [];
 
+  const primary = sections.filter((section) =>
+    ['goals', 'challenges', 'interests'].includes(section.id),
+  );
   const additional = sections.filter((section) =>
     [
       'communication-contexts',
@@ -1240,27 +1325,14 @@ export function ContextStageSection({
             <p role="status" className="minimal-muted">
               Loading learner context…
             </p>
-          ) : !profilePreview && learnerContext.state !== 'preparing' ? (
+          ) : !profilePreview &&
+            learnerContext.state !== 'preparing' &&
+            learnerContext.state !== 'failed' ? (
             <p className="minimal-muted">No structured Learning page context is available yet.</p>
           ) : null}
 
-          {learnerContext?.state === 'preparing' ? (
-            <p className="minimal-muted" role="status">
-              Preparing learner context from this lesson…
-            </p>
-          ) : null}
-
-          {learnerContext?.state === 'completed' ? (
-            <p className="minimal-success" role="status">
-              Learner context updated from this lesson.
-            </p>
-          ) : null}
-
-          {learnerContext?.state === 'failed' ? (
-            <p className="minimal-error" role="status">
-              Learner context could not be prepared from this lesson. You can continue with the
-              available context.
-            </p>
+          {learnerContext ? (
+            <LessonAnalysisStatus context={learnerContext} hasProfile={Boolean(profilePreview)} />
           ) : null}
 
           {!profileRevisionError &&
@@ -1274,12 +1346,16 @@ export function ContextStageSection({
               aria-label="Learner profile details"
               tabIndex={0}
             >
-              {sections
-                .filter((section) => ['goals', 'challenges', 'interests'].includes(section.id))
-                .map(renderSection)}
-              {additional.length ? (
-                <details className="minimal-details">
-                  <summary>More learner context</summary>
+              {primary.map(renderSection)}
+              {/* A short profile without the main sections has nothing to fold under. */}
+              {!primary.length ? (
+                additional.map(renderSection)
+              ) : additional.length ? (
+                <details className="assignment-learner-more">
+                  <summary>
+                    <ChevronRight aria-hidden="true" />
+                    More learner context
+                  </summary>
                   {additional.map(renderSection)}
                 </details>
               ) : null}

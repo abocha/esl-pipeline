@@ -1684,6 +1684,10 @@ export function createFrontendSandboxApiAdapter(
 
             source: 'create',
 
+            createdAt: profile.updatedAt,
+
+            activatedAt: profile.updatedAt,
+
             versionNumber: 1,
 
             versionLabel: 'v1',

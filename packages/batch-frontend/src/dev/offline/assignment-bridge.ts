@@ -14,6 +14,7 @@ import {
 
 import { lessonHomeworkContent } from '../lesson-homework-content';
 import { studentName } from './calendar';
+import { analysisStatus, startAnalysis } from './lesson-analysis';
 import {
   cancelPublication,
   loadOffline,
@@ -48,7 +49,7 @@ export function bridgeAssignments(base: AxiosAdapter): AxiosAdapter {
       const response = await base(config);
       if (path === '/user/jobs' && method === 'get') return jobList(config, response);
       if (path === '/user/assignment-sessions' && method === 'get') return sessionList(response);
-      if (path === '/assignment-sessions/confirm-student') return start(config, response, body);
+      if (path === '/assignment-sessions/confirm-student') return start(response, body);
       if (path === '/recordings/upload' || path === '/recordings/transcript-source')
         return keepSource(config, response, body);
       if (path === '/generation/drafts') return generate(response, String(body.promptPackageId));
@@ -76,19 +77,12 @@ export function bridgeAssignments(base: AxiosAdapter): AxiosAdapter {
   };
 
   /**
-   * The older adapter's session is a fixed sample that it cannot read back, or it forgets the lesson.
-   * Such a session is kept here from its start; one that the adapter keeps in full stays with it.
+   * Every session is kept here from its start. The older adapter's own is a fixed sample, or it
+   * forgets the lesson, a reload, and the version of the transcript that the tutor confirmed.
    */
-  async function start(
-    config: InternalAxiosRequestConfig,
-    response: AxiosResponse,
-    body: Record<string, unknown>,
-  ) {
+  async function start(response: AxiosResponse, body: Record<string, unknown>) {
     const lessonId = typeof body.lessonId === 'string' ? body.lessonId : null;
     const created = response.data as AssignmentSessionDto;
-    const kept =
-      (created.lessonId ?? null) === lessonId &&
-      (await ask(config, 'get', `/assignment-sessions/${created.id}`).catch(() => null));
     const session = await withOffline((state) => {
       completeForHomework(state, lessonId);
       const open =
@@ -98,17 +92,15 @@ export function bridgeAssignments(base: AxiosAdapter): AxiosAdapter {
         );
       if (open) return open.session;
       const now = new Date().toISOString();
-      const next = kept
-        ? created
-        : {
-            ...created,
-            id: `session-${crypto.randomUUID()}`,
-            lessonId,
-            createdAt: now,
-            updatedAt: now,
-          };
-      state.assignments[next.id] = { adopted: !kept, session: next };
-      if (!kept) markLesson(state, next);
+      const next = {
+        ...created,
+        id: `session-${crypto.randomUUID()}`,
+        lessonId,
+        createdAt: now,
+        updatedAt: now,
+      };
+      state.assignments[next.id] = { adopted: true, session: next };
+      markLesson(state, next);
       return next;
     });
     return { ...response, data: structuredClone(session) };
@@ -151,18 +143,20 @@ export function bridgeAssignments(base: AxiosAdapter): AxiosAdapter {
         assignmentSessionId: id,
         studentId,
         source: { recordingId, transcriptId, transcriptHash: confirmed.source?.transcriptHash },
+        ...analysisStatus(loadOffline(), known.session),
       });
       return response;
     }
     if (action === '/share') return share(config, known.session);
     const next = method === 'get' ? known.session : advance(known.session, action, body);
     if (!next) return null;
-    await withOffline((state) => {
+    await withOffline(async (state) => {
       state.assignments[id] = { adopted: known.adopted || method !== 'get', session: next };
       // The learner can read a transcript once the tutor confirms it, before any homework.
       const lesson = state.lessons.find((item) => item.id === next.lessonId);
       const text = state.recordings[next.confirmed.source?.recordingId ?? '']?.text;
       if (lesson && text) lesson.transcript = text;
+      if (action === '/confirm' && body.step === 'source') await startAnalysis(base, state, next);
       markLesson(state, next);
     });
     const data =

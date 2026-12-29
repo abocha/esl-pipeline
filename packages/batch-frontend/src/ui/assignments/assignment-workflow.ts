@@ -52,6 +52,17 @@ export function deriveAssignmentWorkflow(
   return mapStatuses(currentIndex, currentIndex - 1);
 }
 
+/** Back always reaches the steps before the open one, so the header never shows them as locked. */
+export function openEarlierSteps(
+  steps: AssignmentWorkflowStep[],
+  activeStep: AssignmentStepId,
+): AssignmentWorkflowStep[] {
+  const activeIndex = steps.findIndex((step) => step.id === activeStep);
+  return steps.map((step, index) =>
+    index < activeIndex && step.status === 'locked' ? { ...step, status: 'available' } : step,
+  );
+}
+
 export function deriveHistoricalAssignmentOutputWorkflow(): AssignmentWorkflowStep[] {
   return STEP_DEFINITIONS.map((step) => ({
     ...step,

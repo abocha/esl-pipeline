@@ -639,6 +639,8 @@ describeHttpServerIntegrationSuite(
       });
 
       expect(response.statusCode).toBe(200);
+      // A learner added a moment ago must not be missing from their first assignment.
+      expect(response.headers['cache-control']).toBe('private, no-store');
       expect(response.json()).toEqual({
         students: [
           { id: deriveStudentId('Anna'), name: 'Anna' },
