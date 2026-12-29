@@ -83,3 +83,10 @@ export function sampleFile(material: StudentMaterial, stored?: OfflineFile): Blo
     { type },
   );
 }
+
+/** What a file button receives when the panel's sample file option is on. */
+export function uploadSample(kind: 'pdf' | 'audio'): File {
+  return kind === 'pdf'
+    ? new File([samplePdf('Sample handout')], 'Sample handout.pdf', { type: 'application/pdf' })
+    : new File([sampleAudio()], 'sample-lesson.wav', { type: 'audio/wav' });
+}

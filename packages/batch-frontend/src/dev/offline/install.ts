@@ -4,6 +4,7 @@ import type { RouteObject } from 'react-router-dom';
 import { isFrontendSandboxEnabled, readFrontendSandboxScenario } from '../frontend-sandbox';
 import { settleCalendar } from './calendar';
 import { answerLearner, type LearnerReply } from './learner-api';
+import { uploadSample } from './sample-files';
 import {
   addEffect,
   loadOffline,
@@ -160,6 +161,7 @@ function installLinks() {
     }
   };
   document.addEventListener('click', intercept, true);
+  document.addEventListener('click', giveSample, true);
   document.addEventListener('auxclick', intercept, true);
 
   // The learner's audio player points at a server file. Give it the same bytes from memory.
@@ -175,6 +177,17 @@ function installLinks() {
       else this.dispatchEvent(new Event('error'));
     });
   };
+}
+
+function giveSample(event: MouseEvent) {
+  const input = event.target;
+  if (!(input instanceof HTMLInputElement) || input.type !== 'file') return;
+  if (!loadOffline().faults.sampleFiles) return;
+  event.preventDefault();
+  const choice = new DataTransfer();
+  choice.items.add(uploadSample(/pdf/.test(input.accept) ? 'pdf' : 'audio'));
+  input.files = choice.files;
+  input.dispatchEvent(new Event('change', { bubbles: true }));
 }
 
 async function download(url: URL, name: string) {

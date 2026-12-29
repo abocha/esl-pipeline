@@ -265,7 +265,7 @@ export function bridgeAssignments(base: AxiosAdapter): AxiosAdapter {
       transcriptId: transcriptOf(id),
       text: saved.text,
       workingVersion: saved.version,
-      contentHash: String(saved.version).padStart(64, 'a'),
+      contentHash: transcriptHash(saved),
       createdAt: saved.createdAt,
     };
     return { ...sample, data: { ...sample.data, ...own } };
@@ -456,13 +456,14 @@ function advance(
 function sourceOf(
   body: Record<string, unknown>,
 ): NonNullable<AssignmentConfirmedSnapshot['source']> {
+  const recording = loadOffline().recordings[String(body.recordingId)];
   return {
     lessonId: (body.lessonId as string | null) ?? null,
     recordingId: String(body.recordingId),
     transcriptId: String(body.transcriptId),
     transcriptWorkingVersion: Number(body.transcriptWorkingVersion),
     transcriptStorageUri: 'memory://sandbox/lesson-transcript.txt',
-    transcriptHash: 'd'.repeat(64),
+    transcriptHash: recording ? transcriptHash(recording) : 'd'.repeat(64),
   };
 }
 
@@ -551,6 +552,7 @@ function isMissing(error: unknown): boolean {
   return data?.error === 'sandbox_endpoint_not_implemented';
 }
 
+const transcriptHash = (item: OfflineRecording) => String(item.version).padStart(64, 'a');
 const transcriptOf = (recordingId: string) => recordingId.replace('recording', 'transcript');
 
 /** An upload is transcribed a few seconds after it arrives. */

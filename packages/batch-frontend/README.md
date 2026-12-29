@@ -176,7 +176,8 @@ Canonical behavior and current status live in:
     shared worksheet shows on the other side and survives a reload. A second tab works as well.
   - The round **Sandbox** button switches role, moves time forward, and starts problems: Google
     Calendar does not answer or refuses changes, a reply is lost after the change was stored, or
-    the connection is slow. It also lists every email, calendar change and link that would have
+    the connection is slow. File buttons can
+    take a built-in sample, so no file is needed. It also lists every email, calendar change and link that would have
     left the app. **Reset…** starts again with two learners or as a new tutor.
   - Google sign-in, consent and Calendar are local pages under `/sandbox/`. Sign-in codes appear in
     the panel. An event moved or deleted in the simulated Calendar reaches the lesson within a minute.

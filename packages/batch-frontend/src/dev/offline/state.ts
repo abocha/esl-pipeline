@@ -38,6 +38,8 @@ export type OfflineFaults = {
   /** The next change is stored, but its answer never arrives. */
   loseNextReply: boolean;
   slow: boolean;
+  /** A file button takes a built-in sample instead of opening the computer's file window. */
+  sampleFiles: boolean;
 };
 export type OfflineStudent = {
   id: string;
@@ -234,7 +236,7 @@ function seedState(seed: OfflineSeed): OfflineState {
   const state: OfflineState = {
     seed,
     clockOffset: readClockOffset(),
-    faults: { google: 'ok', loseNextReply: false, slow: false },
+    faults: { google: 'ok', loseNextReply: false, slow: false, sampleFiles: false },
     settings: {
       workspaceId: OFFLINE_WORKSPACE_ID,
       defaultCurrency: 'USD',

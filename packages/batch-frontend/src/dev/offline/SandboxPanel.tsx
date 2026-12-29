@@ -185,6 +185,17 @@ export function SandboxPanel() {
             </label>
           </section>
           <section>
+            <h2>Files</h2>
+            <label>
+              <input
+                type="checkbox"
+                checked={state.faults.sampleFiles}
+                onChange={(event) => void setFaults({ sampleFiles: event.target.checked })}
+              />
+              Use a sample file instead of choosing one
+            </label>
+          </section>
+          <section>
             <h2>What would have left the app</h2>
             {state.effects.length ? (
               <ol className="offline-effects">
