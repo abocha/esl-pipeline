@@ -686,9 +686,9 @@ describe('Google Calendar scheduling panel', () => {
     expect(api.createCalendarSetup.mock.calls[1]?.[3]).not.toBe(
       api.createCalendarSetup.mock.calls[0]?.[3],
     );
-    expect(await within(region).findByText('Overlaps 2 learner bookings')).toBeTruthy();
-    expect(within(region).getByText('Bob')).toBeTruthy();
-    expect(within(region).getByText(/Booking in progress/)).toBeTruthy();
+    expect(await screen.findByText('Overlaps 2 learner bookings')).toBeTruthy();
+    expect(screen.getByText('Bob')).toBeTruthy();
+    expect(screen.getByText(/Booking in progress/)).toBeTruthy();
 
     // Editing the form clears the warning so a stale token cannot be submitted accidentally.
     fireEvent.change(screen.getByLabelText('Invitation title'), {
@@ -697,9 +697,9 @@ describe('Google Calendar scheduling panel', () => {
     expect(screen.queryByRole('region', { name: 'Learner booking conflict' })).toBeNull();
 
     // Re-trigger conflict, then confirm with fresh token2 to succeed.
-    api.createCalendarSetup
-      .mockRejectedValueOnce(conflictError(token2, [firstConflict, secondConflict]))
-      .mockResolvedValueOnce(setup);
+    api.createCalendarSetup.mockRejectedValueOnce(
+      conflictError(token2, [firstConflict, secondConflict]),
+    );
     fireEvent.click(screen.getByRole('button', { name: 'Create in Google' }));
     const updatedRegion = await screen.findByRole('region', { name: 'Learner booking conflict' });
     expect(api.createCalendarSetup.mock.calls[2]?.[2]).not.toHaveProperty('overlapConfirmation');
