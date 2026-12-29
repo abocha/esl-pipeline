@@ -27,9 +27,9 @@ import type {
 } from '../../utils/api';
 import {
   ArtifactWorkingConflictApiError,
+  AssignmentGenerationInProgressApiError,
   AssignmentLessonAlreadyActiveApiError,
   AssignmentLessonConflictApiError,
-  AssignmentGenerationInProgressApiError,
   AssignmentSessionConflictApiError,
   AssignmentSourceOwnershipApiError,
   AssignmentSpeakerRoleMappingRequiredApiError,
@@ -2609,6 +2609,8 @@ export const MinimalAssignment: React.FC = () => {
           authoring.failGeneration(sessionRefusalRef.current);
         else if (sessionRefusalRef.current instanceof AssignmentSessionConflictApiError)
           authoring.failGeneration({ code: 'generation_superseded' });
+        else if (sessionRefusalRef.current)
+          authoring.failGeneration({ code: 'assignment_not_saved' });
         return;
       }
       await authoring.generateAssignment({

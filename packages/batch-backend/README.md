@@ -333,14 +333,18 @@ Migration 0086 adds a singleton setting and per-run records. The migration is ad
 all API writers before relying on the global choice. An older binary still uses its own selection.
 The authenticated `POST /generation/drafts` checks workspace access, ignores legacy client model
 hints and snapshots the global setting before dispatch. It keeps the synchronous response and
-accepts an optional UUID `runId`. Parallel attempts for the same user and package return 409.
+accepts an optional UUID `runId`. An assignment has one active run at a time, whichever prompt package,
+tab or user starts it. A second attempt returns 409 `generation_in_progress`, and so does any change
+of the assignment's current package or draft until the run ends. A package that is no longer current
+returns 409 `generation_superseded`. The assignment row lock orders these checks; nothing is sent to
+the provider after a 409.
 A disconnected browser can read `GET /generation/drafts/:runId?promptPackageId=…` with the
 same user, current workspace access and canonical source. The server records a heartbeat every
 10 seconds. A 45-second gap makes status uncertain until the provider timeout plus a minute has
 passed. Only then can an abandoned run be replaced. Successful results are readable for one hour.
 The next generation clears expired result bodies. A failed run that recorded a returned model,
-tokens or response ID reports `failureCode: generation_output_unusable`: the provider answered and
-was paid. A failed run without them stays unclassified. Error responses omit provider and
+tokens or response ID reports `failureCode: generation_output_unusable`: the provider answered
+and used tokens. That is not proof of a charge. A failed run without them stays unclassified. Error responses omit provider and
 validator text. The first eight characters of `runId` are the tutor's support reference. Deleting the package or user cascades to its runs.
 
 Active global admins can read `GET /admin/homework` (model and last 30 runs), change the model via

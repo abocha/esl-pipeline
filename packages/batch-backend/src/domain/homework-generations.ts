@@ -1,3 +1,5 @@
+import type { PoolClient } from 'pg';
+
 import {
   type DraftGenerationStatus,
   type GenerateDraftResponse,
@@ -5,8 +7,6 @@ import {
   type HomeworkGeneration,
   type HomeworkModel,
 } from '@esl-pipeline/contracts';
-
-import type { PoolClient } from 'pg';
 
 import { withPgClient } from '../infrastructure/db.js';
 
@@ -42,8 +42,7 @@ export async function hasActiveHomeworkRun(client: PoolClient, assignmentSession
 }
 
 export type HomeworkRunStart =
-  | { model: HomeworkModel }
-  | { conflict: 'generation_in_progress' | 'generation_superseded' };
+  { model: HomeworkModel } | { conflict: 'generation_in_progress' | 'generation_superseded' };
 
 export function startHomeworkRun(
   id: string,

@@ -1544,10 +1544,7 @@ export function useMinimalAssignmentAuthoringController({
       }
       if (generationRequestVersionRef.current !== version) return null;
       if (!ready) {
-        dispatch({
-          type: 'draft_generate_failed',
-          payload: { error: { message: 'Could not save the assignment. Try again.' } },
-        });
+        failGeneration({ code: 'assignment_not_saved' });
         return null;
       }
       return generateDraftForPromptPackageId(promptPackage.id);

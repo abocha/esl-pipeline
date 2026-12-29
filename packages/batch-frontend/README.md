@@ -396,9 +396,10 @@ link are saved before dispatch. Refresh in the same tab resumes by the run ID in
 scoped to the package and draft version. The timer uses server elapsed time on resume, and the
 long-running message after three minutes requires current server confirmation. Recovery does
 not resubmit the generation. A successful result follows the normal typed draft save path.
-Failures state whether the attempt was or may have been charged and carry the run reference shown in
+Failures state whether nothing was sent or the attempt may be charged, and carry the run reference shown in
 Administration → Homework. When the status cannot be read, the action becomes **Check status**,
-which rejoins the same run instead of starting another.
+which rejoins the same run instead of starting another. Generate stops with a request to refresh when
+another tab is generating this assignment or has saved a draft that this tab never showed.
 
 Admins open Administration → Homework (`/admins`) for the global model switch, recent runs and
 organization quota. The prompt editor stays at `/admin/prompts`. The dev-only mock-auth scenario

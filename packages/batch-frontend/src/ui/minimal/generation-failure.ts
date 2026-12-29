@@ -57,6 +57,11 @@ export function describeGenerationFailure(error: unknown, runId: string | null):
         message:
           'The lesson source changed before generation started. Nothing was sent to the AI. Refresh the page and check the lesson source.',
       };
+    case 'assignment_not_saved':
+      return {
+        message:
+          'The assignment could not be saved, so generation did not start. Nothing was sent to the AI. Try again.',
+      };
     case 'generation_in_progress':
       return {
         message:

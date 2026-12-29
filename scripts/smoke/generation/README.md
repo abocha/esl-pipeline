@@ -31,3 +31,21 @@ pnpm smoke:generation reset                # deletes tmp/generation-smoke, after
 Everything listens on `127.0.0.1` only: frontend 15176, API 18176, PostgreSQL 55476, Redis 56476.
 `start` refuses to run when one is taken. Provider error bodies contain `PROVIDER-TEXT-MUST-NOT-LEAK`; it must never reach the
 page, a response or `api.log`.
+
+## Check: two tabs, one AI call
+
+1. `pnpm smoke:generation mode success:25000`. Open the assignment URL in tab A and sign in. Open the
+   same URL in tab B.
+2. Click **Generate** in A, then in B. B says that nothing was sent to the AI. Click it in B again:
+   the same.
+3. Before 25 seconds pass, open the URL in tab C and click **Generate**. C says that the assignment
+   is already being generated.
+4. When A shows the draft, its goal ends with `(AI call 1)`. `pnpm smoke:generation calls` prints one
+   line. Click **Generate** in B, which still shows no draft: it is refused, and there is still one
+   line. Refresh B: the draft appears.
+
+## Check: a failed answer
+
+1. `pnpm smoke:generation mode invalid:3000`, then **Generate** once.
+2. The message says that the attempt used AI tokens and may be charged. **Administration → Homework**
+   shows the same eight-character reference. `calls` has one more line.
