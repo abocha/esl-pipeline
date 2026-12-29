@@ -449,8 +449,15 @@ The assignment builder separates automatic recovery from tutor-owned confirmatio
 - `authorized` without a token (publication outside the private bucket) has an unknown outcome and
   becomes `failed` with `share_phase = 'review_required'`. Keep review rows closed pending evidence
   of the remote outcome; a missing manifest, empty URL, Redis state or job age is not evidence.
-- The batch worker closes expired attempts at startup and every 30 seconds so that the teacher can
-  retry them. It never retries or publishes by itself.
+- The batch worker reconciles expired Share attempts at startup and every 30 seconds. An expired
+  `authorized` attempt whose attempt-scoped manifest is complete and matches the frozen assignment,
+  renderer, owner, lineage, and verified remote HTML plus audio objects reconciles through the
+  existing success transaction once (sequence, hash, optional email outbox, and applicable
+  homework-memory handoff) without another upload or TTS. Pre-authorization expired attempts close
+  for teacher retry; conflicting evidence, inaccessible storage, broken authority, or untracked
+  missing evidence close as `failed` with `share_phase = 'review_required'`. Closed review rows,
+  cancellations, live leases, prior/newer publications, and pre-0095 jobs stay untouched. The
+  worker never retries or publishes by itself.
 - Migration 0095 quarantines every unpublished Share root that predates checkpoints. Follow the
   [cutover gates](../../docs/backend-frontend/DEPLOYMENT.md#0095-share-cutover). Deploy matching
   backend and orchestrator builds together. Forked Share workers need database access for

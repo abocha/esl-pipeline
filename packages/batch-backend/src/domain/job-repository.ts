@@ -671,6 +671,470 @@ export async function failExpiredShareAttempts(): Promise<JobRecord[]> {
   return jobs.filter((job): job is JobRecord => job !== null);
 }
 
+export async function failExpiredPreAuthorizationShareAttempts(limit = 20): Promise<JobRecord[]> {
+  const expired = await withPgClient(async (client) => {
+    const result = await client.query<{ id: string }>(
+      `WITH expired AS (
+         SELECT id FROM jobs
+         WHERE state = 'running'
+           AND share_phase IN ('claimed', 'executing')
+           AND share_lease_until <= clock_timestamp()
+         ORDER BY share_lease_until LIMIT $1
+         FOR UPDATE SKIP LOCKED
+       )
+       UPDATE jobs j SET state = 'failed', share_lease_until = NULL,
+         error = 'Share interrupted. Retry publication.',
+         finished_at = NOW(), updated_at = NOW()
+       FROM expired WHERE j.id = expired.id
+       RETURNING j.id`,
+      [limit],
+    );
+    return result.rows;
+  });
+  const jobs = await Promise.all(expired.map(({ id }) => getJobById(id)));
+  return jobs.filter((job): job is JobRecord => job !== null);
+}
+
+export interface ShareAttemptReconciliationCandidate {
+  job: JobRecord;
+  shareAttemptId: string;
+  sharePhase: 'authorized';
+  /** Secret private homework link token when configured. Never expose in DTOs, events, logs or errors. */
+  shareToken: string | null;
+  /** Read-only snapshot of frozen owner/lineage/renderer integrity and absence of published descendants. */
+  authorityValid: boolean;
+}
+
+const SHARE_CANDIDATE_AUTHORITY_SQL = `(
+  j.assignment_renderer_version = $rendererVersion
+  AND EXISTS (
+    SELECT 1 FROM assignment_sessions s
+    WHERE s.share_job_id = j.id
+      AND ${assignmentShareJobIntegritySql('j', 's')}
+  )
+  AND NOT EXISTS (
+    WITH RECURSIVE lineage AS (
+      SELECT id, state, publication_sequence, html_url, published_content_hash
+      FROM jobs WHERE source_job_id = j.id
+      UNION ALL
+      SELECT child.id, child.state, child.publication_sequence, child.html_url, child.published_content_hash
+      FROM jobs child JOIN lineage l ON child.source_job_id = l.id
+    )
+    SELECT 1 FROM lineage
+    WHERE state = 'succeeded' OR publication_sequence > 0
+      OR html_url IS NOT NULL OR published_content_hash IS NOT NULL
+  )
+)`;
+
+interface ShareCandidateRow extends JobRow {
+  share_attempt_id: string;
+  share_phase: 'authorized';
+  share_token: string | null;
+  authority_valid: boolean;
+}
+
+const SHARE_CANDIDATE_SELECT_COLUMNS = `
+  j.share_attempt_id,
+  j.share_phase,
+  j.share_token,
+  j.id,
+  j.student_id,
+  (SELECT st.student FROM students st WHERE st.id = j.student_id) AS student_name,
+  j.state,
+  j.md,
+  j.md_storage_uri,
+  j.assignment_artifact,
+  j.assignment_renderer_version,
+  j.recording_id,
+  j.transcript_id,
+  j.prompt_package_id,
+  j.draft_id,
+  j.lesson_id,
+  j.preset,
+  j.learning_preset_id,
+  j.learning_preset_version,
+  j.prompt_snapshot_version,
+  j.prompt_alias,
+  j.with_tts,
+  j.upload,
+  j.voice_id,
+  j.voice_accent,
+  j.force_tts,
+  j.publish_target,
+  j.mode,
+  j.tts_provider,
+  j.tts_model,
+  j.html_url,
+  j.auto_publish,
+  j.created_at,
+  j.updated_at,
+  j.started_at,
+  j.finished_at,
+  j.error,
+  j.manifest_path,
+  j.source_job_id,
+  j.user_id
+`;
+
+function mapShareCandidateRow(row: ShareCandidateRow): ShareAttemptReconciliationCandidate {
+  return {
+    job: mapRowToJob(row),
+    shareAttemptId: row.share_attempt_id,
+    sharePhase: row.share_phase,
+    shareToken: row.share_token,
+    authorityValid: Boolean(row.authority_valid),
+  };
+}
+
+export async function listExpiredAuthorizedShareAttempts(
+  limit = 20,
+): Promise<ShareAttemptReconciliationCandidate[]> {
+  const rows = await withPgClient(async (client) => {
+    const result = await client.query<ShareCandidateRow>(
+      `SELECT
+         ${SHARE_CANDIDATE_SELECT_COLUMNS},
+         ${SHARE_CANDIDATE_AUTHORITY_SQL.replace('$rendererVersion', '$2')} AS authority_valid
+       FROM jobs j
+       WHERE j.state = 'running'
+         AND j.share_phase = 'authorized'
+         AND j.share_attempt_id IS NOT NULL
+         AND j.share_lease_until <= clock_timestamp()
+         AND j.source_job_id IS NULL
+         AND j.assignment_artifact IS NOT NULL
+         AND j.publish_target = 'html'
+         AND j.html_url IS NULL
+         AND j.published_content_hash IS NULL
+         AND j.publication_sequence = 0
+         AND j.manifest_path IS NULL
+         AND COALESCE(j.error, '') NOT ILIKE 'cancelled%'
+       ORDER BY j.share_lease_until ASC, j.id ASC
+       LIMIT $1`,
+      [limit, ASSIGNMENT_HTML_RENDERER_VERSION],
+    );
+    return result.rows;
+  });
+  return rows.map(mapShareCandidateRow);
+}
+
+export async function getShareAttemptReconciliationCandidate(
+  jobId: string,
+  options?: { allowFailedAuthorized?: boolean },
+): Promise<ShareAttemptReconciliationCandidate | null> {
+  const allowFailedAuthorized = options?.allowFailedAuthorized === true;
+  const row = await withPgClient(async (client) => {
+    const result = await client.query<ShareCandidateRow>(
+      `SELECT
+         ${SHARE_CANDIDATE_SELECT_COLUMNS},
+         ${SHARE_CANDIDATE_AUTHORITY_SQL.replace('$rendererVersion', '$2')} AS authority_valid
+       FROM jobs j
+       WHERE j.id = $1
+         AND (
+           (j.state = 'running' AND j.share_lease_until <= clock_timestamp())
+           OR ($3::boolean AND j.state = 'failed' AND j.share_lease_until IS NULL)
+         )
+         AND j.share_phase = 'authorized'
+         AND j.share_attempt_id IS NOT NULL
+         AND j.source_job_id IS NULL
+         AND j.assignment_artifact IS NOT NULL
+         AND j.publish_target = 'html'
+         AND j.html_url IS NULL
+         AND j.published_content_hash IS NULL
+         AND j.publication_sequence = 0
+         AND j.manifest_path IS NULL
+         AND COALESCE(j.error, '') NOT ILIKE 'cancelled%'`,
+      [jobId, ASSIGNMENT_HTML_RENDERER_VERSION, allowFailedAuthorized],
+    );
+    return result.rows[0] ?? null;
+  });
+  return row ? mapShareCandidateRow(row) : null;
+}
+
+const JOB_UPDATE_RETURNING_COLUMNS = `
+  id,
+  student_id,
+  (SELECT s.student FROM students s WHERE s.id = jobs.student_id) AS student_name,
+  state,
+  md,
+  md_storage_uri,
+  assignment_artifact,
+  assignment_renderer_version,
+  recording_id,
+  transcript_id,
+  prompt_package_id,
+  draft_id,
+  lesson_id,
+  preset,
+  learning_preset_id,
+  learning_preset_version,
+  prompt_snapshot_version,
+  prompt_alias,
+  with_tts,
+  upload,
+  voice_id,
+  voice_accent,
+  force_tts,
+  publish_target,
+  mode,
+  tts_provider,
+  tts_model,
+  html_url,
+  auto_publish,
+  created_at,
+  updated_at,
+  started_at,
+  finished_at,
+  error,
+  manifest_path,
+  source_job_id,
+  user_id
+`;
+
+async function lockReconcilableShareAttempt(
+  client: PoolClient,
+  args: {
+    id: string;
+    attempt: string;
+    contentHash: string;
+    htmlUrl: string;
+    expectShareToken: boolean;
+    expectedUserId?: string | null;
+    allowFailedAuthorized?: boolean;
+  },
+): Promise<'running' | 'failed' | null> {
+  const result = await client.query<{ state: 'running' | 'failed' }>(
+    `SELECT j.state FROM jobs j JOIN assignment_sessions s ON s.share_job_id = j.id
+     WHERE j.id = $1
+       AND (
+         (j.state = 'running' AND j.share_lease_until <= clock_timestamp())
+         OR ($9::boolean AND j.state = 'failed' AND j.share_lease_until IS NULL)
+       )
+       AND j.share_attempt_id = $2
+       AND j.share_phase = 'authorized'
+       AND COALESCE(j.error, '') NOT ILIKE 'cancelled%'
+       AND j.assignment_artifact ->> 'contentHash' = $3
+       AND j.assignment_renderer_version = $4
+       AND j.publish_target = 'html'
+       AND j.html_url IS NULL
+       AND j.published_content_hash IS NULL
+       AND j.publication_sequence = 0
+       AND j.manifest_path IS NULL
+       AND ${assignmentShareJobIntegritySql('j', 's')}
+       AND (
+         ($8::boolean AND j.share_token IS NOT NULL AND $5::text = $6::text || j.share_token)
+         OR (NOT $8::boolean AND j.share_token IS NULL)
+       )
+       AND ($7::uuid IS NULL OR j.user_id = $7::uuid)
+     FOR UPDATE OF s, j`,
+    [
+      args.id,
+      args.attempt,
+      args.contentHash,
+      ASSIGNMENT_HTML_RENDERER_VERSION,
+      args.htmlUrl,
+      `https://${HOMEWORK_SHARE_HOST}/`,
+      args.expectedUserId ?? null,
+      args.expectShareToken,
+      args.allowFailedAuthorized === true,
+    ],
+  );
+  const lockedState = result.rows[0]?.state ?? null;
+  if (!lockedState) return null;
+  if (await hasPublishedDescendant(client, args.id)) return null;
+  return lockedState;
+}
+
+export async function reconcileShareAttemptSuccess(args: {
+  id: string;
+  attempt: string;
+  contentHash: string;
+  manifestPath: string;
+  htmlUrl: string;
+  expectShareToken: boolean;
+  expectedUserId?: string | null;
+  allowFailedAuthorized?: boolean;
+  finishedAt?: Date;
+}): Promise<JobRecord | null> {
+  if (!args.htmlUrl.trim() || !args.manifestPath.trim() || !args.contentHash) {
+    return null;
+  }
+  const finishedAt = args.finishedAt ?? new Date();
+  const row = await withPgClient(async (client: PoolClient) => {
+    await client.query('BEGIN');
+    try {
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
+        jobStateCoordinationKey(args.id),
+      ]);
+      const lockedState = await lockReconcilableShareAttempt(client, args);
+      if (!lockedState) {
+        await client.query('COMMIT');
+        return null;
+      }
+      const publication = await reservePublishedJobSequence(client, args.id);
+      const result = await client.query<JobRow>(
+        `UPDATE jobs
+         SET
+           state = 'succeeded',
+           error = NULL,
+           share_lease_until = NULL,
+           manifest_path = $1,
+           html_url = $2,
+           publication_sequence = COALESCE($3, publication_sequence),
+           published_content_hash = $4,
+           finished_at = COALESCE($5, finished_at),
+           updated_at = now()
+         WHERE id = $6
+           AND state = $7
+           AND share_attempt_id = $8
+           AND share_phase = 'authorized'
+           AND COALESCE(error, '') NOT ILIKE 'cancelled%'
+           AND html_url IS NULL
+           AND manifest_path IS NULL
+           AND published_content_hash IS NULL
+           AND publication_sequence = 0
+         RETURNING ${JOB_UPDATE_RETURNING_COLUMNS}`,
+        [
+          args.manifestPath,
+          args.htmlUrl,
+          publication?.sequence ?? null,
+          args.contentHash,
+          finishedAt,
+          args.id,
+          lockedState,
+          args.attempt,
+        ],
+      );
+      const published = result.rows[0];
+      if (!published) {
+        await client.query('ROLLBACK');
+        return null;
+      }
+      await finalizePublishedJobEffects(client, args.id, published, publication);
+      await client.query('COMMIT');
+      return published;
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    }
+  });
+
+  if (!row) return null;
+  logger.info('Reconciled Share publication success from verified evidence', {
+    jobId: args.id,
+    state: row.state,
+  });
+  return mapRowToJob(row);
+}
+
+export async function markShareAttemptReviewRequired(args: {
+  id: string;
+  attempt: string;
+  reason?: string;
+  allowFailedAuthorized?: boolean;
+}): Promise<JobRecord | null> {
+  const reviewError =
+    args.reason && args.reason.startsWith('review_required:') ? args.reason : SHARE_REVIEW;
+  const row = await withPgClient(async (client: PoolClient) => {
+    await client.query('BEGIN');
+    try {
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
+        jobStateCoordinationKey(args.id),
+      ]);
+      await client.query('SELECT id FROM jobs WHERE id = $1 FOR UPDATE', [args.id]);
+      const result = await client.query<JobRow>(
+        `UPDATE jobs
+         SET
+           state = 'failed',
+           share_phase = 'review_required',
+           share_lease_until = NULL,
+           error = $3,
+           finished_at = COALESCE(finished_at, NOW()),
+           updated_at = NOW()
+         WHERE id = $1
+           AND share_attempt_id = $2
+           AND share_phase = 'authorized'
+           AND (
+             (state = 'running' AND share_lease_until <= clock_timestamp())
+             OR ($4::boolean AND state = 'failed' AND share_lease_until IS NULL)
+           )
+           AND COALESCE(error, '') NOT ILIKE 'cancelled%'
+           AND html_url IS NULL
+           AND manifest_path IS NULL
+           AND published_content_hash IS NULL
+           AND publication_sequence = 0
+         RETURNING ${JOB_UPDATE_RETURNING_COLUMNS}`,
+        [args.id, args.attempt, reviewError, args.allowFailedAuthorized === true],
+      );
+      await client.query('COMMIT');
+      return result.rows[0] ?? null;
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    }
+  });
+  return row ? mapRowToJob(row) : null;
+}
+
+export async function failExpiredShareAttemptById(args: {
+  id: string;
+  attempt: string;
+}): Promise<JobRecord | null> {
+  const row = await withPgClient(async (client: PoolClient) => {
+    await client.query('BEGIN');
+    try {
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
+        jobStateCoordinationKey(args.id),
+      ]);
+      await client.query('SELECT id FROM jobs WHERE id = $1 FOR UPDATE', [args.id]);
+      const result = await client.query<JobRow>(
+        `UPDATE jobs
+         SET
+           state = 'failed',
+           share_lease_until = NULL,
+           error = 'Share interrupted. Retry publication.',
+           finished_at = COALESCE(finished_at, NOW()),
+           updated_at = NOW()
+         WHERE id = $1
+           AND state = 'running'
+           AND share_attempt_id = $2
+           AND share_phase = 'authorized'
+           AND share_token IS NOT NULL
+           AND share_lease_until <= clock_timestamp()
+           AND COALESCE(error, '') NOT ILIKE 'cancelled%'
+           AND html_url IS NULL
+           AND manifest_path IS NULL
+           AND published_content_hash IS NULL
+           AND publication_sequence = 0
+         RETURNING ${JOB_UPDATE_RETURNING_COLUMNS}`,
+        [args.id, args.attempt],
+      );
+      await client.query('COMMIT');
+      return result.rows[0] ?? null;
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    }
+  });
+  return row ? mapRowToJob(row) : null;
+}
+
+async function finalizePublishedJobEffects(
+  client: PoolClient,
+  id: string,
+  published: Pick<JobRow, 'student_id' | 'assignment_artifact' | 'lesson_id'> | undefined,
+  publication: { rootId: string; sequence: string } | null,
+): Promise<void> {
+  if (publication && published?.student_id && published.assignment_artifact) {
+    if (process.env.STUDENT_HOMEWORK_EMAIL_ENABLED === 'true' && published.lesson_id) {
+      await enqueueHomeworkEmail(client, id, publication.rootId);
+    }
+    await recordHomeworkMemoryHandoff(client, {
+      assignmentLineageKey: publication.rootId,
+      jobId: id,
+      studentId: published.student_id,
+    });
+  }
+}
+
 async function lockShareAttempt(
   client: PoolClient,
   owner: ShareAttempt,
@@ -1315,16 +1779,7 @@ export async function updateJobStateAndResult(args: {
         ],
       );
       const published = result.rows[0];
-      if (publication && published?.student_id && published.assignment_artifact) {
-        if (process.env.STUDENT_HOMEWORK_EMAIL_ENABLED === 'true' && published.lesson_id) {
-          await enqueueHomeworkEmail(client, id, publication.rootId);
-        }
-        await recordHomeworkMemoryHandoff(client, {
-          assignmentLineageKey: publication.rootId,
-          jobId: id,
-          studentId: published.student_id,
-        });
-      }
+      await finalizePublishedJobEffects(client, id, published, publication);
       await client.query('COMMIT');
       return result.rows[0];
     } catch (error) {

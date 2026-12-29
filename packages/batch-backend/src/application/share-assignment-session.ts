@@ -20,6 +20,7 @@ import { resolveApprovalJobConfig } from './create-approval-job.js';
 import { requireTypedAssignment } from './historical-assignment.js';
 import { jobRecordToDto } from './job-dto.js';
 import { materializeDraft } from './materialize-draft.js';
+import { reconcileShareAttemptForJob } from './reconcile-share-publication.js';
 
 type ShareCheckpoint = 'reservation' | 'materialization' | 'approval' | 'enqueue' | 'confirmation';
 
@@ -33,6 +34,7 @@ export interface ShareAssignmentSessionDependencies {
   jobs: {
     approve: typeof approveAssignmentShareJob;
     recoverShare: typeof recoverAssignmentShareJob;
+    reconcileShare?: typeof reconcileShareAttemptForJob;
   };
   queue: { recoverAssignmentShare: typeof recoverAssignmentShareQueue };
   resolveJobConfig: typeof resolveApprovalJobConfig;
@@ -56,6 +58,7 @@ export async function shareAssignmentSession(args: {
   const jobs = args.overrides?.jobs ?? {
     approve: approveAssignmentShareJob,
     recoverShare: recoverAssignmentShareJob,
+    reconcileShare: reconcileShareAttemptForJob,
   };
   const queue = args.overrides?.queue ?? { recoverAssignmentShare: recoverAssignmentShareQueue };
   const resolveJobConfig = args.overrides?.resolveJobConfig ?? resolveApprovalJobConfig;
@@ -143,7 +146,19 @@ export async function shareAssignmentSession(args: {
     jobId: job.id,
   });
   let enqueueSatisfied = false;
-  if (job.state === 'queued' || job.state === 'failed' || job.state === 'running') {
+  if ((job.state === 'failed' || job.state === 'running') && jobs.reconcileShare) {
+    const reconciled = await jobs.reconcileShare(job.id, { allowFailedAuthorized: true });
+    if (reconciled.outcome === 'reconciled') {
+      job = reconciled.job;
+      enqueueSatisfied = true;
+    } else if (reconciled.outcome === 'review_required') {
+      return {
+        session: toAssignmentSessionDto(reserved.session),
+        job: jobRecordToDto(reconciled.job),
+      };
+    }
+  }
+  if (!enqueueSatisfied && (job.state === 'queued' || job.state === 'failed' || job.state === 'running')) {
     const recovered = await jobs.recoverShare(
       {
         sessionId: args.sessionId,

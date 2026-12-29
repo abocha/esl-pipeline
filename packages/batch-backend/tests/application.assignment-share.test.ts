@@ -273,6 +273,96 @@ describe('application/share-assignment-session', () => {
     expect([...harness.enqueuedJobIds]).toEqual([]);
   });
 
+  it('reconciles a verified post-manifest Share without re-enqueueing or republishing', async () => {
+    const harness = createHarness();
+    harness.setFailed();
+    const reconciledJob: JobRecord = {
+      ...createJob(),
+      state: 'succeeded',
+      htmlUrl: 'https://homework.eslpipeline.com/AAAAAAAAAAAAAAAAAAAAAA',
+      manifestPath: '/uploads/assignments/job.attempt.manifest.json',
+    };
+    const reconcileShare = vi.fn(async () => ({
+      outcome: 'reconciled' as const,
+      job: reconciledJob,
+    }));
+    const session = createSession();
+    session.shareJobId = request.requestId;
+    const result = await shareAssignmentSession({
+      userId: 'user-1',
+      sessionId: 'session-1',
+      request,
+      overrides: {
+        sessions: {
+          getByIdForUser: async () => ({ ...session }) as never,
+          getShareJob: async () => ({ ...reconciledJob }) as never,
+          reserveShare: async () =>
+            ({ session: { ...session }, job: { ...createJob(), state: 'failed' }, created: false }) as never,
+          completeShare: async () => ({ ...session, confirmedStep: 'share' }) as never,
+        },
+        jobs: {
+          approve: vi.fn(),
+          recoverShare: harness.recoverShare,
+          reconcileShare,
+        },
+        queue: { recoverAssignmentShare: vi.fn() },
+        resolveJobConfig: vi.fn(async () => ({ publishTarget: 'html' as const })),
+        materialize: vi.fn(),
+        publishEvent: vi.fn(),
+        checkpoint: vi.fn(),
+      } as never,
+    });
+    expect(reconcileShare).toHaveBeenCalledWith(request.requestId, { allowFailedAuthorized: true });
+    expect(harness.recoverShare).not.toHaveBeenCalled();
+    expect(result.session.confirmedStep).toBe('share');
+    expect(result.job.state).toBe('succeeded');
+  });
+
+  it('holds for manual review without dispatching when Share reconciliation finds conflicting evidence', async () => {
+    const harness = createHarness();
+    const reviewedJob: JobRecord = {
+      ...createJob(),
+      state: 'failed',
+      error: 'review_required: Share publication evidence conflict',
+    };
+    const reconcileShare = vi.fn(async () => ({
+      outcome: 'review_required' as const,
+      job: reviewedJob,
+      reason: reviewedJob.error!,
+    }));
+    const completeShare = vi.fn();
+    const session = createSession();
+    session.shareJobId = request.requestId;
+    const result = await shareAssignmentSession({
+      userId: 'user-1',
+      sessionId: 'session-1',
+      request,
+      overrides: {
+        sessions: {
+          getByIdForUser: async () => ({ ...session }) as never,
+          getShareJob: async () => ({ ...createJob(), state: 'running' }) as never,
+          reserveShare: async () =>
+            ({ session: { ...session }, job: { ...createJob(), state: 'running' }, created: false }) as never,
+          completeShare,
+        },
+        jobs: {
+          approve: vi.fn(),
+          recoverShare: harness.recoverShare,
+          reconcileShare,
+        },
+        queue: { recoverAssignmentShare: vi.fn() },
+        resolveJobConfig: vi.fn(async () => ({ publishTarget: 'html' as const })),
+        materialize: vi.fn(),
+        publishEvent: vi.fn(),
+        checkpoint: vi.fn(),
+      } as never,
+    });
+    expect(reconcileShare).toHaveBeenCalledWith(request.requestId, { allowFailedAuthorized: true });
+    expect(harness.recoverShare).not.toHaveBeenCalled();
+    expect(completeShare).not.toHaveBeenCalled();
+    expect(result.job.error).toContain('review_required:');
+  });
+
   it('completes Share from successful enqueue evidence when the worker fails immediately', async () => {
     const harness = createHarness(undefined, { failAfterEnqueue: true });
 
