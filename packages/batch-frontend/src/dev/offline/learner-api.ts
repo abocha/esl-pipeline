@@ -222,6 +222,20 @@ function submitBooking(
     resolved: false,
   };
   state.requests.unshift(request);
+  if (state.faults.takeNextSlot && operationId && startsAt) {
+    state.faults.takeNextSlot = false;
+    state.calendar.events.push({
+      id: crypto.randomUUID(),
+      calendarId: state.calendar.calendarId!,
+      title: 'Taken in Google first',
+      startsAt,
+      durationMinutes,
+      recurring: false,
+      guest: null,
+      cancelled: false,
+    });
+    addEffect(state, 'google', 'Someone else took the time a learner asked for');
+  }
   return { status: 202, data: { id: request.id, state: late ? 'review' : 'pending' } };
 }
 
