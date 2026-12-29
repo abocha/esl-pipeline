@@ -1,7 +1,7 @@
 import { isAxiosError } from 'axios';
 import { CalendarDays, Check, ExternalLink, Link2, Paperclip, Plus, Search } from 'lucide-react';
 import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useLocation, useParams } from 'react-router-dom';
 
 import { useWorkspaceTimezone } from '../../context/WorkspaceTimezoneContext';
 import apiClient, { buildApiProxyPath } from '../../utils/api-client';
@@ -121,6 +121,9 @@ function Materials({ studentId }: { studentId: string }) {
     }
     return choices;
   }, [data, timezone]);
+  // Set when the tutor came from a lesson panel; new and edited links start from that lesson.
+  const location = useLocation();
+  const fromLesson = lessons.get((location.state as { lessonId?: string } | null)?.lessonId ?? '');
   // Links are replaced as a whole, so never start an edit from a list that may be out of date.
   // aria-disabled keeps focus on the button the dialog returns to.
   const blocked = loading || error;
@@ -145,6 +148,20 @@ function Materials({ studentId }: { studentId: string }) {
           Add material
         </ProductButton>
       </header>
+      {fromLesson && (
+        <p className="sm-lesson">
+          <span>Lesson {fromLesson.label}</span>
+          <Link
+            to={{
+              pathname: `/students/${encodeURIComponent(studentId)}/schedule`,
+              search: location.search,
+              hash: `#lesson-${fromLesson.id}`,
+            }}
+          >
+            Back to lesson
+          </Link>
+        </p>
+      )}
       <p className="sm-notice" role="status">
         {notice}
       </p>
@@ -219,6 +236,7 @@ function Materials({ studentId }: { studentId: string }) {
         <Composer
           path={path}
           lessons={lessons}
+          fromLessonId={fromLesson?.id}
           editing={editing}
           materials={data.materials}
           close={(recheck, message = '') => {
@@ -245,6 +263,7 @@ function Composer({
   editing,
   materials,
   lessons,
+  fromLessonId,
   path,
   close,
   saved,
@@ -252,11 +271,13 @@ function Composer({
   editing: StudentMaterial | 'new';
   materials: StudentMaterial[];
   lessons: ReadonlyMap<string, LessonChoice>;
+  fromLessonId: string | undefined;
   path: string;
   close: (recheck: boolean, message?: string) => void;
   saved: (message: string) => void;
 }) {
-  const [selected, setSelected] = useState(editing === 'new' ? [] : editing.lessonIds);
+  const linkedBefore = editing !== 'new' ? editing.lessonIds : fromLessonId ? [fromLessonId] : [];
+  const [selected, setSelected] = useState(linkedBefore);
   const [lessonQuery, setLessonQuery] = useState('');
   // Selected when the filter was turned on. Unchecked rows stay, so focus and undo are kept.
   const [onlySelected, setOnlySelected] = useState<string[]>();
@@ -292,15 +313,15 @@ function Composer({
     }
   }, [paused]);
   const words = lessonQuery.trim().toLowerCase().split(/\s+/);
-  // When editing, start with the lessons already linked instead of leaving them down the list.
-  const linkedBefore = editing === 'new' ? [] : editing.lessonIds;
+  // Start with the lessons in question instead of leaving them down the list.
+  const first = (id: string) => Number(linkedBefore.includes(id) || id === fromLessonId);
   const visible = Array.from(lessons.values())
     .filter(
       (l) =>
         (!onlySelected || onlySelected.includes(l.id)) &&
         words.every((word) => l.search.includes(word)),
     )
-    .sort((a, b) => Number(linkedBefore.includes(b.id)) - Number(linkedBefore.includes(a.id)));
+    .sort((a, b) => first(b.id) - first(a.id));
   const suggested =
     kind === 'file'
       ? file?.name

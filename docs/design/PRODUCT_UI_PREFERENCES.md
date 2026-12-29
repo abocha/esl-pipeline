@@ -157,7 +157,8 @@ route parity before retiring V1. See the [switch plan](../plans/calm-studio-v2-s
   one measure in it: `--cs-page` for lists and records, `--cs-workspace` for one task with regions
   side by side. Spend extra width on another useful region, not on longer rows, and hold learner text
   to `--cs-reading`. Keep the page header the same shape and height across the steps of one task.
-  The Students area still fills the window and has not adopted these measures.
+  In the Students area the header, tabs and pages share the workspace measure, so nothing shifts
+  between tabs; its lists stay within the list measure from the same left edge.
 - **Actions**. Use [ProductButton](../../packages/batch-frontend/src/ui/system/ProductButton.tsx)
   for ordinary labeled actions. Use primary for the next decision, secondary for alternatives, quiet
   for low-emphasis actions, and danger for an explicit destructive confirmation. Links still own

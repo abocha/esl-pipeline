@@ -1,5 +1,6 @@
 .sm-page {
   min-width: 0;
+  max-width: var(--cs-page);
   color: var(--cs-ink);
   overflow-wrap: anywhere;
 }
@@ -11,9 +12,10 @@
 }
 .sm-heading h2 {
   margin: 0;
-  font-size: 1.75rem;
+  font-size: 30px;
+  font-weight: 650;
   line-height: 1.2;
-  letter-spacing: -0.025em;
+  letter-spacing: -0.03em;
 }
 .sm-page .product-button[aria-disabled="true"] {
   cursor: default;
@@ -24,6 +26,18 @@
 }
 .sm-page .product-button__icon {
   display: inline-flex;
+}
+.sm-lesson {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  margin: 0.5rem 0 0;
+  color: var(--cs-ink-muted);
+  font-size: var(--cs-text-support);
+}
+.sm-lesson a {
+  color: var(--cs-action);
+  font-weight: 600;
 }
 .sm-notice {
   margin: 0;

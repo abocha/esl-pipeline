@@ -972,7 +972,7 @@ details > .workspace-candidate-summary::-webkit-details-marker {
 }
 
 .student-learning-layout.student-v2 {
-  gap: 16px;
+  gap: 24px;
   color: var(--cs-ink);
   font-size: 16px;
   line-height: 1.55;
@@ -1420,4 +1420,63 @@ details > .workspace-candidate-summary::-webkit-details-marker {
 
 .student-v2-profile-suggestions .student-history-filters button {
   border-radius: var(--cs-radius-control);
+}
+
+/* What is happening now and who the learner is, both in view on a wide pane. */
+@container (min-width: 1000px) {
+  .student-learning-layout.student-v2 {
+    gap: 28px;
+  }
+  .student-learning-layout.student-v2 .student-learning-primary-column {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 36px;
+  }
+  .student-learning-layout.student-v2 .student-learning-profile-card {
+    align-self: stretch;
+    align-content: start;
+    padding: 0 0 0 36px;
+    border: 0;
+    border-left: 1px solid var(--cs-border);
+    border-radius: 0;
+    background: transparent;
+  }
+  .student-learning-layout.student-v2 .student-learning-block-header {
+    align-items: flex-start;
+  }
+  .student-v2-learning-heading nav {
+    display: none;
+  }
+  .student-v2-decisions ul {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 0 40px;
+  }
+  .student-v2-decisions li {
+    position: relative;
+    flex-wrap: nowrap;
+  }
+  .student-v2-decisions li + li {
+    border-top: 0;
+  }
+  .student-v2-decisions li + li::before {
+    position: absolute;
+    inset: 12px auto 12px -20px;
+    border-left: 1px solid var(--cs-border);
+    content: "";
+  }
+  .student-v2-decisions li > div {
+    flex-basis: 0;
+    text-wrap: balance;
+  }
+}
+
+@container (min-width: 1000px) and (max-width: 1300px) {
+  .student-v2-decisions li {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .student-v2-decisions li > div {
+    flex-basis: auto;
+  }
 }

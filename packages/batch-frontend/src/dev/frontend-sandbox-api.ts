@@ -1176,7 +1176,10 @@ export function createFrontendSandboxApiAdapter(
   const businessSandbox = createBusinessSandbox(workflow?.lessons);
   // The DEV check keeps the fixture out of production bundles.
   const materialsSandbox = import.meta.env.DEV
-    ? createStudentMaterialsSandbox({ failures: scenario === 'materials-errors' })
+    ? createStudentMaterialsSandbox({
+        failures: scenario === 'materials-errors',
+        workflowLessons: workflow?.lessons,
+      })
     : null;
   const profileSandbox = createProfileMaintenanceSandbox(
     profileContent() as ProfileContentResponse,
@@ -1265,7 +1268,11 @@ export function createFrontendSandboxApiAdapter(
     return {
       ...surface,
       ...(workflow
-        ? { nextLesson: null, lessons: [], lessonWindows: workflow.windows(studentId) }
+        ? {
+            nextLesson: workflow.nextLesson(studentId),
+            lessons: [],
+            lessonWindows: workflow.windows(studentId),
+          }
         : {}),
       studentId,
       lessonPlan: { ...surface.lessonPlan, studentId, ...lessonPlanEdits.get(studentId) },
@@ -2277,6 +2284,16 @@ export function createFrontendSandboxApiAdapter(
         scheduleBilling: getScheduleBillingSurface(),
       });
     }
+
+    if (method === 'get' && path === `/students/${sandboxFirstProfileStudentId}/surfaces/overview`)
+      return responseFor(config, {
+        profile: profileSandbox.getProfile(sandboxFirstProfileStudentId),
+        revisions: profileSandbox.listRevisions(sandboxFirstProfileStudentId),
+        memory: firstProfileMemoryOverview(),
+        pendingCandidates: emptyCandidateList(),
+        recentTimeline: { items: [], total: 0, limit: 10, offset: 0, order: 'desc' },
+        scheduleBilling: getScheduleBillingSurface(sandboxFirstProfileStudentId),
+      });
 
     if (method === 'get' && path === '/students/student-alex/memory')
       return responseFor(config, memoryOverview());

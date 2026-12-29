@@ -225,15 +225,15 @@
 }
 
 .student-activity-page.student-v2 {
-  max-width: 1100px;
-  margin: 0 auto;
+  max-width: var(--cs-page);
   font-size: 16px;
   line-height: 1.65;
   color: #29485f;
 }
 .student-activity-page.student-v2 .student-activity-heading h2 {
-  font-size: 25px;
-  font-weight: 550;
+  font-size: 30px;
+  font-weight: 650;
+  letter-spacing: -0.03em;
 }
 .student-activity-page.student-v2 .student-activity-timezone,
 .student-activity-page.student-v2 .student-activity-dates label,

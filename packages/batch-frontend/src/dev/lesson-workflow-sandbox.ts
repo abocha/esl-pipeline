@@ -117,6 +117,14 @@ export function createLessonWorkflowSandbox() {
     };
   };
 
+  const nextLesson = (studentId: string) =>
+    lessons.find(
+      (item) =>
+        item.studentId === studentId &&
+        item.status === 'scheduled' &&
+        Date.parse(item.startsAt) >= Date.now(),
+    ) ?? null;
+
   const find = (lessonId: string) => lessons.find((item) => item.id === lessonId);
 
   const update = (lessonId: string, body: Record<string, unknown>) => {
@@ -186,6 +194,7 @@ export function createLessonWorkflowSandbox() {
     sessions,
     schedule,
     windows,
+    nextLesson,
     find,
     update,
     cancel,

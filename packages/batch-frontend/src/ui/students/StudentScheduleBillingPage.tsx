@@ -1050,387 +1050,400 @@ const StudentScheduleBillingContent: React.FC<{ split?: boolean }> = ({ split = 
             Show hidden legacy lessons
           </button>
         )}
-        {(
-          [
-            {
-              key: 'today',
-              title: 'Today',
-              items: surface.lessonWindows.today,
-              empty: 'No lessons today.',
-            },
-            {
-              key: 'recent',
-              title: 'Recent lessons',
-              items:
-                linkedLesson &&
-                linkedLesson.id === linkedLessonId &&
-                !loadedLessons.some((lesson) => lesson.id === linkedLessonId)
-                  ? [linkedLesson, ...surface.lessonWindows.recent.items]
-                  : surface.lessonWindows.recent.items,
-              empty: 'No earlier lessons.',
-            },
-            {
-              key: 'upcoming',
-              title:
-                surface.lessonWindows.upcoming.items.length > 3
-                  ? 'Upcoming occurrences'
-                  : 'Upcoming · Next 3 occurrences',
-              items: surface.lessonWindows.upcoming.items,
-              empty: 'No upcoming occurrences.',
-            },
-          ] as const
-        )
-          .slice()
-          .sort((a, b) =>
-            split
-              ? ['today', 'upcoming', 'recent'].indexOf(a.key) -
-                ['today', 'upcoming', 'recent'].indexOf(b.key)
-              : 0,
+        <div className="student-schedule-groups">
+          {(
+            [
+              {
+                key: 'today',
+                title: 'Today',
+                items: surface.lessonWindows.today,
+                empty: 'No lessons today.',
+              },
+              {
+                key: 'recent',
+                title: 'Recent lessons',
+                items:
+                  linkedLesson &&
+                  linkedLesson.id === linkedLessonId &&
+                  !loadedLessons.some((lesson) => lesson.id === linkedLessonId)
+                    ? [linkedLesson, ...surface.lessonWindows.recent.items]
+                    : surface.lessonWindows.recent.items,
+                empty: 'No earlier lessons.',
+              },
+              {
+                key: 'upcoming',
+                title: split
+                  ? 'Upcoming'
+                  : surface.lessonWindows.upcoming.items.length > 3
+                    ? 'Upcoming occurrences'
+                    : 'Upcoming · Next 3 occurrences',
+                items: surface.lessonWindows.upcoming.items,
+                empty: split ? 'No upcoming lessons.' : 'No upcoming occurrences.',
+              },
+            ] as const
           )
-          .map((group) => ({
-            ...group,
-            items: group.items.filter(
-              (lesson) =>
-                lesson.id === linkedLessonId ||
-                ((group.key === 'recent' ||
-                  lesson.status !== 'canceled' ||
-                  lesson.schedulingSource !== 'calendar') &&
-                  (showHiddenLessons ||
-                    !isLegacyScheduledLesson(lesson) ||
-                    !hiddenLessons.includes(lesson.id))),
-            ),
-          }))
-          .map((group) => (
-            <StudentAreaPanel key={group.key} className="student-schedule-billing-panel">
-              <header>
-                {split ? (
-                  <h2 className="student-area-section-label">{group.title}</h2>
+            .slice()
+            .sort((a, b) =>
+              split
+                ? ['today', 'upcoming', 'recent'].indexOf(a.key) -
+                  ['today', 'upcoming', 'recent'].indexOf(b.key)
+                : 0,
+            )
+            .map((group) => ({
+              ...group,
+              items: group.items.filter(
+                (lesson) =>
+                  lesson.id === linkedLessonId ||
+                  ((group.key === 'recent' ||
+                    lesson.status !== 'canceled' ||
+                    lesson.schedulingSource !== 'calendar') &&
+                    (showHiddenLessons ||
+                      !isLegacyScheduledLesson(lesson) ||
+                      !hiddenLessons.includes(lesson.id))),
+              ),
+            }))
+            .map((group) => (
+              <StudentAreaPanel
+                key={group.key}
+                className={`student-schedule-billing-panel student-schedule-group--${group.key}`}
+              >
+                <header>
+                  {split ? (
+                    <h2 className="student-area-section-label">{group.title}</h2>
+                  ) : (
+                    <StudentAreaSectionLabel>{group.title}</StudentAreaSectionLabel>
+                  )}
+                  {!split && group.key === 'today' ? (
+                    <p>Credits are consumed only when a completed lesson is marked chargeable.</p>
+                  ) : null}
+                  {!split ? (
+                    <p>Time zone: {timezoneDisplay}. Change the time zone in Business settings.</p>
+                  ) : null}
+                </header>
+                {group.items.length === 0 ? (
+                  split ? (
+                    <p className="student-operations-v2-empty-lessons">{group.empty}</p>
+                  ) : (
+                    <StudentAreaEmptyState>{group.empty}</StudentAreaEmptyState>
+                  )
                 ) : (
-                  <StudentAreaSectionLabel>{group.title}</StudentAreaSectionLabel>
-                )}
-                {!split && group.key === 'today' ? (
-                  <p>Credits are consumed only when a completed lesson is marked chargeable.</p>
-                ) : null}
-                {!split ? (
-                  <p>Time zone: {timezoneDisplay}. Change the time zone in Business settings.</p>
-                ) : null}
-              </header>
-              {group.items.length === 0 ? (
-                split ? (
-                  <p className="student-operations-v2-empty-lessons">{group.empty}</p>
-                ) : (
-                  <StudentAreaEmptyState>{group.empty}</StudentAreaEmptyState>
-                )
-              ) : (
-                <div className="student-schedule-billing-list">
-                  {group.items.map((lesson) =>
-                    split ? (
-                      <LessonRow
-                        key={lesson.id}
-                        lesson={lesson}
-                        timezone={workspaceTimezone}
-                        rowRef={lesson.id === linkedLessonId ? focusLinkedLesson : undefined}
-                        detail={calendarCancellation.statusIndicator(lesson.id)}
-                        onOpen={() => setOpenLessonId(lesson.id)}
-                      >
-                        <LessonHomeworkAction
+                  <div className="student-schedule-billing-list">
+                    {group.items.map((lesson) =>
+                      split ? (
+                        <LessonRow
+                          key={lesson.id}
                           lesson={lesson}
-                          disabled={Boolean(saving)}
-                          run={runHomework}
-                          reviewCharge={requestChargeReview}
-                          className="product-button product-button--secondary"
-                        />
-                      </LessonRow>
-                    ) : (
-                      <article
-                        key={lesson.id}
-                        id={`lesson-${lesson.id}`}
-                        ref={lesson.id === linkedLessonId ? focusLinkedLesson : undefined}
-                        tabIndex={-1}
-                        className="student-schedule-billing-list-row"
-                      >
-                        <>
-                          <span className="student-operations-lesson-title">
-                            <strong>
-                              {lesson.title || formatDateTime(lesson.startsAt, workspaceTimezone)}
-                            </strong>
-                            <small>
-                              {formatDateTime(lesson.startsAt, workspaceTimezone)} ·{' '}
-                              {lesson.durationMinutes} min
-                            </small>
-                          </span>
-                          <StudentAreaStatusPill
-                            tone={
-                              lesson.status === 'completed'
-                                ? 'success'
-                                : lesson.status === 'scheduled'
-                                  ? 'quiet'
-                                  : 'attention'
-                            }
-                          >
-                            {lesson.status.replace('_', ' ')}
-                            {group.key === 'today' && lesson.status === 'scheduled'
-                              ? Date.now() >= new Date(lesson.startsAt).getTime() &&
-                                Date.now() <
-                                  new Date(lesson.startsAt).getTime() +
-                                    lesson.durationMinutes * 60000
-                                ? ' · In progress'
-                                : Date.now() < new Date(lesson.startsAt).getTime()
-                                  ? ' · Later today'
-                                  : ' · Elapsed'
-                              : ''}
-                          </StudentAreaStatusPill>
-                        </>
-                        <>
-                          {calendarCancellation.statusIndicator(lesson.id)}
-                          <StudentAreaStatusPill tone="quiet">
-                            {lesson.schedulingSource === 'calendar'
-                              ? 'Google Calendar'
-                              : 'Historical / unmanaged'}
-                          </StudentAreaStatusPill>
-                          <StudentAreaStatusPill
-                            tone={
-                              lesson.homework.status === 'published' ||
-                              lesson.homework.status === 'memory_ready'
-                                ? 'success'
-                                : lesson.homework.status === 'not_started' ||
-                                    lesson.homework.status === 'not_planned'
-                                  ? 'quiet'
-                                  : 'attention'
-                            }
-                          >
-                            {lesson.homework.status === 'not_planned'
-                              ? 'No homework planned'
-                              : `homework ${lesson.homework.status.replaceAll('_', ' ')}`}
-                          </StudentAreaStatusPill>
-                        </>
-                        <div className="student-schedule-billing-actions">
+                          timezone={workspaceTimezone}
+                          rowRef={lesson.id === linkedLessonId ? focusLinkedLesson : undefined}
+                          detail={calendarCancellation.statusIndicator(lesson.id)}
+                          onOpen={() => setOpenLessonId(lesson.id)}
+                        >
                           <LessonHomeworkAction
                             lesson={lesson}
                             disabled={Boolean(saving)}
                             run={runHomework}
                             reviewCharge={requestChargeReview}
-                            legacy
+                            className="product-button product-button--secondary"
                           />
-                          {lesson.status === 'scheduled' ? (
-                            <>
-                              <button
-                                type="button"
-                                disabled={
-                                  Boolean(saving) ||
-                                  new Date(lesson.startsAt).getTime() > Date.now()
-                                }
-                                title={
-                                  new Date(lesson.startsAt).getTime() > Date.now()
-                                    ? 'Available once the lesson starts'
-                                    : lesson.plannedCharge == null
-                                      ? 'Review lesson charge'
-                                      : lessonChargeLabel(lesson)
-                                }
-                                onClick={() => {
-                                  void completeLesson(lesson);
-                                }}
-                              >
-                                Complete
-                              </button>
-                              <button
-                                type="button"
-                                disabled={
-                                  Boolean(saving) ||
-                                  new Date(lesson.startsAt).getTime() > Date.now()
-                                }
-                                title="No charge"
-                                onClick={() => {
-                                  markNoShow(lesson.id);
-                                }}
-                              >
-                                No-show
-                              </button>
-                            </>
-                          ) : null}
-                          {lesson.calendarEventUrl ? (
-                            <a href={lesson.calendarEventUrl} target="_blank" rel="noreferrer">
-                              {isUpcomingScheduledLesson(lesson)
-                                ? 'Reschedule in Google'
-                                : 'Open in Google'}
-                            </a>
-                          ) : null}
-                          {isUpcomingScheduledLesson(lesson) &&
-                            lesson.schedulingSource === 'calendar' &&
-                            surface.workspaceId &&
-                            calendarCancellation.canCancel && (
-                              <button
-                                type="button"
-                                disabled={
-                                  calendarCancellation.operationState(lesson.id) === 'pending' ||
-                                  Boolean(saving)
-                                }
-                                onClick={() =>
-                                  calendarCancellation.open({
-                                    workspaceId: surface.workspaceId!,
-                                    studentId,
-                                    id: lesson.id,
-                                    startsAt: lesson.startsAt,
-                                    displayTime: formatDateTime(lesson.startsAt, workspaceTimezone),
-                                  })
-                                }
-                              >
-                                Cancel lesson
-                              </button>
-                            )}
-                          {isLegacyScheduledLesson(lesson) && (
-                            <button
-                              type="button"
-                              disabled={Boolean(saving) || editingLessonId === lesson.id}
-                              onClick={() =>
-                                setLegacyLessonHidden(lesson.id, !hiddenLessons.includes(lesson.id))
+                        </LessonRow>
+                      ) : (
+                        <article
+                          key={lesson.id}
+                          id={`lesson-${lesson.id}`}
+                          ref={lesson.id === linkedLessonId ? focusLinkedLesson : undefined}
+                          tabIndex={-1}
+                          className="student-schedule-billing-list-row"
+                        >
+                          <>
+                            <span className="student-operations-lesson-title">
+                              <strong>
+                                {lesson.title || formatDateTime(lesson.startsAt, workspaceTimezone)}
+                              </strong>
+                              <small>
+                                {formatDateTime(lesson.startsAt, workspaceTimezone)} ·{' '}
+                                {lesson.durationMinutes} min
+                              </small>
+                            </span>
+                            <StudentAreaStatusPill
+                              tone={
+                                lesson.status === 'completed'
+                                  ? 'success'
+                                  : lesson.status === 'scheduled'
+                                    ? 'quiet'
+                                    : 'attention'
                               }
                             >
-                              {hiddenLessons.includes(lesson.id)
-                                ? 'Restore to schedule list'
-                                : 'Hide from schedule list'}
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            disabled={Boolean(saving)}
-                            onClick={(event) => {
-                              editLessonTrigger.current = event.currentTarget;
-                              setEditingLessonId(lesson.id);
-                              setLessonEditForm({
-                                notes: lesson.notes ?? '',
-                                consumesCredit:
-                                  lesson.status === 'scheduled'
-                                    ? lesson.plannedCharge
-                                    : lesson.consumesCredit,
-                              });
-                            }}
-                          >
-                            Edit
-                          </button>
-                        </div>
-                        {editingLessonId === lesson.id ? (
-                          <form
-                            className="student-schedule-billing-edit-form"
-                            onSubmit={async (event) => {
-                              event.preventDefault();
-                              if (saving) return;
-                              const updated = await runAction(lesson.id, () =>
-                                updateStudentLesson(studentId, lesson.id, {
-                                  notes: lessonEditForm.notes || null,
-                                  ...(lesson.status === 'scheduled'
-                                    ? {
-                                        ...(lessonEditForm.consumesCredit === null
-                                          ? {}
-                                          : { plannedCharge: lessonEditForm.consumesCredit }),
-                                        expectedStatus: 'scheduled' as const,
-                                        expectedPlannedCharge: lesson.plannedCharge,
-                                      }
-                                    : {
-                                        consumesCredit:
-                                          lessonEditForm.consumesCredit ?? lesson.consumesCredit,
-                                      }),
-                                }),
-                              );
-                              if (updated) closeLessonEditor();
-                            }}
-                          >
-                            <label>
-                              Operational notes
-                              <textarea
-                                disabled={Boolean(saving)}
-                                value={lessonEditForm.notes}
-                                onChange={(event) =>
-                                  setLessonEditForm({
-                                    ...lessonEditForm,
-                                    notes: event.target.value,
-                                  })
-                                }
-                              />
-                            </label>
-                            {lesson.status === 'scheduled' && lesson.plannedCharge === null ? (
-                              <label>
-                                Lesson charge
-                                <select
-                                  disabled={Boolean(saving)}
-                                  value={
-                                    lessonEditForm.consumesCredit === null
-                                      ? ''
-                                      : String(lessonEditForm.consumesCredit)
+                              {lesson.status.replace('_', ' ')}
+                              {group.key === 'today' && lesson.status === 'scheduled'
+                                ? Date.now() >= new Date(lesson.startsAt).getTime() &&
+                                  Date.now() <
+                                    new Date(lesson.startsAt).getTime() +
+                                      lesson.durationMinutes * 60000
+                                  ? ' · In progress'
+                                  : Date.now() < new Date(lesson.startsAt).getTime()
+                                    ? ' · Later today'
+                                    : ' · Elapsed'
+                                : ''}
+                            </StudentAreaStatusPill>
+                          </>
+                          <>
+                            {calendarCancellation.statusIndicator(lesson.id)}
+                            <StudentAreaStatusPill tone="quiet">
+                              {lesson.schedulingSource === 'calendar'
+                                ? 'Google Calendar'
+                                : 'Historical / unmanaged'}
+                            </StudentAreaStatusPill>
+                            <StudentAreaStatusPill
+                              tone={
+                                lesson.homework.status === 'published' ||
+                                lesson.homework.status === 'memory_ready'
+                                  ? 'success'
+                                  : lesson.homework.status === 'not_started' ||
+                                      lesson.homework.status === 'not_planned'
+                                    ? 'quiet'
+                                    : 'attention'
+                              }
+                            >
+                              {lesson.homework.status === 'not_planned'
+                                ? 'No homework planned'
+                                : `homework ${lesson.homework.status.replaceAll('_', ' ')}`}
+                            </StudentAreaStatusPill>
+                          </>
+                          <div className="student-schedule-billing-actions">
+                            <LessonHomeworkAction
+                              lesson={lesson}
+                              disabled={Boolean(saving)}
+                              run={runHomework}
+                              reviewCharge={requestChargeReview}
+                              legacy
+                            />
+                            {lesson.status === 'scheduled' ? (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={
+                                    Boolean(saving) ||
+                                    new Date(lesson.startsAt).getTime() > Date.now()
                                   }
-                                  onChange={(event) =>
-                                    setLessonEditForm({
-                                      ...lessonEditForm,
-                                      consumesCredit:
-                                        event.target.value === ''
-                                          ? null
-                                          : event.target.value === 'true',
+                                  title={
+                                    new Date(lesson.startsAt).getTime() > Date.now()
+                                      ? 'Available once the lesson starts'
+                                      : lesson.plannedCharge == null
+                                        ? 'Review lesson charge'
+                                        : lessonChargeLabel(lesson)
+                                  }
+                                  onClick={() => {
+                                    void completeLesson(lesson);
+                                  }}
+                                >
+                                  Complete
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={
+                                    Boolean(saving) ||
+                                    new Date(lesson.startsAt).getTime() > Date.now()
+                                  }
+                                  title="No charge"
+                                  onClick={() => {
+                                    markNoShow(lesson.id);
+                                  }}
+                                >
+                                  No-show
+                                </button>
+                              </>
+                            ) : null}
+                            {lesson.calendarEventUrl ? (
+                              <a href={lesson.calendarEventUrl} target="_blank" rel="noreferrer">
+                                {isUpcomingScheduledLesson(lesson)
+                                  ? 'Reschedule in Google'
+                                  : 'Open in Google'}
+                              </a>
+                            ) : null}
+                            {isUpcomingScheduledLesson(lesson) &&
+                              lesson.schedulingSource === 'calendar' &&
+                              surface.workspaceId &&
+                              calendarCancellation.canCancel && (
+                                <button
+                                  type="button"
+                                  disabled={
+                                    calendarCancellation.operationState(lesson.id) === 'pending' ||
+                                    Boolean(saving)
+                                  }
+                                  onClick={() =>
+                                    calendarCancellation.open({
+                                      workspaceId: surface.workspaceId!,
+                                      studentId,
+                                      id: lesson.id,
+                                      startsAt: lesson.startsAt,
+                                      displayTime: formatDateTime(
+                                        lesson.startsAt,
+                                        workspaceTimezone,
+                                      ),
                                     })
                                   }
                                 >
-                                  <option value="">Not set</option>
-                                  <option value="true">1 lesson credit</option>
-                                  <option value="false">No charge</option>
-                                </select>
-                              </label>
-                            ) : (
+                                  Cancel lesson
+                                </button>
+                              )}
+                            {isLegacyScheduledLesson(lesson) && (
+                              <button
+                                type="button"
+                                disabled={Boolean(saving) || editingLessonId === lesson.id}
+                                onClick={() =>
+                                  setLegacyLessonHidden(
+                                    lesson.id,
+                                    !hiddenLessons.includes(lesson.id),
+                                  )
+                                }
+                              >
+                                {hiddenLessons.includes(lesson.id)
+                                  ? 'Restore to schedule list'
+                                  : 'Hide from schedule list'}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={Boolean(saving)}
+                              onClick={(event) => {
+                                editLessonTrigger.current = event.currentTarget;
+                                setEditingLessonId(lesson.id);
+                                setLessonEditForm({
+                                  notes: lesson.notes ?? '',
+                                  consumesCredit:
+                                    lesson.status === 'scheduled'
+                                      ? lesson.plannedCharge
+                                      : lesson.consumesCredit,
+                                });
+                              }}
+                            >
+                              Edit
+                            </button>
+                          </div>
+                          {editingLessonId === lesson.id ? (
+                            <form
+                              className="student-schedule-billing-edit-form"
+                              onSubmit={async (event) => {
+                                event.preventDefault();
+                                if (saving) return;
+                                const updated = await runAction(lesson.id, () =>
+                                  updateStudentLesson(studentId, lesson.id, {
+                                    notes: lessonEditForm.notes || null,
+                                    ...(lesson.status === 'scheduled'
+                                      ? {
+                                          ...(lessonEditForm.consumesCredit === null
+                                            ? {}
+                                            : { plannedCharge: lessonEditForm.consumesCredit }),
+                                          expectedStatus: 'scheduled' as const,
+                                          expectedPlannedCharge: lesson.plannedCharge,
+                                        }
+                                      : {
+                                          consumesCredit:
+                                            lessonEditForm.consumesCredit ?? lesson.consumesCredit,
+                                        }),
+                                  }),
+                                );
+                                if (updated) closeLessonEditor();
+                              }}
+                            >
                               <label>
-                                Chargeable
-                                <input
-                                  type="checkbox"
+                                Operational notes
+                                <textarea
                                   disabled={Boolean(saving)}
-                                  checked={lessonEditForm.consumesCredit === true}
+                                  value={lessonEditForm.notes}
                                   onChange={(event) =>
                                     setLessonEditForm({
                                       ...lessonEditForm,
-                                      consumesCredit: event.target.checked,
+                                      notes: event.target.value,
                                     })
                                   }
                                 />
                               </label>
-                            )}
-                            <>
-                              <button type="submit" disabled={Boolean(saving)}>
-                                Save
-                              </button>
-                              <button type="button" onClick={closeLessonEditor}>
-                                Close
-                              </button>
-                            </>
-                          </form>
-                        ) : null}
-                      </article>
-                    ),
-                  )}
-                </div>
-              )}
-              {group.key !== 'today' ? (
-                <div className="student-schedule-billing-paging">
-                  {pageState[group.key].error ? (
-                    <p role="alert">{pageState[group.key].error}</p>
-                  ) : null}
-                  {surface.lessonWindows[group.key].nextCursor ? (
-                    <button
-                      type="button"
-                      disabled={pageState[group.key].loading || Boolean(saving) || refreshing}
-                      onClick={() => {
-                        void loadPage(group.key as StudentLessonWindow);
-                      }}
-                    >
-                      {pageState[group.key].loading
-                        ? 'Loading lessons…'
-                        : pageState[group.key].error
-                          ? 'Retry ' +
-                            (group.key === 'recent' ? 'older lessons' : 'upcoming occurrences')
-                          : group.key === 'recent'
-                            ? 'Load older lessons'
-                            : 'Load more upcoming occurrences'}
-                    </button>
-                  ) : null}
-                </div>
-              ) : null}
-            </StudentAreaPanel>
-          ))}
+                              {lesson.status === 'scheduled' && lesson.plannedCharge === null ? (
+                                <label>
+                                  Lesson charge
+                                  <select
+                                    disabled={Boolean(saving)}
+                                    value={
+                                      lessonEditForm.consumesCredit === null
+                                        ? ''
+                                        : String(lessonEditForm.consumesCredit)
+                                    }
+                                    onChange={(event) =>
+                                      setLessonEditForm({
+                                        ...lessonEditForm,
+                                        consumesCredit:
+                                          event.target.value === ''
+                                            ? null
+                                            : event.target.value === 'true',
+                                      })
+                                    }
+                                  >
+                                    <option value="">Not set</option>
+                                    <option value="true">1 lesson credit</option>
+                                    <option value="false">No charge</option>
+                                  </select>
+                                </label>
+                              ) : (
+                                <label>
+                                  Chargeable
+                                  <input
+                                    type="checkbox"
+                                    disabled={Boolean(saving)}
+                                    checked={lessonEditForm.consumesCredit === true}
+                                    onChange={(event) =>
+                                      setLessonEditForm({
+                                        ...lessonEditForm,
+                                        consumesCredit: event.target.checked,
+                                      })
+                                    }
+                                  />
+                                </label>
+                              )}
+                              <>
+                                <button type="submit" disabled={Boolean(saving)}>
+                                  Save
+                                </button>
+                                <button type="button" onClick={closeLessonEditor}>
+                                  Close
+                                </button>
+                              </>
+                            </form>
+                          ) : null}
+                        </article>
+                      ),
+                    )}
+                  </div>
+                )}
+                {group.key !== 'today' ? (
+                  <div className="student-schedule-billing-paging">
+                    {pageState[group.key].error ? (
+                      <p role="alert">{pageState[group.key].error}</p>
+                    ) : null}
+                    {surface.lessonWindows[group.key].nextCursor ? (
+                      <button
+                        type="button"
+                        className={split ? 'product-button product-button--secondary' : undefined}
+                        disabled={pageState[group.key].loading || Boolean(saving) || refreshing}
+                        onClick={() => {
+                          void loadPage(group.key as StudentLessonWindow);
+                        }}
+                      >
+                        {pageState[group.key].loading
+                          ? 'Loading lessons…'
+                          : pageState[group.key].error
+                            ? 'Retry ' +
+                              (group.key === 'recent' ? 'older lessons' : 'upcoming occurrences')
+                            : group.key === 'recent'
+                              ? 'Load older lessons'
+                              : 'Load more upcoming occurrences'}
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+              </StudentAreaPanel>
+            ))}
+        </div>
         {split ? (
           <footer className="student-operations-v2-schedule-footer">
             <span>{formatCredits(surface.creditSummary.remaining)}</span>
