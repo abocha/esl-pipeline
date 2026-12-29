@@ -28,13 +28,14 @@ const vite = await import('vite');
 
 if (command === 'serve') {
   // Its own port keeps the sandbox's browser storage apart from the ordinary dev server's.
+  const port = Number(process.env.SANDBOX_PORT) || 5175;
   const server = await vite.createServer({
     root,
     envDir: false,
-    server: { host: '127.0.0.1', port: 5175, strictPort: true },
+    server: { host: '127.0.0.1', port, strictPort: true },
   });
   await server.listen();
-  console.log('Offline sandbox: http://127.0.0.1:5175/day (tutor), /portal (learner)');
+  console.log(`Offline sandbox: http://127.0.0.1:${port}/day (tutor), /portal (learner)`);
 } else {
   const outDir = resolve(target);
   await vite.build({ root, envDir: false, build: { outDir, emptyOutDir: true, sourcemap: false } });

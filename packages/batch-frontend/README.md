@@ -190,7 +190,8 @@ Canonical behavior and current status live in:
   entries on retry failure, names unavailable sources, and separates genuine empty results from
   incomplete history and filters with no matches. These states never initiate memory repair.
 - `pnpm sandbox` opens one fictional tutoring business for the whole product, with no backend. The
-  tutor starts at `http://127.0.0.1:5175/day` and the learner at `/portal`.
+  tutor starts at `http://127.0.0.1:5175/day` and the learner at `/portal`. Set `SANDBOX_PORT` to
+  serve a second checkout beside it.
   - Both roles share one state in this browser's local storage, so a booking, a new material or a
     shared worksheet shows on the other side and survives a reload. A second tab works as well.
   - The round **Sandbox** button switches role, moves time forward, and starts problems: Google
@@ -664,6 +665,12 @@ Business → Calendar & booking. Only the lesson calendar receives writes. Revie
 the student's Overview. Marking one handled leaves the lesson and billing unchanged.
 Progress and email changes are not implemented. The learner host uses a separate
 generated HTML entry with no third-party fonts. See [controlled rollout](../../docs/operations/learner-pilot.md).
+
+Schedule lists upcoming lessons with Move and Cancel, then the booking calendar. The time zone can be
+changed under the month, and the choice is the same one as in Settings. After a request the portal
+reads the learner's schedule for about two minutes, a fixed number of times, and shows the result
+without a refresh. `src/ui/BookingCalendar.tsx` only presents the free times it is given. It makes no
+requests and holds no rules, so another view of the same availability can reuse it.
 
 Schedule keeps the submitted booking request in memory across portal navigation and access
 checks while a previously visible lesson still identifies the same learner. No request is

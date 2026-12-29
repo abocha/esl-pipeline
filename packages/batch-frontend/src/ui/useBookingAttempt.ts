@@ -29,7 +29,10 @@ export type Attempt = {
 
 // The Calendar worker applies an accepted request seconds later. The lesson itself changes only
 // after Google accepted it, so the schedule is the confirmation.
-function appliedLesson(lessons: Lesson[], { action, lessonId, startsAt }: BookingRequest) {
+export function appliedLesson(
+  lessons: Lesson[],
+  { action, lessonId, startsAt }: Omit<BookingRequest, 'key'>,
+) {
   return lessons.find((l) =>
     action === 'cancel'
       ? l.id === lessonId && l.status === 'canceled'
@@ -38,8 +41,36 @@ function appliedLesson(lessons: Lesson[], { action, lessonId, startsAt }: Bookin
         (action === 'book' || l.id === lessonId),
   );
 }
-const checkEvery = 3000;
-const checks = 5;
+const second = 1000;
+const soon = [3, 3, 3, 3, 3];
+/** Covers the worker's first retry, about half a minute after a failed try. Then the checks end. */
+export const later = [5, 10, 15, 20, 30, 40];
+
+/** Reads the schedule quietly, a fixed number of times. This asks nothing of Google. */
+export function watchLessons(
+  pauses: number[],
+  done: (lessons: Lesson[]) => boolean,
+  finish: (result: 'applied' | 'signed-out' | 'timeout') => void,
+) {
+  const abort = new AbortController();
+  let turn = 0;
+  let timer = window.setTimeout(look, pauses[0]! * second);
+  async function look() {
+    const next = await portalRequest<Home>('home', 'GET', undefined, abort.signal).catch(
+      (error: unknown) => (error instanceof Error && error.message === '401' ? null : undefined),
+    );
+    if (abort.signal.aborted) return;
+    turn += 1;
+    if (next === null) finish('signed-out');
+    else if (next && done(next.lessons)) finish('applied');
+    else if (turn < pauses.length) timer = window.setTimeout(look, pauses[turn]! * second);
+    else finish('timeout');
+  }
+  return () => {
+    abort.abort();
+    window.clearTimeout(timer);
+  };
+}
 
 // Only the submitted operation outlives Schedule. Never persist it or reuse a
 // calendar, unsubmitted selection or account response after an access check.
@@ -78,38 +109,29 @@ export function useBookingAttempt(home: Pick<Home, 'lessons'> | 'signed-out' | '
       void revalidate();
     }
   }, [attempt, revalidate]);
-  // Look quietly, then reload the screen once. Reading the schedule asks nothing of Google.
-  const waiting = attempt?.status === 'received' ? attempt : undefined;
+  // Look quietly, then reload the screen once. A slow calendar is still checked for two minutes.
   useEffect(() => {
-    if (!waiting) return;
-    const abort = new AbortController();
-    let left = checks;
-    let timer = window.setTimeout(look, checkEvery);
-    async function look() {
-      left -= 1;
-      const next = await portalRequest<Home>('home', 'GET', undefined, abort.signal).catch(
-        (error: unknown) => (error instanceof Error && error.message === '401' ? null : undefined),
-      );
-      if (abort.signal.aborted) return;
-      const found = next && appliedLesson(next.lessons, waiting!.request);
-      if (next !== null && !found && left > 0) {
-        timer = window.setTimeout(look, checkEvery);
-        return;
-      }
-      if (next !== null && !found)
-        setAttempt((current) =>
-          current === waiting ? { ...waiting!, status: 'delayed' } : current,
-        );
-      void revalidate();
-    }
-    return () => {
-      abort.abort();
-      window.clearTimeout(timer);
-    };
-  }, [waiting, revalidate]);
+    if (!accepted) return;
+    const slow = accepted.status === 'delayed';
+    return watchLessons(
+      slow ? later : soon,
+      (lessons) => Boolean(appliedLesson(lessons, accepted.request)),
+      (result) => {
+        if (result === 'timeout' && !slow)
+          setAttempt((current) =>
+            current === accepted ? { ...accepted, status: 'delayed' } : current,
+          );
+        void revalidate();
+      },
+    );
+  }, [accepted, revalidate]);
+  // Only says that a booking card was on this screen, so a recheck can hold its place.
+  const [offered, setOffered] = useState(false);
   return {
     attempt,
     setAttempt,
+    offered,
+    setOffered,
     lessons: typeof home === 'object' ? home.lessons : [],
     lessonId: typeof home === 'object' ? home.lessons.at(-1)?.id : undefined,
   };

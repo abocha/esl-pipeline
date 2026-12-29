@@ -98,7 +98,6 @@ body:has(.student-portal) {
 .student-portal nav a,
 .student-portal header button,
 .student-portal .sp-more,
-.sp-inline,
 .sp-back,
 .sp-section-heading > :any-link {
   display: inline-flex;
@@ -139,7 +138,6 @@ body:has(.student-portal) {
   margin: 0;
 }
 .sp-section-heading > :any-link,
-.sp-inline,
 .sp-back {
   font-size: 0.92rem;
   gap: 0.2rem;
