@@ -223,6 +223,36 @@ export function registerPromptEditorTests() {
       ).toBe(false);
     });
 
+    it('keeps the draft when only the learner profile changed since Context was confirmed', async () => {
+      const user = await renderResumedDraftSession();
+      const current = await api.fetchAssignmentLearnerContext('session-teacher-notes');
+      vi.mocked(api.fetchAssignmentLearnerContext).mockResolvedValue({
+        ...current,
+        eligibility: 'already_enriched',
+        state: 'completed',
+        operationState: 'succeeded',
+        profile: {
+          studentId: current.studentId,
+          revisionId: 'revision-late',
+          revisionHash: 'c'.repeat(64),
+          content: 'Late learner context',
+          structuredContent: null,
+          updatedAt: new Date().toISOString(),
+        },
+      });
+      fireEvent.focus(window);
+      await user.click(screen.getByRole('button', { name: /Teaching context/i }));
+      await screen.findByText('Learner context updated from this lesson.');
+      vi.mocked(api.confirmAssignmentSessionStep).mockClear();
+      await user.click(screen.getByRole('button', { name: 'Continue to Create' }));
+      await waitFor(() =>
+        expect(
+          screen.getByRole('button', { name: /Step 4|Create/ }).getAttribute('aria-current'),
+        ).toBe('step'),
+      );
+      expect(api.confirmAssignmentSessionStep).not.toHaveBeenCalled();
+    });
+
     it('preserves a newer Context edit queued while confirmation is in flight', async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       const user = await renderResumedDraftSession(createTimerAwareMinimalUser());

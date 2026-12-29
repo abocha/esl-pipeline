@@ -1806,6 +1806,9 @@ p.assignment-learner-status {
 div.assignment-learner-status > p {
   margin: 0;
 }
+.assignment-learner-status > button {
+  margin-top: var(--space-3);
+}
 .assignment-learner-status svg {
   width: 1rem;
   height: 1rem;

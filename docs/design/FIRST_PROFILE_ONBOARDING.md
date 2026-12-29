@@ -129,6 +129,14 @@ interface gives a concise learner-context warning and uses valid tutor-authored 
 available. The assignment may proceed without profile enrichment when no valid enriched profile is
 available; it must never pin partial profile lineage.
 
+When the analysis takes longer than usual, currently two minutes, the tutor may continue without
+waiting. This is not a decision about the profile: the assignment pins the profile as it stands,
+and the analysis keeps running and may still update the profile until the assignment is shared. A draft made meanwhile stays when
+only the profile changed; generating again uses the newer profile.
+
+A provider call with an unknown outcome is never repeated for its own lesson. The next confirmed
+lesson supersedes it and gets its own analysis; a late answer to the superseded call is dropped.
+
 Returning from the Student Learning page or refreshing the assignment performs an authoritative
 reload. A focus event alone is not treated as proof that profile state is absent or changed.
 

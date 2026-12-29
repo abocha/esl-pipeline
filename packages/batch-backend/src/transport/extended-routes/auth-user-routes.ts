@@ -935,6 +935,7 @@ export function registerAuthUserRoutes(app: FastifyInstance, context: ExtendedRo
           .string()
           .regex(/^[0-9a-f]{64}$/)
           .nullable(),
+        continueWithoutAnalysis: z.literal(true).optional(),
       })
       .strict(),
     z

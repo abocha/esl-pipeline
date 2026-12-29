@@ -200,6 +200,7 @@ export function SandboxPanel() {
                 <option value="ok">Fills profile (simulated)</option>
                 <option value="nothing_new">Nothing for typed profile</option>
                 <option value="fail">Analysis fails</option>
+                <option value="never">Analysis never answers</option>
               </select>
             </label>
           </section>

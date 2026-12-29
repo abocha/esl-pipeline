@@ -5,6 +5,9 @@ import type {
 
 import { withPgClient } from '../infrastructure/db.js';
 
+/** A healthy analysis answers sooner, so past this the tutor is offered to go on without it. */
+const ANALYSIS_OVERDUE_AFTER_MINUTES = 2;
+
 export async function getAssignmentLearnerContext(
   userId: string,
   assignmentSessionId: string,
@@ -127,6 +130,16 @@ export async function getAssignmentLearnerContext(
                   ))
               ? 'preparing'
               : 'not_applicable';
+      const analysisOverdue =
+        state === 'preparing' &&
+        !(
+          await client.query(
+            `SELECT 1 FROM profile_initial_enrichment_operations
+             WHERE student_id = $1
+               AND created_at > NOW() - INTERVAL '${ANALYSIS_OVERDUE_AFTER_MINUTES} minutes' LIMIT 1`,
+            [row.student_id],
+          )
+        ).rows[0];
       const result: AssignmentLearnerContextDto = {
         assignmentSessionId,
         studentId: row.student_id,
@@ -158,7 +171,9 @@ export async function getAssignmentLearnerContext(
               revisionHash: pinned.profileRevisionHash,
             }
           : null,
-        confirmationAvailable: canonicalSource && state !== 'preparing',
+        // A confirmed Context during an analysis means that the tutor chose not to wait for it.
+        confirmationAvailable: canonicalSource && (state !== 'preparing' || Boolean(pinned)),
+        analysisOverdue,
         warning:
           operationState === 'uncertain' || priorSubmissionState === 'uncertain'
             ? 'enrichment_uncertain'

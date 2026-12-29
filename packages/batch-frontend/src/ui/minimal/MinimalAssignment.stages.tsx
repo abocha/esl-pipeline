@@ -198,6 +198,7 @@ interface ContextStageSectionProps {
   materialFetchEpoch?: number;
 
   onRetryContext?: () => void;
+  onContinueWithoutAnalysis?: () => void;
 
   teacherNotes: string;
   onTeacherNotesChange: (value: string) => void;
@@ -1119,27 +1120,20 @@ function LearnerContextSection({ section }: { section: ProfileDossierSection }) 
   );
 }
 
-const SLOW_ANALYSIS_MS = 90_000;
-
 /** Where the analysis of the confirmed lesson stands, in the stages the backend reports. */
 function LessonAnalysisStatus({
   context,
   hasProfile,
+  onContinueWithoutAnalysis,
 }: {
   context: NonNullable<ContextStageSectionProps['learnerContext']>;
   hasProfile: boolean;
+  onContinueWithoutAnalysis?: () => void;
 }) {
   const { state, operationState } = context;
-  const preparing = state === 'preparing';
-  const [slow, setSlow] = React.useState(false);
-  React.useEffect(() => {
-    setSlow(false);
-    if (!preparing) return;
-    const timer = setTimeout(() => setSlow(true), SLOW_ANALYSIS_MS);
-    return () => clearTimeout(timer);
-  }, [preparing]);
 
-  if (preparing) {
+  if (state === 'preparing') {
+    const chosenNotToWait = Boolean(context.pinned);
     const lessonRead = operationState !== null && operationState !== 'waiting_evidence';
     const queued = operationState === 'queued';
     const stages = [
@@ -1166,10 +1160,31 @@ function LessonAnalysisStatus({
             </li>
           ))}
         </ul>
-        <p>
-          {slow ? 'This is taking longer than usual.' : 'You can write lesson guidance meanwhile.'}{' '}
-          The work continues if you leave this page.
-        </p>
+        {chosenNotToWait ? (
+          <p>
+            You continued without waiting. The profile is still updated if the analysis finishes
+            before you share the assignment.
+          </p>
+        ) : context.analysisOverdue ? (
+          <>
+            <p>
+              This is taking longer than usual. You can continue{' '}
+              {hasProfile ? 'with the profile below' : 'without a learner profile'}. The profile is
+              still updated if the analysis finishes before you share the assignment.
+            </p>
+            {onContinueWithoutAnalysis ? (
+              <button
+                type="button"
+                className="minimal-secondary"
+                onClick={onContinueWithoutAnalysis}
+              >
+                Continue without waiting
+              </button>
+            ) : null}
+          </>
+        ) : (
+          <p>You can write lesson guidance meanwhile. The work continues if you leave this page.</p>
+        )}
       </div>
     );
   }
@@ -1219,6 +1234,7 @@ export function ContextStageSection({
   materialAttempted = false,
   materialFetchEpoch = 0,
   onRetryContext,
+  onContinueWithoutAnalysis,
   readOnly = false,
 }: ContextStageSectionProps) {
   const isInRouterContext = useInRouterContext();
@@ -1332,7 +1348,11 @@ export function ContextStageSection({
           ) : null}
 
           {learnerContext ? (
-            <LessonAnalysisStatus context={learnerContext} hasProfile={Boolean(profilePreview)} />
+            <LessonAnalysisStatus
+              context={learnerContext}
+              hasProfile={Boolean(profilePreview)}
+              onContinueWithoutAnalysis={readOnly ? undefined : onContinueWithoutAnalysis}
+            />
           ) : null}
 
           {!profileRevisionError &&

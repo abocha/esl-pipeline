@@ -888,7 +888,9 @@ async function confirmLockedContext(
       current.confirmed.source.transcriptHash,
     ],
   );
-  if (pendingOnboarding.rows[0]) {
+  // Going on without the analysis leaves it running. It is the tutor's choice for this lesson, so
+  // a later change to an already confirmed Context does not ask again.
+  if (pendingOnboarding.rows[0] && !request.continueWithoutAnalysis && !previousContext) {
     throw new AssignmentSessionConfirmationError('ASSIGNMENT_STEP_PROFILE_PREPARING');
   }
   const active = await client.query<{
@@ -2369,8 +2371,9 @@ export async function reconcileDeferredInitialEnrichmentIntents(): Promise<void>
          )
          AND NOT EXISTS (
            SELECT 1 FROM profile_initial_enrichment_operations op
-           WHERE op.student_id = s.id AND op.state IN
-             ('waiting_evidence', 'queued', 'submitting', 'result_ready', 'uncertain', 'succeeded')
+           WHERE op.student_id = s.id AND (op.state IN
+             ('waiting_evidence', 'queued', 'submitting', 'result_ready', 'succeeded')
+             OR (op.state = 'uncertain' AND op.assignment_session_id = a.id))
          )
          AND NOT EXISTS (
            SELECT 1 FROM profile_initial_enrichment_operations op

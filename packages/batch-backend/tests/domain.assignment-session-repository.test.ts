@@ -94,12 +94,14 @@ async function createMixedSourceConfirmationFixture(params: {
   contentHash: string;
   mappingWorkingVersion: number;
   mappingContentHash: string;
+  /** Another lesson of a learner that an earlier fixture made. */
+  learner?: { userId: string; studentId: string };
 }) {
-  const userId = randomUUID();
-  const studentId = randomUUID();
+  const userId = params.learner?.userId ?? randomUUID();
+  const studentId = params.learner?.studentId ?? randomUUID();
   const recordingId = randomUUID();
   const transcriptId = randomUUID();
-  await insertUserAndStudent(userId, studentId);
+  if (!params.learner) await insertUserAndStudent(userId, studentId);
   const repository = await import('../src/domain/assignment-session-repository.js');
   const session = await repository.confirmStudentAssignmentSession({
     userId,
@@ -1335,6 +1337,273 @@ describe('domain/assignment-session-repository persistence contract', () => {
       failure_code: 'submission_unresolved',
     });
     expect(generate).not.toHaveBeenCalled();
+  });
+
+  it.each(['before', 'after'] as const)(
+    'gives a lesson confirmed %s an unanswered call its own analysis and drops the late answer',
+    async (order) => {
+      const lesson = {
+        workingVersion: 1,
+        contentHash: 'a'.repeat(64),
+        mappingWorkingVersion: 1,
+        mappingContentHash: 'a'.repeat(64),
+      };
+      const repository = await import('../src/domain/assignment-session-repository.js');
+      const { reconcileProfileInitialEnrichmentOperation: reconcile } = await import(
+        '../src/application/profile-initial-enrichment.js'
+      );
+      const { getAssignmentLearnerContext } = await import(
+        '../src/application/assignment-learner-context.js'
+      );
+      const config = (await import('../src/config/env.js')).loadConfig();
+      const answer = (goal: string) => ({
+        structuredProfile: {
+          schemaVersion: 'foundational_profile_v1' as const,
+          overallLevel: 'B1',
+          primaryGoals: [goal],
+          communicationContexts: [],
+          interestsAndUsefulThemes: [],
+          stableStrengths: [],
+          persistentChallenges: [],
+          studyPreferences: [],
+          durableConstraints: [],
+          teacherNotes: null,
+        },
+        rawOutput: {},
+        rawText: '{}',
+        provider: 'openai' as const,
+        model: 'test-model',
+      });
+      const first = await createInitialEnrichmentWithEvidence('ready');
+      let answerLate!: () => void;
+      const lateAnswer = new Promise<void>((resolve) => {
+        answerLate = resolve;
+      });
+      let enter!: () => void;
+      const entered = new Promise<void>((resolve) => {
+        enter = resolve;
+      });
+      const firstCall = vi.fn(async () => {
+        enter();
+        await lateAnswer;
+        return answer('Late goal');
+      });
+      const running = reconcile(first.operationId, config, firstCall);
+      await entered;
+      const giveUp = async () => {
+        await withPgClientSessionContext({ rlsBypass: true }, (client) =>
+          client.query(
+            `UPDATE profile_initial_enrichment_operations
+             SET submission_reserved_at = NOW() - INTERVAL '16 minutes' WHERE id = $1`,
+            [first.operationId],
+          ),
+        );
+        await reconcile(first.operationId, config, firstCall);
+      };
+      const next = await createMixedSourceConfirmationFixture({
+        ...lesson,
+        learner: first.fixture,
+      });
+      const operations = async () =>
+        (
+          await withPgClientSessionContext({ rlsBypass: true }, (client) =>
+            client.query<{
+              id: string;
+              assignment_session_id: string;
+              state: string;
+              failure_code: string | null;
+              validated_result: unknown;
+            }>(
+              `SELECT id, assignment_session_id, state, failure_code, validated_result
+               FROM profile_initial_enrichment_operations WHERE student_id = $1 ORDER BY created_at`,
+              [first.fixture.studentId],
+            ),
+          )
+        ).rows;
+
+      if (order === 'after') await giveUp();
+      const confirmed = await confirmMixedSource(repository, next);
+      // A call that is really in flight keeps its place until it is given up.
+      expect(await operations()).toHaveLength(order === 'before' ? 1 : 2);
+      if (order === 'before') {
+        await giveUp();
+        await repository.reconcileDeferredInitialEnrichmentIntents();
+      }
+      const replaced = {
+        id: first.operationId,
+        state: 'superseded',
+        failure_code: 'unresolved_source_replaced',
+        validated_result: null,
+      };
+      expect(await operations()).toMatchObject([
+        replaced,
+        { assignment_session_id: next.sessionId, state: 'waiting_evidence' },
+      ]);
+      expect(await getAssignmentLearnerContext(next.userId, next.sessionId)).toMatchObject({
+        state: 'preparing',
+        warning: null,
+      });
+
+      answerLate();
+      await running;
+      await reconcile(first.operationId, config, firstCall);
+      await repository.reconcileDeferredInitialEnrichmentIntents();
+      expect(await operations()).toMatchObject([replaced, { state: 'waiting_evidence' }]);
+
+      await withPgClientSessionContext({ rlsBypass: true }, (client) =>
+        client.query(`UPDATE lesson_memory_entries SET status = 'ready' WHERE id = $1`, [
+          confirmed.lessonMemoryIntent?.entryId,
+        ]),
+      );
+      const nextCall = vi.fn(async () => answer('New goal'));
+      await reconcile((await operations())[1]!.id, config, nextCall);
+      expect(await operations()).toMatchObject([replaced, { state: 'succeeded' }]);
+      expect(firstCall).toHaveBeenCalledTimes(1);
+      expect(nextCall).toHaveBeenCalledTimes(1);
+      const context = await getAssignmentLearnerContext(next.userId, next.sessionId);
+      expect(context?.profile?.structuredContent).toMatchObject({ primaryGoals: ['New goal'] });
+    },
+  );
+
+  it('does not analyse the same lesson again after an unanswered call', async () => {
+    const { fixture, confirmed, operationId } = await createInitialEnrichmentWithEvidence('ready');
+    const repository = await import('../src/domain/assignment-session-repository.js');
+    await withPgClientSessionContext({ rlsBypass: true }, async (client) => {
+      await client.query(
+        `UPDATE profile_initial_enrichment_operations SET state = 'uncertain' WHERE id = $1`,
+        [operationId],
+      );
+      await client.query(
+        `UPDATE transcripts SET working_version = 2, content_hash = $2,
+           summary_json = jsonb_set(jsonb_set(summary_json,
+             '{speakerRoleMapping,confirmedWorkingVersion}', '2'::jsonb),
+             '{speakerRoleMapping,confirmedContentHash}', to_jsonb($2::text))
+         WHERE id = $1`,
+        [fixture.transcriptId, 'b'.repeat(64)],
+      );
+    });
+    await confirmMixedSource(
+      repository,
+      { ...fixture, workingVersion: 2 },
+      confirmed.session.revision,
+    );
+    await repository.reconcileDeferredInitialEnrichmentIntents();
+    const rows = await withPgClientSessionContext({ rlsBypass: true }, (client) =>
+      client.query(
+        'SELECT id, state FROM profile_initial_enrichment_operations WHERE student_id = $1',
+        [fixture.studentId],
+      ),
+    );
+    expect(rows.rows).toEqual([{ id: operationId, state: 'uncertain' }]);
+  });
+
+  it('lets the tutor go on without an analysis that never comes, and still takes it once', async () => {
+    const fixture = await createMixedSourceConfirmationFixture({
+      workingVersion: 1,
+      contentHash: 'a'.repeat(64),
+      mappingWorkingVersion: 1,
+      mappingContentHash: 'a'.repeat(64),
+    });
+    const repository = await import('../src/domain/assignment-session-repository.js');
+    const { getAssignmentLearnerContext } = await import(
+      '../src/application/assignment-learner-context.js'
+    );
+    const source = await confirmMixedSource(repository, fixture);
+    const learnerContext = () => getAssignmentLearnerContext(fixture.userId, fixture.sessionId);
+    const continueWith = (
+      expectedRevision: number,
+      teacherNotes: string,
+      choice: { continueWithoutAnalysis?: true } = {},
+    ) =>
+      repository.confirmAssignmentSessionStepPersistence({
+        id: fixture.sessionId,
+        userId: fixture.userId,
+        request: {
+          step: 'context',
+          expectedRevision,
+          teacherNotes,
+          profileRevisionId: null,
+          profileRevisionHash: null,
+          ...choice,
+        },
+      });
+    expect(await learnerContext()).toMatchObject({
+      confirmationAvailable: false,
+      analysisOverdue: false,
+    });
+    await withPgClientSessionContext({ rlsBypass: true }, (client) =>
+      client.query(
+        `UPDATE profile_initial_enrichment_operations
+         SET created_at = NOW() - INTERVAL '3 minutes' WHERE assignment_session_id = $1`,
+        [fixture.sessionId],
+      ),
+    );
+    expect(await learnerContext()).toMatchObject({
+      confirmationAvailable: false,
+      analysisOverdue: true,
+    });
+    await expect(continueWith(source.session.revision, 'First')).rejects.toMatchObject({
+      code: 'ASSIGNMENT_STEP_PROFILE_PREPARING',
+    });
+    const chosen = await continueWith(source.session.revision, 'First', {
+      continueWithoutAnalysis: true,
+    });
+    expect(await learnerContext()).toMatchObject({
+      state: 'preparing',
+      confirmationAvailable: true,
+    });
+    const changed = await continueWith(chosen.session.revision, 'Second');
+    expect(changed.session.confirmed.context).toMatchObject({
+      teacherNotes: 'Second',
+      profileRevisionId: null,
+    });
+
+    const operation = await withPgClientSessionContext({ rlsBypass: true }, async (client) => {
+      await client.query(`UPDATE lesson_memory_entries SET status = 'ready' WHERE id = $1`, [
+        source.lessonMemoryIntent?.entryId,
+      ]);
+      const rows = await client.query<{ id: string; state: string }>(
+        'SELECT id, state FROM profile_initial_enrichment_operations WHERE student_id = $1',
+        [fixture.studentId],
+      );
+      expect(rows.rows).toMatchObject([{ state: 'waiting_evidence' }]);
+      return rows.rows[0]!;
+    });
+    const { reconcileProfileInitialEnrichmentOperation: reconcile } = await import(
+      '../src/application/profile-initial-enrichment.js'
+    );
+    const config = (await import('../src/config/env.js')).loadConfig();
+    const generate = vi.fn(async () => ({
+      structuredProfile: {
+        schemaVersion: 'foundational_profile_v1' as const,
+        overallLevel: 'B1',
+        primaryGoals: ['Goal that came late'],
+        communicationContexts: [],
+        interestsAndUsefulThemes: [],
+        stableStrengths: [],
+        persistentChallenges: [],
+        studyPreferences: [],
+        durableConstraints: [],
+        teacherNotes: null,
+      },
+      rawOutput: {},
+      rawText: '{}',
+      provider: 'openai' as const,
+      model: 'test-model',
+    }));
+    await reconcile(operation.id, config, generate);
+    await reconcile(operation.id, config, generate);
+    expect(generate).toHaveBeenCalledTimes(1);
+    const late = await learnerContext();
+    expect(late).toMatchObject({ state: 'completed', pinned: { revisionId: null } });
+    expect(late?.profile?.structuredContent).toMatchObject({
+      primaryGoals: ['Goal that came late'],
+    });
+    const session = await repository.getAssignmentSessionByIdForUser(
+      fixture.sessionId,
+      fixture.userId,
+    );
+    expect(session?.confirmed.context).toEqual(changed.session.confirmed.context);
   });
 
   it('blocks Context while preparing, then pins and replays the enriched revision', async () => {
