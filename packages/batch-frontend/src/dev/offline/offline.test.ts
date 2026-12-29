@@ -112,6 +112,11 @@ describe('offline sandbox', () => {
       const lesson = state.lessons.find((item) => item.id === lessonId)!;
       Object.assign(lesson, { studentId: 'student-alex', startsAt: '2026-12-29T01:00:00.000Z' });
     });
+    // The lesson is over but still open: it is today's follow-up, not a lesson booked ahead.
+    const ahead = loadOffline().lessons.filter(
+      (item) => item.status === 'scheduled' && Date.parse(item.startsAt) > Date.now(),
+    );
+    expect((await ask(openTutor(), 'get', '/business/stats')).scheduledLessons).toBe(ahead.length);
     const credits = () => loadOffline().credits.filter((item) => item.sourceLessonId === lessonId);
     const start = { requestId: crypto.randomUUID(), studentId: 'student-alex', lessonId };
     const { id } = await ask(openTutor(), 'post', '/assignment-sessions/confirm-student', start);

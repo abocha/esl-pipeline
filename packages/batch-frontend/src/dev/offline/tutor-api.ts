@@ -491,9 +491,17 @@ function businessStats(state: OfflineState, query: URLSearchParams): BusinessSta
   );
   const count = (status: string) => inMonth.filter((lesson) => lesson.status === status);
   const forecastTo = addDays(today, state.settings.forecastHorizonDays);
+  // As in the backend, "booked ahead" starts now, so a lesson that began earlier today is not in it.
+  const now = Date.now();
+  const archived = new Set(state.students.filter((item) => item.archivedAt).map(({ id }) => id));
   const scheduled = state.lessons.filter((lesson) => {
-    const date = localDate(Date.parse(lesson.startsAt), timezone);
-    return lesson.status === 'scheduled' && date >= today && date <= forecastTo;
+    const start = Date.parse(lesson.startsAt);
+    return (
+      lesson.status === 'scheduled' &&
+      !archived.has(lesson.studentId) &&
+      start >= now &&
+      start < now + state.settings.forecastHorizonDays * 86_400_000
+    );
   });
   const minutes = (items: OfflineLesson[]) =>
     items.reduce((sum, lesson) => sum + lesson.durationMinutes, 0);
