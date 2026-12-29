@@ -490,6 +490,168 @@ it('treats an all-day event in the extra calendar’s timezone as busy, not as a
   ]);
 });
 
+it('widens all-day busy boundaries conservatively across midnight DST gaps and folds, and fails closed on invalid inputs', async () => {
+  type Provider = import('../src/infrastructure/google-calendar-client.js').CalendarProvider;
+  const makeProvider = (
+    primaryItems: unknown[],
+    primaryZone: string | undefined,
+    extraItems: unknown[] = [],
+    extraZone?: string,
+  ): Provider =>
+    ({
+      busyEvents: async (_c: string, _g: string, _q: unknown, extra?: string) =>
+        extra
+          ? { timeZone: extraZone, items: extraItems }
+          : { timeZone: primaryZone, items: primaryItems },
+    }) as Provider;
+
+  // Midnight spring-forward gap in America/Havana (2026-03-08 00:00 -> 01:00) and America/Santiago (2026-09-06).
+  const springBusy = await calendarBusy(
+    makeProvider(
+      [
+        {
+          id: 'havana-on-gap',
+          start: { date: '2026-03-08' },
+          end: { date: '2026-03-09' },
+        },
+        {
+          id: 'havana-ending-at-gap',
+          start: { date: '2026-03-07' },
+          end: { date: '2026-03-08' },
+        },
+      ],
+      'America/Havana',
+      [
+        {
+          id: 'santiago-on-gap',
+          start: { date: '2026-09-06' },
+          end: { date: '2026-09-07' },
+        },
+      ],
+      'America/Santiago',
+    ),
+    'c',
+    '1',
+    'America/Havana',
+    Date.parse('2026-03-07T00:00:00Z'),
+    3,
+    ['extra'],
+  );
+  expect(springBusy).toEqual([
+    {
+      start: Date.parse('2026-03-08T04:00:00Z'),
+      end: Date.parse('2026-03-09T04:00:00Z'),
+      event: 'havana-on-gap',
+    },
+    {
+      start: Date.parse('2026-03-07T05:00:00Z'),
+      end: Date.parse('2026-03-08T05:00:00Z'),
+      event: 'havana-ending-at-gap',
+    },
+    {
+      start: Date.parse('2026-09-06T03:00:00Z'),
+      end: Date.parse('2026-09-07T03:00:00Z'),
+    },
+  ]);
+
+  // Midnight fall-back fold in America/Havana (2026-11-01 00:00 happens at 04:00Z and 05:00Z).
+  const fallBusy = await calendarBusy(
+    makeProvider(
+      [
+        {
+          id: 'havana-on-fold',
+          start: { date: '2026-11-01' },
+          end: { date: '2026-11-02' },
+        },
+        {
+          id: 'havana-ending-at-fold',
+          start: { date: '2026-10-31' },
+          end: { date: '2026-11-01' },
+        },
+      ],
+      'America/Havana',
+    ),
+    'c',
+    '1',
+    'America/Havana',
+    Date.parse('2026-10-31T00:00:00Z'),
+    3,
+  );
+  expect(fallBusy).toEqual([
+    {
+      start: Date.parse('2026-11-01T04:00:00Z'),
+      end: Date.parse('2026-11-02T05:00:00Z'),
+      event: 'havana-on-fold',
+    },
+    {
+      start: Date.parse('2026-10-31T04:00:00Z'),
+      end: Date.parse('2026-11-01T05:00:00Z'),
+      event: 'havana-ending-at-fold',
+    },
+  ]);
+
+  // Zero-day all-day event on a midnight DST fold, invalid calendar date, and invalid timezone
+  // must fail closed as calendar_busy_unknown (never silently treated as free).
+  for (const [items, zone] of [
+    [
+      [{ id: 'zero', start: { date: '2026-11-01' }, end: { date: '2026-11-01' } }],
+      'America/Havana',
+    ],
+    [[{ id: 'bad-date', start: { date: '2026-02-30' }, end: { date: '2026-03-01' } }], 'UTC'],
+    [
+      [{ id: 'bad-zone', start: { date: '2026-03-08' }, end: { date: '2026-03-09' } }],
+      'Invalid/Zone',
+    ],
+  ] as const) {
+    await expect(
+      calendarBusy(
+        makeProvider([...items], zone),
+        'c',
+        '1',
+        'UTC',
+        Date.parse('2026-03-07T00:00:00Z'),
+        3,
+      ),
+    ).rejects.toMatchObject({ code: 'calendar_busy_unknown', status: 503 });
+  }
+});
+
+it('keeps recurringEventId only for primary lesson calendar events, never for conflict calendars', async () => {
+  const provider = {
+    busyEvents: async (_c: string, _g: string, _q: unknown, extra?: string) => ({
+      items: [
+        {
+          id: extra ? 'conflict-occ' : 'lesson-occ',
+          recurringEventId: extra ? 'conflict-series' : 'lesson-series',
+          start: { dateTime: '2030-01-07T04:00:00Z' },
+          end: { dateTime: '2030-01-07T05:00:00Z' },
+        },
+      ],
+    }),
+  } as import('../src/infrastructure/google-calendar-client.js').CalendarProvider;
+  const busy = await calendarBusy(
+    provider,
+    'c',
+    '1',
+    'UTC',
+    Date.parse('2030-01-07T00:00:00Z'),
+    2,
+    ['extra'],
+  );
+  expect(busy).toEqual([
+    {
+      start: Date.parse('2030-01-07T04:00:00Z'),
+      end: Date.parse('2030-01-07T05:00:00Z'),
+      event: 'lesson-occ',
+      recurringEventId: 'lesson-series',
+    },
+    {
+      start: Date.parse('2030-01-07T04:00:00Z'),
+      end: Date.parse('2030-01-07T05:00:00Z'),
+    },
+  ]);
+});
+
 it('expands planned one-off and weekly creates across UNTIL, DST transitions and folds', () => {
   expect(
     expandPlannedCreateOccurrences(

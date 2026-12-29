@@ -106,6 +106,35 @@ describe('Google Calendar concrete adapter', () => {
       { code: 'permission_denied' },
     );
   });
+  it('requests recurringEventId only on the primary writable lesson calendar without private metadata', async () => {
+    const recurringInstance = {
+      ...event,
+      id: 'series1_20300107T040000Z',
+      recurringEventId: 'series1',
+    };
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ accessRole: 'writer', items: [recurringInstance] }))
+      .mockResolvedValueOnce(Response.json({ accessRole: 'reader', items: [] }));
+    const client = new GoogleCalendarClient(fetcher);
+    const range = { timeMin: '2030-01-07T00:00:00Z', timeMax: '2030-01-08T00:00:00Z' };
+    await expect(client.busyEvents('c', '1', range)).resolves.toMatchObject({
+      items: [recurringInstance],
+    });
+    const [url, req] = fetcher.mock.calls[0]!;
+    expect(decodeURIComponent((url as URL).pathname)).toBe(
+      '/calendar/v3/calendars/selected@example.test/events',
+    );
+    const fields = (url as URL).searchParams.get('fields');
+    expect(fields).toBe(
+      'timeZone,accessRole,nextPageToken,items(id,recurringEventId,status,start,end,transparency)',
+    );
+    expect(fields).not.toMatch(/summary|description|attendees|location|organizer|creator/);
+    expect(req).toMatchObject({ method: 'GET', body: undefined });
+    await expect(client.busyEvents('c', '1', range)).rejects.toMatchObject({
+      code: 'permission_denied',
+    });
+  });
   it.each([
     [true, 'all'],
     [false, 'none'],

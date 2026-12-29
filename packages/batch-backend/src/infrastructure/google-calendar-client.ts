@@ -286,6 +286,11 @@ export class GoogleCalendarClient implements CalendarProvider {
     readOnlyCalendar?: string,
   ) {
     const { pageToken, ...range } = q;
+    // Request recurringEventId only on the primary writable lesson calendar so teacher-approved
+    // recurring series overlaps match expanded instances without widening conflict calendar reads.
+    const itemFields = readOnlyCalendar
+      ? 'id,status,start,end,transparency'
+      : 'id,recurringEventId,status,start,end,transparency';
     return this.page(
       c,
       g,
@@ -294,7 +299,7 @@ export class GoogleCalendarClient implements CalendarProvider {
         singleEvents: 'true',
         showDeleted: 'false',
         maxResults: '250',
-        fields: 'timeZone,accessRole,nextPageToken,items(id,status,start,end,transparency)',
+        fields: `timeZone,accessRole,nextPageToken,items(${itemFields})`,
         ...range,
         ...(pageToken ? { pageToken } : {}),
       },

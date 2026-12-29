@@ -333,13 +333,23 @@ export function lessonSlots(
 
 const busyDate = z.iso.date();
 export const providerInstant = z.iso.datetime({ offset: true });
-function eventBoundary(value: GoogleCalendarEvent['start'], timezone: string) {
+function eventBoundary(
+  value: GoogleCalendarEvent['start'],
+  timezone: string,
+  edge: 'start' | 'end',
+) {
   if (
     value?.date !== undefined &&
     value.dateTime === undefined &&
     busyDate.safeParse(value.date).success
-  )
-    return resolveCalendarWallTime(value.date, '00:00', timezone).getTime();
+  ) {
+    // Around a midnight DST gap or fold, widen [start, end) fail-safely so an all-day busy event
+    // never drops availability to unknown or leaves a busy hour open.
+    const candidates = resolveOccurrenceStarts(value.date, '00:00', timezone);
+    const boundary = edge === 'start' ? candidates[0] : candidates.at(-1);
+    if (boundary !== undefined && Number.isFinite(boundary)) return boundary;
+    throw new CalendarError('calendar_busy_unknown', 503);
+  }
   if (
     value?.dateTime !== undefined &&
     value.date === undefined &&
@@ -377,11 +387,11 @@ export async function calendarBusy(
         const zone = result.timeZone ?? (calendar ? undefined : timezone);
         if (
           (item.start?.date !== undefined) !== (item.end?.date !== undefined) ||
-          (item.start?.date && !zone)
+          (item.start?.date && (!zone || !(item.end!.date! > item.start.date)))
         )
           throw new CalendarError('calendar_busy_unknown', 503);
-        const start = eventBoundary(item.start, zone ?? 'UTC'),
-          end = eventBoundary(item.end, zone ?? 'UTC');
+        const start = eventBoundary(item.start, zone ?? 'UTC', 'start'),
+          end = eventBoundary(item.end, zone ?? 'UTC', 'end');
         if (!(end > start)) throw new CalendarError('calendar_busy_unknown', 503);
         // Only the original occurrence on the lesson calendar can be excluded during a move.
         busy.push(
