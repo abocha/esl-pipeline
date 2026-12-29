@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.23.0] - 2026-12-29
+
+### Changed
+
+- Automated release from PR #623: feat: prepare learner portal and reliable lesson booking rollout (https://github.com/abocha/esl-pipeline/pull/623)
+
 ## [25.22.1] - 2026-12-29
 
 ### Changed
