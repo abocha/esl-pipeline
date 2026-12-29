@@ -4,6 +4,7 @@ import {
   type AssignmentConfirmedSnapshot,
   type AssignmentSessionDto,
   type AssignmentV1,
+  type AssignmentValidationContext,
   type ConfirmAssignmentSessionStepRequest,
   EditableAssignmentV1Schema,
   parseAssignmentV1,
@@ -11,10 +12,12 @@ import {
   serializeAssignmentV1,
 } from '@esl-pipeline/contracts';
 
-import { editorFixture } from '../assignment-editor-fixture';
+import { lessonHomeworkContent } from '../lesson-homework-content';
 import { studentName } from './calendar';
 import {
+  cancelPublication,
   loadOffline,
+  type OfflineJob,
   type OfflineRecording,
   type OfflineState,
   publishHomework,
@@ -50,8 +53,9 @@ export function bridgeAssignments(base: AxiosAdapter): AxiosAdapter {
         return keepSource(config, response, body);
       if (path === '/generation/drafts') return generate(response, String(body.promptPackageId));
       if (path === '/preview/html' && String(response.data.html).includes('Sandbox preview.')) {
-        const { renderPreview } = await import('./preview');
-        return { ...response, data: { html: renderPreview(body.assignment as AssignmentV1) } };
+        const { renderSandboxHandout } = await import('../sandbox-handout');
+        const html = renderSandboxHandout(body.assignment as AssignmentV1, true);
+        return { ...response, data: { html } };
       }
       const seen = path.startsWith('/assignment-sessions/') && readSession(response.data);
       if (seen)
@@ -111,7 +115,10 @@ export function bridgeAssignments(base: AxiosAdapter): AxiosAdapter {
   }
 
   function sessionList(response: AxiosResponse) {
-    const listed = response.data.sessions as AssignmentSessionDto[];
+    // The older sample belongs to no lesson of this business and cannot be finished.
+    const listed = (response.data.sessions as AssignmentSessionDto[]).filter(
+      ({ id }) => id !== 'session-cora',
+    );
     const open = Object.values(loadOffline().assignments)
       .map((item) => item.session)
       .filter((item) => isOpen(item) && !listed.some(({ id }) => id === item.id))
@@ -147,50 +154,55 @@ export function bridgeAssignments(base: AxiosAdapter): AxiosAdapter {
       });
       return response;
     }
+    if (action === '/share') return share(config, known.session);
     const next = method === 'get' ? known.session : advance(known.session, action, body);
     if (!next) return null;
-    let share: AxiosResponse | null = null;
-    if (action === '/share') {
-      share = await ask(config, 'post', '/assignment-sessions/session-sandbox/share', body);
-      next.shareJobId = `job-${crypto.randomUUID()}`;
-    }
-    const lessons = await withOffline((state) => {
+    await withOffline((state) => {
       state.assignments[id] = { adopted: known.adopted || method !== 'get', session: next };
       // The learner can read a transcript once the tutor confirms it, before any homework.
       const lesson = state.lessons.find((item) => item.id === next.lessonId);
       const text = state.recordings[next.confirmed.source?.recordingId ?? '']?.text;
       if (lesson && text) lesson.transcript = text;
       markLesson(state, next);
-      return state.lessons;
     });
     const data =
       action === '/source-attachment'
         ? { outcome: 'source_attached', session: next }
         : action === '/confirm'
           ? { session: next, invalidated: [] }
-          : action === '/share'
-            ? {
-                session: next,
-                job: {
-                  ...share!.data.job,
-                  jobId: next.shareJobId,
-                  assignmentSessionId: id,
-                  draftId: next.draftId,
-                  ...(next.confirmed.create?.artifact
-                    ? { assignmentArtifact: next.confirmed.create.artifact }
-                    : {}),
-                  studentId: next.studentId,
-                  studentName: studentName(loadOffline(), next.studentId),
-                  lessonId: next.lessonId,
-                  ...(lessons.some((item) => item.id === next.lessonId)
-                    ? { htmlUrl: worksheetUrl(next.lessonId!) }
-                    : {}),
-                },
-              }
-            : action === '' || action === '/recovery'
-              ? next
-              : { session: next };
+          : action === '' || action === '/recovery'
+            ? next
+            : { session: next };
     return { data: structuredClone(data), status: 200, statusText: '', headers: {}, config };
+  }
+
+  async function share(config: InternalAxiosRequestConfig, shared: AssignmentSessionDto) {
+    const sample = await ask(config, 'get', '/jobs/job-sandbox');
+    const data = await withOffline((state) => {
+      const { session, adopted } = state.assignments[shared.id]!;
+      const { draftId, recordingId, lessonId } = session;
+      const job = publishHomework(state, lessonId ?? null, {
+        // Sharing again, for example after a lost reply, returns the same publication.
+        id: session.shareJobId ?? undefined,
+        studentId: session.studentId!,
+        sessionId: session.id,
+        draftId,
+        artifact: session.confirmed.create?.artifact ?? null,
+        assignment: structuredClone(state.drafts[draftId ?? '']?.assignment ?? null),
+        transcript: state.recordings[recordingId ?? '']?.text ?? null,
+      });
+      const next: AssignmentSessionDto = {
+        ...session,
+        revision: session.revision + (session.shareJobId ? 0 : 1),
+        updatedAt: job.createdAt,
+        confirmedStep: 'share',
+        completionKind: 'homework',
+        shareJobId: job.id,
+      };
+      state.assignments[session.id] = { adopted, session: next };
+      return { session: next, job: jobOf(state, job, sample.data) };
+    });
+    return { ...sample, data: structuredClone(data) };
   }
 
   /** The older adapter has one shared sample per source, so each new source gets its own record. */
@@ -250,7 +262,17 @@ export function bridgeAssignments(base: AxiosAdapter): AxiosAdapter {
         transcriptId: transcriptOf(id),
         studentId: known.studentId,
       };
-      return { ...response, data: { ...response.data, ...own } };
+      const { context, session } = homeworkOf(loadOffline(), id);
+      return {
+        ...response,
+        data: {
+          ...response.data,
+          ...own,
+          lessonId: session?.lessonId ?? null,
+          notes: session?.teacherNotes ?? null,
+          requestEnvelope: { promptVersion: 'assignment_v1', assignmentContext: context },
+        },
+      };
     }
     if (action === '') return reply(recordingDto(known));
     if (action !== '/transcript') return null;
@@ -275,31 +297,30 @@ export function bridgeAssignments(base: AxiosAdapter): AxiosAdapter {
     return { ...sample, data: { ...sample.data, ...own } };
   }
 
-  /** The older sample draft predates the visual editor, so a new draft uses the editable sample. */
+  /** The older sample draft predates the visual editor, so a new draft follows the lesson title. */
   async function generate(response: AxiosResponse, promptPackageId: string) {
     if (EditableAssignmentV1Schema.safeParse(response.data.assignment).success) return response;
     const draft = await withOffline((state) => {
       const recordingId = promptPackageId.replace(/^prompt-/, '');
-      const session = Object.values(state.assignments).find(
-        (item) => item.session.recordingId === recordingId,
-      )?.session;
-      const studentId = state.recordings[recordingId]?.studentId ?? response.data.studentId;
-      const name = studentName(state, studentId);
-      const sample = editorFixture();
-      const assignment = { ...sample, metadata: { ...sample.metadata, student: name } };
+      const { session, lesson, context, studentId } = homeworkOf(state, recordingId);
+      const assignment: AssignmentV1 = lessonHomeworkContent({
+        lessonTitle: lesson?.title ?? null,
+        studentName: studentName(state, studentId ?? ''),
+        material: session?.material,
+        take:
+          1 +
+          Object.values(state.drafts).filter((item) => item.promptPackageId === promptPackageId)
+            .length,
+      });
       const next = {
         ...response.data,
         id: `draft-${crypto.randomUUID()}`,
         promptPackageId,
-        studentId,
+        studentId: studentId ?? response.data.studentId,
         lessonId: session?.lessonId ?? null,
         assignment,
         text: serializeAssignmentV1(assignment),
-        validationContext: {
-          studentName: name,
-          inputKind: assignment.input.kind,
-          suppliedUrls: [],
-        },
+        validationContext: context,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       };
@@ -364,26 +385,47 @@ export function bridgeAssignments(base: AxiosAdapter): AxiosAdapter {
     body: Record<string, unknown>,
   ) {
     const [, jobId, rest = ''] =
-      /^\/jobs\/([^/]+)(\/provenance|\/publish-correction)?$/.exec(path) ?? [];
-    const state = loadOffline();
-    const lesson = jobId && state.lessons.find((item) => item.homework.jobId === jobId);
-    if (!lesson) return null;
+      /^\/jobs\/([^/]+)(\/provenance|\/publish-correction|\/actions)?$/.exec(path) ?? [];
+    const known = jobId && loadOffline().jobs[jobId];
+    if (!known) return null;
+    if (rest === '/provenance') return ask(config, 'get', '/jobs/job-sandbox/provenance');
+    const sample = await ask(config, 'get', '/jobs/job-sandbox');
     if (rest === '/publish-correction') {
-      const sample = await ask(config, 'get', '/jobs/job-sandbox');
       const job = await withOffline((state) => {
-        const corrected = state.lessons.find((item) => item.id === lesson.id)!;
-        const assignment = state.drafts[String(body.draftId)]?.assignment ?? null;
-        publishHomework(state, lesson.id, { jobId: `job-${crypto.randomUUID()}`, assignment });
-        return { ...jobOf(state, corrected, sample.data), sourceJobId: jobId };
+        const draft = state.drafts[String(body.draftId ?? known.draftId)];
+        const next = publishHomework(state, known.lessonId, {
+          ...contentOf(known),
+          ...(draft
+            ? {
+                draftId: draft.id,
+                artifact: draft.artifact,
+                assignment: structuredClone(draft.assignment),
+              }
+            : {}),
+          id: `job-${String(body.requestId ?? crypto.randomUUID())}`,
+        });
+        return jobOf(state, next, sample.data);
       });
       return { ...sample, data: { job } };
     }
-    if (method !== 'get') return null;
-    const response = await ask(config, 'get', `/jobs/job-sandbox${rest}`);
-    return rest ? response : { ...response, data: jobOf(state, lesson, response.data) };
+    if (rest === '/actions') {
+      if (body.type !== 'cancel' && body.type !== 'rerun') return null;
+      const data = await withOffline((state) => {
+        if (body.type === 'cancel') {
+          const success = cancelPublication(state, state.jobs[jobId]!);
+          const message = success ? 'Sharing cancelled.' : 'Job is no longer cancellable';
+          return { success, jobId, message };
+        }
+        const id = `job-${crypto.randomUUID()}`;
+        publishHomework(state, known.lessonId, { ...contentOf(known), id });
+        return { success: true, jobId: id, message: 'Republishing started.' };
+      });
+      return { ...sample, data };
+    }
+    return method === 'get' ? { ...sample, data: jobOf(loadOffline(), known, sample.data) } : null;
   }
 
-  /** The published list shows this business's lessons instead of one fixed sample row. */
+  /** The published list shows this business's homework instead of one fixed sample row. */
   async function jobList(config: InternalAxiosRequestConfig, response: AxiosResponse) {
     const state = loadOffline();
     const query = new URL(config.url ?? '/', 'http://sandbox.local').searchParams;
@@ -392,10 +434,9 @@ export function bridgeAssignments(base: AxiosAdapter): AxiosAdapter {
     const sample = (await ask(config, 'get', '/jobs/job-sandbox')).data;
     const jobs = [
       ...(response.data.jobs as { jobId: string }[]).filter((item) => item.jobId !== 'job-sandbox'),
-      ...state.lessons
-        .filter((item) => item.homework.jobId && item.homework.htmlUrl)
-        .sort((a, b) => (b.homework.updatedAt ?? '').localeCompare(a.homework.updatedAt ?? ''))
-        .map((lesson) => jobOf(state, lesson, sample)),
+      ...Object.values(state.jobs)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .map((item) => jobOf(state, item, sample)),
     ].filter(
       (item) =>
         !query.get('studentId') ||
@@ -410,24 +451,57 @@ export function bridgeAssignments(base: AxiosAdapter): AxiosAdapter {
   }
 }
 
-function jobOf(state: OfflineState, lesson: OfflineState['lessons'][number], sample: object) {
-  const at = lesson.homework.updatedAt ?? lesson.updatedAt;
-  const session = state.assignments[lesson.homework.assignmentSessionId ?? '']?.session;
-  const create = session?.confirmed.create;
+/** What a rerun or correction takes over from the publication it replaces. */
+function contentOf(job: OfflineJob) {
+  const { studentId, sessionId, draftId, artifact, assignment, transcript } = job;
+  return {
+    studentId,
+    sessionId,
+    draftId,
+    artifact,
+    assignment,
+    transcript,
+    sourceJobId: job.id,
+  };
+}
+
+function jobOf(state: OfflineState, job: OfflineJob, sample: object) {
+  const done = job.state === 'succeeded';
+  const finishedAt = done ? new Date(job.dueAt).toISOString() : null;
   return {
     ...sample,
-    ...(session ? { assignmentSessionId: session.id } : {}),
-    ...(create ? { draftId: create.draftId, assignmentArtifact: create.artifact } : {}),
-    jobId: lesson.homework.jobId!,
-    lessonId: lesson.id,
-    studentId: lesson.studentId,
-    studentName: studentName(state, lesson.studentId),
-    htmlUrl: lesson.homework.htmlUrl,
-    createdAt: at,
-    updatedAt: at,
-    startedAt: at,
-    finishedAt: at,
+    jobId: job.id,
+    sourceJobId: job.sourceJobId,
+    lessonId: job.lessonId,
+    studentId: job.studentId,
+    studentName: studentName(state, job.studentId),
+    ...(job.sessionId ? { assignmentSessionId: job.sessionId } : {}),
+    ...(job.draftId ? { draftId: job.draftId } : {}),
+    ...(job.artifact ? { assignmentArtifact: job.artifact } : {}),
+    state: job.state === 'cancelled' ? 'failed' : job.state,
+    error: job.state === 'cancelled' ? 'cancelled: Sharing was cancelled.' : null,
+    htmlUrl: done ? worksheetUrl(job.id) : null,
+    createdAt: job.createdAt,
+    startedAt: job.createdAt,
+    updatedAt: finishedAt ?? job.createdAt,
+    finishedAt,
   };
+}
+
+/** The lesson, learner and material that a source's homework is made from. */
+function homeworkOf(state: OfflineState, recordingId: string) {
+  const session = Object.values(state.assignments).find(
+    (item) => item.session.recordingId === recordingId,
+  )?.session;
+  const studentId = state.recordings[recordingId]?.studentId ?? session?.studentId ?? null;
+  const material = session?.material;
+  const context: AssignmentValidationContext = {
+    studentName: studentName(state, studentId ?? ''),
+    inputKind: material?.mode === 'authentic' ? 'authentic' : 'generate',
+    suppliedUrls: material?.mode === 'authentic' && material.sourceUrl ? [material.sourceUrl] : [],
+  };
+  const lesson = state.lessons.find((item) => item.id === session?.lessonId);
+  return { session, studentId, context, lesson };
 }
 
 /** The session after one of the backend's own transitions, or null for one unknown here. */
@@ -469,7 +543,6 @@ function advance(
   }
   if (action === '/start-homework')
     return { ...next, homeworkIntent: 'create', transcriptCompletedAt: null, completionKind: null };
-  if (action === '/share') return { ...next, confirmedStep: 'share', completionKind: 'homework' };
   return null;
 }
 

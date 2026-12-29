@@ -11,6 +11,7 @@ import {
   OFFLINE_STORAGE_KEY,
   readClockOffset,
   setClockOffset,
+  settlePublications,
   withOffline,
 } from './state';
 
@@ -44,6 +45,7 @@ async function askLearner(url: URL, method: string, rawBody: unknown): Promise<L
   await new Promise((resolve) => setTimeout(resolve, slow ? 2500 : 180));
   const { reply, lost } = await withOffline((state) => {
     settleCalendar(state);
+    settlePublications(state);
     const reply = answerLearner(
       state,
       method,

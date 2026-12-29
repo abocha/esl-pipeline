@@ -41,6 +41,11 @@ export function SandboxPanel() {
   const [open, setOpen] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const portal = window.location.pathname.startsWith('/portal');
+  // A learner's session ends after 8 hours, as in the product, so a time skip can sign them out.
+  const learner =
+    portal && state.session && state.session.expiresAt > Date.now()
+      ? state.session.enrollmentId
+      : null;
   const latest = state.effects[0];
   // Name what has just happened outside the app, without opening the panel over the screen.
   const [notice, setNotice] = useState<string | null>(null);
@@ -113,7 +118,7 @@ export function SandboxPanel() {
                 <button
                   type="button"
                   key={item.id}
-                  aria-pressed={portal && state.session?.enrollmentId === item.id}
+                  aria-pressed={learner === item.id}
                   onClick={() => void openPortal(item.id)}
                 >
                   {studentName(state, item.studentId)}, learner
@@ -121,6 +126,7 @@ export function SandboxPanel() {
               ))}
               <button
                 type="button"
+                aria-pressed={portal && !learner}
                 onClick={() =>
                   void withOffline((next) => {
                     next.session = null;

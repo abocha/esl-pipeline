@@ -5,7 +5,14 @@ import type { AssignmentV1 } from '@esl-pipeline/contracts';
 
 import { bridgeAssignments } from './assignment-bridge';
 import { settleCalendar } from './calendar';
-import { addEffect, loadOffline, type OfflineState, publishHomework, withOffline } from './state';
+import {
+  addEffect,
+  loadOffline,
+  type OfflineState,
+  publishHomework,
+  settlePublications,
+  withOffline,
+} from './state';
 import {
   activity,
   answerTutor,
@@ -36,6 +43,7 @@ export function createOfflineAdapter(
     await pause();
     const reply = await withOffline((state) => {
       settleCalendar(state);
+      settlePublications(state);
       return answerTutor(state, request);
     });
     if (reply) return deliver(config, request, reply);
@@ -194,14 +202,8 @@ function follow(
   } else {
     const session = /^\/assignment-sessions\/([^/]+)\/share$/.exec(path)?.[1];
     const lessonId = session && state.assignmentLessons[session];
-    const jobId = (response.data as { job?: { jobId?: string } }).job?.jobId ?? null;
-    const own = session ? state.assignments[session]?.session : null;
-    if (lessonId)
-      publishHomework(state, lessonId, {
-        jobId,
-        assignment: state.drafts[own?.draftId ?? '']?.assignment ?? draft,
-        transcript: state.recordings[own?.recordingId ?? '']?.text,
-      });
+    const id = (response.data as { job?: { jobId?: string } }).job?.jobId;
+    if (lessonId) publishHomework(state, lessonId, { id, sessionId: session, assignment: draft });
   }
 }
 

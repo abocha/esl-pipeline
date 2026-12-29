@@ -22,7 +22,7 @@ import { dateInputInTimezone } from '../../utils/scheduling-time';
  * tab or the other role always sees the same facts. Nothing here reaches a server.
  */
 /** Raise the version when `OfflineState` changes shape, so old browsers start from a fresh seed. */
-export const OFFLINE_STORAGE_KEY = 'esl-offline-sandbox:v2';
+export const OFFLINE_STORAGE_KEY = 'esl-offline-sandbox:v3';
 export const OFFLINE_WORKSPACE_ID = '0ff11e00-0000-4000-8000-000000000001';
 export const LESSON_CALENDAR_ID = 'offline-lessons';
 export const PERSONAL_CALENDAR_ID = 'offline-personal';
@@ -141,6 +141,22 @@ export type OfflineDraft = {
   contentHash: string;
   updatedAt: string;
 };
+/** One publication: homework on its way to a student page, on it, or stopped before it. */
+export type OfflineJob = {
+  id: string;
+  studentId: string;
+  lessonId: string | null;
+  sessionId: string | null;
+  draftId: string | null;
+  artifact: AssignmentArtifactReference | null;
+  /** Null for the seeded history, whose page follows the lesson title. */
+  assignment: AssignmentV1 | null;
+  transcript: string | null;
+  createdAt: string;
+  dueAt: number;
+  state: 'running' | 'succeeded' | 'cancelled';
+  sourceJobId: string | null;
+};
 export type OfflineFile = { type: string; base64: string };
 export type OfflineState = {
   seed: OfflineSeed;
@@ -156,8 +172,8 @@ export type OfflineState = {
   materials: Record<string, StudentMaterial[]>;
   /** Bytes of small files the tutor added here. Larger ones keep their record only. */
   files: Record<string, OfflineFile>;
-  /** Published worksheets by lesson. A lesson without one shows the sample worksheet. */
-  worksheets: Record<string, AssignmentV1>;
+  /** Every share, rerun and correction. Each keeps its own page, as a published link does. */
+  jobs: Record<string, OfflineJob>;
   calendar: {
     googleEmail: string | null;
     connectionId: string | null;
@@ -195,7 +211,10 @@ export const emptyHomework: StudentLessonHomeworkDto = {
   htmlUrl: null,
   updatedAt: null,
 };
-export const worksheetUrl = (lessonId: string) => `/sandbox/worksheet/${lessonId}`;
+/** How long the pretend publication takes, so its progress and Cancel sharing are visible. */
+const publicationMs = 4000;
+export const worksheetUrl = (jobId: string) =>
+  `${window.location.origin}/sandbox/worksheet/${encodeURIComponent(jobId)}`;
 export const eventUrl = (eventId: string) =>
   `/sandbox/google-calendar?event=${encodeURIComponent(eventId)}`;
 
@@ -259,7 +278,7 @@ function seedState(seed: OfflineSeed): OfflineState {
     latestHidden: null,
     materials: {},
     files: {},
-    worksheets: {},
+    jobs: {},
     calendar: {
       googleEmail: null,
       connectionId: null,
@@ -386,12 +405,27 @@ function seedState(seed: OfflineSeed): OfflineState {
     return lesson;
   };
   const published = (lesson: OfflineLesson) => {
+    const jobId = `job-${lesson.id}`;
     lesson.homework = {
       ...emptyHomework,
       status: 'published',
-      jobId: `job-${lesson.id}`,
-      htmlUrl: worksheetUrl(lesson.id),
+      jobId,
+      htmlUrl: worksheetUrl(jobId),
       updatedAt: lesson.startsAt,
+    };
+    state.jobs[jobId] = {
+      id: jobId,
+      studentId: lesson.studentId,
+      lessonId: lesson.id,
+      sessionId: null,
+      draftId: null,
+      artifact: null,
+      assignment: null,
+      transcript: null,
+      createdAt: lesson.startsAt,
+      dueAt: Date.parse(lesson.startsAt),
+      state: 'succeeded',
+      sourceJobId: null,
     };
   };
   const notPlanned = { followupHidden: true };
@@ -620,33 +654,79 @@ export const lessonEnds = (lesson: Pick<OfflineLesson, 'startsAt' | 'durationMin
   Date.parse(lesson.startsAt) + lesson.durationMinutes * minute;
 
 /**
- * Puts a worksheet on a lesson for both roles: the tutor's schedule and the learner's portal.
+ * Shares homework: the lesson shows it as publishing, then both roles get the page.
  * An assignment flow with its own state can call this directly instead of relying on `follow`.
  */
 export function publishHomework(
   state: OfflineState,
-  lessonId: string,
-  {
-    jobId,
-    assignment,
-    transcript,
-  }: { jobId: string | null; assignment: AssignmentV1 | null; transcript?: string | null },
-) {
+  lessonId: string | null,
+  share: Pick<OfflineJob, 'assignment'> & Partial<Omit<OfflineJob, 'lessonId'>>,
+): OfflineJob {
+  const id = share.id ?? `job-${crypto.randomUUID()}`;
+  // A repeated request, for example after a lost reply, is the same publication.
+  if (state.jobs[id]) return state.jobs[id];
   const lesson = state.lessons.find((item) => item.id === lessonId);
-  if (!lesson) return;
-  const now = new Date().toISOString();
-  lesson.homework = {
-    ...lesson.homework,
-    status: 'published',
-    jobId,
-    htmlUrl: worksheetUrl(lesson.id),
-    updatedAt: now,
+  const job: OfflineJob = {
+    studentId: lesson?.studentId ?? '',
+    sessionId: null,
+    draftId: null,
+    artifact: null,
+    transcript: null,
+    createdAt: new Date().toISOString(),
+    dueAt: Date.now() + publicationMs,
+    state: 'running',
+    sourceJobId: null,
+    ...share,
+    id,
+    lessonId,
   };
-  lesson.transcript ??= transcript ?? null;
-  lesson.updatedAt = now;
-  if (assignment) state.worksheets[lesson.id] = assignment;
-  addEffect(state, 'publish', 'Worksheet published', worksheetUrl(lesson.id));
-  const enrollment = state.enrollments.find((item) => item.studentId === lesson.studentId);
-  if (enrollment?.homework)
-    addEffect(state, 'email', `To ${enrollment.email}: new homework is ready`);
+  state.jobs[id] = job;
+  // A correction leaves the earlier page in place until the new one is out.
+  if (lesson && !lesson.homework.htmlUrl)
+    lesson.homework = {
+      ...lesson.homework,
+      status: 'publishing',
+      jobId: id,
+      draftId: job.draftId,
+      assignmentSessionId: job.sessionId,
+      updatedAt: job.createdAt,
+    };
+  return job;
+}
+
+/** Stops a share before its page exists, which frees the lesson for new homework. */
+export function cancelPublication(state: OfflineState, job: OfflineJob): boolean {
+  if (job.state !== 'running') return false;
+  job.state = 'cancelled';
+  const lesson = state.lessons.find((item) => item.id === job.lessonId);
+  if (lesson?.homework.jobId === job.id) lesson.homework = { ...emptyHomework };
+  return true;
+}
+
+/** Finishes every publication that is due by now. */
+export function settlePublications(state: OfflineState) {
+  for (const job of Object.values(state.jobs)) {
+    if (job.state !== 'running' || job.dueAt > Date.now()) continue;
+    job.state = 'succeeded';
+    const url = worksheetUrl(job.id);
+    addEffect(state, 'publish', 'Student page published', url);
+    const lesson = state.lessons.find((item) => item.id === job.lessonId);
+    if (!lesson) continue;
+    const before = job.sourceJobId && state.jobs[lesson.homework.jobId ?? '']?.assignment;
+    lesson.homework = {
+      ...lesson.homework,
+      status: 'published',
+      jobId: job.id,
+      draftId: job.draftId,
+      htmlUrl: url,
+      updatedAt: new Date(job.dueAt).toISOString(),
+    };
+    lesson.transcript ??= job.transcript;
+    lesson.updatedAt = new Date().toISOString();
+    const enrollment = state.enrollments.find((item) => item.studentId === lesson.studentId);
+    // As in the product, publishing the same content again sends no second email.
+    const changed = JSON.stringify(before) !== JSON.stringify(job.assignment);
+    if (enrollment?.homework && changed)
+      addEffect(state, 'email', `To ${enrollment.email}: “Домашнее задание опубликовано”`);
+  }
 }

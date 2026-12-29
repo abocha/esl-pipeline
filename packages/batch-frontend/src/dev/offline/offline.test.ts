@@ -163,10 +163,18 @@ describe('offline sandbox', () => {
       `/assignment-sessions/${id}/share`,
       {},
     );
+    // Asking again after a lost reply must not publish twice.
+    const repeated = await ask(openTutor(), 'post', `/assignment-sessions/${id}/share`, {});
+    expect(repeated.job.jobId).toBe(job.jobId);
+    const lessonUrl = `/students/student-alex/lessons/${lessonId}`;
+    expect((await ask(openTutor(), 'get', lessonUrl)).homework.status).toBe('publishing');
+    await skip(5000);
     const published = await ask(openTutor(), 'get', `/jobs/${job.jobId}`);
     expect(isValidAssignmentPublicationParent(shared, published)).toBe(true);
-    expect(published).toMatchObject({ lessonId });
-    expect(loadOffline().worksheets[lessonId]!.metadata.title).toBe('Asking about a deadline');
+    expect(published).toMatchObject({ lessonId, state: 'succeeded' });
+    expect(loadOffline().jobs[job.jobId]!.assignment!.metadata.title).toBe(
+      'Asking about a deadline',
+    );
 
     const { lessons } = (await learner('home')).data;
     expect(lessons.find((item: { id: string }) => item.id === lessonId).homework).toHaveLength(1);

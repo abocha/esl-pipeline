@@ -418,11 +418,16 @@ function businessSchedule(
     studentScheduleBillingPath: billingPath(studentId),
   });
   const all: BusinessReminderDto[] = active.flatMap((student) =>
-    reminders(state, student.id).map((item) => ({
-      ...item,
-      ...identity(student.id),
-      remainingCredits: creditSummary(state, student.id).remaining,
-    })),
+    reminders(state, student.id)
+      // As in the backend, Your day has one balance reminder for a learner, not two.
+      .filter((item, _, own) =>
+        item.type === 'low_balance' ? !own.some(({ type }) => type === 'payment_followup') : true,
+      )
+      .map((item) => ({
+        ...item,
+        ...identity(student.id),
+        remainingCredits: creditSummary(state, student.id).remaining,
+      })),
   );
   const hidden = latestHidden(state);
   return {

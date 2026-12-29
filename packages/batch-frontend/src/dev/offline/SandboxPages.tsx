@@ -4,12 +4,20 @@ import { useLocation, useSearchParams } from 'react-router-dom';
 import { LearnerHandout } from '@esl-pipeline/learner-handout';
 import '@esl-pipeline/learner-handout/handout.css';
 import '@esl-pipeline/learner-handout/handout-interactions.js';
-import { parseAssignmentV1 } from '@esl-pipeline/contracts';
 
-import assignmentFixture from '../assignment-fixture.json';
-import { studentName } from './calendar';
+import { lessonHomeworkContent } from '../lesson-homework-content';
+import { studentName, tellGuest } from './calendar';
 import { signIn } from './learner-api';
-import { addEffect, loadOffline, type OfflineState, withOffline } from './state';
+import { uploadSample } from './sample-files';
+import {
+  addEffect,
+  loadOffline,
+  localDate,
+  type OfflineEvent,
+  type OfflineState,
+  withOffline,
+  zonedInstant,
+} from './state';
 import './sandbox.css';
 
 const localPath = (value: string | null, fallback: string) =>
@@ -20,7 +28,7 @@ const go = (path: string) => window.location.assign(path);
 export function SandboxPages() {
   const { pathname } = useLocation();
   const worksheet = /^\/sandbox\/worksheet\/([^/]+)$/.exec(pathname)?.[1];
-  if (worksheet) return <Worksheet lessonId={worksheet} />;
+  if (worksheet) return <Worksheet jobId={decodeURIComponent(worksheet)} />;
   if (pathname === '/sandbox/google-consent') return <CalendarConsent />;
   if (pathname === '/sandbox/google-calendar') return <GoogleCalendar />;
   if (pathname === '/sandbox/google-sign-in' || pathname === '/api/student/auth/google')
@@ -118,7 +126,10 @@ function GoogleCalendar() {
     <main className="offline-page offline-page-wide">
       <small>Simulated Google</small>
       <h1>Google Calendar</h1>
-      <p>Edits here reach the app on its next sync: use Sync now, or wait about a minute.</p>
+      <p>
+        Times are in {state.settings.timezone}. Edits here reach the app on its next sync: use Sync
+        now, or wait about a minute.
+      </p>
       <ul className="offline-events">
         {events.map((event) => (
           <li key={event.id} aria-current={event.id === selected || undefined}>
@@ -132,24 +143,25 @@ function GoogleCalendar() {
             </div>
             {!event.cancelled && Date.parse(event.startsAt) > Date.now() && (
               <div className="offline-actions">
+                <MoveEvent
+                  key={event.startsAt}
+                  event={event}
+                  timezone={state.settings.timezone}
+                  onMove={(startsAt) =>
+                    void change((next) => {
+                      const item = next.calendar.events.find((row) => row.id === event.id)!;
+                      item.startsAt = startsAt;
+                      if (item.guest) tellGuest(next, item);
+                    })
+                  }
+                />
                 <button
                   type="button"
                   onClick={() =>
                     void change((next) => {
                       const item = next.calendar.events.find((row) => row.id === event.id)!;
-                      item.startsAt = new Date(
-                        Date.parse(item.startsAt) + 86_400_000,
-                      ).toISOString();
-                    })
-                  }
-                >
-                  Move one day later
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    void change((next) => {
-                      next.calendar.events.find((row) => row.id === event.id)!.cancelled = true;
+                      item.cancelled = true;
+                      if (item.guest) tellGuest(next, item);
                     })
                   }
                 >
@@ -164,20 +176,59 @@ function GoogleCalendar() {
   );
 }
 
-function Worksheet({ lessonId }: { lessonId: string }) {
+/** Any start the tutor agreed with the learner, in the calendar's own time zone. */
+function MoveEvent({
+  event,
+  timezone,
+  onMove,
+}: {
+  event: OfflineEvent;
+  timezone: string;
+  onMove: (startsAt: string) => void;
+}) {
+  const start = Date.parse(event.startsAt);
+  const time = new Intl.DateTimeFormat('en-GB', { timeStyle: 'short', timeZone: timezone });
+  const [value, setValue] = useState(`${localDate(start, timezone)}T${time.format(start)}`);
+  const [date = '', clock = ''] = value.split('T');
+  const next = date && clock ? zonedInstant(date, clock.slice(0, 5), timezone) : Number.NaN;
+  return (
+    <>
+      <input
+        type="datetime-local"
+        aria-label={`New start of ${event.title}`}
+        value={value}
+        onChange={(change) => setValue(change.target.value)}
+      />
+      <button
+        type="button"
+        disabled={!(next > Date.now()) || next === start}
+        onClick={() => onMove(new Date(next).toISOString())}
+      >
+        Move
+      </button>
+    </>
+  );
+}
+
+function Worksheet({ jobId }: { jobId: string }) {
   const [state] = useState(loadOffline);
-  const lesson = state.lessons.find((item) => item.id === lessonId);
-  if (!lesson?.homework.htmlUrl)
+  const [audio] = useState(() => URL.createObjectURL(uploadSample('audio')));
+  const job = state.jobs[jobId];
+  if (job?.state !== 'succeeded')
     return (
       <main className="offline-page">
-        <h1>Worksheet unavailable</h1>
-        <p>This lesson has no published homework.</p>
+        <h1>Student page unavailable</h1>
+        <p>This homework is not published in this browser.</p>
       </main>
     );
-  const sample = parseAssignmentV1(JSON.stringify(assignmentFixture));
-  const assignment = state.worksheets[lessonId] ?? {
-    ...sample,
-    metadata: { ...sample.metadata, student: studentName(state, lesson.studentId) },
-  };
-  return <LearnerHandout assignment={assignment} />;
+  const lesson = state.lessons.find((item) => item.id === job.lessonId);
+  const assignment =
+    job.assignment ??
+    lessonHomeworkContent({
+      lessonTitle: lesson?.title ?? null,
+      studentName: studentName(state, job.studentId),
+      take: 1,
+    });
+  // Three notes stand in for the recorded text, so the player can be used.
+  return <LearnerHandout assignment={assignment} media={{ studyTextAudioUrl: audio }} />;
 }

@@ -32,11 +32,13 @@ export const studentName = (state: OfflineState, id: string) =>
   state.students.find((student) => student.id === id)?.name ?? 'Unknown learner';
 
 function when(state: OfflineState, startsAt: string) {
-  return new Intl.DateTimeFormat('en-GB', {
+  const { timezone } = state.settings;
+  const time = new Intl.DateTimeFormat('en-GB', {
     dateStyle: 'medium',
     timeStyle: 'short',
-    timeZone: state.settings.timezone,
+    timeZone: timezone,
   }).format(new Date(startsAt));
+  return `${time} ${timezone}`;
 }
 
 export function queueOperation(
@@ -134,9 +136,26 @@ export function newLesson(
   };
 }
 
-function notifyLearner(state: OfflineState, studentId: string, text: string) {
-  const enrollment = state.enrollments.find((item) => item.studentId === studentId);
-  if (enrollment?.schedule) addEffect(state, 'email', `To ${enrollment.email}: ${text}`);
+const notices = {
+  book: 'Урок добавлен в расписание',
+  move: 'Урок перенесён',
+  cancel: 'Урок отменён',
+};
+/**
+ * The product emails a learner only about their own portal request, once Google has it, and links
+ * to the schedule without naming the time. Other changes reach an event's guest through Google.
+ */
+function notify(state: OfflineState, operation: OfflineOperation, event: OfflineEvent) {
+  const request = state.requests.find((item) => item.operationId === operation.id);
+  const enrollment = state.enrollments.find((item) => item.studentId === request?.studentId);
+  if (request && enrollment?.schedule && enrollment.verified)
+    addEffect(state, 'email', `To ${enrollment.email}: “${notices[request.action]}”`);
+  if (event.guest && operation.work.type !== 'create') tellGuest(state, event);
+}
+/** Google's own message to a guest after the event changes. */
+export function tellGuest(state: OfflineState, event: OfflineEvent) {
+  const what = event.cancelled ? 'cancellation' : 'update';
+  addEffect(state, 'email', `Google Calendar ${what} to ${event.guest}`);
 }
 
 /** Google writes first, then the product's own ledger follows. */
@@ -174,8 +193,7 @@ function perform(state: OfflineState, operation: OfflineOperation) {
         : 'No date in this range',
     );
     if (work.guest) addEffect(state, 'email', `Google Calendar invitation to ${work.guest}`);
-    if (first && state.requests.some((request) => request.operationId === operation.id))
-      notifyLearner(state, operation.studentId!, `lesson booked for ${when(state, first)}`);
+    if (first) notify(state, operation, events.at(-1)!);
     return;
   }
   if (work.type === 'cancel' || work.type === 'move') {
@@ -188,7 +206,7 @@ function perform(state: OfflineState, operation: OfflineOperation) {
       lesson.status = 'canceled';
       lesson.consumesCredit = false;
       addEffect(state, 'google', `Event canceled: ${event.title}`, when(state, event.startsAt));
-      notifyLearner(state, lesson.studentId, `lesson canceled, ${when(state, lesson.startsAt)}`);
+      notify(state, operation, event);
       return;
     }
     const before = event.startsAt;
@@ -200,7 +218,7 @@ function perform(state: OfflineState, operation: OfflineOperation) {
       `Event moved: ${event.title}`,
       `${when(state, before)} → ${when(state, work.startsAt)}`,
     );
-    notifyLearner(state, lesson.studentId, `lesson moved to ${when(state, work.startsAt)}`);
+    notify(state, operation, event);
     return;
   }
   if (work.type === 'sync') syncFromGoogle(state);

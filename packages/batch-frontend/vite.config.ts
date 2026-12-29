@@ -21,6 +21,10 @@ function sandboxPolicy(): Plugin {
     name: 'sandbox-content-policy',
     transformIndexHtml: (html) =>
       html
+        // System fonts replace the Google ones, so that opening a page asks no other site.
+        .replace(/\s*<link[^>]*fonts\.(?:googleapis|gstatic)\.com[^>]*>/g, '')
+        .replace(' https://fonts.googleapis.com', '')
+        .replace(' https://fonts.gstatic.com', '')
         .replace(/connect-src [^;]*;/, "connect-src 'self';\n      media-src 'self' blob:;")
         .replace("img-src 'self' data: https:;", "img-src 'self' data: blob:;"),
   };
