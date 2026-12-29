@@ -74,15 +74,14 @@ of up to 400 characters for each recording. The section directs the shadow or na
 Each shadow word, each side of a minimal pair, each connected-speech line and each drill directs
 its own clip. Minimal pairs have no primary sentence. Older assignments retain their exact
 stored shape and can synthesize clips without directions. Directions stay out of learner HTML.
-After deployment, activate the shipped v10 template and recreate pending older prompt packages
-that still need generation.
 
 ### Required sections in the provider schema (ESL-174)
 
 Fresh v11 declares in the strict provider schema the nonempty lists that domain admission always
 requires: `mission.keyLanguage`, `toolkit.grammar`, `toolkit.vocabulary`, `practice` and each part's
 `items`, study-text `speakers` and `turns`, and the payload list of each pronunciation mode. They
-carry `minItems: 1`; `outputTask.sampleResponse` carries `minLength: 1`. Under v10 the model could
+carry `minItems: 1`, as do each rhythm drill's `chunks` and each sentence-stress drill's
+`stressedWords`. `outputTask.sampleResponse` carries `minLength: 1`. Under v10 the model could
 return a completed, schema-valid response with these sections empty, which admission then rejected
 after the tokens were spent. The template now names this required content and applies economy to how
 much is written, not whether it is written.
@@ -91,8 +90,16 @@ The schema cannot judge usefulness, so the domain validator still rejects blank 
 every cross-field rule. Runtime reads and the editor keep their existing shape and domain messages.
 A rejected draft logs `generation_draft_failed` with the request ID, prompt package, provider
 response ID, usage and validation codes/paths, without lesson text. The provider response ID matches
-`homework_generations.response_id`. After deployment, activate the shipped v11 template and recreate
-pending v10 prompt packages; until activation, new packages fail before any provider call.
+`homework_generations.response_id`.
+
+Coordinate the v11 cutover with an admin. Bootstrap preserves an existing active v10 revision.
+Record the previous revision for rollback and pause new generation requests while switching
+versions. Once all serving backends run v11, use **Import & activate** or **Activate shipped**
+in Administration > Prompts for `hw_prompt_assignment_v1.md` as described in the
+[bootstrap runbook](../operations/prompt-gallery-bootstrap.md). Verify the active revision matches
+the shipped hash and v11 marker, then create a fresh synthetic package before reopening generation.
+Recreate pending v10 packages that still need generation. A stale marker or pinned schema fails
+before provider execution. If rolling back to v10, restore its matching active revision too.
 
 ### Learner handout convention and authored emoji (ESL-32)
 

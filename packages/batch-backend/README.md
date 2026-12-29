@@ -1076,8 +1076,9 @@ Markdown repair. See [contract and rollout](../../docs/reference/ASSIGNMENT_V1.m
 Fresh generation additionally requires `metadata.instructionLanguage` (for example `en` or `ru`).
 It also requires nullable `input.studyText.deliveryDirection` for passage-level pacing and tone.
 The editor and runtime allow earlier assignments to omit it. Fresh v10 drafting also requires a short `deliveryDirection` for
-each pronunciation recording, including both sides of minimal pairs. Activate the shipped v10
-template after deployment and recreate pending older prompt packages to generate.
+each pronunciation recording, including both sides of minimal pairs. Follow the
+[v11 cutover](../../docs/reference/ASSIGNMENT_V1.md#required-sections-in-the-provider-schema-esl-174)
+before reopening generation after deployment.
 The shipped policy chooses current tutor notes, durable learner preferences in the rendered profile
 or snapshot, strong current/recent learner-level evidence, then English. Russian scaffolding can
 support instructions, explanations and glosses; English targets, practice, answers and samples stay

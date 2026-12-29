@@ -18,13 +18,6 @@ function pronunciationSchema<D extends z.ZodString | z.ZodOptional<z.ZodNullable
 ) {
   const word = z.strictObject({ text, transcription: optionalText, deliveryDirection });
   const pronunciationCommon = { target: text, focus: text, action: text, deliverable: text };
-  const drill = z.strictObject({
-    text,
-    transcription: optionalText,
-    deliveryDirection,
-    chunks: texts,
-    stressedWords: texts,
-  });
   return z.union([
     z.strictObject({
       ...pronunciationCommon,
@@ -52,7 +45,18 @@ function pronunciationSchema<D extends z.ZodString | z.ZodOptional<z.ZodNullable
         ...pronunciationCommon,
         mode: z.literal(mode),
         deliveryDirection,
-        drills: z.array(drill).min(minPayloadItems),
+        drills: z
+          .array(
+            z.strictObject({
+              text,
+              transcription: optionalText,
+              deliveryDirection,
+              chunks: minPayloadItems > 0 && mode === 'rhythm_chunking' ? texts.min(1) : texts,
+              stressedWords:
+                minPayloadItems > 0 && mode === 'sentence_stress' ? texts.min(1) : texts,
+            }),
+          )
+          .min(minPayloadItems),
         naturalSentence: text,
         contourCue: optionalText,
       }),

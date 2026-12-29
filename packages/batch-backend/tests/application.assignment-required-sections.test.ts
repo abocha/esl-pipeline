@@ -91,6 +91,13 @@ describe('required assignment sections (ESL-174)', () => {
     for (const { properties } of modes) {
       const payload = properties.words ?? properties.pairs ?? properties.lines ?? properties.drills;
       expect(payload.minItems).toBe(1);
+      if (properties.drills) {
+        const { chunks, stressedWords } = properties.drills.items.properties;
+        const mode = properties.mode.const;
+        expect(['intonation', 'rhythm_chunking', 'sentence_stress']).toContain(mode);
+        expect(chunks.minItems).toBe(mode === 'rhythm_chunking' ? 1 : undefined);
+        expect(stressedWords.minItems).toBe(mode === 'sentence_stress' ? 1 : undefined);
+      }
     }
     // Optional teaching lists stay optional, so economy does not turn into filler.
     const grammar = toolkit.properties.grammar.items.properties;
