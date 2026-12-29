@@ -2238,6 +2238,7 @@ export const MinimalAssignment: React.FC = () => {
     activeAssignmentSession?.confirmed.create,
     authoring.draft,
     authoring.draftDirty,
+    jobStatus?.state === 'succeeded' ? jobStatus.assignmentArtifact : null,
   );
   correctionModeRef.current = correctionMode;
   const hasAssignmentContent = authoring.draftText.trim().length > 0;
@@ -2367,6 +2368,23 @@ export const MinimalAssignment: React.FC = () => {
     [authoring, assignmentWorkingArtifacts],
   );
   const activeStepIndex = FOCUSED_STEP_ORDER.indexOf(activeStep);
+  // Review opens on the student page itself. Sharing still requires that exact page to be shown.
+  const previewOnReview =
+    studioV2 &&
+    activeStep === 'review' &&
+    !noHomework &&
+    !historicalReadOnly &&
+    authoring.draftValid &&
+    hasAssignmentContent &&
+    !authoring.draftDirty &&
+    !authoring.savingDraft &&
+    !authoring.previewReadyForCurrentDraft &&
+    !authoring.previewing &&
+    !authoring.previewError;
+  const previewDraft = authoring.previewDraft;
+  useEffect(() => {
+    if (previewOnReview) void previewDraft();
+  }, [previewOnReview, previewDraft]);
   const [preparingHomework, setPreparingHomework] = useState(false);
   const authoringOperationBusy =
     preparingHomework || authoring.promptLoading || authoring.generatingDraft;
@@ -3075,6 +3093,11 @@ export const MinimalAssignment: React.FC = () => {
     setActiveStep('assignment');
   }, [completedReferenceMode, validPublicationParent]);
 
+  const reviewCorrection = async () => {
+    const saved = await authoring.flushDraftAutosave();
+    if (authoring.isCurrentDraftSaved(saved ?? authoring.draft)) setActiveStep('review');
+  };
+
   const handleRetryPublication = useCallback(async () => {
     const current = activeAssignmentSessionRef.current;
     const retryHydration = hydrationIdRef.current;
@@ -3649,11 +3672,15 @@ export const MinimalAssignment: React.FC = () => {
           'student'
         }
         saveState={
-          assignmentSaveState === 'idle' &&
-          activeStep === 'student' &&
-          !hasStartedFlow &&
-          !activeAssignmentSession &&
-          !assignmentSessionUserEditedRef.current
+          (assignmentSaveState === 'idle' &&
+            activeStep === 'student' &&
+            !hasStartedFlow &&
+            !activeAssignmentSession &&
+            !assignmentSessionUserEditedRef.current) ||
+          // The run is kept on the server, so there is nothing unsaved to warn about.
+          (studioV2 &&
+            authoring.generatingDraft &&
+            (assignmentSaveState === 'idle' || assignmentSaveState === 'saved'))
             ? null
             : assignmentSaveState === 'saved' && assignmentDebouncedRecoveryPending
               ? 'idle'
@@ -4010,8 +4037,16 @@ export const MinimalAssignment: React.FC = () => {
         >
           <CreateAssignmentStep>
             <AssignmentStageSection
-              onEditorContinue={completedReferenceMode ? undefined : handleFocusedContinue}
-              editorContinueDisabled={continueDisabled}
+              onEditorContinue={
+                !completedReferenceMode
+                  ? handleFocusedContinue
+                  : studioV2 && correctionMode
+                    ? () => void reviewCorrection()
+                    : undefined
+              }
+              editorContinueDisabled={
+                completedReferenceMode ? !authoring.draftValid : continueDisabled
+              }
               editorSessionKey={authoring.editorSessionKey}
               editorValidationContext={authoring.editorValidationContext}
               savingDraft={authoring.savingDraft}
@@ -4122,6 +4157,12 @@ export const MinimalAssignment: React.FC = () => {
                 }
                 jobReady={Boolean(jobReady)}
                 publishUrl={publishUrl}
+                studentName={selectedStudentName}
+                lessonPath={
+                  linkedLesson && linkedLesson.id === linkedLessonId
+                    ? `/students/${encodeURIComponent(linkedLesson.studentId)}/schedule#lesson-${encodeURIComponent(linkedLesson.id)}`
+                    : undefined
+                }
                 onCopyPublishedUrl={(url) => void navigator.clipboard?.writeText(url)}
                 historicalReadOnly={historicalReadOnly}
                 completedReferenceMode={completedReferenceMode}

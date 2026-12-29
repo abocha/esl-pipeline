@@ -119,6 +119,16 @@ export function AssignmentWorkflow({
     const host = root.current;
     if (host && host.getBoundingClientRect().top < 0) host.scrollIntoView?.({ block: 'start' });
   }, [activeStep]);
+  const lessonLink =
+    studioV2 && lesson ? (
+      <Link
+        className="assignment-workflow__lesson"
+        to={`/students/${encodeURIComponent(lesson.studentId)}/schedule#lesson-${encodeURIComponent(lesson.id)}`}
+        aria-label={`Open the lesson for ${studentName?.trim() || 'this assignment'}`}
+      >
+        <LessonSummary lesson={lesson} timezone={timezone} studentName={studentName} />
+      </Link>
+    ) : null;
   return (
     <section
       ref={root}
@@ -126,26 +136,22 @@ export function AssignmentWorkflow({
       aria-label="Assignment builder"
     >
       {studioV2 ? (
-        <Link className="assignment-workflow__back-list" to="/">
-          <ArrowLeft size={16} aria-hidden="true" />
-          Assignments
-        </Link>
+        <div className="assignment-workflow__top">
+          <Link className="assignment-workflow__back-list" to="/">
+            <ArrowLeft size={16} aria-hidden="true" />
+            Assignments
+          </Link>
+          {editorActive ? lessonLink : null}
+        </div>
       ) : null}
       {!editorActive && (studentName?.trim() || saveState || (studioV2 && lesson)) && (
         <div className="assignment-workflow__status">
-          {studioV2 && lesson ? (
-            <Link
-              className="assignment-workflow__lesson"
-              to={`/students/${encodeURIComponent(lesson.studentId)}/schedule#lesson-${encodeURIComponent(lesson.id)}`}
-              aria-label={`Open the lesson for ${studentName?.trim() || 'this assignment'}`}
-            >
-              <LessonSummary lesson={lesson} timezone={timezone} studentName={studentName} />
-            </Link>
-          ) : studentName?.trim() ? (
-            <span className="assignment-workflow__identity">
-              {lessonOnly ? 'Lesson' : 'Assignment'} for {studentName.trim()}
-            </span>
-          ) : null}
+          {lessonLink ??
+            (studentName?.trim() ? (
+              <span className="assignment-workflow__identity">
+                {lessonOnly ? 'Lesson' : 'Assignment'} for {studentName.trim()}
+              </span>
+            ) : null)}
           {saveState && (
             <span
               className={`assignment-workflow__save assignment-workflow__save--${saveState}`}

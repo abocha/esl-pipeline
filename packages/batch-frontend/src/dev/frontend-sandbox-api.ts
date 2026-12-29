@@ -20,6 +20,7 @@ import { editorFixture } from './assignment-editor-fixture';
 import assignmentFixture from './assignment-fixture.json';
 import { createBusinessSandbox } from './business-sandbox';
 import type { FrontendSandboxScenario } from './frontend-sandbox';
+import { createLessonHomeworkSandbox } from './lesson-homework-sandbox';
 import {
   createLessonWorkflowSandbox,
   LESSON_WORKFLOW_RESUME_SESSION,
@@ -1342,6 +1343,25 @@ export function createFrontendSandboxApiAdapter(
   >();
 
   const createdSessions = new Map<string, Record<string, unknown>>();
+  const homework =
+    import.meta.env.DEV && workflow ? createLessonHomeworkSandbox({ workflow, jobStatus }) : null;
+  const deliveredLesson = workflow?.lessons.find((item) => item.homework.status === 'published');
+  if (homework && deliveredLesson) {
+    const deliveredAt = Date.parse(deliveredLesson.startsAt) + 2 * 3_600_000;
+    const session = assignmentSession({
+      id: 'session-delivered',
+      lessonId: deliveredLesson.id,
+      updatedAt: new Date(deliveredAt).toISOString(),
+    });
+    session.confirmed.source.lessonId = deliveredLesson.id as never;
+    session.confirmed.context = {
+      teacherNotes: null,
+      material: session.material,
+      profileRevisionId: null,
+      profileRevisionHash: null,
+    } as never;
+    homework.seedPublished(session, deliveredAt);
+  }
   const workflowEmails = new Map<string, unknown>();
 
   let manualTranscriptText = '';
@@ -1381,6 +1401,17 @@ export function createFrontendSandboxApiAdapter(
   return async (config: InternalAxiosRequestConfig): Promise<AxiosResponse> => {
     const method = (config.method ?? 'get').toLowerCase();
     const path = normalizePath(config.url);
+    if (homework) {
+      const { searchParams } = new URL(config.url ?? '/', 'http://sandbox.local');
+      const result = await homework.handle(
+        method,
+        path,
+        readRequestBody(config.data),
+        { ...Object.fromEntries(searchParams), ...config.params },
+        config.data,
+      );
+      if (result) return responseFor(config, result);
+    }
     if (promptEditor && method === 'get' && path === '/templates/control-plane') {
       initialPromptCatalogDelay ??= delaySandboxResponse();
       await initialPromptCatalogDelay;
@@ -1711,6 +1742,7 @@ export function createFrontendSandboxApiAdapter(
       if (method === 'patch' && suffix === '/recovery') {
         Object.assign(createdSession, body.patch, {
           revision: Number(createdSession.revision) + 1,
+          updatedAt: new Date().toISOString(),
         });
 
         return responseFor(config, structuredClone(createdSession));
@@ -1748,7 +1780,7 @@ export function createFrontendSandboxApiAdapter(
 
               transcriptStorageUri: 'memory://sandbox/manual-transcript.txt',
 
-              transcriptHash: 'd'.repeat(64),
+              transcriptHash: homework?.transcriptHash(body.recordingId) ?? 'd'.repeat(64),
             },
 
             context: null,
@@ -1807,7 +1839,7 @@ export function createFrontendSandboxApiAdapter(
 
             transcriptId: createdSession.transcriptId,
 
-            transcriptHash: 'd'.repeat(64),
+            transcriptHash: homework?.transcriptHash(createdSession.recordingId) ?? 'd'.repeat(64),
           },
 
           eligibility: 'unknown_provenance',
@@ -1948,18 +1980,23 @@ export function createFrontendSandboxApiAdapter(
       }
       if (method === 'post' && path === '/assignment-sessions/confirm-student') {
         const { studentId, lessonId } = readRequestBody(config.data);
-        const session = assignmentSession({
-          id: `session-lesson-${String(lessonId ?? 'none').slice(-4)}`,
-          studentId,
-          lessonId: lessonId ?? null,
-          recordingId: null,
-          transcriptId: null,
-          revision: 1,
-          confirmedStep: 'student',
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-          confirmed: { student: { studentId }, source: null, context: null, create: null },
-        });
+        // A repeated start reopens the lesson's homework; a freed lesson gets new homework.
+        const current = workflow.find(String(lessonId))?.homework.assignmentSessionId;
+        const started = `session-lesson-${String(lessonId ?? 'none').slice(-4)}`;
+        const session =
+          workflow.sessions.get(String(current)) ??
+          assignmentSession({
+            id: workflow.sessions.has(started) ? `${started}-${workflow.sessions.size}` : started,
+            studentId,
+            lessonId: lessonId ?? null,
+            recordingId: null,
+            transcriptId: null,
+            revision: 1,
+            confirmedStep: 'student',
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+            confirmed: { student: { studentId }, source: null, context: null, create: null },
+          });
         workflow.startHomework(String(lessonId), session);
         if (lostStartReplies > 0) {
           lostStartReplies -= 1;
@@ -1968,8 +2005,15 @@ export function createFrontendSandboxApiAdapter(
         return responseFor(config, session);
       }
       if (method === 'get' && path === '/user/assignment-sessions') {
-        const sessions = [...workflow.sessions.values()].reverse();
-        return responseFor(config, { sessions, total: sessions.length, limit: 20 });
+        const { scope, limit = 20 } = (config.params ?? {}) as { scope?: string; limit?: number };
+        const sessions = [...workflow.sessions.values()]
+          .filter((session) => (session.confirmedStep === 'share') === (scope === 'history'))
+          .sort((left, right) => String(right.updatedAt).localeCompare(String(left.updatedAt)));
+        return responseFor(config, {
+          sessions: sessions.slice(0, limit),
+          total: sessions.length,
+          limit,
+        });
       }
     }
     const calendarRoute = /^\/workspaces\/([^/]+)\/calendar\/(.+)$/.exec(path);

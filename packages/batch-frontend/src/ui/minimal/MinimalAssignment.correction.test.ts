@@ -125,6 +125,17 @@ describe('post-share assignment correction model', () => {
     expect(hasSavedUnpublishedDraft(completedSession.confirmed.create, draft, true)).toBe(false);
   });
 
+  it('stops calling a correction unpublished once its own job has published it', () => {
+    const { create } = completedSession.confirmed;
+    expect(hasSavedUnpublishedDraft(create, draft, false, draft.artifact)).toBe(false);
+    expect(
+      hasSavedUnpublishedDraft(create, draft, false, {
+        ...draft.artifact!,
+        workingVersion: draft.workingVersion - 1,
+      }),
+    ).toBe(true);
+  });
+
   it('builds the correction payload from the saved draft authority', () => {
     expect(
       buildAssignmentCorrectionRequest({

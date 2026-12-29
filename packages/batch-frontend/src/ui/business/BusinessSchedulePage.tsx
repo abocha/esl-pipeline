@@ -24,6 +24,7 @@ import { LessonPanel } from '../lessons/LessonPanel';
 import { LessonRow } from '../lessons/LessonRow';
 import { LessonSummary } from '../lessons/LessonSummary';
 import { useScheduleStudent } from '../lessons/ScheduleStudentField';
+import { usePublishingLessons, withPublishedHomework } from '../lessons/usePublishingLessons';
 import {
   lessonChargeLabel,
   lessonHasEnded,
@@ -131,6 +132,18 @@ export const BusinessSchedulePage: React.FC<BusinessSchedulePageProps> = ({
       latestLoadRequestRef.current += 1;
     };
   }, [load]);
+  usePublishingLessons(
+    [...(surface?.lessons ?? []), ...(distantLesson ? [distantLesson] : [])],
+    (updated) => {
+      setSurface(
+        (current) =>
+          current && { ...current, lessons: withPublishedHomework(current.lessons, updated) },
+      );
+      setDistantLesson(
+        (current) => current && (withPublishedHomework([current], updated)[0] ?? current),
+      );
+    },
+  );
   const runLessonStatus = async (
     lesson: StudentLessonDto,
     status: 'completed' | 'no_show',

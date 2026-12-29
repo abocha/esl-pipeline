@@ -11,6 +11,7 @@ import {
   type useCalendarLessonCancellation,
 } from '../calendar/useCalendarLessonCancellation';
 import { lessonChargeLabel, lessonHasEnded } from '../students/LessonChargeReview';
+import { assignmentLink } from '../students/LessonHomeworkAction';
 import { StudioV2Dialog } from '../studio-v2/StudioV2Dialog';
 import { DiscardChangesPrompt } from '../system/DiscardChangesPrompt';
 import { LessonSummary } from './LessonSummary';
@@ -51,6 +52,7 @@ export function LessonPanel({
   onSave: (update: StudentLessonUpdate) => Promise<string | null>;
   onClose: () => void;
 }) {
+  const assignment = assignmentLink(lesson);
   const [editing, setEditing] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState<false | 'edit' | 'close'>(false);
@@ -114,6 +116,11 @@ export function LessonPanel({
             </header>
             <div className="lesson-panel__actions lesson-panel__actions--lead">
               {homeworkAction}
+              {lesson.homework.htmlUrl && assignment ? (
+                <Link className="product-button product-button--secondary" to={assignment.to}>
+                  Open in Assignments
+                </Link>
+              ) : null}
             </div>
           </section>
         ) : null}

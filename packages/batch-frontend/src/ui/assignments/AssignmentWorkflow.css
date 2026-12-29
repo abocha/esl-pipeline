@@ -745,7 +745,36 @@
   --cs-action: #0f766e;
   --cs-action-hover: #115e59;
   --cs-selection: #e8f5f2;
+  --cs-primary: var(--cs-action);
+  --editor-selected: var(--cs-selection);
   width: min(100%, 1120px);
+}
+.assignment-workflow__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 20px;
+  margin-bottom: 16px;
+}
+/* The editor needs the height, so its lesson becomes one line beside the way back. */
+.assignment-workflow__top .lesson-summary {
+  display: flex;
+  gap: 10px;
+}
+.assignment-workflow__top .lesson-tile {
+  display: flex;
+  gap: 6px;
+  width: auto;
+  min-height: 0;
+  padding: 3px 8px;
+}
+.assignment-workflow__top :is(.lesson-tile, .lesson-summary__text) > :is(strong, span) {
+  font-size: 13px;
+}
+.assignment-workflow__top .lesson-summary__text {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
 }
 .assignment-workflow--v2 .assignment-workflow__status {
   margin-bottom: 14px;
@@ -788,7 +817,6 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin-bottom: 16px;
   color: var(--cs-action);
   font-size: 14px;
   text-decoration: none;

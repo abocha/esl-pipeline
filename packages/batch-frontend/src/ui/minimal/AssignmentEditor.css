@@ -27,6 +27,11 @@
   outline: 2px solid #5792c2;
   outline-offset: 2px;
 }
+/* Above a filled editor the progress line has no panel padding of its own. */
+.minimal-stage-panel:has(> .assignment-editor) > .assignment-generation-progress {
+  margin: 0;
+  padding: 12px 20px 0;
+}
 .assignment-editor-toolbar {
   position: sticky;
   top: var(--assignment-editor-top);
@@ -161,7 +166,7 @@
   background: #7da4c510;
 }
 .assignment-editor-outline button[aria-current="page"] {
-  background: #749fc420;
+  background: var(--editor-selected, #749fc420);
   color: var(--editor-accent);
   font-weight: 600;
 }

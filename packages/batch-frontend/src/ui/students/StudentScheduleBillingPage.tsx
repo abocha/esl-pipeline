@@ -38,6 +38,7 @@ import {
 } from '../calendar/useCalendarLessonCancellation';
 import { LessonPanel } from '../lessons/LessonPanel';
 import { LessonRow } from '../lessons/LessonRow';
+import { usePublishingLessons, withPublishedHomework } from '../lessons/usePublishingLessons';
 import { StudioV2Dialog } from '../studio-v2/StudioV2Dialog';
 import { DiscardChangesPrompt } from '../system/DiscardChangesPrompt';
 import { LoadingPlaceholder, PageLoading } from '../system/LoadingPlaceholder';
@@ -261,6 +262,37 @@ const StudentScheduleBillingContent: React.FC<{ split?: boolean }> = ({ split = 
       active = false;
     };
   }, [studentId, refreshVersion, resetPages, tutorTimezone, reconcileTimezone, split]);
+
+  usePublishingLessons(
+    [
+      ...(surface
+        ? [
+            ...surface.lessonWindows.today,
+            ...surface.lessonWindows.recent.items,
+            ...surface.lessonWindows.upcoming.items,
+          ]
+        : []),
+      ...(linkedLesson ? [linkedLesson] : []),
+    ],
+    (updated) => {
+      setSurface((current) => {
+        if (!current) return current;
+        const { today, recent, upcoming } = current.lessonWindows;
+        return {
+          ...current,
+          lessonWindows: {
+            ...current.lessonWindows,
+            today: withPublishedHomework(today, updated),
+            recent: { ...recent, items: withPublishedHomework(recent.items, updated) },
+            upcoming: { ...upcoming, items: withPublishedHomework(upcoming.items, updated) },
+          },
+        };
+      });
+      setLinkedLesson(
+        (current) => current && (withPublishedHomework([current], updated)[0] ?? current),
+      );
+    },
+  );
 
   const loadPage = async (window: StudentLessonWindow) => {
     const cursor = surface?.lessonWindows[window].nextCursor;

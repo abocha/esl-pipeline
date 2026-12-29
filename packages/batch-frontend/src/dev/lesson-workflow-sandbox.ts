@@ -71,7 +71,7 @@ export function createLessonWorkflowSandbox() {
     lesson('student-alex', at(-7, 11), {
       status: 'completed',
       title: 'Workplace updates',
-      homework: homework({ status: 'published', jobId: 'job-sandbox' }),
+      homework: homework({ status: 'published' }),
     }),
     lesson('student-alex', at(-4, 11), { status: 'completed', title: 'Phone calls' }),
     lesson('student-cora', at(-2, 15), {
@@ -162,6 +162,12 @@ export function createLessonWorkflowSandbox() {
     return { operations: cancellations.map((operation) => ({ ...operation })), lastAppliedAt };
   };
 
+  /** Sharing cancelled before a page existed leaves the lesson free for new homework. */
+  const freeHomework = (lessonId: string) => {
+    const item = find(lessonId);
+    if (item) item.homework = homework();
+  };
+
   /** Starting homework from an ended lesson completes it, as the backend does. */
   const startHomework = (lessonId: string, session: Record<string, unknown>) => {
     sessions.set(String(session.id), session);
@@ -185,6 +191,7 @@ export function createLessonWorkflowSandbox() {
     cancel,
     calendarOperations,
     startHomework,
+    freeHomework,
   };
 }
 

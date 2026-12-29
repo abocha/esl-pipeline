@@ -70,6 +70,8 @@ Canonical behavior and current status live in:
   Share offers new homework again; an uncertain one stays under review. The cancelled assignment
   still owns its source, so new homework needs a different one. Reminders outside the
   loaded calendar check the exact lesson on demand. Roll out the backend first for these states.
+  While a lesson is publishing, an open schedule re-reads that lesson every five seconds until its
+  homework is ready or has failed.
 - The v2 assignment list loads active work, completed history and jobs in pages. Filters and
   search apply to loaded work and stay in the URL; older work remains available through Load
   older assignments. Exact session/job links open the full native editor and publication
@@ -210,8 +212,13 @@ Canonical behavior and current status live in:
     (use the separate portal preview below), storage or authorization.
   - Sandbox scenarios are allow-listed through `sandboxScenario`; unknown values use the default:
     - With `VITE_CALM_STUDIO_V2=true`, open `/day?sandboxScenario=lesson-workflow` to walk one
-      fictional teaching week from Schedule lesson through the lesson to starting or resuming its
-      assignment, up to Create. Changes stay in memory and a reload resets them.
+      fictional teaching week: Schedule lesson, the lesson, its assignment from source to Review &
+      share, a correction, and back to the same lesson and day. The editor, review and student page
+      are the real components. Transcription, generation and sharing are simulated: assignments come
+      from a few prewritten texts chosen by lesson title (authentic text is used as pasted), audio is
+      absent and Support details are not implemented. No model, email, Google or backend is called.
+      The student link opens only in the same browser, which keeps the last 12 pages in local
+      storage; other changes stay in memory and a reload resets them.
       Add `&loseStart=1` to save the first lesson start but lose its response.
     - With `VITE_CALM_STUDIO_V2=true`, open
       `/students/student-alex/schedule?sandboxScenario=calendar-setup#teaching-calendar` to try the
