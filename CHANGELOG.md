@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.24.1] - 2026-12-29
+
+### Changed
+
+- Automated release from PR #630: fix: enforce required assignment generation sections (ESL-174) (https://github.com/abocha/esl-pipeline/pull/630)
+
 ## [25.24.0] - 2026-12-29
 
 ### Changed
