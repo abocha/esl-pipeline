@@ -13,7 +13,7 @@ import type {
   RecentAssignmentLineage,
   RecentAssignmentState,
 } from '../../minimal/MinimalAssignment.entry-state';
-import { lessonChargeLabel, lessonHasEnded } from '../../students/LessonChargeReview';
+import { lessonCompletionLabel, lessonHasEnded } from '../../students/LessonChargeReview';
 import { assignmentLink } from '../../students/LessonHomeworkAction';
 import { LoadingPlaceholder } from '../../system/LoadingPlaceholder';
 import { ProductButton } from '../../system/ProductButton';
@@ -486,12 +486,10 @@ export function AssignmentEntryStep({
                 <h2>Add lesson source</h2>
                 <p>
                   {completesLesson
-                    ? `Choosing a source completes the lesson · ${
-                        lesson.plannedCharge == null
-                          ? 'Review charge first'
-                          : lessonChargeLabel(lesson)
-                      }`
-                    : 'Choosing a source does not change the lesson status or charge.'}
+                    ? `Choosing a source completes the lesson · ${lessonCompletionLabel(lesson)}`
+                    : lesson.status === 'scheduled'
+                      ? `The lesson stays scheduled for now. After it ends, continuing this assignment completes it · ${lessonCompletionLabel(lesson)}`
+                      : 'Choosing a source does not change the lesson status or charge.'}
                 </p>
               </div>
             </header>

@@ -8,11 +8,13 @@ import {
   UserRound,
 } from 'lucide-react';
 import type React from 'react';
-import { useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
+import type { StudentLessonDto } from '@esl-pipeline/contracts';
+
 import { LessonSummary } from '../lessons/LessonSummary';
-import type { LessonFacts } from '../lessons/lesson-facts';
+import { lessonCompletionLabel, lessonHasEnded } from '../students/LessonChargeReview';
 import { useStudioV2 } from '../studio-v2/StudioV2Context';
 import { ProductButton } from '../system/ProductButton';
 import type { AssignmentStepId, AssignmentWorkflowStep } from './assignment-workflow';
@@ -28,7 +30,9 @@ export interface AssignmentWorkflowProps {
   studentName?: string | null;
   lessonOnly?: boolean;
   /** The lesson this work belongs to, kept in view from entry to sharing. */
-  lesson?: { id: string; studentId: string } & LessonFacts;
+  lesson?: StudentLessonDto;
+  /** Saves of this work still reach the lesson: the first one after its end completes it. */
+  savesReachLesson?: boolean;
   timezone?: string | null;
   guidance?: React.ReactNode;
   postFooter?: React.ReactNode;
@@ -70,6 +74,7 @@ export function AssignmentWorkflow({
   studentName,
   lessonOnly = false,
   lesson,
+  savesReachLesson = false,
   timezone = null,
   guidance,
   postFooter,
@@ -119,6 +124,22 @@ export function AssignmentWorkflow({
     const host = root.current;
     if (host && host.getBoundingClientRect().top < 0) host.scrollIntoView?.({ block: 'start' });
   }, [activeStep]);
+  // The lesson can end while its homework is being written, and what a save does changes then.
+  const [, setLessonEnded] = useState(0);
+  const lessonEnd =
+    lesson?.status === 'scheduled' && !lessonHasEnded(lesson)
+      ? Date.parse(lesson.startsAt) + lesson.durationMinutes * 60_000
+      : null;
+  useEffect(() => {
+    // Later than a day away, the page will have been opened again; long timers also overflow.
+    if (lessonEnd === null || lessonEnd - Date.now() > 86_400_000) return;
+    const timer = setTimeout(() => setLessonEnded((count) => count + 1), lessonEnd - Date.now());
+    return () => clearTimeout(timer);
+  }, [lessonEnd]);
+  const completionNote =
+    studioV2 && savesReachLesson && lesson?.status === 'scheduled' && lessonHasEnded(lesson)
+      ? `Continuing completes this lesson · ${lessonCompletionLabel(lesson)}`
+      : null;
   const lessonLink =
     studioV2 && lesson ? (
       <Link
@@ -149,6 +170,11 @@ export function AssignmentWorkflow({
                 {lessonOnly ? 'Lesson' : 'Assignment'} for {studentName.trim()}
               </span>
             ) : null)}
+          {completionNote ? (
+            <span className="assignment-workflow__lesson-note" role="status">
+              {completionNote}
+            </span>
+          ) : null}
           {/* The editor reports its own saves beside its controls. */}
           {saveState && !editorActive && (
             <span

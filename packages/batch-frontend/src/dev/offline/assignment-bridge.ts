@@ -156,6 +156,8 @@ export function bridgeAssignments(base: AxiosAdapter): AxiosAdapter {
       const lesson = state.lessons.find((item) => item.id === next.lessonId);
       const text = state.recordings[next.confirmed.source?.recordingId ?? '']?.text;
       if (lesson && text) lesson.transcript = text;
+      // As in the backend: the first recovery save after the lesson's end completes it.
+      if (action === '/recovery') completeForHomework(state, next.lessonId ?? null);
       if (action === '/confirm' && body.step === 'source') await startAnalysis(base, state, next);
       markLesson(state, next);
     });

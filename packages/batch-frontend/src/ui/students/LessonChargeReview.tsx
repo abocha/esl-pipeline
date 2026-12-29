@@ -16,13 +16,18 @@ export const lessonChargeLabel = (
     ? '1 lesson credit'
     : 'No charge';
 
+/** What completing a scheduled lesson takes, as an assignment does by itself once it has ended. */
+export const lessonCompletionLabel = (
+  lesson: Pick<StudentLessonDto, 'status' | 'plannedCharge' | 'consumesCredit'>,
+) => (lesson.plannedCharge == null ? 'Review charge first' : lessonChargeLabel(lesson));
+
 export function lessonHasEnded(lesson: Pick<StudentLessonDto, 'startsAt' | 'durationMinutes'>) {
   return new Date(lesson.startsAt).getTime() + lesson.durationMinutes * 60_000 <= Date.now();
 }
 
 /**
- * Names the homework step by its effect. Before the lesson ends and after it is completed the step
- * is the same; only an ended, scheduled lesson is also completed by it.
+ * Names the homework step by its effect. Starting before the lesson ends or after it is completed
+ * leaves the lesson alone; starting on an ended, scheduled lesson completes it.
  */
 export function lessonHomeworkActionLabel(status: StudentLessonDto['status'], ended: boolean) {
   return status === 'scheduled' && ended ? 'Complete & add homework' : 'Add homework';

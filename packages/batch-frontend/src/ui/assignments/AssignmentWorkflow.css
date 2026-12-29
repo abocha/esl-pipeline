@@ -779,6 +779,14 @@
   color: inherit;
   text-decoration: none;
 }
+.assignment-workflow--v2 .assignment-workflow__lesson:has(+ .assignment-workflow__lesson-note) {
+  margin-right: 0;
+}
+.assignment-workflow__lesson-note {
+  margin-right: auto;
+  color: var(--cs-warning);
+  font-size: var(--cs-text-support);
+}
 .assignment-workflow--v2 .assignment-workflow__lesson:hover strong {
   color: var(--cs-action);
 }
