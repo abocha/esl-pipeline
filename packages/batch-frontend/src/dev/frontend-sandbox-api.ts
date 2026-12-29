@@ -3,6 +3,7 @@ import { AxiosError } from 'axios';
 
 import {
   type AssignmentConfirmedSnapshot,
+  type CalendarIssueDto,
   type CalendarSetupDto,
   type ConfirmAssignmentSessionStepRequest,
   calendarSetupRequestSchema,
@@ -1285,7 +1286,15 @@ export function createFrontendSandboxApiAdapter(
     id: 'e3232f44-2f52-4bac-ab09-866e111d1ba6',
     googleEmail: 'calendar-demo@example.test',
   };
-  const demoCalendar = { id: 'demo-lessons', summary: 'Demo lessons', accessRole: 'owner' };
+  const demoCalendars = [
+    { id: 'demo-lessons', summary: 'Demo lessons', accessRole: 'owner' },
+    { id: 'demo-groups', summary: 'Group lessons', accessRole: 'writer' },
+  ];
+  let demoCalendar = demoCalendars[0]!;
+  const demoBusyCalendars = [
+    { id: 'demo-personal', summary: 'Personal', timeZone: 'Asia/Bangkok' },
+    { id: 'demo-family', summary: 'Family', timeZone: 'Asia/Bangkok' },
+  ];
   let demoCalendarEvents = calendarPreview
     ? [
         {
@@ -1312,6 +1321,40 @@ export function createFrontendSandboxApiAdapter(
   /** `&loseStart=1` saves the first lesson start but loses its reply and both client replays. */
   let lostStartReplies =
     workflow && new URLSearchParams(window.location.search).get('loseStart') === '1' ? 3 : 0;
+  /** `&calendarIssues=1` adds one open and one past difference between Google and the lessons. */
+  let demoCalendarIssues: CalendarIssueDto[] =
+    calendarPreview && new URLSearchParams(window.location.search).get('calendarIssues') === '1'
+      ? [
+          {
+            id: 'demo-issue-open',
+            studentId: 'student-cora',
+            studentName: 'Cora Preview',
+            kind: 'lesson',
+            startsAt: new Date(Date.now() + 86_400_000).toISOString(),
+            errorCode: 'invitation_declined',
+            eventUrl: 'https://calendar.google.com/',
+          },
+          {
+            id: 'demo-issue-past',
+            studentId: 'student-alex',
+            studentName: 'Alex',
+            kind: 'lesson',
+            startsAt: new Date(Date.now() - 604_800_000).toISOString(),
+            errorCode: 'protected_lesson_changed',
+            eventUrl: null,
+            historical: true,
+            reviewVersion: '1',
+            details: { durationMinutes: 40 },
+            lesson: {
+              status: 'completed',
+              consumesCredit: true,
+              durationMinutes: 50,
+              timezone: 'Asia/Bangkok',
+              title: 'Phone calls',
+            },
+          },
+        ]
+      : [];
   let demoLastSyncedAt: string | null = workflow ? new Date().toISOString() : null;
   let demoBooking = {
     version: null as string | null,
@@ -2028,10 +2071,17 @@ export function createFrontendSandboxApiAdapter(
       }
       if (method === 'get' && calendarAction === 'calendars' && calendarAuthorized)
         return responseFor(config, {
-          calendars: [{ ...demoCalendar, timeZone: getSandboxTimezone() }],
+          calendars: demoCalendars.map((calendar) => ({
+            ...calendar,
+            timeZone: getSandboxTimezone(),
+          })),
         });
       if (method === 'post' && calendarAction === 'select' && calendarAuthorized) {
-        calendarSelected = readRequestBody(config.data).calendarId === demoCalendar.id;
+        const { calendarId } = readRequestBody(config.data);
+        const chosen = demoCalendars.find((calendar) => calendar.id === calendarId);
+        if (!chosen) throw notFoundFor(config);
+        demoCalendar = chosen;
+        calendarSelected = true;
         demoLastSyncedAt = null;
         return responseFor(config, {});
       }
@@ -2062,6 +2112,15 @@ export function createFrontendSandboxApiAdapter(
           conflictSelectionNeedsReview: false,
           connectionId: '08503855-81a2-479d-81fd-2f90e58a63ab',
         });
+      }
+      if (method === 'get' && calendarAction === 'learner-booking/calendars' && calendarSelected) {
+        await new Promise((resolve) => setTimeout(resolve, 650));
+        return responseFor(config, { calendars: demoBusyCalendars });
+      }
+      const keptIssue = /^lesson-issues\/([^/]+)\/keep-record$/.exec(calendarAction ?? '')?.[1];
+      if (method === 'post' && keptIssue) {
+        demoCalendarIssues = demoCalendarIssues.filter((issue) => issue.id !== keptIssue);
+        return responseFor(config, {});
       }
       if (method === 'get' && calendarAction === 'unlinked-events' && calendarSelected)
         return responseFor(config, { events: demoCalendarEvents, nextPageToken: null });
@@ -2119,13 +2178,18 @@ export function createFrontendSandboxApiAdapter(
       });
     if (method === 'get' && calendarAction === 'scheduling-status')
       return responseFor(config, {
-        state: calendarSelected ? 'synced' : 'disconnected',
+        state: !calendarSelected
+          ? 'disconnected'
+          : demoCalendarIssues.some((issue) => !issue.historical)
+            ? 'needs_attention'
+            : 'synced',
         connectionId: calendarConnectionId,
         calendarName: calendarSelected ? demoCalendar.summary : null,
         googleEmail: calendarAuthorized ? demoCalendarGrant.googleEmail : null,
         lastSyncedAt: demoLastSyncedAt,
         errorCode: null,
         operations: [],
+        issues: { items: calendarSelected ? demoCalendarIssues : [], hasMore: false },
         ...workflow?.calendarOperations(),
       });
     const businessData = businessSandbox(

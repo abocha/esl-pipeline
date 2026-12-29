@@ -1,0 +1,137 @@
+.calendar-settings {
+  gap: 2rem;
+}
+.calendar-settings > section {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+}
+.calendar-settings > section + section {
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--cs-border);
+}
+.calendar-source {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+}
+.calendar-source__icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 6px;
+  background: #e7f4f0;
+  color: #115e59;
+}
+.calendar-source__text {
+  display: grid;
+  flex: 1 1 16rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.calendar-source__text > strong {
+  font-weight: 600;
+}
+.calendar-source__text > span,
+.calendar-source__state {
+  color: var(--cs-ink-muted);
+  font-size: 0.9375rem;
+}
+.calendar-source__state:is([data-state="needs_attention"], [data-state="reconnect_required"]) {
+  color: var(--cs-warning);
+}
+.calendar-source__actions,
+.calendar-choice__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.calendar-settings .product-button {
+  min-height: 42px;
+  padding: 8px 14px;
+  border-radius: 5px;
+  font-size: 15px;
+  font-weight: 600;
+}
+/* The label changes while syncing; the row must not move with it. */
+.calendar-settings .calendar-source__sync {
+  min-width: 122px;
+}
+.calendar-choice {
+  display: grid;
+  gap: 12px;
+  padding: 16px 18px;
+  border: 1px solid var(--cs-border);
+  border-radius: 6px;
+  background: var(--cs-surface);
+}
+.calendar-choice fieldset {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.calendar-choice legend {
+  padding: 0 0 4px;
+  font-weight: 600;
+}
+.calendar-settings .calendar-settings__scope {
+  max-width: 80ch;
+}
+.calendar-settings__more {
+  font-size: 0.9375rem;
+}
+.calendar-settings__more > summary {
+  width: fit-content;
+  min-height: 32px;
+  color: var(--cs-action);
+  cursor: pointer;
+}
+.calendar-settings__more > p,
+.calendar-settings__more > .calendar-privacy-notice {
+  max-width: 90ch;
+  margin: 6px 0 12px;
+  color: var(--cs-ink-muted);
+}
+.calendar-settings .product-button.calendar-settings__danger {
+  color: var(--cs-error);
+}
+.booking-notice {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  margin: 0;
+  padding: 12px 16px;
+  border-left: 3px solid var(--cs-warning);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--cs-warning) 7%, white);
+  overflow-wrap: anywhere;
+}
+.booking-notice--error {
+  border-left-color: var(--cs-error);
+  background: color-mix(in srgb, var(--cs-error) 6%, white);
+}
+.booking-notice p {
+  margin: 0;
+}
+.calendar-settings .calendar-issue-list {
+  display: grid;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.calendar-settings .calendar-issue-list p {
+  margin: 2px 0;
+}
+.calendar-settings .calendar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+  margin-top: 6px;
+}

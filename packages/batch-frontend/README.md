@@ -44,13 +44,21 @@ Canonical behavior and current status live in:
   `/assignments/new` for native authoring, `/day` for the agenda, and separate student
   `/schedule` and `/billing` routes. Existing assignment deep links remain valid. The old
   student `/schedule-billing` URL redirects to Schedule in v2.
+- In v2, **Your day** and **Business** answer different questions. Your day is teaching: the agenda,
+  Schedule lesson, unfinished lesson follow-ups and Continue working. Business is running the
+  practice, in three tabs: `/business/overview` (the month's payments and lessons, students to
+  contact, recent payments), `/business/calendar` (the Google connection, its issues and learner
+  booking) and `/business/settings` (currency, time zone and lesson defaults). The agenda exists
+  only in Your day. `/business/schedule`, `/business/stats` and the Google return address
+  `/calendar/connection-result` redirect to their new places. V1 keeps My Schedule, My Stats and
+  Settings.
 - Schedule and Billing retain one mounted controller and Calendar panel across the sibling
   routes, including independent lesson cursors, form drafts, operation recovery and mutation
-  guards. Google remains authoritative for timing and recurrence. The v2 Calendar disclosure
-  keeps connection consent and provider actions available without crowding the agenda. Calendar
-  warnings leave the drawer closed. Upcoming linked lessons offer **Reschedule in Google** and
+  guards. Google remains authoritative for timing and recurrence. In v2 the connection, consent text
+  and booking rules live on **Business → Calendar & booking**. The student's Schedule shows the
+  connection state with a link there; Your day shows it only when the tutor has to act. Upcoming linked lessons offer **Reschedule in Google** and
   **Cancel lesson**. A cancellation is pending until Calendar confirms it. **Review calendar issues**
-  opens current exceptions in Calendar settings. **Past issues** shows historical differences and
+  opens Calendar & booking, which lists what needs a decision. **Past issues** shows historical differences and
   lets the tutor open the lesson or keep its existing ESL record.
 - In v2, `src/ui/lessons/` owns how a lesson looks and what a tutor can do with it. **Schedule lesson**
   opens the same drawer from Your day (student first) and from the student's Schedule. It starts with
@@ -201,8 +209,8 @@ Canonical behavior and current status live in:
   - Open `http://localhost:5173/students/student-alex/history` for fictional recorded transitions,
     transcript/homework outcomes, reversals and older-page loading. These are preview examples,
     not evidence of production action recording or authorization.
-  - Open `http://localhost:5173/business/schedule` for a fictional, in-memory Business preview;
-    status changes and reminder hide/undo affect only that sandbox instance.
+  - Open `http://localhost:5173/business` for a fictional, in-memory Business preview. In v1 it opens
+    My Schedule, where status changes and reminder hide/undo affect only that sandbox instance.
   - Open `http://localhost:5173/students/student-alex/materials` for a fictional loaded library.
     Search, add and lesson-link edits work in memory and follow the backend's file, link and lesson
     checks. `/students/student-cora/materials` is empty. Add `?sandboxScenario=materials-errors` to
@@ -220,10 +228,11 @@ Canonical behavior and current status live in:
       The student link opens only in the same browser, which keeps the last 12 pages in local
       storage; other changes stay in memory and a reload resets them.
       Add `&loseStart=1` to save the first lesson start but lose its response.
-    - With `VITE_CALM_STUDIO_V2=true`, open
-      `/students/student-alex/schedule?sandboxScenario=calendar-setup#teaching-calendar` to try the
-      integrated Calendar drawer with a fictional account, calendar selection and lesson setup.
-      The Connect action returns to the local preview and lesson outcomes are simulated.
+    - With `VITE_CALM_STUDIO_V2=true`, open `/business/calendar?sandboxScenario=calendar-setup` to
+      connect a fictional account, choose a calendar and save booking hours, then schedule a lesson
+      from Your day or a student's Schedule. The Connect action returns to the local preview and
+      lesson outcomes are simulated. Add `&calendarIssues=1` to `calendar-setup` or
+      `lesson-workflow` for one open and one past calendar issue.
     - `http://localhost:5173/?sandboxScenario=calm-studio-v2` opens the isolated Calm Studio v2
       design prototype. `studioView=day`, `overview`, `learning`, `history`, `schedule`, `billing`,
       `assignments`, `editor` or `settings` selects a workspace; `learner=alex`, `maria` or `daniel`
@@ -286,7 +295,7 @@ Canonical behavior and current status live in:
   text requires explicit discard or completion in Learning. In-flight writes must finish before
   leaving. This does not redesign student-page content or change backend ownership.
 - Closing the profile editor, Add student, a credit adjustment, lesson or lesson-default edits, the
-  Materials dialog or Learner booking settings with unsaved edits asks **Keep editing** or
+  Materials dialog or Calendar & booking with unsaved booking settings asks **Keep editing** or
   **Discard changes** (`ui/system/DiscardChangesPrompt`). Escape in that prompt keeps editing. A
   material whose save is unclear closes to the refreshed list with a warning instead. An unfinished
   billing entry is kept when its dialog closes; discarding it after an unclear save refreshes billing first.
@@ -604,7 +613,7 @@ The desktop sidebar and mobile bottom navigation share the same destinations. On
 contains Materials, Payments and Progress. Settings keeps the language and time zone in this
 browser only. Booking is available only to eligible learners. Notification preferences and optional Telegram
 linking live in Settings. Owners and admins grant or revoke access and manage workspace hours in
-Student Overview. Workspace booking hours, date-specific closures and conflict calendars live in Schedule → Teaching calendar → Manage → Learner booking. Only the lesson calendar receives writes. Progress and email changes are not implemented. The learner host uses a separate
+Student Overview. Workspace booking hours, date-specific closures and conflict calendars live in Business → Calendar & booking. Only the lesson calendar receives writes. Progress and email changes are not implemented. The learner host uses a separate
 generated HTML entry with no third-party fonts. See [controlled rollout](../../docs/operations/learner-pilot.md).
 
 Schedule keeps the submitted booking request in memory across portal navigation and access

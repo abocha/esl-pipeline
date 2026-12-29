@@ -785,58 +785,64 @@ export const BusinessSchedulePage: React.FC<BusinessSchedulePageProps> = ({
           </div>
         ) : null}
       </section>
-      <details className="business-disclosure">
-        <summary>
-          Credits &amp; bookings <span>{otherReminders.length}</span>
-        </summary>
-        <p className="business-muted">
-          Review balances and future bookings. Low credits do not necessarily mean a payment is due.
-        </p>
-        {otherReminders.map((reminder) => (
-          <div key={`${reminder.studentId}-${reminder.type}`} className="business-followup-row">
-            <div>
-              <Link to={reminder.studentScheduleBillingPath}>{reminder.studentName}</Link>
-              <span>
-                {reminder.type === 'no_next_lesson'
-                  ? 'No next lesson booked'
-                  : `${reminder.remainingCredits} lesson credits remaining`}
-              </span>
-            </div>
-            <details className="business-message">
-              <summary>Message draft</summary>
-              <textarea
-                aria-label={`Reminder copy for ${reminder.studentName}`}
-                id={`business-reminder-${reminder.studentId}-${reminder.type}`}
-                name="reminderCopy"
-                readOnly
-                value={reminder.copyText}
-              />
-            </details>
-          </div>
-        ))}
-        {!otherReminders.length ? (
-          <p className="business-muted">No booking or credit suggestions.</p>
-        ) : null}
-      </details>
-      <details className="business-disclosure">
-        <summary>
-          Recent payments <span>{surface.recentPayments.length}</span>
-        </summary>
-        {surface.recentPayments.map((payment, index) => (
-          <Link
-            key={`${payment.studentId}-${payment.receivedAt}-${index}`}
-            className="business-payment-row"
-            to={payment.studentScheduleBillingPath}
-          >
-            <strong>{payment.studentName}</strong>
-            <span>{formatDate(payment.receivedAt)}</span>
-            <b>{formatMoney(payment.amountMinor, payment.currency)}</b>
-          </Link>
-        ))}
-        {!surface.recentPayments.length ? (
-          <p className="business-muted">No recent payments.</p>
-        ) : null}
-      </details>
+      {/* In v2 these belong to Business → Overview. */}
+      {studioV2 ? null : (
+        <>
+          <details className="business-disclosure">
+            <summary>
+              Credits &amp; bookings <span>{otherReminders.length}</span>
+            </summary>
+            <p className="business-muted">
+              Review balances and future bookings. Low credits do not necessarily mean a payment is
+              due.
+            </p>
+            {otherReminders.map((reminder) => (
+              <div key={`${reminder.studentId}-${reminder.type}`} className="business-followup-row">
+                <div>
+                  <Link to={reminder.studentScheduleBillingPath}>{reminder.studentName}</Link>
+                  <span>
+                    {reminder.type === 'no_next_lesson'
+                      ? 'No next lesson booked'
+                      : `${reminder.remainingCredits} lesson credits remaining`}
+                  </span>
+                </div>
+                <details className="business-message">
+                  <summary>Message draft</summary>
+                  <textarea
+                    aria-label={`Reminder copy for ${reminder.studentName}`}
+                    id={`business-reminder-${reminder.studentId}-${reminder.type}`}
+                    name="reminderCopy"
+                    readOnly
+                    value={reminder.copyText}
+                  />
+                </details>
+              </div>
+            ))}
+            {!otherReminders.length ? (
+              <p className="business-muted">No booking or credit suggestions.</p>
+            ) : null}
+          </details>
+          <details className="business-disclosure">
+            <summary>
+              Recent payments <span>{surface.recentPayments.length}</span>
+            </summary>
+            {surface.recentPayments.map((payment, index) => (
+              <Link
+                key={`${payment.studentId}-${payment.receivedAt}-${index}`}
+                className="business-payment-row"
+                to={payment.studentScheduleBillingPath}
+              >
+                <strong>{payment.studentName}</strong>
+                <span>{formatDate(payment.receivedAt)}</span>
+                <b>{formatMoney(payment.amountMinor, payment.currency)}</b>
+              </Link>
+            ))}
+            {!surface.recentPayments.length ? (
+              <p className="business-muted">No recent payments.</p>
+            ) : null}
+          </details>
+        </>
+      )}
     </section>
   );
 };
