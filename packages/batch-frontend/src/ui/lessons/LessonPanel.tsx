@@ -1,5 +1,5 @@
 import { ArrowUpRight } from 'lucide-react';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type MouseEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import type { StudentLessonDto } from '@esl-pipeline/contracts';
@@ -14,6 +14,7 @@ import { lessonChargeLabel, lessonHasEnded } from '../students/LessonChargeRevie
 import { assignmentLink } from '../students/LessonHomeworkAction';
 import { StudioV2Dialog } from '../studio-v2/StudioV2Dialog';
 import { DiscardChangesPrompt } from '../system/DiscardChangesPrompt';
+import { LessonMaterials } from './LessonMaterials';
 import { LessonSummary } from './LessonSummary';
 import { homeworkStateLabel } from './lesson-facts';
 
@@ -74,6 +75,11 @@ export function LessonPanel({
     setDirty(false);
     setConfirmDiscard(false);
   };
+  const guardLeave = (event: MouseEvent) => {
+    if (!dirty) return;
+    event.preventDefault();
+    setConfirmDiscard('close');
+  };
   // Only a completed lesson spends a credit, whatever a canceled one or a no-show has stored.
   const chargeText = scheduled
     ? lesson.plannedCharge == null
@@ -100,7 +106,11 @@ export function LessonPanel({
             studentName={studentName}
             detail={cancellation.statusIndicator(lesson.id)}
           />
-          {scheduleLink ? <Link to={scheduleLink}>Student schedule</Link> : null}
+          {scheduleLink ? (
+            <Link to={scheduleLink} onClick={guardLeave}>
+              Student schedule
+            </Link>
+          ) : null}
         </div>
         {error ? (
           <p className="lesson-panel__error" role="alert">
@@ -117,7 +127,11 @@ export function LessonPanel({
             <div className="lesson-panel__actions lesson-panel__actions--lead">
               {homeworkAction}
               {lesson.homework.htmlUrl && assignment ? (
-                <Link className="product-button product-button--secondary" to={assignment.to}>
+                <Link
+                  className="product-button product-button--secondary"
+                  to={assignment.to}
+                  onClick={guardLeave}
+                >
                   Open in Assignments
                 </Link>
               ) : null}
@@ -161,6 +175,7 @@ export function LessonPanel({
             </div>
           </section>
         ) : null}
+        <LessonMaterials lesson={lesson} onLeave={guardLeave} />
         <section className="lesson-panel__section" aria-label="Notes and charge">
           <header>
             <h3>Notes and charge</h3>

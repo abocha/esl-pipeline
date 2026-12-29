@@ -100,6 +100,14 @@ vi.mock('./business/BusinessStatsPage', () => ({
   BusinessStatsPage: () => <div>Business stats content</div>,
 }));
 
+vi.mock('./business/BusinessOverviewPage', () => ({
+  BusinessOverviewPage: () => <div>Business overview content</div>,
+}));
+
+vi.mock('./calendar/CalendarSettingsPage', () => ({
+  CalendarSettingsPage: () => <div>Calendar settings content</div>,
+}));
+
 vi.mock('./business/BusinessSettingsPage', () => ({
   BusinessSettingsPage: () => <div>Business settings content</div>,
 }));
@@ -148,6 +156,11 @@ describe('App', () => {
     ['/students/student-1/schedule', 'Student schedule billing layout'],
     ['/students/student-1/billing', 'Student schedule billing layout'],
     ['/students/student-1/schedule-billing', 'Student schedule billing layout'],
+    ['/business', 'Business overview content'],
+    ['/business/stats', 'Business overview content'],
+    ['/business/schedule', 'Your day content'],
+    ['/business/calendar', 'Calendar settings content'],
+    ['/calendar/connection-result', 'Calendar settings content'],
   ])('opens v2 %s with the existing authentication gate', async (route, content) => {
     vi.stubEnv('VITE_CALM_STUDIO_V2', 'true');
     useAuthMock.mockReturnValue(

@@ -204,22 +204,6 @@
   padding-left: 1.25rem;
 }
 
-.calendar-issue-differences {
-  display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: 0.25rem 0.65rem;
-  margin: 0.5rem 0;
-}
-
-.calendar-issue-differences dt {
-  font-weight: 600;
-}
-
-.calendar-issue-differences dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
 .calendar-scheduling-panel .calendar-intro,
 .calendar-scheduling-panel .calendar-connection-body,
 .calendar-scheduling-panel .calendar-creation,
@@ -471,6 +455,10 @@
   color: #203b4e;
   font-size: 14px;
 }
+/* The scheduling drawer lives here even when the page shows no connection row. */
+.calendar-v2-entry--quiet {
+  display: contents;
+}
 .calendar-v2-entry-info {
   display: flex;
   align-items: center;
@@ -499,11 +487,11 @@
   gap: 8px;
   align-items: center;
 }
-.calendar-v2-entry-actions > button {
+.calendar-v2-entry-actions > .product-button {
   min-height: 38px;
   padding: 6px 10px;
 }
-.calendar-v2-entry-actions > button:focus-visible {
+.calendar-v2-entry-actions > .product-button:focus-visible {
   outline: 2px solid #0f766e;
   outline-offset: 3px;
 }
@@ -540,6 +528,9 @@
   padding: 10px 22px;
   color: var(--cs-ink-muted);
   font-size: 14px;
+}
+.calendar-association + .calendar-v2-lesson-footer {
+  padding-inline: 0;
 }
 .calendar-v2-lesson-footer .calendar-v2-actions {
   display: flex;
@@ -592,8 +583,7 @@
   border-radius: var(--cs-radius-control);
   background: var(--cs-surface-muted);
 }
-.calendar-v2-actions button,
-.calendar-v2-drawer .calendar-v2-text-button {
+.calendar-v2-actions button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -611,82 +601,9 @@
 .calendar-v2-actions button {
   flex: 1 0 auto;
 }
-.calendar-v2-actions button:is([aria-pressed="true"], :hover) {
+.calendar-v2-actions button:hover {
   border-color: var(--cs-border);
   background: var(--cs-surface);
-}
-.calendar-v2-actions button[aria-disabled="true"] {
-  cursor: wait;
-}
-.calendar-v2-drawer .calendar-v2-text-button {
-  padding-inline: 0;
-}
-.calendar-v2-drawer .calendar-v2-text-button:hover {
-  text-decoration: underline;
-}
-.calendar-v2-drawer .calendar-connection {
-  padding-top: 1rem;
-}
-.calendar-scheduling-panel .calendar-picker {
-  gap: 12px;
-}
-.calendar-picker-options {
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-.calendar-picker-options legend {
-  padding: 0;
-  margin-bottom: 8px;
-  font-weight: 650;
-}
-.calendar-picker-list {
-  display: grid;
-  gap: 6px;
-  max-height: 40vh;
-  overflow-y: auto;
-}
-.calendar-scheduling-panel .calendar-picker-option {
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
-  gap: 12px;
-  min-height: 58px;
-  padding: 10px 12px;
-  border: 1px solid var(--cs-border);
-  border-radius: var(--cs-radius-control);
-  background: var(--cs-surface);
-  cursor: pointer;
-}
-.calendar-picker-option > span {
-  display: grid;
-  gap: 2px;
-  overflow-wrap: anywhere;
-}
-.calendar-picker-option small {
-  color: var(--cs-ink-muted);
-  font-size: var(--cs-text-meta);
-  font-weight: 400;
-}
-.calendar-picker-option input {
-  width: 18px;
-  height: 18px;
-  margin: 0;
-  accent-color: var(--cs-action);
-}
-.calendar-scheduling-panel .calendar-picker-option:has(:checked) {
-  border-color: var(--cs-action);
-  background: var(--cs-selection);
-}
-.calendar-scheduling-panel .calendar-picker-option:has(:focus-visible) {
-  outline: 2px solid var(--cs-focus);
-  outline-offset: -2px;
-}
-.calendar-picker-options:disabled .calendar-picker-option {
-  cursor: wait;
-}
-.calendar-picker > .calendar-button {
-  justify-self: end;
 }
 .calendar-v2-drawer .calendar-association {
   display: grid;
@@ -707,18 +624,6 @@
 .calendar-v2-linked {
   color: var(--cs-success);
 }
-.calendar-v2-drawer .calendar-privacy-notice {
-  display: block;
-  border-left-color: #a4c6bd;
-  background: #f2f7f6;
-}
-.calendar-v2-drawer .calendar-privacy-notice a {
-  display: inline;
-  min-height: 0;
-}
-.calendar-v2-drawer .calendar-v2-disclosure {
-  border-top: 1px solid var(--cs-border);
-}
 .calendar-v2-drawer .calendar-slot {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
@@ -726,17 +631,6 @@
   .calendar-v2-context,
   .calendar-v2-discard {
     padding-inline: 16px;
-  }
-  .calendar-v2-actions {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-  .calendar-v2-actions button {
-    flex-direction: column;
-    padding: 6px;
-    text-align: center;
-    font-size: 12px;
-    line-height: 1.2;
   }
   .calendar-v2-drawer .calendar-scheduling-panel {
     padding: 18px 16px;

@@ -1,5 +1,6 @@
 /* These regions retain the real controller and native form state across sibling tabs. */
-.student-operations-schedule-region {
+.student-operations-schedule-region,
+.student-schedule-groups {
   display: contents;
 }
 .student-schedule-billing-page [hidden] {
@@ -422,6 +423,27 @@
 }
 .student-billing-activity__entry p {
   white-space: pre-wrap;
+}
+/* Wide pane: lessons ahead beside lessons taught, and the balance beside its entries. */
+@container (min-width: 1000px) {
+  .student-operations-v2 .student-schedule-groups {
+    display: grid;
+    grid-template: auto 1fr / repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 24px 40px;
+  }
+  .student-operations-v2 .student-schedule-group--recent {
+    grid-area: 1 / 2 / span 2;
+  }
+  .student-operations-v2:has(> .student-billing-activity) {
+    grid-template-columns: 380px minmax(0, 1fr);
+    align-items: start;
+    gap: 24px 40px;
+  }
+  .student-operations-v2:has(> .student-billing-activity)
+    > :not(.student-operations-v2-billing, .student-billing-activity) {
+    grid-column: 1 / -1;
+  }
 }
 @media (max-width: 600px) {
   .student-operations-v2 .student-schedule-billing-list-row {

@@ -606,6 +606,11 @@
 }
 
 /* Production v2 is opt-in; the existing workspace keeps its original rules. */
+/* Header, tabs and every page share one centered measure, so nothing moves between tabs. */
+.student-area-shell.student-v2 {
+  --student-pane-gutter: 30px;
+  --student-pane-inset: max(var(--student-pane-gutter), calc((100cqw - var(--cs-workspace)) / 2));
+}
 .student-workspace-layout:has(.student-roster.student-v2) {
   grid-template-columns: 236px minmax(0, 1fr);
   background: #f8fafb;
@@ -650,7 +655,7 @@
 }
 .student-area-shell.student-v2 .student-pane-header {
   min-height: 76px;
-  padding: 16px 30px;
+  padding: 16px var(--student-pane-inset);
   background: #fff;
 }
 .student-area-shell.student-v2 .pane-identity h2 {
@@ -664,10 +669,10 @@
   font-size: 13px;
 }
 .student-area-shell.student-v2 .student-page-tabs {
-  padding: 0 30px;
+  margin: 0;
+  padding: 0 var(--student-pane-inset);
   gap: 28px;
   background: #fff;
-  border-bottom: 1px solid #dce5eb;
   overflow-x: auto;
 }
 .student-area-shell.student-v2 .student-page-tabs a {
@@ -676,7 +681,7 @@
   white-space: nowrap;
 }
 .student-workspace-layout .student-area-shell.student-v2 .student-area-body {
-  padding: 30px;
+  padding: 30px var(--student-pane-inset);
   background: #f8fafb;
   scrollbar-gutter: stable;
 }
@@ -700,22 +705,21 @@
   .student-workspace-layout:has(.student-roster.student-v2) {
     grid-template-columns: 210px minmax(0, 1fr);
   }
+  .student-area-shell.student-v2 {
+    --student-pane-gutter: 24px;
+  }
   .student-workspace-layout .student-area-shell.student-v2 .student-area-body {
-    padding: 24px;
+    padding-block: 24px;
   }
 }
 @media (max-width: 760px) {
   .student-workspace-layout:has(.student-roster.student-v2) {
     grid-template-columns: minmax(0, 1fr);
   }
-  .student-area-shell.student-v2 .student-pane-header {
-    padding: 16px 20px;
+  .student-area-shell.student-v2 {
+    --student-pane-gutter: 18px;
   }
   .student-area-shell.student-v2 .student-page-tabs {
-    padding: 0 20px;
     gap: 24px;
-  }
-  .student-workspace-layout .student-area-shell.student-v2 .student-area-body {
-    padding: 24px 18px;
   }
 }

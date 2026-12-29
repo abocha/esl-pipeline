@@ -112,6 +112,16 @@ const BusinessStatsPage = lazy(async () => {
   return { default: module.BusinessStatsPage };
 });
 
+const BusinessOverviewPage = lazy(async () => {
+  const module = await import('./business/BusinessOverviewPage');
+  return { default: module.BusinessOverviewPage };
+});
+
+const CalendarSettingsPage = lazy(async () => {
+  const module = await import('./calendar/CalendarSettingsPage');
+  return { default: module.CalendarSettingsPage };
+});
+
 const BusinessSettingsPage = lazy(async () => {
   const module = await import('./business/BusinessSettingsPage');
   return { default: module.BusinessSettingsPage };
@@ -300,7 +310,7 @@ const AuthenticatedApp: React.FC<AuthenticatedAppProps> = ({ user, onLogout, log
     <Routes>
       <Route
         path="/calendar/connection-result"
-        element={<Navigate to="/business/schedule" replace />}
+        element={<Navigate to={v2 ? '/business/calendar' : '/business/schedule'} replace />}
       />
       <Route
         element={
@@ -348,23 +358,49 @@ const AuthenticatedApp: React.FC<AuthenticatedAppProps> = ({ user, onLogout, log
             </Suspense>
           }
         >
-          <Route index element={<Navigate to="schedule" replace />} />
-          <Route
-            path="schedule"
-            element={
-              <Suspense fallback={<RouteLoadingFallback />}>
-                <BusinessSchedulePage />
-              </Suspense>
-            }
-          />
-          <Route
-            path="stats"
-            element={
-              <Suspense fallback={<RouteLoadingFallback />}>
-                <BusinessStatsPage />
-              </Suspense>
-            }
-          />
+          {v2 ? (
+            <>
+              <Route index element={<Navigate to="overview" replace />} />
+              <Route path="schedule" element={<Navigate to="/day" replace />} />
+              <Route path="stats" element={<Navigate to="/business/overview" replace />} />
+              <Route
+                path="overview"
+                element={
+                  <Suspense fallback={<RouteLoadingFallback />}>
+                    <BusinessOverviewPage />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="calendar"
+                element={
+                  <Suspense fallback={<RouteLoadingFallback />}>
+                    <CalendarSettingsPage />
+                  </Suspense>
+                }
+              />
+            </>
+          ) : (
+            <>
+              <Route index element={<Navigate to="schedule" replace />} />
+              <Route
+                path="schedule"
+                element={
+                  <Suspense fallback={<RouteLoadingFallback />}>
+                    <BusinessSchedulePage />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="stats"
+                element={
+                  <Suspense fallback={<RouteLoadingFallback />}>
+                    <BusinessStatsPage />
+                  </Suspense>
+                }
+              />
+            </>
+          )}
           <Route
             path="settings"
             element={

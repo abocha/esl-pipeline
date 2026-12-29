@@ -1,7 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { Plus, X } from 'lucide-react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 
 import apiClient, { buildApiProxyPath } from '../../utils/api-client';
 import { dateInputInTimezone } from '../../utils/scheduling-time';
+import { timezoneName } from '../../utils/timezones';
+import { focusOnMount } from '../system/focusOnMount';
+import { ProductButton } from '../system/ProductButton';
 import './LearnerBookingSettings.css';
 
 type Range = { start: string; end: string };
@@ -28,45 +32,36 @@ type Policy = {
 };
 export type BookingEdits = 'none' | 'unsaved' | 'saving';
 type Calendar = { id: string; summary: string; timeZone: string };
-type DateRow = {
-  key: string;
-  date: string;
-  kind: 'regular' | 'closed' | 'custom';
-  ranges: Range[];
-};
+type DateRow = { key: string; date: string; kind: 'closed' | 'custom'; ranges: Range[] };
+
 const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-const initialHours = { start: '09:00', end: '17:00' };
+const weekFromMonday = [1, 2, 3, 4, 5, 6, 0];
+const usualHours = { start: '09:00', end: '17:00' };
 const limits = [
-  ['duration', 'Lesson length (min)', 15, 180],
-  ['buffer', 'Gap between lessons (min)', 0, 120],
-  ['limit', 'Lessons per day', 1, 32],
-  ['horizon', 'Days open for booking', 1, 60],
-  ['notice', 'Booking notice (h)', 0, 168],
-  ['move', 'Move cutoff (h)', 0, 168],
-  ['cancel', 'Cancel cutoff (h)', 0, 168],
+  ['duration', 'Lesson length', 'min', 15, 180],
+  ['buffer', 'Gap between lessons', 'min', 0, 120],
+  ['limit', 'Lessons per day, at most', '', 1, 32],
+  ['horizon', 'Bookable ahead', 'days', 1, 60],
+  ['notice', 'Notice for a new booking', 'hours', 0, 168],
+  ['move', 'Free to move until', 'hours before', 0, 168],
+  ['cancel', 'Free to cancel until', 'hours before', 0, 168],
 ] as const;
 
 function dateRows(rules: Rules): DateRow[] {
   return [...rules.overrides]
     .sort((a, b) => a.date.localeCompare(b.date))
-    .map((row) => ({
-      ...row,
-      key: row.date,
-      kind: row.ranges.length ? 'custom' : 'closed',
-    }));
+    .map((row) => ({ ...row, key: row.date, kind: row.ranges.length ? 'custom' : 'closed' }));
 }
-/** The choices a save would send, so opening hours or reordering them is not an edit. */
+/** The choices a save would send, so reordering hours is not an edit. */
 function savedChoices({ rules, conflictIds }: Policy, dates: DateRow[]) {
   return {
     conflictIds,
     rules: {
       ...rules,
-      overrides: dates
-        .filter((d) => d.kind !== 'regular')
-        .map((d) => ({
-          date: d.date,
-          ranges: d.kind === 'closed' ? [] : d.ranges,
-        })),
+      overrides: dates.map((d) => ({
+        date: d.date,
+        ranges: d.kind === 'closed' ? [] : d.ranges,
+      })),
     },
   };
 }
@@ -82,69 +77,107 @@ function choicesSnapshot(policy: Policy, dates: DateRow[]) {
     rules.noShowCharge,
   ]);
 }
+
+const clock = new Intl.DateTimeFormat('en-US', {
+  hour: 'numeric',
+  minute: '2-digit',
+  timeZone: 'UTC',
+});
+const clockTime = (value: string) => clock.format(new Date(`1970-01-01T${value}:00Z`));
 function describe(windows: Range[]) {
-  return windows.length
-    ? [...windows]
-        .sort((a, b) => a.start.localeCompare(b.start))
-        .map(({ start, end }) => `${start}–${end}`)
-        .join(', ')
-    : 'Closed all day';
+  return [...windows]
+    .sort((a, b) => a.start.localeCompare(b.start))
+    .map(({ start, end }) => `${clockTime(start)} – ${clockTime(end)}`)
+    .join(', ');
+}
+const endsTooEarly = ({ start, end }: Range) => Boolean(start && end && start >= end);
+
+/** More hours on the same day follow the ones already there. */
+function nextRange(ranges: Range[], usual: Range[]): Range {
+  const last = ranges
+    .map(({ end }) => end)
+    .sort()
+    .at(-1);
+  if (!last) return { ...(usual[0] ?? usualHours) };
+  const hour = Number(last.slice(0, 2)) + 1;
+  if (hour > 22) return { start: '', end: '' };
+  const at = (value: number) => `${String(value).padStart(2, '0')}:${last.slice(3)}`;
+  return { start: at(hour), end: at(hour) < usualHours.end ? usualHours.end : at(hour + 1) };
 }
 
 function TimeRanges({
   ranges,
   label,
   max,
+  usual,
+  empty,
   onChange,
 }: {
   ranges: Range[];
   label: string;
   max: number;
+  usual: Range[];
+  empty: string;
   onChange: (ranges: Range[]) => void;
 }) {
+  const edit = (index: number, patch: Partial<Range>) =>
+    onChange(ranges.map((range, i) => (i === index ? { ...range, ...patch } : range)));
   return (
-    <div className="learner-ranges">
+    <div className="booking-ranges">
+      {ranges.length ? null : <span className="booking-muted">{empty}</span>}
       {ranges.map((range, i) => (
-        <div className="learner-time" key={i}>
+        <div className="booking-range" key={i}>
           <input
             aria-label={`${label} start ${i + 1}`}
             type="time"
             required
             value={range.start}
-            onChange={(e) =>
-              onChange(ranges.map((r, j) => (j === i ? { ...r, start: e.target.value } : r)))
-            }
+            onChange={(e) => edit(i, { start: e.target.value })}
           />
-          <span aria-hidden="true">to</span>
+          <span aria-hidden="true">–</span>
           <input
             aria-label={`${label} end ${i + 1}`}
             type="time"
             required
+            aria-invalid={endsTooEarly(range) || undefined}
             value={range.end}
-            onChange={(e) =>
-              onChange(ranges.map((r, j) => (j === i ? { ...r, end: e.target.value } : r)))
-            }
+            onChange={(e) => edit(i, { end: e.target.value })}
           />
           <button
             type="button"
-            className="calendar-button"
-            aria-label={`Remove ${label.toLowerCase()} hours ${i + 1}`}
+            className="booking-icon"
+            aria-label={`Remove ${label} hours ${i + 1}`}
+            title="Remove these hours"
             onClick={() => onChange(ranges.filter((_, j) => i !== j))}
           >
-            Remove
+            <X size={16} aria-hidden="true" />
           </button>
+          {endsTooEarly(range) ? (
+            <span className="booking-problem">Must end after it starts.</span>
+          ) : null}
         </div>
       ))}
       <button
         type="button"
-        className="calendar-button"
+        className="booking-icon booking-ranges__add"
         disabled={ranges.length >= max}
-        onClick={() => onChange([...ranges, initialHours])}
-        aria-label={`Add ${label.toLowerCase()} hours`}
+        onClick={() => onChange([...ranges, nextRange(ranges, usual)])}
+        aria-label={`Add ${label} hours`}
+        title={ranges.length ? 'Add more hours' : 'Add hours'}
       >
-        Add hours
+        <Plus size={16} aria-hidden="true" />
       </button>
     </div>
+  );
+}
+
+function Section({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
+  return (
+    <section className="booking-section" aria-label={title}>
+      <h3>{title}</h3>
+      {hint ? <p className="booking-muted">{hint}</p> : null}
+      {children}
+    </section>
   );
 }
 
@@ -152,41 +185,69 @@ export function LearnerBookingSettings({
   workspaceId,
   lessonCalendar,
   onEditsChange,
+  checkCalendarsOnOpen = true,
+  timezoneAction,
+  leavePrompt,
 }: {
   workspaceId: string;
   lessonCalendar: string;
   onEditsChange?: (edits: BookingEdits) => void;
+  /** Names of already selected calendars come from Google; a collapsed panel should not ask. */
+  checkCalendarsOnOpen?: boolean;
+  timezoneAction?: ReactNode;
+  /** Replaces the save row while the page asks about leaving with unsaved edits. */
+  leavePrompt?: ReactNode;
 }) {
   const path = buildApiProxyPath(
     `/workspaces/${encodeURIComponent(workspaceId)}/calendar/learner-booking`,
   );
+  const [loaded, setLoaded] = useState<Policy>();
   const [policy, setPolicy] = useState<Policy>();
   const [dates, setDates] = useState<DateRow[]>([]);
   const [choices, setChoices] = useState<Calendar[]>();
   const [saving, setSaving] = useState(false);
   const [loadingChoices, setLoadingChoices] = useState(false);
+  const [choicesFailed, setChoicesFailed] = useState(false);
   const [problem, setProblem] = useState('');
   const [saved, setSaved] = useState(false);
-  const [loadedChoices, setLoadedChoices] = useState('');
+  const accept = useCallback((next: Policy) => {
+    setLoaded(next);
+    setPolicy(next);
+    setDates(dateRows(next.rules));
+  }, []);
+  const loadChoices = useCallback(async () => {
+    setLoadingChoices(true);
+    setChoicesFailed(false);
+    try {
+      const { data } = await apiClient.get<{ calendars: Calendar[] }>(`${path}/calendars`);
+      setChoices(data.calendars);
+    } catch {
+      setChoicesFailed(true);
+    } finally {
+      setLoadingChoices(false);
+    }
+  }, [path]);
   useEffect(() => {
     const ctrl = new AbortController();
     apiClient
       .get<Policy>(path, { signal: ctrl.signal })
       .then(({ data }) => {
         if (ctrl.signal.aborted || !data?.rules) return;
-        setPolicy(data);
-        setDates(dateRows(data.rules));
-        setLoadedChoices(choicesSnapshot(data, dateRows(data.rules)));
+        accept(data);
+        if (checkCalendarsOnOpen && data.connectionId && data.conflictIds.length)
+          void loadChoices();
       })
       .catch((error) => {
         if (!ctrl.signal.aborted && ![403, 404].includes(error?.response?.status))
-          setProblem('Could not load learner booking settings. Reopen Calendar settings to retry.');
+          setProblem('Could not load learner booking settings. Reload the page to try again.');
       });
     return () => ctrl.abort();
-  }, [path]);
+  }, [path, accept, loadChoices, checkCalendarsOnOpen]);
   const edits: BookingEdits = saving
     ? 'saving'
-    : policy && choicesSnapshot(policy, dates) !== loadedChoices
+    : policy &&
+        loaded &&
+        choicesSnapshot(policy, dates) !== choicesSnapshot(loaded, dateRows(loaded.rules))
       ? 'unsaved'
       : 'none';
   const reportEdits = useRef(onEditsChange);
@@ -199,41 +260,40 @@ export function LearnerBookingSettings({
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
   }, [edits]);
-  if (!policy) return problem ? <p role="alert">{problem}</p> : null;
+  if (!policy || !loaded) return problem ? <p role="alert">{problem}</p> : null;
 
   const { rules, timezone, version, conflictIds, connectionId } = policy;
   const reviewing = policy.conflictSelectionNeedsReview && conflictIds.length > 0;
-  const duplicateDate =
-    new Set(dates.filter((d) => d.date).map((d) => d.date)).size <
-    dates.filter((d) => d.date).length;
-  const canSave =
+  const chosenDates = dates.filter((d) => d.date).map((d) => d.date);
+  const duplicateDate = new Set(chosenDates).size < chosenDates.length;
+  const valid =
     !duplicateDate &&
     (!reviewing || !!choices) &&
-    dates.every((d) => Boolean(d.date) && (d.kind !== 'custom' || d.ranges.length > 0));
+    !rules.weekly.some(endsTooEarly) &&
+    dates.every(
+      (d) =>
+        Boolean(d.date) &&
+        (d.kind === 'closed' || (d.ranges.length > 0 && !d.ranges.some(endsTooEarly))),
+    );
+  const obstacle = valid
+    ? null
+    : dates.some((d) => !d.date)
+      ? 'Choose a date to save.'
+      : reviewing && !choices
+        ? 'Show the selected calendars to save.'
+        : 'Check the hours and dates marked in red to save.';
+  const worthSaving = edits === 'unsaved' || reviewing || version === null;
   function change(next: Partial<Rules>) {
     setPolicy((old) => (old ? { ...old, rules: { ...old.rules, ...next } } : old));
     setSaved(false);
   }
-  function replace(key: string, next: Partial<DateRow>) {
+  function replaceDate(key: string, next: Partial<DateRow>) {
     setDates((old) => old.map((d) => (d.key === key ? { ...d, ...next } : d)));
     setSaved(false);
   }
   function choose(ids: string[]) {
     setPolicy((old) => (old ? { ...old, conflictIds: ids } : old));
     setSaved(false);
-  }
-  async function loadChoices() {
-    setLoadingChoices(true);
-    setProblem('');
-    try {
-      setChoices(
-        (await apiClient.get<{ calendars: Calendar[] }>(path + '/calendars')).data.calendars,
-      );
-    } catch {
-      setProblem('Could not check readable Google calendars. Your selections have not changed.');
-    } finally {
-      setLoadingChoices(false);
-    }
   }
   async function save() {
     setProblem('');
@@ -245,123 +305,131 @@ export function LearnerBookingSettings({
         connectionId,
         ...savedChoices(policy!, dates),
       });
-      setPolicy(response.data);
-      setDates(dateRows(response.data.rules));
-      setLoadedChoices(choicesSnapshot(response.data, dateRows(response.data.rules)));
+      accept(response.data);
       setSaved(true);
     } catch (error) {
       const status = (error as { response?: { status?: number } })?.response?.status;
       setProblem(
         status === 409
-          ? 'Nothing saved. Reopen settings if they changed, or check that the selected calendars can still be read.'
+          ? 'Nothing saved. The settings changed elsewhere, or a selected calendar can no longer be read. Reload the page to see the current ones.'
           : status === 400
-            ? 'Nothing saved. Check dates and make sure every opening time is before its closing time.'
-            : 'Could not confirm the save. Reopen Calendar settings to verify before trying again.',
+            ? 'Nothing saved. Check the dates, hours and limits.'
+            : 'Could not confirm the save. Reload the page to see what is saved before trying again.',
       );
     } finally {
       setSaving(false);
     }
   }
+  const usualOn = (weekday: number): Range[] =>
+    rules.weekly.flatMap((w) => (w.weekday === weekday ? [{ start: w.start, end: w.end }] : []));
+  // The nearest earlier open day is the likeliest pattern for a day being opened.
+  const patternFor = (weekday: number) => {
+    const before = weekFromMonday.slice(0, weekFromMonday.indexOf(weekday)).reverse();
+    const open = before.map(usualOn).find((ranges) => ranges.length) ?? rules.weekly;
+    return open.map(({ start, end }) => ({ start, end }));
+  };
+  const today = dateInputInTimezone(new Date(), timezone);
+  // Only a date saved in the past is out of the way; one being typed stays where it is.
+  const isPast = (row: DateRow) => row.key === row.date && row.date < today;
+  const pastDates = dates.filter(isPast);
   const known = new Set(choices?.map((c) => c.id));
   const missing = choices ? conflictIds.filter((id) => !known.has(id)) : [];
-  return (
-    <details className="learner-booking-settings">
-      <summary>
-        Learner booking <span>Workspace settings</span>
-      </summary>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (!saving && canSave) void save();
-        }}
-      >
-        <div className="learner-booking-toolbar">
-          <p>
-            Applies to all learners who can book. <strong>{timezone}</strong>
-          </p>
-          <button
-            type="submit"
-            className="calendar-button calendar-button-primary"
-            disabled={!canSave || saving}
+  const dateRow = (r: DateRow) => {
+    const usual = r.date ? usualOn(new Date(`${r.date}T00:00:00Z`).getUTCDay()) : [];
+    return (
+      <div className="booking-date" key={r.key}>
+        <div className="booking-date__choice">
+          <input
+            ref={r.date ? undefined : focusOnMount}
+            aria-label="Date"
+            type="date"
+            required
+            value={r.date}
+            onChange={(e) => replaceDate(r.key, { date: e.target.value })}
+          />
+          <select
+            aria-label="Hours on this date"
+            value={r.kind}
+            onChange={(e) => {
+              const kind = e.target.value as DateRow['kind'];
+              replaceDate(r.key, {
+                kind,
+                ranges:
+                  kind === 'custom' && !r.ranges.length
+                    ? usual.length
+                      ? usual.map(({ start, end }) => ({ start, end }))
+                      : [{ ...usualHours }]
+                    : r.ranges,
+              });
+            }}
           >
-            {saving ? 'Saving…' : 'Save booking settings'}
-          </button>
-        </div>
-        {saved && <p role="status">Booking settings saved.</p>}
-        {problem && <p role="alert">{problem}</p>}
-        <fieldset disabled={saving}>
-          <legend>Where to check for conflicts</legend>
-          <p>
-            <strong>{lessonCalendar}</strong> receives lessons and always blocks busy times.
-          </p>
-          <p>
-            Additional calendars only block busy times. ESL never adds or changes anything there.
-          </p>
-          {reviewing && (
-            <p role="alert">
-              The lesson calendar changed. Check these selections and save them again before
-              learners can book.
-            </p>
-          )}
+            <option value="closed">Closed</option>
+            <option value="custom">Different hours</option>
+          </select>
+          {r.date ? (
+            <span className="booking-muted">
+              {usual.length ? `Usually ${describe(usual)}` : 'Usually closed'}
+            </span>
+          ) : null}
           <button
             type="button"
-            className="calendar-button"
-            disabled={loadingChoices || !connectionId}
-            onClick={() => void loadChoices()}
+            className="booking-icon"
+            aria-label={`Remove ${r.date || 'this date'}`}
+            title="Remove and use weekly hours"
+            onClick={() => {
+              setDates((old) => old.filter((d) => d.key !== r.key));
+              setSaved(false);
+            }}
           >
-            {loadingChoices
-              ? 'Checking calendars…'
-              : choices
-                ? 'Refresh calendar choices'
-                : 'Choose additional calendars'}
+            <X size={16} aria-hidden="true" />
           </button>
-          {!choices && conflictIds.length > 0 && (
-            <p>{conflictIds.length} additional calendars selected.</p>
-          )}
-          {choices?.length === 0 && <p>No other readable calendars are available.</p>}
-          {choices?.map((c) => (
-            <label className="learner-calendar-option" key={c.id}>
-              <input
-                type="checkbox"
-                checked={conflictIds.includes(c.id)}
-                disabled={!conflictIds.includes(c.id) && conflictIds.length >= 8}
-                onChange={(e) =>
-                  choose(
-                    e.target.checked
-                      ? [...conflictIds, c.id]
-                      : conflictIds.filter((id) => c.id !== id),
-                  )
-                }
-              />
-              <span>
-                {c.summary} <small>{c.timeZone}</small>
-              </span>
-            </label>
-          ))}
-          {missing.map((id, i) => (
-            <div className="learner-time" key={id}>
-              <span>Unavailable calendar {i + 1}</span>
-              <button
-                type="button"
-                className="calendar-button"
-                onClick={() => choose(conflictIds.filter((x) => x !== id))}
-              >
-                Remove
-              </button>
-            </div>
-          ))}
-        </fieldset>
-        <fieldset disabled={saving}>
-          <legend>Regular hours</legend>
-          {[1, 2, 3, 4, 5, 6, 0].map((weekday) => {
-            const ranges = rules.weekly.filter((w) => w.weekday === weekday);
+        </div>
+        {r.kind === 'custom' ? (
+          <TimeRanges
+            label={r.date || 'New date'}
+            ranges={r.ranges}
+            max={8}
+            usual={usual}
+            empty="Add hours, or choose Closed."
+            onChange={(ranges) => replaceDate(r.key, { ranges })}
+          />
+        ) : null}
+      </div>
+    );
+  };
+  return (
+    <form
+      className="booking-settings"
+      aria-label="Learner booking"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!saving && valid && worthSaving) void save();
+      }}
+    >
+      <p className="booking-muted">
+        For learners whose Overview allows booking. Times are in {timezoneName(timezone)}.{' '}
+        {timezoneAction}
+      </p>
+      {reviewing ? (
+        <p className="booking-notice" role="alert">
+          The lesson calendar changed. Check the calendars below and save, so learners can book
+          again.
+        </p>
+      ) : null}
+      <fieldset className="booking-settings__grid" disabled={saving}>
+        <legend className="booking-visually-hidden">Hours, calendars and rules</legend>
+        <Section title="Weekly hours">
+          {weekFromMonday.map((weekday) => {
+            const ranges = usualOn(weekday);
             return (
-              <div className="learner-weekday" key={weekday}>
+              <div className="booking-day" key={weekday}>
                 <strong>{days[weekday]}</strong>
                 <TimeRanges
                   ranges={ranges}
                   label={days[weekday]!}
                   max={28 - rules.weekly.length + ranges.length}
+                  usual={patternFor(weekday)}
+                  empty="Closed"
                   onChange={(next) =>
                     change({
                       weekly: [
@@ -374,121 +442,108 @@ export function LearnerBookingSettings({
               </div>
             );
           })}
-        </fieldset>
-        <fieldset disabled={saving}>
-          <legend>Hours for a specific date · {timezone}</legend>
-          <p>
-            Custom hours replace regular hours for that date. Enter only the times{' '}
-            <strong>open for booking</strong>. For a lunch break, add hours before and after it.
-          </p>
-          {duplicateDate && <p role="alert">Use one row per date.</p>}
-          {dates.map((r) => {
-            const day = new Date(r.date + 'T00:00:00Z').getUTCDay();
-            const regular = rules.weekly.filter((w) => w.weekday === day);
-            const planned = r.kind === 'closed' ? [] : r.kind === 'custom' ? r.ranges : regular;
-            const missingHours = r.kind === 'custom' && !r.ranges.length;
-            return (
-              <div className="learner-date" key={r.key}>
-                <div className="learner-date-controls">
-                  <label>
-                    Date
-                    <input
-                      type="date"
-                      required
-                      value={r.date}
-                      onChange={(e) => replace(r.key, { date: e.target.value })}
-                    />
-                  </label>
-                  <label>
-                    Hours for this date
-                    <select
-                      value={r.kind}
-                      onChange={(e) => {
-                        const kind = e.target.value as DateRow['kind'];
-                        replace(r.key, {
-                          kind,
-                          ranges:
-                            kind === 'custom' && !r.ranges.length
-                              ? regular.length
-                                ? regular.map(({ start, end }) => ({ start, end }))
-                                : [initialHours]
-                              : r.ranges,
-                        });
-                      }}
-                    >
-                      <option value="regular">Use regular hours</option>
-                      <option value="closed">Closed all day</option>
-                      <option value="custom">Custom hours for this date</option>
-                    </select>
-                  </label>
-                  <button
-                    type="button"
-                    className="calendar-button"
-                    onClick={() => {
-                      setDates((old) => old.filter((d) => d.key !== r.key));
-                      setSaved(false);
-                    }}
-                  >
-                    Remove date
-                  </button>
-                </div>
-                {r.kind === 'custom' && (
-                  <TimeRanges
-                    label="Custom"
-                    ranges={r.ranges}
-                    max={8}
-                    onChange={(ranges) => replace(r.key, { ranges })}
-                  />
-                )}
-                {r.date && (
-                  <div className="learner-day-comparison" aria-live="polite">
-                    <span>
-                      Regular {days[day]}: <strong>{describe(regular)}</strong>
-                    </span>
-                    {missingHours ? (
-                      <strong>Add hours or choose Closed all day.</strong>
-                    ) : (
-                      <span>
-                        For this date: <strong>{describe(planned)}</strong>
-                      </span>
-                    )}
-                    {!missingHours && describe(regular) === describe(planned) && (
-                      <small>Same as regular hours.</small>
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-          <button
-            type="button"
-            className="calendar-button"
-            disabled={dates.length >= 90}
-            onClick={() => {
-              const date = dateInputInTimezone(new Date(), timezone);
-              setDates((old) => [
-                ...old,
-                {
-                  key: crypto.randomUUID(),
-                  date: old.some((row) => row.date === date) ? '' : date,
-                  kind: 'regular',
-                  ranges: [],
-                },
-              ]);
-              setSaved(false);
-            }}
+        </Section>
+        <div className="booking-settings__column">
+          <Section title="Days off and other hours" hint="Replace the weekly hours on that date.">
+            {dates.filter((row) => !isPast(row)).map(dateRow)}
+            {duplicateDate ? (
+              <p className="booking-problem" role="alert">
+                Use one row per date.
+              </p>
+            ) : null}
+            <button
+              type="button"
+              className="product-button product-button--quiet booking-add"
+              disabled={dates.length >= 90}
+              onClick={() => {
+                setDates((old) => [
+                  ...old,
+                  { key: crypto.randomUUID(), date: '', kind: 'closed', ranges: [] },
+                ]);
+                setSaved(false);
+              }}
+            >
+              <Plus size={16} aria-hidden="true" /> Add a date
+            </button>
+            {pastDates.length ? (
+              <details className="booking-past">
+                <summary>Past dates ({pastDates.length})</summary>
+                {pastDates.map(dateRow)}
+              </details>
+            ) : null}
+          </Section>
+          <Section
+            title="Calendars that block booking"
+            hint="Busy times there are not offered. ESL Pipeline only writes to the lesson calendar."
           >
-            Add a date
-          </button>
-        </fieldset>
-        <details className="learner-booking-limits">
-          <summary>Booking limits and late changes</summary>
-          <fieldset disabled={saving}>
-            <legend className="learner-visually-hidden">Booking limits</legend>
-            <div className="learner-limits-grid">
-              {limits.map(([id, label, min, max]) => (
-                <label key={id}>
-                  {label}
+            <label className="booking-check">
+              <input type="checkbox" checked disabled />
+              <span>
+                {lessonCalendar} <small>Lesson calendar</small>
+              </span>
+            </label>
+            {choices?.map((c) => (
+              <label className="booking-check" key={c.id}>
+                <input
+                  type="checkbox"
+                  checked={conflictIds.includes(c.id)}
+                  disabled={!conflictIds.includes(c.id) && conflictIds.length >= 8}
+                  onChange={(e) =>
+                    choose(
+                      e.target.checked
+                        ? [...conflictIds, c.id]
+                        : conflictIds.filter((id) => c.id !== id),
+                    )
+                  }
+                />
+                <span>{c.summary}</span>
+              </label>
+            ))}
+            {missing.map((id, i) => (
+              <div className="booking-check" key={id}>
+                <span className="booking-problem">Unavailable calendar {i + 1}</span>
+                <button
+                  type="button"
+                  className="booking-icon"
+                  aria-label={`Remove unavailable calendar ${i + 1}`}
+                  onClick={() => choose(conflictIds.filter((x) => x !== id))}
+                >
+                  <X size={16} aria-hidden="true" />
+                </button>
+              </div>
+            ))}
+            {choices?.length === 0 ? (
+              <p className="booking-muted">This Google account has no other calendars.</p>
+            ) : null}
+            {choicesFailed ? (
+              <p className="booking-problem" role="alert">
+                Could not read your other Google calendars. Your selection has not changed.
+              </p>
+            ) : null}
+            {choices ? null : (
+              <button
+                type="button"
+                className="product-button product-button--quiet booking-add"
+                disabled={loadingChoices || !connectionId}
+                onClick={() => void loadChoices()}
+              >
+                {loadingChoices
+                  ? 'Reading your calendars…'
+                  : choicesFailed
+                    ? 'Try again'
+                    : conflictIds.length
+                      ? `Show the other ${conflictIds.length} selected`
+                      : 'Choose other calendars'}
+              </button>
+            )}
+          </Section>
+        </div>
+        <Section title="Booking rules">
+          <div className="booking-rules">
+            {limits.map(([id, label, unit, min, max]) => (
+              <label key={id}>
+                {label}
+                <span className="booking-number">
                   <input
                     type="number"
                     required
@@ -497,29 +552,69 @@ export function LearnerBookingSettings({
                     value={Number.isNaN(rules[id]) ? '' : rules[id]}
                     onChange={(e) => change({ [id]: e.target.valueAsNumber })}
                   />
-                </label>
-              ))}
-            </div>
-            <label>
+                  {unit}
+                </span>
+              </label>
+            ))}
+          </div>
+          <p className="booking-muted">
+            Later moves and cancellations need your agreement. A charge is only suggested to you,
+            never made automatically.
+          </p>
+          <div className="booking-charges">
+            <label className="booking-check">
               <input
                 type="checkbox"
                 checked={rules.lateCharge}
                 onChange={(e) => change({ lateCharge: e.target.checked })}
-              />{' '}
-              Recommend a full lesson charge for late cancellations
+              />
+              <span>Suggest charging a late cancellation</span>
             </label>
-            <label>
+            <label className="booking-check">
               <input
                 type="checkbox"
                 checked={rules.noShowCharge}
                 onChange={(e) => change({ noShowCharge: e.target.checked })}
-              />{' '}
-              Recommend a full lesson charge for no-shows
+              />
+              <span>Suggest charging a no-show</span>
             </label>
-            <p>Recommendations never deduct credit.</p>
-          </fieldset>
-        </details>
-      </form>
-    </details>
+          </div>
+        </Section>
+      </fieldset>
+      <footer className="booking-save">
+        {leavePrompt ?? (
+          <>
+            <p
+              className={problem ? 'booking-problem' : 'booking-muted'}
+              role={problem ? 'alert' : 'status'}
+            >
+              {problem ||
+                (saved
+                  ? 'Booking settings saved.'
+                  : edits === 'unsaved'
+                    ? (obstacle ?? 'Unsaved changes')
+                    : version === null
+                      ? 'Learners cannot book until you save these settings.'
+                      : '')}
+            </p>
+            {edits === 'unsaved' ? (
+              <ProductButton
+                type="button"
+                variant="quiet"
+                onClick={() => {
+                  accept(loaded);
+                  setProblem('');
+                }}
+              >
+                Discard changes
+              </ProductButton>
+            ) : null}
+            <ProductButton type="submit" disabled={!valid || !worthSaving || saving}>
+              {saving ? 'Saving…' : 'Save booking settings'}
+            </ProductButton>
+          </>
+        )}
+      </footer>
+    </form>
   );
 }

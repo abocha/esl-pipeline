@@ -2137,6 +2137,13 @@ export const StudentLearningPage: React.FC = () => {
           )}
       </header>
 
+      {studioV2 && (
+        <LearningLessonContext
+          key={`${studentId}:${recentLessons[0]?.id ?? 'none'}`}
+          studentId={studentId}
+          latestLesson={recentLessons[0] ?? null}
+        />
+      )}
       {memoryOverviewError ? (
         <p className="workspace-error" aria-live="polite">
           {memoryOverviewError}
@@ -2612,13 +2619,6 @@ export const StudentLearningPage: React.FC = () => {
           onReviewApproved={() => openSuggestions(PROFILE_CANDIDATE_APPROVED_FILTER)}
           onViewAll={() => openSuggestions(PROFILE_CANDIDATE_ALL_FILTER)}
           onRetrySuggestions={() => void retryCandidates()}
-        />
-      )}
-      {studioV2 && (
-        <LearningLessonContext
-          key={`${studentId}:${recentLessons[0]?.id ?? 'none'}`}
-          studentId={studentId}
-          latestLesson={recentLessons[0] ?? null}
         />
       )}
       {(!studioV2 ||

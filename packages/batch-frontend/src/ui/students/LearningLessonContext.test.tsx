@@ -78,7 +78,7 @@ describe('Learning lesson context', () => {
       '/?sessionId=session-1',
     );
     expect(api.fetchRecordingTranscript).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByText('A change of plans'));
+    fireEvent.click(screen.getByText('Latest transcript: A change of plans'));
     expect(await screen.findByText('We discussed a change of plans.')).toBeTruthy();
     expect(screen.getByText('Lesson transcript')).toBeTruthy();
     expect(api.fetchRecordingTranscript).toHaveBeenCalledWith('recording-1');
@@ -93,7 +93,7 @@ describe('Learning lesson context', () => {
         <LearningLessonContext studentId="student-1" latestLesson={lesson} />
       </MemoryRouter>,
     );
-    fireEvent.click(screen.getByText('A change of plans'));
+    fireEvent.click(screen.getByText('Latest transcript: A change of plans'));
     expect(await screen.findByRole('alert')).toBeTruthy();
     expect(screen.queryByText('Different lesson text')).toBeNull();
   });
@@ -113,7 +113,7 @@ describe('Learning lesson context', () => {
     await user.click(await screen.findByRole('button', { name: 'Retry assignment link' }));
     await waitFor(() => expect(screen.queryByText('Assignment unavailable.')).toBeNull());
     expect(await screen.findByText('No upcoming lesson')).toBeTruthy();
-    expect(screen.getByText('A change of plans')).toBeTruthy();
+    expect(screen.getByText('Latest transcript: A change of plans')).toBeTruthy();
   });
   it('ignores an earlier learner response after a learner switch', async () => {
     let resolve!: (value: api.StudentScheduleBillingSurface) => void;
@@ -139,6 +139,6 @@ describe('Learning lesson context', () => {
       } as api.StudentScheduleBillingSurface),
     );
     expect(screen.queryByText('November 5 at 05:00 PM')).toBeNull();
-    expect(screen.queryByText('A change of plans')).toBeNull();
+    expect(screen.queryByText('Latest transcript: A change of plans')).toBeNull();
   });
 });

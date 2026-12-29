@@ -61,7 +61,9 @@ export function LessonTranscriptDisclosure({
         <span>
           {compact
             ? `Read transcript: ${lesson.lessonTitle || 'Lesson'}`
-            : lesson.lessonTitle || 'Latest lesson transcript'}
+            : lesson.lessonTitle
+              ? `Latest transcript: ${lesson.lessonTitle}`
+              : 'Latest lesson transcript'}
         </span>
       </summary>
       {loading && <LoadingPlaceholder label="Loading transcript" kind="lines" />}
