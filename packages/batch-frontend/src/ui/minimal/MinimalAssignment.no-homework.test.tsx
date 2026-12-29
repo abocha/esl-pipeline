@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
-import { fireEvent } from '@testing-library/react';
+import { fireEvent, render } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, it } from 'vitest';
 
 import { isTranscriptFinishApplied } from './MinimalAssignment.no-homework';
@@ -8,6 +9,7 @@ import {
   testApi as api,
   createMinimalUser,
   testExpect as expect,
+  MinimalAssignment,
   makeAssignmentSession,
   makeRecording,
   makeTranscript,
@@ -241,6 +243,28 @@ describe('no-homework lesson workflow', () => {
     await user.click(screen.getByRole('button', { name: 'Confirm transcript and finish' }));
     await screen.findByRole('heading', { name: 'Transcript confirmed — no homework planned' });
     expect(api.finishTranscriptAssignmentSession).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps a finished transcript when its lesson already has homework in another assignment', async () => {
+    const finished = finishedSession();
+    vi.mocked(api.fetchAssignmentSession).mockResolvedValue(finished);
+    vi.mocked(api.startHomeworkAssignmentSession).mockRejectedValueOnce(
+      new api.AssignmentLessonAlreadyActiveApiError(makeAssignmentSession({ id: 'session-other' })),
+    );
+    history.replaceState(null, '', `/?sessionId=${finished.id}`);
+    render(
+      <MemoryRouter>
+        <MinimalAssignment />
+      </MemoryRouter>,
+    );
+    const user = createMinimalUser();
+    await user.click(await screen.findByRole('button', { name: 'Create homework' }));
+    const other = await screen.findByRole('link', { name: 'Open that assignment' });
+    expect(other.getAttribute('href')).toBe('/?sessionId=session-other');
+    expect(
+      screen.getByRole('heading', { name: 'Transcript confirmed — no homework planned' }),
+    ).toBeTruthy();
+    expect(api.startHomeworkAssignmentSession).toHaveBeenCalledTimes(1);
   });
 
   it('recovers a lost finish response only for the exact current operation', async () => {

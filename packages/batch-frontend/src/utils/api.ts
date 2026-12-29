@@ -176,6 +176,14 @@ export class AssignmentLessonConflictApiError extends Error {
   }
 }
 
+/** The lesson already has an unfinished assignment. The rejected request changed nothing. */
+export class AssignmentLessonAlreadyActiveApiError extends Error {
+  constructor(public readonly activeSession: AssignmentSession) {
+    super('This lesson already has an unfinished assignment.');
+    this.name = 'AssignmentLessonAlreadyActiveApiError';
+  }
+}
+
 export class AssignmentSourceOwnershipApiError extends Error {
   constructor(public readonly canonicalSession: AssignmentSession) {
     super('This lesson already has an assignment. Reopening the saved assignment.');
@@ -1685,6 +1693,14 @@ function getAssignmentLessonConflict(error: AxiosError | null): AssignmentSessio
     | { code?: unknown; session?: ContractAssignmentSessionDto }
     | undefined;
   return data?.code === 'assignment_lesson_changed' && data.session ? data.session : null;
+}
+
+function getActiveLessonAssignment(error: AxiosError | null): AssignmentSession | null {
+  if (error?.response?.status !== 409) return null;
+  const data = error.response.data as
+    | { code?: unknown; session?: ContractAssignmentSessionDto }
+    | undefined;
+  return data?.code === 'assignment_lesson_already_active' && data.session ? data.session : null;
 }
 
 function getAssignmentSourceOwnershipConflict(error: AxiosError | null): AssignmentSession | null {
@@ -3456,6 +3472,8 @@ export async function confirmStudentAssignmentSession(
     const axiosError = toAxiosError(error);
     const lessonConflict = getAssignmentLessonConflict(axiosError);
     if (lessonConflict) throw new AssignmentLessonConflictApiError(lessonConflict);
+    const active = getActiveLessonAssignment(axiosError);
+    if (active) throw new AssignmentLessonAlreadyActiveApiError(active);
     if (axiosError && isAuthError(axiosError)) {
       throw new Error('Authentication required. Please login to save assignment progress.');
     }
@@ -3529,6 +3547,8 @@ export async function updateAssignmentSessionRecovery(
     const axiosError = toAxiosError(error);
     const lessonConflict = getAssignmentLessonConflict(axiosError);
     if (lessonConflict) throw new AssignmentLessonConflictApiError(lessonConflict);
+    const active = getActiveLessonAssignment(axiosError);
+    if (active) throw new AssignmentLessonAlreadyActiveApiError(active);
     const sourceOwnershipConflict = getAssignmentSourceOwnershipConflict(axiosError);
     if (sourceOwnershipConflict) {
       throw new AssignmentSourceOwnershipApiError(sourceOwnershipConflict);
@@ -3585,6 +3605,8 @@ export async function confirmAssignmentSessionStep(
     return response.data;
   } catch (error: unknown) {
     const axiosError = toAxiosError(error);
+    const active = getActiveLessonAssignment(axiosError);
+    if (active) throw new AssignmentLessonAlreadyActiveApiError(active);
     const conflict = getAssignmentSessionConflict(axiosError);
     if (conflict) throw new AssignmentSessionConflictApiError(conflict);
     const artifactConflict = getArtifactWorkingConflict(axiosError);
@@ -3614,6 +3636,8 @@ async function mutateTranscriptWorkflow(
     return response.data;
   } catch (error: unknown) {
     const axiosError = toAxiosError(error);
+    const active = getActiveLessonAssignment(axiosError);
+    if (active) throw new AssignmentLessonAlreadyActiveApiError(active);
     const conflict = getAssignmentSessionConflict(axiosError);
     if (conflict) throw new AssignmentSessionConflictApiError(conflict);
     const artifactConflict = getArtifactWorkingConflict(axiosError);

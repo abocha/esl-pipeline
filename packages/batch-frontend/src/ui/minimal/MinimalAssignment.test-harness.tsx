@@ -32,6 +32,11 @@ vi.mock('../../utils/api', () => ({
       super('Lesson changed. Review its charge before continuing. Your assignment link is saved.');
     }
   },
+  AssignmentLessonAlreadyActiveApiError: class extends Error {
+    constructor(public readonly activeSession: api.AssignmentSession) {
+      super('This lesson already has an unfinished assignment.');
+    }
+  },
   StudentLessonConflictApiError: class extends Error {},
   updateStudentLesson: vi.fn(),
   activateProfileRevision: vi.fn(),

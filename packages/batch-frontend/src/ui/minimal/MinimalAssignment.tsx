@@ -27,6 +27,7 @@ import type {
 } from '../../utils/api';
 import {
   ArtifactWorkingConflictApiError,
+  AssignmentLessonAlreadyActiveApiError,
   AssignmentLessonConflictApiError,
   AssignmentSessionConflictApiError,
   AssignmentSourceOwnershipApiError,
@@ -71,11 +72,13 @@ import { ReviewShareStep } from '../assignments/steps/ReviewShareStep';
 import { TeachingContextStep } from '../assignments/steps/TeachingContextStep';
 import { useAssignmentNavigationGuard } from '../shell/assignment-navigation-guard';
 import { lessonHasEnded, useLessonChargeReview } from '../students/LessonChargeReview';
+import { assignmentLink } from '../students/LessonHomeworkAction';
 import { useStudioV2 } from '../studio-v2/StudioV2Context';
 import { PageLoading } from '../system/LoadingPlaceholder';
 import { ProductButton } from '../system/ProductButton';
 import { ProductNotice } from '../system/ProductNotice';
 import { assignmentMaterialErrors } from './AssignmentMaterialForm.validation';
+import { type LessonAlreadyActive, LessonAlreadyActiveNotice } from './LessonAlreadyActiveNotice';
 import {
   AdvancedActionsStage,
   AssignmentDiagnostics,
@@ -453,6 +456,7 @@ export const MinimalAssignment: React.FC = () => {
   );
   const [assignmentRecoveryError, setAssignmentRecoveryError] = useState<string | null>(null);
   const [assignmentRecoveryNotice, setAssignmentRecoveryNotice] = useState<string | null>(null);
+  const [lessonAlreadyActive, setLessonAlreadyActive] = useState<LessonAlreadyActive | null>(null);
   const [correctionMode, setCorrectionMode] = useState(false);
   const [correctionPublishing, setCorrectionPublishing] = useState(false);
   const [correctionError, setCorrectionError] = useState<string | null>(null);
@@ -802,6 +806,7 @@ export const MinimalAssignment: React.FC = () => {
         resetSourceFlow({ preserveRecordingSettings: true });
       }
       hydrationIdRef.current += 1;
+      setLessonAlreadyActive(null);
       assignmentSessionUserEditedRef.current = false;
       assignmentSessionPersistenceSuppressedRef.current = mode !== 'new';
       resetPendingSessionRecovery();
@@ -995,6 +1000,18 @@ export const MinimalAssignment: React.FC = () => {
     source.consumeCanonicalAssignmentResume,
   ]);
 
+  /** The rejected link changed nothing on the server, so show this assignment's own lesson again. */
+  const rejectLessonLink = useCallback((activeSession: AssignmentSession) => {
+    const lessonId = activeAssignmentSessionRef.current?.lessonId ?? '';
+    setLinkedLessonId(lessonId);
+    assignmentSessionMilestoneRef.current.lessonId = lessonId;
+    setLessonAlreadyActive({ during: 'link', session: activeSession });
+    // Stop suggesting that lesson as one without homework.
+    setScheduleRefresh((count) => count + 1);
+    setAssignmentRecoveryError(null);
+    setAssignmentRecoveryNotice(null);
+  }, []);
+
   const assignmentSessionWritesAllowed = useCallback(() => {
     const session = activeAssignmentSessionRef.current;
     if (
@@ -1097,6 +1114,18 @@ export const MinimalAssignment: React.FC = () => {
           activeAssignmentSessionRef.current?.shareJobId
         )
           return null;
+        if (error instanceof AssignmentLessonAlreadyActiveApiError) {
+          // A settled refusal is not a pending save, so it must not block leaving this assignment.
+          if (assignmentSessionMutationQueueRef.current === run)
+            assignmentSessionMutationQueueRef.current = Promise.resolve(null);
+          rejectLessonLink(error.activeSession);
+          if (assignmentSessionMutationSequenceRef.current === mutationSequence) {
+            // Only the link was refused. Other fields sent with it were not saved either.
+            const linkOnly = Object.keys(cleaned).every((key) => key === 'lessonId');
+            setAssignmentSaveState(linkOnly ? 'saved' : 'error');
+          }
+          return null;
+        }
         if (error instanceof AssignmentLessonConflictApiError) {
           if (!setActiveAssignmentSession(error.latestSession)) return null;
           assignmentSessionPersistenceSuppressedRef.current = true;
@@ -1146,6 +1175,7 @@ export const MinimalAssignment: React.FC = () => {
       reviewLinkedLessonCharge,
       requireFreshLessonChargeReview,
       resetPendingSessionRecovery,
+      rejectLessonLink,
     ],
   );
 
@@ -1228,6 +1258,7 @@ export const MinimalAssignment: React.FC = () => {
             response = await confirmAssignmentSessionStep(current.id, request);
           } catch (error) {
             if (!isCurrentMutation()) return null;
+            if (error instanceof AssignmentLessonAlreadyActiveApiError) throw error;
             if (error instanceof AssignmentSpeakerRoleMappingRequiredApiError) {
               await reconcileRecordingAndTranscript();
               throw error;
@@ -1279,6 +1310,15 @@ export const MinimalAssignment: React.FC = () => {
         return confirmed;
       } catch (error) {
         if (!isCurrentMutation()) return null;
+        if (error instanceof AssignmentLessonAlreadyActiveApiError) {
+          // A settled refusal is not a pending save, so it must not block leaving this assignment.
+          if (assignmentSessionMutationQueueRef.current === run)
+            assignmentSessionMutationQueueRef.current = Promise.resolve(null);
+          rejectLessonLink(error.activeSession);
+          if (assignmentSessionMutationSequenceRef.current === mutationSequence)
+            setAssignmentSaveState('saved');
+          return null;
+        }
         console.warn('Unable to confirm assignment step', error);
         if (assignmentSessionMutationSequenceRef.current === mutationSequence) {
           const message = error instanceof Error ? error.message : 'Please try again.';
@@ -1301,6 +1341,7 @@ export const MinimalAssignment: React.FC = () => {
       reconcileRecordingAndTranscript,
       refreshDraftPreservingLocal,
       refreshTranscriptPreservingLocal,
+      rejectLessonLink,
       resetAuthoring,
       setActiveAssignmentSession,
       setJobStatusState,
@@ -1310,6 +1351,7 @@ export const MinimalAssignment: React.FC = () => {
   const handleLinkedLessonSelection = useCallback(
     (lessonId: string) => {
       setLinkedLessonId(lessonId);
+      setLessonAlreadyActive(null);
       assignmentSessionMilestoneRef.current.lessonId = lessonId;
       markAssignmentUserEdit();
       if (!assignmentSessionWritesAllowed()) return;
@@ -1422,8 +1464,11 @@ export const MinimalAssignment: React.FC = () => {
             (!retry && fresh.homework.status !== 'not_started')
           ) {
             setExactLinkedLesson({ studentId, lesson: fresh });
+            // The entry already offers existing work; only a restartable lesson needs review.
             setAssignmentRecoveryError(
-              'Lesson changed. Review the updated details before continuing.',
+              !retry && assignmentLink(fresh)
+                ? null
+                : 'Lesson changed. Review the updated details before continuing.',
             );
             return false;
           }
@@ -1487,6 +1532,17 @@ export const MinimalAssignment: React.FC = () => {
         setAssignmentSaveState('saved');
         setAssignmentRecoveryError(null);
       } catch (error) {
+        if (error instanceof AssignmentLessonAlreadyActiveApiError) {
+          if (!mountedRef.current) return;
+          // The refusal is final: nothing was saved, so there is no request left to replay.
+          studentConfirmationRequestRef.current = null;
+          setLessonAlreadyActive({ during: 'start', session: error.activeSession });
+          setAssignmentRecoveryError(null);
+          setAssignmentSaveState('idle');
+          // The other start may have completed the lesson since it was shown here.
+          setLessonRetry((count) => count + 1);
+          return;
+        }
         if (error instanceof AssignmentLessonConflictApiError) {
           assignmentSessionPersistenceSuppressedRef.current = true;
           assignmentSessionUserEditedRef.current = false;
@@ -2788,6 +2844,12 @@ export const MinimalAssignment: React.FC = () => {
       setAssignmentSaveState('saved');
       setActiveStep('context');
     } catch (error) {
+      if (error instanceof AssignmentLessonAlreadyActiveApiError) {
+        // The finished transcript is unchanged. Homework continues in the other assignment.
+        setLessonAlreadyActive({ during: 'homework', session: error.activeSession });
+        setAssignmentSaveState('saved');
+        return;
+      }
       const latest =
         error instanceof AssignmentSessionConflictApiError
           ? error.latestSession
@@ -3633,8 +3695,13 @@ export const MinimalAssignment: React.FC = () => {
     entryView === 'new' &&
     scheduleFollowupContext.hasLesson &&
     Boolean(linkedLesson) &&
-    (linkedLesson?.homework.status === 'not_started' ||
+    (lessonAlreadyActive?.during === 'start' ||
+      linkedLesson?.homework.status === 'not_started' ||
       Boolean(studentConfirmationRequestRef.current));
+
+  // The lesson has no source to choose until its unfinished assignment is opened or finished.
+  const startBlockedByActive =
+    lessonAlreadyActive?.during === 'start' && scheduleFollowupContext.hasLesson;
 
   if (resume.initialResumePending) return <PageLoading label="Opening assignment" />;
 
@@ -3796,6 +3863,14 @@ export const MinimalAssignment: React.FC = () => {
         }
       >
         {chargeReview}
+        {lessonAlreadyActive ? (
+          <LessonAlreadyActiveNotice
+            key={lessonAlreadyActive.session.id}
+            {...lessonAlreadyActive}
+            timezone={timezone}
+            onDismiss={() => setLessonAlreadyActive(null)}
+          />
+        ) : null}
         {activeStep === 'student' && assignmentRecoveryError ? (
           <p role="alert" className="assignment-workflow__alert">
             {assignmentRecoveryError}
@@ -3804,8 +3879,8 @@ export const MinimalAssignment: React.FC = () => {
         <div
           className="assignment-workflow__step-mount"
           data-active={activeStep === 'student' ? 'true' : 'false'}
-          hidden={activeStep !== 'student'}
-          inert={activeStep === 'student' ? undefined : true}
+          hidden={activeStep !== 'student' || startBlockedByActive}
+          inert={activeStep === 'student' && !startBlockedByActive ? undefined : true}
         >
           <AssignmentEntryStep
             view={entryView}

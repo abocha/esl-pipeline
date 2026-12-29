@@ -228,6 +228,9 @@ Canonical behavior and current status live in:
       The student link opens only in the same browser, which keeps the last 12 pages in local
       storage; other changes stay in memory and a reload resets them.
       Add `&loseStart=1` to save the first lesson start but lose its response.
+      Add `&startElsewhere=1` to have another tab start the lesson just before this tab's request
+      (the backend's `assignment_lesson_already_active` 409), or `&startElsewhere=shown` to have it
+      start one second after this tab reads the lesson.
     - With `VITE_CALM_STUDIO_V2=true`, open `/business/calendar?sandboxScenario=calendar-setup` to
       connect a fictional account, choose a calendar and save booking hours, then schedule a lesson
       from Your day or a student's Schedule. The Connect action returns to the local preview and
@@ -502,6 +505,9 @@ behavior only, not backend persistence or live provider success.
 - Stable assignment/session, learner, and profile data refresh on entry, focus return, or directly
   related mutation completion. Recording, job, and pending initial profile enrichment states poll
   only while asynchronous work remains and stop at terminal state.
+- When the server answers `assignment_lesson_already_active`, the refused request is not retried.
+  The tutor is offered the exact assignment from the response. A refused start leaves nothing to
+  replay; a refused lesson link keeps the current work on its own lesson, with **Stay here**.
 - Share uses one stable request/job ID across automatic retry, remount, focus reconciliation, and
   lost responses. A reservation owned by another request is reported without retrying it.
   Focus, recovery and mutation responses cannot replace a newer revision of the same session.

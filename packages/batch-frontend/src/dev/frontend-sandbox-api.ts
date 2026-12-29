@@ -1328,6 +1328,59 @@ export function createFrontendSandboxApiAdapter(
   /** `&loseStart=1` saves the first lesson start but loses its reply and both client replays. */
   let lostStartReplies =
     workflow && new URLSearchParams(window.location.search).get('loseStart') === '1' ? 3 : 0;
+  /**
+   * Starts one lesson "in another tab": `&startElsewhere=1` just before this tab's request, and
+   * `&startElsewhere=shown` one second after this tab reads the lesson.
+   */
+  let startElsewhere = workflow
+    ? new URLSearchParams(window.location.search).get('startElsewhere')
+    : null;
+  const startRequests = new Map<string, string>();
+  const newLessonSession = (studentId: unknown, lessonId: unknown) => {
+    const id = `session-lesson-${String(lessonId ?? 'none').slice(-4)}`;
+    const now = new Date().toISOString();
+    return assignmentSession({
+      id: workflow!.sessions.has(id) ? `${id}-${workflow!.sessions.size}` : id,
+      studentId,
+      lessonId: lessonId ?? null,
+      recordingId: null,
+      transcriptId: null,
+      revision: 1,
+      confirmedStep: 'student',
+      createdAt: now,
+      updatedAt: now,
+      confirmed: { student: { studentId }, source: null, context: null, create: null },
+    });
+  };
+  /** Like the backend, a lesson has one unfinished assignment; a second one gets its session. */
+  const rejectSecondLessonSession = (
+    config: InternalAxiosRequestConfig,
+    studentId: unknown,
+    lessonId: unknown,
+    currentSessionId?: unknown,
+  ) => {
+    const lesson = workflow!.find(String(lessonId));
+    if (!lesson) return;
+    if (startElsewhere === '1') {
+      startElsewhere = null;
+      workflow!.startHomework(lesson.id, newLessonSession(studentId, lesson.id));
+    }
+    const active = workflow!.sessions.get(String(lesson.homework.assignmentSessionId));
+    if (!active || active.id === currentSessionId || active.confirmedStep === 'share') return;
+    throw new AxiosError(
+      'Request failed with status code 409',
+      AxiosError.ERR_BAD_REQUEST,
+      config,
+      {},
+      {
+        ...responseFor(config, {
+          code: 'assignment_lesson_already_active',
+          session: structuredClone(active),
+        }),
+        status: 409,
+      },
+    );
+  };
   /** `&calendarIssues=1` adds one open and one past difference between Google and the lessons. */
   let demoCalendarIssues: CalendarIssueDto[] =
     calendarPreview && new URLSearchParams(window.location.search).get('calendarIssues') === '1'
@@ -1790,6 +1843,9 @@ export function createFrontendSandboxApiAdapter(
         return responseFor(config, structuredClone(createdSession));
 
       if (method === 'patch' && suffix === '/recovery') {
+        const lessonId = (body.patch as { lessonId?: unknown }).lessonId;
+        if (workflow && lessonId && lessonId !== createdSession.lessonId)
+          rejectSecondLessonSession(config, createdSession.studentId, lessonId, createdSession.id);
         Object.assign(createdSession, body.patch, {
           revision: Number(createdSession.revision) + 1,
           updatedAt: new Date().toISOString(),
@@ -2026,27 +2082,22 @@ export function createFrontendSandboxApiAdapter(
           return responseFor(config, getScheduleBillingSurface(studentId));
         }
         const lesson = workflow.find(lessonId!);
+        if (method === 'get' && lesson && startElsewhere === 'shown') {
+          startElsewhere = null;
+          setTimeout(
+            () => workflow.startHomework(lesson.id, newLessonSession(studentId, lesson.id)),
+            1_000,
+          );
+        }
         if (method === 'get' && lesson) return responseFor(config, { ...lesson });
       }
       if (method === 'post' && path === '/assignment-sessions/confirm-student') {
-        const { studentId, lessonId } = readRequestBody(config.data);
-        // A repeated start reopens the lesson's homework; a freed lesson gets new homework.
-        const current = workflow.find(String(lessonId))?.homework.assignmentSessionId;
-        const started = `session-lesson-${String(lessonId ?? 'none').slice(-4)}`;
-        const session =
-          workflow.sessions.get(String(current)) ??
-          assignmentSession({
-            id: workflow.sessions.has(started) ? `${started}-${workflow.sessions.size}` : started,
-            studentId,
-            lessonId: lessonId ?? null,
-            recordingId: null,
-            transcriptId: null,
-            revision: 1,
-            confirmedStep: 'student',
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
-            confirmed: { student: { studentId }, source: null, context: null, create: null },
-          });
+        const { studentId, lessonId, requestId } = readRequestBody(config.data);
+        // Like the backend, only the same request may replay its own start.
+        const replayed = workflow.sessions.get(startRequests.get(String(requestId)) ?? '');
+        if (!replayed) rejectSecondLessonSession(config, studentId, lessonId);
+        const session = replayed ?? newLessonSession(studentId, lessonId);
+        startRequests.set(String(requestId), String(session.id));
         workflow.startHomework(String(lessonId), session);
         if (lostStartReplies > 0) {
           lostStartReplies -= 1;

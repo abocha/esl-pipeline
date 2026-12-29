@@ -2,6 +2,10 @@ import { render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import {
+  AssignmentNavigationGuardContext,
+  type NavigationGuard,
+} from '../shell/assignment-navigation-guard';
 import { StudioV2Provider } from '../studio-v2/StudioV2Context';
 import {
   testApi as api,
@@ -287,6 +291,88 @@ describe('V2 assignment intent', () => {
     await screen.findByText(/Could not verify/);
     expect(screen.queryByRole('region', { name: 'Review lesson charge' })).toBeNull();
     expectReadOnly();
+  });
+
+  it('offers the exact assignment another tab started, without sending the start again', async () => {
+    vi.mocked(api.getStudentLesson).mockResolvedValue(lesson);
+    const active = makeAssignmentSession({ id: 'session-other-tab', lessonId: 'lesson-2' });
+    vi.mocked(api.confirmStudentAssignmentSession).mockRejectedValueOnce(
+      new api.AssignmentLessonAlreadyActiveApiError(active),
+    );
+    const user = open(linked);
+    await user.click(await screen.findByRole('button', { name: chooseSource }));
+    const link = await screen.findByRole('link', { name: 'Continue assignment' });
+    expect(link.getAttribute('href')).toBe('/?sessionId=session-other-tab');
+    expect(screen.queryByRole('button', { name: chooseSource })).toBeNull();
+    expect(screen.queryByText('Saving needs attention')).toBeNull();
+    expect(api.confirmStudentAssignmentSession).toHaveBeenCalledTimes(1);
+    expect(api.updateStudentLesson).not.toHaveBeenCalled();
+  });
+
+  it('offers the assignment another tab started before this tab chose a source', async () => {
+    vi.mocked(api.getStudentLesson).mockResolvedValue(lesson);
+    const user = open(linked);
+    const source = await screen.findByRole('button', { name: chooseSource });
+    vi.mocked(api.getStudentLesson).mockResolvedValue({
+      ...lesson,
+      status: 'completed',
+      homework: {
+        ...lesson.homework,
+        status: 'session_in_progress',
+        assignmentSessionId: 'session-other-tab',
+      },
+    });
+    await user.click(source);
+    const link = await screen.findByRole('link', { name: 'Continue assignment' });
+    expect(link.getAttribute('href')).toBe('/?sessionId=session-other-tab');
+    expect(screen.queryByText(/Lesson changed/)).toBeNull();
+    expectReadOnly();
+  });
+
+  it('keeps the current work and its own lesson when another assignment holds the chosen lesson', async () => {
+    const current = makeAssignmentSession({
+      id: 'session-current',
+      studentId: 'student-alex',
+      lessonId: null,
+    });
+    const free = {
+      ...lesson,
+      startsAt: new Date(Date.now() - 86_400_000).toISOString(),
+      status: 'completed' as const,
+    };
+    vi.mocked(api.fetchAssignmentSession).mockResolvedValue(current);
+    vi.mocked(api.getStudentLesson).mockResolvedValue(free);
+    vi.mocked(api.getStudentScheduleBillingSurface).mockResolvedValue(
+      makeScheduleBillingSurface({ lessons: [free] }),
+    );
+    vi.mocked(api.updateAssignmentSessionRecovery).mockRejectedValueOnce(
+      new api.AssignmentLessonAlreadyActiveApiError(
+        makeAssignmentSession({ id: 'session-other-tab', lessonId: 'lesson-2' }),
+      ),
+    );
+    let leave: NavigationGuard | null = null;
+    history.replaceState(null, '', '/?sessionId=session-current');
+    render(
+      <AssignmentNavigationGuardContext.Provider value={(guard) => (leave = guard)}>
+        <MemoryRouter>
+          <StudioV2Provider enabled>
+            <MinimalAssignment />
+          </StudioV2Provider>
+        </MemoryRouter>
+      </AssignmentNavigationGuardContext.Provider>,
+    );
+    const user = createMinimalUser();
+    await user.click(await screen.findByRole('button', { name: /Second conversation/ }));
+    const other = await screen.findByRole('link', { name: 'Open that assignment' });
+    expect(other.getAttribute('href')).toBe('/?sessionId=session-other-tab');
+    expect(new URL(location.href).searchParams.get('sessionId')).toBe('session-current');
+    // The refusal is settled, so the offered link must be able to leave this assignment.
+    await expect(leave!()).resolves.toBe(true);
+    // The refused lesson must not travel with the next save.
+    expect(screen.queryByRole('link', { name: /^Open the lesson for/ })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Stay here' }));
+    expect(screen.queryByRole('link', { name: 'Open that assignment' })).toBeNull();
+    expect(api.updateAssignmentSessionRecovery).toHaveBeenCalledTimes(1);
   });
 
   it('replays the same request after a lost response even if the lesson now has a session', async () => {

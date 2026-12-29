@@ -145,6 +145,17 @@
   margin: 0 0 1rem;
   color: var(--cs-error);
 }
+.assignment-workflow__active-lesson {
+  margin-bottom: 1rem;
+}
+.assignment-workflow__active-lesson:focus {
+  outline: none;
+}
+.assignment-workflow__active-lesson-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
 /* Focus lands here when the step changes; the canvas itself is not a control. */
 .assignment-workflow__canvas:focus {
   outline: none;
