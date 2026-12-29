@@ -96,16 +96,16 @@ export function StudentAccess({ studentId }: { studentId: string }) {
                   </button>
                 )}
               </div>
-              <p>
-                No invitation is sent. Ask your learner to open <strong>{portalAddress}</strong> and
-                sign in with this address.{' '}
+              <p>No invitation is sent. Ask your learner to sign in with this address at:</p>
+              <div className="sa-row">
+                <strong>{portalAddress}</strong>
                 <button
                   type="button"
                   onClick={() => void copyTextToClipboard(portalAddress).then(setCopied)}
                 >
                   {copied ? 'Copied' : 'Copy link'}
                 </button>
-              </p>
+              </div>
               <small>Previously shared worksheet links stay available.</small>
               {access.bookingAvailable && (
                 <label>
