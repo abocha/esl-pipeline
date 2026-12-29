@@ -4,7 +4,7 @@
 
 - Audience: the operator giving final approval, and whoever publishes the text.
 - Authority Level: non-authoritative draft.
-- Last Verified Against: 2026-12-29 code at `a1ab1375`.
+- Last Verified Against: 2026-12-29 integrated candidate 57eaeb13, including learner declaration.
 - Owner: founder-maintainer.
 - Review Cadence: once, before learner access opens beyond the pilot.
 - Status: `draft`.
@@ -40,20 +40,18 @@ approval of the final text, its publication or wider activation. It is not a leg
 Nothing else changed, including the Russia and Vietnam wording. The draft notice, `noindex`, title
 prefix and empty date exist only in the drafts.
 
-## Pending: the access declaration
+## Access declaration and rollout gate
 
-Each page has one block marked `data-pending="grant-declaration"`. It describes a declaration that is
-still being built and **does not exist in `a1ab1375`**. On the exact integrated commit, check that:
+The candidate includes the new owner/admin declaration. The standalone exact grant candidate
+02109b0a was verified using a real offline browser (unchecked submission refused, confirmed
+submission succeeds, regrant resets the checkbox) and isolated PostgreSQL tests, including
+migration 0097 preserving legacy grants without inventing a declaration. The server requires the
+literal true declaration, stores confirmation time and authenticated actor, and collects no age or
+guardian details. Both pages now describe new grants accurately.
 
-1. Owners and administrators cannot give access without an explicit declaration that the learner is
-   an adult or has a parent's or guardian's permission. The server must refuse it, not just the form.
-2. Giving access again after it ended needs a new declaration.
-3. The declaration is stored with the access record, and nothing asks for a date of birth or a
-   guardian's details.
-4. Access given before this change has a decided outcome: a new declaration or ended access.
-
-Then match the wording to the result and remove the marker. If any check fails, do not publish the
-block. The surrounding rule that a workspace must confirm permission does not depend on this feature.
+Before wider opening, operators must review existing active legacy grants and either revoke them
+or obtain a new attested grant after confirming eligibility. Never backfill approval by inference.
+Final integrated checks, exact wording approval and deployment are still separate gates.
 
 ## Points to read closely before final approval
 
@@ -62,8 +60,7 @@ block. The surrounding rule that a workspace must confirm permission does not de
 - **What stays after access ends:** the approved email, linked Google and Telegram identifiers, booking
   requests and delivery records. No deletion period is set. Delivery records hold a hash of the email
   or chat identifier; a chat identifier is a short number, so its hash can be guessed.
-- **Terms are not shown to learners.** The sign-in screen links only the Privacy Policy, and nobody
-  accepts either page. The drafts do not claim otherwise.
+- **Learner links:** the candidate sign-in screen links both Privacy Policy and Terms. The drafts do not claim an acceptance click.
 - **Calendar guests:** the policy says Google can notify guests when a learner moves or cancels a
   lesson. Change it if the separate decision on invited events changes that.
 - **Language:** both pages are in English. The portal opens in Russian and labels the policy link as English.
