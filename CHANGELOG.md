@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.22.1] - 2026-12-29
+
+### Changed
+
+- Automated release from PR #622: fix(frontend): polish Calm Studio goals, draft review and calendar workflows (https://github.com/abocha/esl-pipeline/pull/622)
+
 ## [25.22.0] - 2026-12-29
 
 ### Changed
