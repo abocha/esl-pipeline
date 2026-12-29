@@ -1,0 +1,163 @@
+.booking-calendar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 11.5rem;
+  gap: 1.75rem;
+  min-width: 0;
+}
+.booking-calendar.booking-calendar h3 {
+  margin: 0;
+  color: inherit;
+  font-family: inherit;
+  font-size: 1rem;
+  font-weight: 650;
+  line-height: 1.4;
+}
+.bc-head {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-bottom: 0.5rem;
+}
+.booking-calendar .bc-head.bc-head h3 {
+  margin-right: auto;
+}
+.bc-head h3::first-letter,
+.bc-times h3::first-letter {
+  text-transform: uppercase;
+}
+.booking-calendar .bc-head button.bc-leaf {
+  display: grid;
+  place-items: center;
+  width: 2.5rem;
+  min-height: 2.5rem;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #195954;
+}
+.booking-calendar .bc-head button.bc-leaf:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+.bc-leaf svg {
+  width: 1.25rem;
+}
+.bc-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 0.25rem;
+  justify-items: center;
+}
+.bc-weekday {
+  padding-block: 0.35rem;
+  color: #536a7d;
+  font-size: 0.8rem;
+}
+.booking-calendar .bc-grid .bc-day.bc-day {
+  position: relative;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 2.85rem;
+  min-height: 0;
+  aspect-ratio: 1;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  color: #8496a5;
+  font-size: 0.95rem;
+  font-variant-numeric: tabular-nums;
+}
+.booking-calendar .bc-grid button.bc-day.bc-day {
+  background: #e4f1ec;
+  color: #174f4a;
+  font-weight: 700;
+}
+.booking-calendar .bc-grid button.bc-day.bc-day:hover:enabled:not([aria-pressed="true"]) {
+  background: #cbe4db;
+}
+.booking-calendar .bc-grid button.bc-day.bc-day[aria-pressed="true"] {
+  background: #195954;
+  color: white;
+}
+.bc-day:is([aria-current], [data-today])::after {
+  content: "";
+  position: absolute;
+  bottom: 14%;
+  width: 0.28rem;
+  height: 0.28rem;
+  border-radius: 50%;
+  background: currentColor;
+}
+.bc-times {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  scroll-margin-block: 1rem;
+}
+.bc-times h3 {
+  padding-block: 0.2rem 0.65rem;
+}
+.bc-list {
+  display: grid;
+  align-content: start;
+  gap: 0.5rem;
+}
+.bc-list:has(:nth-child(8)) {
+  grid-template-columns: 1fr 1fr;
+}
+.booking-calendar .bc-times .bc-list button {
+  min-height: 2.85rem;
+  color: #195954;
+  border-color: #9fc3b9;
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+.booking-calendar .bc-times .bc-list button[aria-pressed="true"] {
+  color: white;
+}
+.booking-calendar .bc-grid button.bc-day.bc-day[data-next]:not([aria-pressed="true"]) {
+  background: #f0f6f4;
+  font-weight: 550;
+}
+/* Teacher preview: starts are facts to read, not buttons, and closed days can be opened. */
+.booking-calendar ul.bc-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bc-list li {
+  padding: 0.55rem 0.25rem;
+  border-radius: 0.5rem;
+  background: #eef4f2;
+  color: #195954;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.booking-calendar .bc-grid button.bc-day.bc-day[data-empty]:not([aria-pressed="true"]) {
+  background: transparent;
+  color: #5d7184;
+  font-weight: 400;
+}
+.bc-times h3 small {
+  font-weight: 400;
+  white-space: nowrap;
+}
+@media (max-width: 760px) {
+  .booking-calendar {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.25rem;
+  }
+  .bc-times {
+    scroll-margin-bottom: calc(6rem + env(safe-area-inset-bottom));
+  }
+  .bc-times h3 {
+    padding-top: 0;
+  }
+  .bc-list,
+  .bc-list:has(:nth-child(8)) {
+    grid-template-columns: repeat(auto-fill, minmax(5.5rem, 1fr));
+  }
+}

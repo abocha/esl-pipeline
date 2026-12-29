@@ -433,7 +433,9 @@ it('reports an unknown result when the check of a lost request is rejected and u
   await screen.findByText('Lessons and homework');
   fireEvent.click(screen.getByText('Schedule'));
   await screen.findByText(/result is unknown/);
-  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Move' }).disabled).toBe(true);
+  expect((await screen.findByRole<HTMLButtonElement>('button', { name: 'Move' })).disabled).toBe(
+    true,
+  );
   fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
   await waitFor(() =>
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Move' }).disabled).toBe(false),
@@ -489,10 +491,10 @@ it('shows a booking as confirmed once the lesson exists, without a refresh', asy
     await screen.findByText(/Request received/);
     await vi.advanceTimersByTimeAsync(3500);
     expect(accepted).toBe(true);
-    expect(screen.queryByText(/You are booked/)).toBeNull();
+    expect(screen.queryByText('You are booked')).toBeNull();
     applied = true;
     await vi.advanceTimersByTimeAsync(3500);
-    expect(await screen.findByText(/You are booked for/)).toBeTruthy();
+    expect(await screen.findByText('You are booked')).toBeTruthy();
     expect(screen.queryByText(/Request received/)).toBeNull();
   } finally {
     vi.useRealTimers();
@@ -532,4 +534,133 @@ it('says a refused booking is not confirmed and lets the learner pick another ti
   } finally {
     vi.useRealTimers();
   }
+});
+
+it('confirms a move the calendar applied late, without a refresh or a second request', async () => {
+  localStorage.setItem('portal-language', 'en');
+  localStorage.setItem('portal-zone', 'Asia/Tokyo');
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const startsAt = calendar.slots[0]!;
+  let posts = 0;
+  let applied = false;
+  openPortal('/portal?tab=schedule', async (path, init) => {
+    if (path.endsWith('/home'))
+      return Response.json(
+        applied ? { ...schedule, lessons: [{ ...schedule.lessons[0], startsAt }] } : schedule,
+      );
+    if (init?.method === 'POST') {
+      posts += 1;
+      return Response.json({ state: 'pending' }, { status: 202 });
+    }
+    return Response.json(
+      posts && !applied
+        ? {
+            ...calendar,
+            lessons: [],
+            pending: [
+              {
+                id: 'move',
+                action: 'move',
+                state: 'retry_wait',
+                originalStart: calendar.lessons[0]!.startsAt,
+                startsAt,
+              },
+            ],
+          }
+        : calendar,
+    );
+  });
+  try {
+    fireEvent.click(await screen.findByRole('button', { name: 'Move' }));
+    fireEvent.click(await screen.findByRole('button', { name: '22:00' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm move' }));
+    await screen.findByText('Moving the lesson');
+    await vi.advanceTimersByTimeAsync(16_000);
+    await screen.findByText(/calendar is slower than usual/);
+    applied = true;
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(await screen.findByText('Lesson moved')).toBeTruthy();
+    expect(posts).toBe(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('books the same moment after the learner switches the time zone', async () => {
+  localStorage.setItem('portal-language', 'en');
+  localStorage.setItem('portal-zone', 'Asia/Tokyo');
+  const startsAt = '2030-03-20T16:00:00Z';
+  let sent = '';
+  openPortal('/portal?tab=schedule', async (path, init) => {
+    if (path.endsWith('/home')) return Response.json(schedule);
+    if (init?.method !== 'POST') return Response.json({ ...calendar, slots: [startsAt] });
+    sent = String(init.body);
+    return Response.json({ state: 'pending' }, { status: 202 });
+  });
+  fireEvent.click(await screen.findByRole('button', { name: '01:00' }));
+  expect(screen.getByText('Thursday 21 March at 01:00')).toBeTruthy();
+  fireEvent.change(screen.getByRole('combobox', { name: 'Time zone' }), {
+    target: { value: 'America/New_York' },
+  });
+  expect(screen.getByText('Wednesday 20 March at 12:00')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Book this time' }));
+  await screen.findByText('Request received');
+  expect(JSON.parse(sent)).toEqual({ key: expect.any(String), action: 'book', startsAt });
+});
+
+it('reads the times again when the chosen one is taken and sends the next choice as a new request', async () => {
+  localStorage.setItem('portal-language', 'en');
+  localStorage.setItem('portal-zone', 'Asia/Tokyo');
+  const writes: { key: string; startsAt: string }[] = [];
+  openPortal('/portal?tab=schedule', async (path, init) => {
+    if (path.endsWith('/home')) return Response.json({ ...home, lessons: [], materials: [] });
+    if (init?.method !== 'POST')
+      return Response.json({
+        ...calendar,
+        lessons: [],
+        slots: writes.length ? ['2030-03-20T14:00:00Z'] : calendar.slots,
+      });
+    writes.push(JSON.parse(String(init.body)));
+    return writes.length === 1
+      ? Response.json({ error: 'slot_unavailable' }, { status: 409 })
+      : Response.json({ state: 'pending' }, { status: 202 });
+  });
+  fireEvent.click(await screen.findByRole('button', { name: '22:00' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Book this time' }));
+  await screen.findByText(/no longer available/);
+  fireEvent.click(await screen.findByRole('button', { name: '23:00' }));
+  expect(screen.queryByRole('button', { name: '22:00' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Book this time' }));
+  await screen.findByText('Request received');
+  expect(writes.map((write) => write.startsAt)).toEqual([
+    calendar.slots[0],
+    '2030-03-20T14:00:00Z',
+  ]);
+  expect(writes[1]!.key).not.toBe(writes[0]!.key);
+});
+
+it('keeps a way to recover a lost request when the calendar fails after a tab return', async () => {
+  localStorage.setItem('portal-language', 'en');
+  const writes: string[] = [];
+  let down = false;
+  openPortal('/portal?tab=schedule', async (path, init) => {
+    if (path.endsWith('/home')) return Response.json(schedule);
+    if (init?.method === 'POST') {
+      writes.push(String(init.body));
+      if (writes.length === 1) throw Error('offline');
+      return Response.json({ state: 'pending' }, { status: 202 });
+    }
+    return down ? new Response(null, { status: 503 }) : Response.json(calendar);
+  });
+  fireEvent.click(await screen.findByRole('button', { name: /^\d\d:00$/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Book this time' }));
+  await screen.findByText('Check the same request');
+  down = true;
+  returnToTab();
+  const refresh = await screen.findByRole('button', { name: 'Refresh' });
+  down = false;
+  fireEvent.click(refresh);
+  fireEvent.click(await screen.findByRole('button', { name: 'Check the same request' }));
+  await screen.findByText('Request received');
+  expect(writes).toEqual([writes[0], writes[0]]);
 });

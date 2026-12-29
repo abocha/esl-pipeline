@@ -24,6 +24,7 @@ import {
   compiler,
   expandPlannedCreateOccurrences,
   lessonSlots,
+  overlapsWithBuffer,
   type PlannedCreateEvent,
   type PlannedOccurrence,
   type Rules,
@@ -566,7 +567,7 @@ export async function assertPortalLocalAdmission(
   );
   const bufferMs = rules.buffer * 60000;
   const end = start + data.duration_minutes * 60000;
-  if (local.some((b) => b.start < end + bufferMs && b.end > start - bufferMs))
+  if (local.some((b) => overlapsWithBuffer(start, end, bufferMs, b)))
     throw new CalendarError('slot_unavailable');
   if (options.enforceDailyLimit === false) return;
   const clock = compiler(timezone);
@@ -605,6 +606,8 @@ export async function checkPortalDispatch(op: CalendarOperation, provider: Calen
     1,
     conflicts(data, op.connection_id),
   );
+  const end = start + data.duration_minutes * 60000;
+  const bufferMs = rules.buffer * 60000;
   if (
     start <= Date.now() ||
     busy.some(
@@ -612,8 +615,7 @@ export async function checkPortalDispatch(op: CalendarOperation, provider: Calen
         !(data.source && b.event === data.source) &&
         !(b.event && approvedEvents.has(b.event)) &&
         !(b.recurringEventId && approvedEvents.has(b.recurringEventId)) &&
-        b.start < start + (data.duration_minutes + rules.buffer) * 60000 &&
-        b.end > start - rules.buffer * 60000,
+        overlapsWithBuffer(start, end, bufferMs, b),
     )
   )
     throw new CalendarError('slot_unavailable');

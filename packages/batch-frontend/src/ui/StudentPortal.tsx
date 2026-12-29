@@ -28,6 +28,8 @@ import { PortalBooking } from './PortalBooking';
 import { StudentAccount, StudentSignIn } from './PortalControls';
 import { LessonMaterials, PortalMaterials } from './PortalMaterials';
 import type { Home, Lesson, loadStudentPortal } from './studentPortalData';
+import { TimeZoneSelect } from './TimeZoneSelect';
+import { deviceZone } from './timeZone';
 import { useBookingAttempt } from './useBookingAttempt';
 import './StudentPortal.css';
 
@@ -190,9 +192,16 @@ function PortalNavigation({
 export function StudentPortal() {
   const contentRef = useRef<HTMLDivElement>(null);
   const [reserved, setReserved] = useState(0);
+  const [rechecking, setRechecking] = useState(false);
   const { lessonId } = useParams();
   const state = useLoaderData<typeof loadStudentPortal>();
   const booking = useBookingAttempt(state);
+  // Every access check starts the booking screen afresh, so no calendar outlives a learner switch.
+  const [load, setLoad] = useState({ state, count: 0 });
+  if (load.state !== state) {
+    setLoad({ state, count: load.count + 1 });
+    setRechecking(false);
+  }
   const location = useLocation();
   const navigation = useNavigation();
   const { revalidate, state: validation } = useRevalidator();
@@ -200,15 +209,21 @@ export function StudentPortal() {
   const [logoutState, setLogoutState] = useState<'idle' | 'pending' | 'error'>('idle');
   const busy =
     navigation.state === 'loading' || validation === 'loading' || logoutState === 'pending';
+  // On returning to the tab, hide the screen until access is confirmed. A reload that follows the
+  // learner's own request keeps it in place.
+  const hidden = rechecking && validation === 'loading';
   const pendingPath = navigation.location?.pathname;
   const locale = en ? 'en-GB' : 'ru-RU';
-  const device = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const [zones] = useState(() => Intl.supportedValuesOf('timeZone'));
   const [zone, setZone] = useState(() => {
     const saved = localStorage.getItem('portal-zone');
     return saved && zones.includes(saved) ? saved : '';
   });
-  const timeZone = zone || device;
+  const timeZone = zone || deviceZone();
+  function changeZone(next: string) {
+    setZone(next);
+    localStorage.setItem('portal-zone', next);
+  }
   const date = new Intl.DateTimeFormat(locale, { dateStyle: 'long', timeStyle: 'short', timeZone });
   const dayKey = new Intl.DateTimeFormat('sv-SE', { timeZone });
   const label = (l: Lesson) => date.format(new Date(l.startsAt));
@@ -284,6 +299,7 @@ export function StudentPortal() {
     const check = () => {
       if (document.visibilityState === 'visible') {
         setReserved(contentRef.current?.offsetHeight ?? 0);
+        setRechecking(true);
         void revalidate();
       }
     };
@@ -319,16 +335,14 @@ export function StudentPortal() {
     if (!items.length)
       return (
         <p className="sp-empty">
-          {view === 'schedule'
-            ? copy('Нет предстоящих уроков.', 'No upcoming lessons.')
-            : day
-              ? copy(
-                  'В этот день уроков по выбранному фильтру нет.',
-                  'No matching lessons on this date.',
-                )
-              : onlyHomework
-                ? copy('Опубликованных заданий пока нет.', 'No published homework yet.')
-                : copy('Уроков пока нет.', 'No lessons yet.')}
+          {day
+            ? copy(
+                'В этот день уроков по выбранному фильтру нет.',
+                'No matching lessons on this date.',
+              )
+            : onlyHomework
+              ? copy('Опубликованных заданий пока нет.', 'No published homework yet.')
+              : copy('Уроков пока нет.', 'No lessons yet.')}
         </p>
       );
     return (
@@ -487,13 +501,16 @@ export function StudentPortal() {
         return (
           <>
             <h1>{tabs.schedule}</h1>
-            <section>
-              <Link className="sp-inline" to="/portal?tab=settings">
-                {timeZone} <ChevronRight size={16} aria-hidden="true" />
-              </Link>
-              {list(upcoming())}
-            </section>
-            <PortalBooking key={location.key} booking={booking} en={en} zone={timeZone} />
+            <PortalBooking
+              key={`${location.key} ${load.count}`}
+              booking={booking}
+              en={en}
+              zone={timeZone}
+              zoneChoice={zone}
+              onZone={changeZone}
+              status={statusOf}
+              sheets={sheets}
+            />
           </>
         );
       case 'materials':
@@ -524,24 +541,8 @@ export function StudentPortal() {
               </label>
               <label>
                 {copy('Часовой пояс', 'Time zone')}
-                <select
-                  value={zone}
-                  onChange={(e) => {
-                    setZone(e.target.value);
-                    localStorage.setItem('portal-zone', e.target.value);
-                  }}
-                >
-                  <option value="">{copy('Автоматически', 'Automatic')}</option>
-                  {zones.map((z) => (
-                    <option key={z}>{z}</option>
-                  ))}
-                </select>
+                <TimeZoneSelect en={en} value={zone} onChange={changeZone} />
               </label>
-              {!zone && (
-                <small>
-                  {copy('Часовой пояс устройства', 'Device time zone')} · {device}
-                </small>
-              )}
               <small>
                 {copy(
                   'Эти настройки сохраняются в этом браузере.',
@@ -549,7 +550,7 @@ export function StudentPortal() {
                 )}
               </small>
             </section>
-            <StudentAccount key={location.key} en={en} />
+            <StudentAccount key={`${location.key} ${load.count}`} en={en} />
           </>
         );
       case 'payments':
@@ -647,16 +648,12 @@ export function StudentPortal() {
           <PortalNavigation active={active} labels={tabs} en={en} />
           <div
             ref={contentRef}
-            style={validation === 'loading' ? { minHeight: reserved } : undefined}
+            style={hidden ? { minHeight: reserved } : undefined}
             key={lessonId ?? view}
             className="sp-content"
             aria-busy={busy}
           >
-            {validation === 'loading' ? (
-              <p role="status">{copy('Загрузка…', 'Loading…')}</p>
-            ) : (
-              content(state)
-            )}
+            {hidden ? <p role="status">{copy('Загрузка…', 'Loading…')}</p> : content(state)}
           </div>
         </div>
       )}

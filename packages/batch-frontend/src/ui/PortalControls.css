@@ -73,54 +73,13 @@
   background: #fbf1e4;
   color: #74470f;
 }
-.student-portal .sp-choice,
-.student-portal .sp-days {
+.student-portal .sp-choice {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 0.5rem;
   min-width: 0;
-}
-.student-portal .sp-choice {
   margin: 0.4rem 0;
-}
-.student-portal .sp-choice > strong,
-.student-portal .sp-choice > h2 {
-  margin-right: auto;
-}
-.student-portal :is(.sp-confirm, .sp-times) {
-  scroll-margin-block: 1rem;
-}
-@media (max-width: 760px) {
-  .student-portal :is(.sp-confirm, .sp-times) {
-    scroll-margin-bottom: calc(6rem + env(safe-area-inset-bottom));
-  }
-}
-@media (max-width: 520px) {
-  .student-portal .sp-change > strong {
-    flex-basis: 100%;
-  }
-}
-.student-portal .sp-days {
-  overflow-x: auto;
-  flex-wrap: nowrap;
-  padding: 0.3rem 0 0.6rem;
-  scrollbar-width: thin;
-}
-/* Run to the card's edge, so that a cut-off day shows there are more. */
-@media (max-width: 760px) {
-  .student-portal .sp-days {
-    margin-right: calc(-1 * clamp(1rem, 4vw, 1.65rem));
-  }
-}
-@media (min-width: 761px) {
-  .student-portal .sp-days {
-    flex-wrap: wrap;
-  }
-}
-.student-portal .sp-days button {
-  flex-shrink: 0;
-  font-size: 0.93rem;
 }
 .student-portal .sp-controls input[type="checkbox"] {
   accent-color: #195954;
@@ -130,4 +89,206 @@
 }
 .student-portal .sp-booking {
   grid-template-columns: minmax(0, 1fr);
+}
+.student-portal .sp-upcoming ul {
+  margin: 0;
+}
+.student-portal .sp-upcoming li:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+.student-portal .sp-upcoming time {
+  display: inline-block;
+}
+.student-portal .sp-upcoming time::first-letter {
+  text-transform: uppercase;
+}
+.student-portal .sp-upcoming li > :first-child {
+  margin-right: auto;
+}
+.student-portal .sp-upcoming li > :is([role], .sp-row-confirm) {
+  flex-basis: 100%;
+}
+.sp-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.student-portal .sp-row-confirm {
+  display: grid;
+  gap: 0.75rem;
+  padding: 0.9rem 1rem;
+  border-radius: 0.75rem;
+  background: #f1f5f8;
+}
+.student-portal .sp-controls .sp-quiet {
+  justify-self: start;
+  padding-inline: 0;
+  border: 0;
+  background: transparent;
+  color: #164c7d;
+}
+.student-portal .sp-controls .sp-quiet:hover {
+  background: transparent;
+  text-decoration: underline;
+}
+.sp-row-wait {
+  min-height: 2.55rem;
+}
+.sp-booking-head,
+.sp-moving {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem 1rem;
+  scroll-margin-block: 1rem;
+}
+.sp-booking-head h2:focus {
+  outline: none;
+}
+.sp-booking-head span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: #536a7d;
+  font-size: 0.9rem;
+}
+.sp-moving {
+  padding: 0.6rem 1rem;
+  border-radius: 0.75rem;
+  background: #f1f5f8;
+}
+.student-portal .sp-zone {
+  display: grid;
+  gap: 0.3rem;
+  margin-top: 1rem;
+}
+.student-portal .sp-zone select {
+  appearance: auto;
+  width: 100%;
+  min-height: 2.75rem;
+}
+.student-portal .sp-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1.5rem;
+  padding-top: 1rem;
+  border-top: 1px solid #dee5ec;
+  scroll-margin-block: 1rem;
+}
+.sp-confirm > p {
+  flex: 1 1 16rem;
+}
+.sp-confirm strong,
+.sp-request strong {
+  display: inline-block;
+}
+.sp-confirm strong::first-letter,
+.sp-request strong::first-letter {
+  text-transform: uppercase;
+}
+:is(.sp-confirm, .sp-request) p > :is(s, .sp-from) {
+  display: block;
+}
+:is(.sp-confirm, .sp-request) p > span {
+  white-space: nowrap;
+}
+:is(.sp-confirm, .sp-request) p > :is(span, s) {
+  color: #536a7d;
+  font-size: 0.9rem;
+}
+.student-portal .sp-controls .sp-confirm .sp-action {
+  min-height: 2.85rem;
+  padding-inline: 1.4rem;
+}
+.student-portal .sp-controls .sp-request {
+  display: flex;
+  gap: 0.9rem;
+  padding: 1.1rem;
+  border-radius: 0.75rem;
+  background: #f1f5f8;
+  color: inherit;
+  scroll-margin-block: 1rem;
+}
+.student-portal .sp-controls .sp-request[data-state="confirmed"] {
+  background: #edf6f2;
+}
+.student-portal .sp-controls .sp-request[data-state="uncertain"] {
+  background: #fbf1e4;
+}
+.sp-request > svg {
+  flex: none;
+  color: #195954;
+}
+.sp-request[data-state="uncertain"] > svg {
+  color: #74470f;
+}
+.sp-request > div {
+  min-width: 0;
+}
+.student-portal .sp-request h3 {
+  margin: 0 0 0.2rem;
+}
+.student-portal .sp-request button {
+  margin-top: 0.9rem;
+}
+/* The lesson's row already gives the time. */
+.sp-upcoming li .sp-request p {
+  display: none;
+}
+.sp-refusal {
+  display: grid;
+  gap: 0.75rem;
+  justify-items: start;
+}
+.student-portal .sp-controls .sp-checking {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  min-height: 24rem;
+  background: none;
+  color: #536a7d;
+}
+.student-portal .sp-rules {
+  color: #536a7d;
+  font-size: 0.9rem;
+}
+.sp-rules summary {
+  width: fit-content;
+  padding-block: 0.4rem;
+  cursor: pointer;
+}
+.student-portal .sp-rules ul {
+  margin: 0.3rem 0 0;
+  padding-left: 1.15rem;
+  list-style: disc;
+}
+.student-portal .sp-rules li {
+  display: list-item;
+  padding: 0.15rem 0;
+  border: 0;
+}
+@media (max-width: 760px) {
+  .student-portal :is(.sp-confirm, .sp-request, .sp-row-confirm) {
+    scroll-margin-bottom: calc(6rem + env(safe-area-inset-bottom));
+  }
+}
+@media (max-width: 520px) {
+  .student-portal .sp-confirm .sp-action {
+    width: 100%;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :is(.sp-checking, .sp-request[data-state="waiting"]) > svg {
+    animation: sp-turn 1.1s linear infinite;
+  }
+}
+@keyframes sp-turn {
+  to {
+    transform: rotate(1turn);
+  }
 }

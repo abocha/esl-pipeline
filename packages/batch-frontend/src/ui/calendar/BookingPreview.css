@@ -1,0 +1,58 @@
+.booking-preview {
+  min-width: 0;
+  padding: 0 16px;
+  border: 1px solid var(--cs-border);
+  border-radius: 8px;
+  background: var(--cs-surface);
+}
+.booking-preview > summary {
+  padding: 12px 0;
+  color: var(--cs-action);
+  font-weight: 600;
+  cursor: pointer;
+}
+.booking-preview > summary svg {
+  vertical-align: text-bottom;
+  margin-inline: 4px;
+}
+.booking-preview[open] {
+  padding-bottom: 16px;
+}
+.booking-preview__body,
+.booking-preview__why,
+.booking-preview__body label {
+  display: grid;
+  align-content: start;
+  min-width: 0;
+  gap: 10px;
+}
+.booking-preview__body {
+  margin-top: 16px;
+  gap: 16px 32px;
+}
+.booking-preview__body label {
+  margin-top: 16px;
+}
+.booking-preview__body select {
+  width: 100%;
+  appearance: auto;
+}
+.booking-preview__why {
+  padding-top: 12px;
+  border-top: 1px solid var(--cs-border);
+}
+@container (max-width: 560px) {
+  .booking-preview .booking-calendar {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container (min-width: 860px) {
+  .booking-preview__body {
+    grid-template-columns: minmax(0, 36rem) minmax(0, 1fr);
+  }
+  .booking-preview__why {
+    padding: 0 0 0 24px;
+    border-top: 0;
+    border-left: 1px solid var(--cs-border);
+  }
+}

@@ -84,9 +84,14 @@ attempt, email retries have their own 23-hour limit.
   set weekly hours, days off or different hours on a date, and booking rules, then save them once:
   learners cannot book before the first save. The settings apply to all eligible learners.
   In the student's Overview, explicitly allow that learner to book. The workspace clock defines
-  civil dates; the learner sees times in their own clock. For a date,
-  **Closed** replaces the weekly hours with none and **Different hours** replaces them with the
-  entered open windows; removing the date brings the weekly hours back. A window crossing an ambiguous DST transition is skipped.
+  civil dates; the learner sees times in their own clock. Candidate booking starts use fixed
+  30-minute increments anchored to local civil `:00`/`:30` in the workspace timezone, independent of
+  lesson length and gap, and each lesson must fit fully within the open window (for example,
+  `16:10–21:00` with a 50-minute lesson offers `16:30` through `20:00`). The configured gap applies
+  around actual busy events and pending reservations rather than shifting the empty grid. For a
+  date, **Closed** replaces the weekly hours with none and **Different hours** replaces them with
+  the entered open windows; removing the date brings the weekly hours back. A window crossing an
+  ambiguous DST transition is skipped.
 - Add other readable calendars under the same settings only if their busy times should block slots.
   The lesson calendar is always checked and is the only place ESL writes. The connected Google
   account must be able to list events on each selected source; a free/busy-only ACL is insufficient

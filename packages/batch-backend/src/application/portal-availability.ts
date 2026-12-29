@@ -253,8 +253,15 @@ export const defaultRules: Rules = {
   noShowCharge: true,
 };
 export type Busy = { start: number; end: number; event?: string; recurringEventId?: string };
+export const defaultBookingIncrementMinutes = 30;
 export const withinNotice = (start: number, now: number, hours: number) =>
   start > now && start - now >= hours * hour;
+export const overlapsWithBuffer = (
+  start: number,
+  end: number,
+  bufferMs: number,
+  busy: Pick<Busy, 'start' | 'end'>,
+) => busy.start < end + bufferMs && busy.end > start - bufferMs;
 export function compiler(timezone: string) {
   const date = new Intl.DateTimeFormat('sv-SE', { timeZone: timezone });
   const time = new Intl.DateTimeFormat('en-GB', {
@@ -264,6 +271,9 @@ export function compiler(timezone: string) {
     hourCycle: 'h23',
   });
   return { date: (t: number) => date.format(t), time: (t: number) => time.format(t) };
+}
+function wallMinutes(value: string) {
+  return Number(value.slice(0, 2)) * 60 + Number(value.slice(3, 5));
 }
 export function lessonSlots(
   rules: Rules,
@@ -282,6 +292,8 @@ export function lessonSlots(
   }
   const found = new Set<string>();
   const buffer = rules.buffer * minute;
+  const durationMs = duration * minute;
+  const step = defaultBookingIncrementMinutes;
   for (let delta = 0; delta < rules.horizon; delta++) {
     const d = new Date(midnight + delta * day),
       date = d.toISOString().slice(0, 10);
@@ -302,16 +314,16 @@ export function lessonSlots(
           continue;
         throw error;
       }
+      const startMin = wallMinutes(range.start);
+      const endMin = wallMinutes(range.end);
       // A transition inside a window can otherwise offer the same wall time twice.
-      if (
-        end - start !==
-        Date.parse(date + 'T' + range.end + ':00Z') - Date.parse(date + 'T' + range.start + ':00Z')
-      )
-        continue;
-      for (let t = start; t + duration * minute <= end; t += (duration + rules.buffer) * minute) {
+      if (end - start !== (endMin - startMin) * minute) continue;
+      // Anchor candidate starts to local civil :00/:30 independent of lesson duration and buffer.
+      const firstSlotMin = Math.ceil(startMin / step) * step;
+      for (let slotMin = firstSlotMin; slotMin + duration <= endMin; slotMin += step) {
+        const t = start + (slotMin - startMin) * minute;
         if (!withinNotice(t, now, rules.notice)) continue;
-        if (busy.some((b) => b.start < t + duration * minute + buffer && b.end > t - buffer))
-          continue;
+        if (busy.some((b) => overlapsWithBuffer(t, t + durationMs, buffer, b))) continue;
         found.add(new Date(t).toISOString());
       }
     }
@@ -321,13 +333,23 @@ export function lessonSlots(
 
 const busyDate = z.iso.date();
 export const providerInstant = z.iso.datetime({ offset: true });
-function eventBoundary(value: GoogleCalendarEvent['start'], timezone: string) {
+function eventBoundary(
+  value: GoogleCalendarEvent['start'],
+  timezone: string,
+  edge: 'start' | 'end',
+) {
   if (
     value?.date !== undefined &&
     value.dateTime === undefined &&
     busyDate.safeParse(value.date).success
-  )
-    return resolveCalendarWallTime(value.date, '00:00', timezone).getTime();
+  ) {
+    // Around a midnight DST gap or fold, widen [start, end) fail-safely so an all-day busy event
+    // never drops availability to unknown or leaves a busy hour open.
+    const candidates = resolveOccurrenceStarts(value.date, '00:00', timezone);
+    const boundary = edge === 'start' ? candidates[0] : candidates.at(-1);
+    if (boundary !== undefined && Number.isFinite(boundary)) return boundary;
+    throw new CalendarError('calendar_busy_unknown', 503);
+  }
   if (
     value?.dateTime !== undefined &&
     value.date === undefined &&
@@ -365,11 +387,11 @@ export async function calendarBusy(
         const zone = result.timeZone ?? (calendar ? undefined : timezone);
         if (
           (item.start?.date !== undefined) !== (item.end?.date !== undefined) ||
-          (item.start?.date && !zone)
+          (item.start?.date && (!zone || !(item.end!.date! > item.start.date)))
         )
           throw new CalendarError('calendar_busy_unknown', 503);
-        const start = eventBoundary(item.start, zone ?? 'UTC'),
-          end = eventBoundary(item.end, zone ?? 'UTC');
+        const start = eventBoundary(item.start, zone ?? 'UTC', 'start'),
+          end = eventBoundary(item.end, zone ?? 'UTC', 'end');
         if (!(end > start)) throw new CalendarError('calendar_busy_unknown', 503);
         // Only the original occurrence on the lesson calendar can be excluded during a move.
         busy.push(

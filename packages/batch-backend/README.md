@@ -1248,6 +1248,24 @@ separate switches. Calendar settings hold workspace-wide booking policy; the lea
 The lesson calendar is the only writable source; configured readable calendars contribute only availability. An incomplete read never produces bookable slots.
 See [controlled rollout and sanitized Telegram diagnosis](../../docs/operations/learner-pilot.md).
 
+Learner booking availability (`GET /api/student/booking`, `POST /api/student/booking`, ESL-172)
+uses a fixed default 30-minute booking grid anchored to local civil `:00` and `:30` in the
+teacher's workspace timezone (`defaultBookingIncrementMinutes = 30`), independent of lesson
+`duration` and `buffer`. Each offered slot must start at or after the window's start time and fit
+its full lesson duration within the open window (for example, a `16:10–21:00` window with a 50-minute
+lesson offers `16:30, 17:00, ..., 20:00`, never `16:10` or `20:30`). Non-hour UTC offsets anchor to
+local civil `:00`/`:30` rather than UTC, date overrides replace weekly windows with the same grid,
+and windows crossing a DST transition remain skipped. `buffer` applies exclusively as an exclusion
+margin around actual busy intervals (provider events, local lessons, pending portal claims, and
+planned teacher creates), omitting the learner's own event/lesson during a move. Request/response
+DTOs, `ruleSchema`, and `portal_booking_rules` storage are unchanged (no migration and no
+`policy_version` bump), so ESL-170/ESL-171 UI consumers keep the same HTTP contract while receiving
+denser, potentially overlapping 30-minute candidate starts in `slots`. Already-accepted pending or
+needs-review bookings on older off-grid times (such as `17:10`) continue to replay idempotently,
+reconcile, and dispatch through the worker using the shared overlap-plus-buffer check without
+re-validating the new `:00`/`:30` grid. The frontend offline sandbox mirror (`freeSlots` in
+`packages/batch-frontend/src/dev/offline/calendar.ts`) uses the same half-hour candidate grid.
+
 The portal reads timetable, lesson history, linked worksheets and billing in one session-scoped
 query. The lesson route loads only verified confirmed transcript text and rechecks authorization
 after storage access. Archiving preserves these reads. A revoked enrollment invalidates even an
