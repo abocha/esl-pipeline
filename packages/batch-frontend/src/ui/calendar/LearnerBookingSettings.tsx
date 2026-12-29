@@ -7,7 +7,7 @@ import { dateInputInTimezone } from '../../utils/scheduling-time';
 import { timezoneName } from '../../utils/timezones';
 import { focusOnMount } from '../system/focusOnMount';
 import { ProductButton } from '../system/ProductButton';
-import { shortCalendarList } from './calendar-status';
+import { hasBookingHours, shortCalendarList } from './calendar-status';
 import './LearnerBookingSettings.css';
 
 type Range = { start: string; end: string };
@@ -24,7 +24,7 @@ type Rules = {
   lateCharge: boolean;
   noShowCharge: boolean;
 };
-type Policy = {
+export type Policy = {
   rules: Rules;
   version: string | null;
   timezone: string;
@@ -320,8 +320,12 @@ export function LearnerBookingSettings({
           void loadChoices();
       })
       .catch((error) => {
-        if (!ctrl.signal.aborted && ![403, 404].includes(error?.response?.status))
-          setProblem('Could not load learner booking settings. Reload the page to try again.');
+        if (ctrl.signal.aborted || error?.response?.status === 403) return;
+        setProblem(
+          error?.response?.status === 404
+            ? 'Learner booking is unavailable for this workspace.'
+            : 'Could not load learner booking settings. Reload the page to try again.',
+        );
       });
     return () => ctrl.abort();
   }, [path, accept, loadChoices, checkCalendarsOnOpen]);
@@ -489,9 +493,14 @@ export function LearnerBookingSettings({
       }}
     >
       <p className="booking-muted">
-        For learners whose Overview allows booking. Times are in {timezoneName(timezone)}.{' '}
-        {timezoneAction}
+        Allow each learner to book in Students → Overview → Learner portal. Times are in{' '}
+        {timezoneName(timezone)}. {timezoneAction}
       </p>
+      {version !== null && !saved && edits === 'none' && !hasBookingHours(loaded.rules, today) && (
+        <p className="booking-notice">
+          No open hours. Add weekly hours or open a specific date to offer lessons.
+        </p>
+      )}
       {reviewing ? (
         <p className="booking-notice" role="alert">
           The lesson calendar changed. Check the calendars below and save, so learners can book
@@ -663,13 +672,18 @@ export function LearnerBookingSettings({
               role={problem ? 'alert' : 'status'}
             >
               {problem ||
-                (saved
-                  ? 'Booking settings saved.'
-                  : edits === 'unsaved'
-                    ? (obstacle ?? 'Unsaved changes')
-                    : version === null
-                      ? 'Learners cannot book until you save these settings.'
-                      : '')}
+                (saved ? (
+                  <>
+                    <span>Booking settings saved.</span>
+                    {!hasBookingHours(loaded.rules, today) && ' No open hours for learners.'}
+                  </>
+                ) : edits === 'unsaved' ? (
+                  (obstacle ?? 'Unsaved changes')
+                ) : version === null ? (
+                  'Learners cannot book until you save these settings.'
+                ) : (
+                  ''
+                ))}
             </p>
             {edits === 'unsaved' ? (
               <ProductButton

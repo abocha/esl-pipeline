@@ -15,12 +15,13 @@ import { processQueueJob } from '../application/process-queue-job.js';
 import { reconcileExpiredShareAttempts } from '../application/reconcile-share-publication.js';
 import { loadBatchBackendEnv } from '../bootstrap/env.js';
 import { loadConfig } from '../config/env.js';
+import { deleteExpiredPairings } from '../domain/portal-access.js';
 import { enableRedisJobEventBridge } from '../infrastructure/job-event-redis-bridge.js';
 import { runMigrationsIfConfigured } from '../infrastructure/migrations.js';
 import { createJobWorker } from '../infrastructure/queue-bullmq.js';
 import { reportWorkerReady } from '../infrastructure/worker-readiness.js';
 
-const SHARE_SWEEP_INTERVAL_MS = 30_000;
+const SWEEP_INTERVAL_MS = 30_000;
 
 async function getLogger() {
   const { logger } = await import('../infrastructure/logger.js');
@@ -87,13 +88,25 @@ export async function startWorker(): Promise<void> {
       sweepingShares = false;
     }
   };
-  void reconcileExpiredShares();
-  const shareSweep = setInterval(() => void reconcileExpiredShares(), SHARE_SWEEP_INTERVAL_MS);
-  shareSweep.unref();
+  // Runs whatever the learner switches are, so turning the portal off does not keep these rows.
+  const removeExpiredPairings = () =>
+    deleteExpiredPairings().catch((error: unknown) => {
+      logger.error(error as Error, {
+        component: 'worker',
+        message: 'Failed to remove expired Telegram pairings',
+      });
+    });
+  const sweep = () => {
+    void reconcileExpiredShares();
+    void removeExpiredPairings();
+  };
+  sweep();
+  const sweepTimer = setInterval(sweep, SWEEP_INTERVAL_MS);
+  sweepTimer.unref();
 
   const shutdown = async (signal: string) => {
     logger.info(`Shutting down worker (${signal})`, { component: 'worker' });
-    clearInterval(shareSweep);
+    clearInterval(sweepTimer);
     try {
       await emailDispatcher?.close();
       await calendarDispatcher.close();

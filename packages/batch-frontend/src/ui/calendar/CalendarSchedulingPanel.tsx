@@ -6,6 +6,7 @@ import { Link } from 'react-router-dom';
 import type {
   CalendarConnectionStatusDto,
   CalendarIssueDto,
+  CalendarLearnerBookingConflictDto,
   CalendarOperationReviewDto,
   CalendarSchedulingStatusDto,
   CalendarSelectionDto,
@@ -53,6 +54,7 @@ import {
   calendarLessonPath,
   calendarStateLabel,
   calendarSyncRunning,
+  parseLearnerBookingConflict,
 } from './calendar-status';
 import { type BookingEdits, LearnerBookingSettings } from './LearnerBookingSettings';
 import './CalendarSchedulingPanel.css';
@@ -64,6 +66,11 @@ interface SavedSetup {
   key: string;
   request: CalendarSetupRequestDto;
   setupId?: string;
+}
+interface PendingOverlap {
+  confirmationToken: string;
+  conflicts: CalendarLearnerBookingConflictDto[];
+  updated: boolean;
 }
 interface Props {
   workspaceId: string;
@@ -168,12 +175,14 @@ export function CalendarSchedulingPanel({
   const draftTimezone = useRef(normalizeTimezone(timezone));
   const [saved, setSaved] = useState<SavedSetup | null>(null);
   const [setup, setSetup] = useState<CalendarSetupDto | null>(null);
+  const [pendingOverlap, setPendingOverlap] = useState<PendingOverlap | null>(null);
   // The request this panel submitted or already showed unfinished; its result is worth reading.
   const followedSetup = useRef<string | undefined>(undefined);
   const forgetSetup = useCallback(() => {
     localStorage.removeItem(storageKey);
     setSaved(null);
     setSetup(null);
+    setPendingOverlap(null);
   }, [storageKey]);
   const [review, setReview] = useState<CalendarOperationReviewDto | null>(null);
   const [unlinked, setUnlinked] = useState<CalendarUnlinkedEventDto[]>([]);
@@ -200,6 +209,7 @@ export function CalendarSchedulingPanel({
   useEffect(() => setTitle(null), [studentId]);
   useEffect(() => {
     setSetup(null);
+    setPendingOverlap(null);
     succeeded.current = '';
     ledgerVersion.current = undefined;
     try {
@@ -300,11 +310,12 @@ export function CalendarSchedulingPanel({
     await run(() => requestCalendarSync(workspaceId));
     setRequestingSync(false);
   };
-  const submit = async () => {
+  const submit = async (overlapConfirmation?: string) => {
     if (!saved && draftTimezone.current !== normalizeTimezone(timezone)) {
       // Keep entered wall times, but require review before interpreting them in a
       // changed workspace clock. Captured requests always retain their own clock.
       draftTimezone.current = normalizeTimezone(timezone);
+      setPendingOverlap(null);
       throw new Error(
         'Tutor timezone changed. Review the lesson times and create the setup again.',
       );
@@ -312,7 +323,13 @@ export function CalendarSchedulingPanel({
     // Persist before network admission. A timeout/reload must reuse the immutable request.
     const intent = saved ?? {
       key: crypto.randomUUID(),
-      request: { title, timezone, sendInvitation: Boolean(recipient) && sendInvitation, slots },
+      request: {
+        title,
+        timezone,
+        sendInvitation: Boolean(recipient) && sendInvitation,
+        slots,
+        ...(overlapConfirmation ? { overlapConfirmation } : {}),
+      },
     };
     localStorage.setItem(storageKey, JSON.stringify(intent));
     setSaved(intent);
@@ -321,33 +338,51 @@ export function CalendarSchedulingPanel({
       const persisted = { ...intent, setupId: result.id };
       localStorage.setItem(storageKey, JSON.stringify(persisted));
       followedSetup.current = result.id;
+      setPendingOverlap(null);
       setSaved(persisted);
       setSetup(result);
     } catch (cause) {
-      if (
-        !intent.setupId &&
-        isAxiosError(cause) &&
-        cause.response?.data?.error === 'workspace_timezone_changed'
-      ) {
-        // The backend definitively rejected fresh admission: no accepted operation
-        // exists. Every other failure retains the immutable request and key.
-        localStorage.removeItem(storageKey);
-        setSaved(null);
-        setSetup(null);
-        setTitle(intent.request.title);
-        setSlots(intent.request.slots);
-        setSendInvitation(Boolean(intent.request.sendInvitation));
-        const refreshedSettings = await workspace.refreshSettings();
-        draftTimezone.current = normalizeTimezone(refreshedSettings?.timezone ?? timezone);
-        throw new Error(
-          'Tutor timezone changed. Review the lesson times and create the setup again.',
-        );
+      if (!intent.setupId) {
+        const conflict = parseLearnerBookingConflict(cause);
+        if (conflict) {
+          // Fresh admission was definitively rejected before any setup row was saved.
+          localStorage.removeItem(storageKey);
+          setSaved(null);
+          setSetup(null);
+          setTitle(intent.request.title);
+          setSlots(intent.request.slots);
+          setSendInvitation(Boolean(intent.request.sendInvitation));
+          setPendingOverlap({
+            confirmationToken: conflict.confirmationToken,
+            conflicts: conflict.conflicts,
+            updated: Boolean(overlapConfirmation),
+          });
+          return;
+        }
+        if (isAxiosError(cause) && cause.response?.data?.error === 'workspace_timezone_changed') {
+          // The backend definitively rejected fresh admission: no accepted operation
+          // exists. Every other failure retains the immutable request and key.
+          localStorage.removeItem(storageKey);
+          setSaved(null);
+          setSetup(null);
+          setPendingOverlap(null);
+          setTitle(intent.request.title);
+          setSlots(intent.request.slots);
+          setSendInvitation(Boolean(intent.request.sendInvitation));
+          const refreshedSettings = await workspace.refreshSettings();
+          draftTimezone.current = normalizeTimezone(refreshedSettings?.timezone ?? timezone);
+          throw new Error(
+            'Tutor timezone changed. Review the lesson times and create the setup again.',
+          );
+        }
       }
       throw cause;
     }
   };
-  const updateSlot = (index: number, patch: Partial<CalendarSlotDto>) =>
+  const updateSlot = (index: number, patch: Partial<CalendarSlotDto>) => {
+    setPendingOverlap(null);
     setSlots((current) => current.map((slot, i) => (i === index ? { ...slot, ...patch } : slot)));
+  };
   const [expanded, setExpanded] = useState(
     () => presentationActive && (routeHash ?? window.location.hash) === '#teaching-calendar',
   );
@@ -360,6 +395,7 @@ export function CalendarSchedulingPanel({
     forgetSetup();
   };
   const closeDrawer = () => {
+    setPendingOverlap(null);
     if (studioV2 && setup && allCreated(setup)) scheduleAnother();
     if (scheduling) {
       scheduling.onClose();
@@ -468,37 +504,42 @@ export function CalendarSchedulingPanel({
       onOpenLesson={openLesson}
     />
   );
-  const operationActions = (op: CalendarSetupDto['operations'][number]) => (
-    <>
-      {op.eventUrl ? (
-        <a href={op.eventUrl} target="_blank" rel="noreferrer">
-          Open in Google
-        </a>
-      ) : null}
-      {['needs_review', 'retry_wait'].includes(op.state) ? (
-        <button
-          className="calendar-button"
-          type="button"
-          disabled={busy}
-          onClick={() => void run(() => retryCalendarOperation(workspaceId, op.id))}
-        >
-          Retry row {(op.slotIndex ?? 0) + 1}
-        </button>
-      ) : null}
-      {connection?.canManage && ['needs_review', 'retry_wait'].includes(op.state) ? (
-        <button
-          className="calendar-button"
-          type="button"
-          disabled={busy}
-          onClick={() =>
-            void run(async () => setReview(await reviewCalendarOperation(workspaceId, op.id)))
-          }
-        >
-          Review row {(op.slotIndex ?? 0) + 1} for adoption
-        </button>
-      ) : null}
-    </>
-  );
+  const operationActions = (op: CalendarSetupDto['operations'][number]) => {
+    // A rejected request is closed: only a new setup with corrected details can succeed.
+    const repeatable =
+      op.errorCode !== 'write_rejected' && ['needs_review', 'retry_wait'].includes(op.state);
+    return (
+      <>
+        {op.eventUrl ? (
+          <a href={op.eventUrl} target="_blank" rel="noreferrer">
+            Open in Google
+          </a>
+        ) : null}
+        {repeatable ? (
+          <button
+            className="calendar-button"
+            type="button"
+            disabled={busy}
+            onClick={() => void run(() => retryCalendarOperation(workspaceId, op.id))}
+          >
+            Retry row {(op.slotIndex ?? 0) + 1}
+          </button>
+        ) : null}
+        {connection?.canManage && repeatable ? (
+          <button
+            className="calendar-button"
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              void run(async () => setReview(await reviewCalendarOperation(workspaceId, op.id)))
+            }
+          >
+            Review row {(op.slotIndex ?? 0) + 1} for adoption
+          </button>
+        ) : null}
+      </>
+    );
+  };
   const calendarActions =
     studioV2 && canLink && studentId ? (
       <div className="calendar-v2-actions" role="group" aria-label="Calendar actions">
@@ -805,6 +846,67 @@ export function CalendarSchedulingPanel({
       )}
       {studentId && !linking ? (
         <>
+          {!saved && pendingOverlap ? (
+            <div
+              className="calendar-notice calendar-overlap-warning"
+              role="region"
+              aria-label="Learner booking conflict"
+            >
+              <strong>
+                {pendingOverlap.conflicts.length === 1
+                  ? 'Overlaps a learner booking'
+                  : `Overlaps ${pendingOverlap.conflicts.length} learner bookings`}
+              </strong>
+              <p>
+                {pendingOverlap.updated
+                  ? 'Learner bookings changed while you were reviewing. Confirm the updated overlap to schedule anyway.'
+                  : 'Scheduling anyway keeps the learner’s existing booking unchanged.'}
+              </p>
+              <ul className="calendar-overlap-list">
+                {pendingOverlap.conflicts.map((conflict, index) => (
+                  <li
+                    key={`${conflict.slotIndex}:${conflict.bookingStartsAt}:${conflict.studentName}:${index}`}
+                  >
+                    <strong>{conflict.studentName}</strong>
+                    <span>
+                      {slots.length > 1 ? `Row ${conflict.slotIndex + 1} · ` : ''}
+                      {formatTutorTime(conflict.bookingStartsAt, timezone)} –{' '}
+                      {formatTutorTime(conflict.bookingEndsAt, timezone, {
+                        hour: 'numeric',
+                        minute: '2-digit',
+                      })}{' '}
+                      ·{' '}
+                      {conflict.bookingKind === 'confirmed'
+                        ? 'Confirmed booking'
+                        : 'Booking in progress'}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              <div className="calendar-actions">
+                <button
+                  className={
+                    studioV2
+                      ? 'product-button product-button--primary'
+                      : 'calendar-button calendar-button-primary'
+                  }
+                  type="button"
+                  disabled={busy || !connected || !connection?.canSchedule}
+                  onClick={() => void run(() => submit(pendingOverlap.confirmationToken))}
+                >
+                  Schedule anyway
+                </button>
+                <button
+                  className={studioV2 ? 'product-button product-button--quiet' : 'calendar-button'}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setPendingOverlap(null)}
+                >
+                  Change time
+                </button>
+              </div>
+            </div>
+          ) : null}
           {!saved && studioV2 && canSchedule ? (
             <LessonScheduleForm
               slots={slots}
@@ -815,13 +917,23 @@ export function CalendarSchedulingPanel({
               emailUnsaved={recipient.trim() !== savedRecipient}
               sendInvitation={sendInvitation}
               busy={busy}
-              onSlotsChange={setSlots}
-              onTitleChange={setTitle}
+              onSlotsChange={(nextSlots) => {
+                setPendingOverlap(null);
+                setSlots(nextSlots);
+              }}
+              onTitleChange={(nextTitle) => {
+                setPendingOverlap(null);
+                setTitle(nextTitle);
+              }}
               onRecipientChange={(value) => {
+                setPendingOverlap(null);
                 setRecipient(value);
                 setSendInvitation(Boolean(value));
               }}
-              onSendInvitationChange={setSendInvitation}
+              onSendInvitationChange={(nextSend) => {
+                setPendingOverlap(null);
+                setSendInvitation(nextSend);
+              }}
               onSubmit={() =>
                 void run(async () => {
                   // Google invites the saved address, so a failed save must stop the request.
@@ -857,6 +969,7 @@ export function CalendarSchedulingPanel({
                     value={recipient}
                     disabled={Boolean(saved)}
                     onChange={(event) => {
+                      setPendingOverlap(null);
                       setRecipient(event.target.value);
                       setSendInvitation(Boolean(event.target.value));
                     }}
@@ -884,7 +997,7 @@ export function CalendarSchedulingPanel({
                 className="calendar-lesson-form"
                 onSubmit={(event) => {
                   event.preventDefault();
-                  void run(submit);
+                  void run(() => submit());
                 }}
               >
                 <div className="calendar-section-heading">
@@ -906,7 +1019,10 @@ export function CalendarSchedulingPanel({
                       required
                       maxLength={200}
                       value={title}
-                      onChange={(event) => setTitle(event.target.value)}
+                      onChange={(event) => {
+                        setPendingOverlap(null);
+                        setTitle(event.target.value);
+                      }}
                     />
                   </label>
                   {!studioV2 && (
@@ -919,7 +1035,10 @@ export function CalendarSchedulingPanel({
                       type="checkbox"
                       checked={Boolean(recipient) && sendInvitation}
                       disabled={!recipient}
-                      onChange={(event) => setSendInvitation(event.target.checked)}
+                      onChange={(event) => {
+                        setPendingOverlap(null);
+                        setSendInvitation(event.target.checked);
+                      }}
                     />
                     Send invitation
                     {recipient ? ` to ${recipient}` : ' (add a student email to invite)'}
@@ -936,9 +1055,10 @@ export function CalendarSchedulingPanel({
                           <button
                             className="calendar-button"
                             type="button"
-                            onClick={() =>
-                              setSlots((current) => current.filter((_, i) => i !== index))
-                            }
+                            onClick={() => {
+                              setPendingOverlap(null);
+                              setSlots((current) => current.filter((_, i) => i !== index));
+                            }}
                           >
                             Remove row {index + 1}
                           </button>
@@ -1027,7 +1147,8 @@ export function CalendarSchedulingPanel({
                     className="calendar-button"
                     type="button"
                     disabled={slots.length >= 20}
-                    onClick={() =>
+                    onClick={() => {
+                      setPendingOverlap(null);
                       setSlots((current) => [
                         ...current,
                         {
@@ -1037,8 +1158,8 @@ export function CalendarSchedulingPanel({
                           startDate: dateInputInTimezone(new Date(), timezone),
                           durationMinutes: defaultDurationMinutes,
                         },
-                      ])
-                    }
+                      ]);
+                    }}
                   >
                     Add weekly row
                   </button>
@@ -1072,7 +1193,7 @@ export function CalendarSchedulingPanel({
                     className="product-button product-button--primary"
                     type="button"
                     disabled={busy || !connected || !connection?.canSchedule}
-                    onClick={() => void run(submit)}
+                    onClick={() => void run(() => submit())}
                   >
                     Retry submitted setup
                   </button>
@@ -1189,7 +1310,7 @@ export function CalendarSchedulingPanel({
                     className="calendar-button calendar-button-primary"
                     type="button"
                     disabled={busy || !connected || !connection?.canSchedule}
-                    onClick={() => void run(submit)}
+                    onClick={() => void run(() => submit())}
                   >
                     Retry submitted setup
                   </button>

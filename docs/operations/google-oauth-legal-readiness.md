@@ -23,6 +23,15 @@ Google branding publication, audience publication or scope verification. The aut
 handoff includes commit, push, PR and merge after required CI passes; deployment and Google Cloud
 mutations remain outside this task.
 
+The maintainer approved the exact learner portal revisions of both pages on 29 December 2026
+after reviewing the final drafts in the private operator conversation. The candidate carries
+29 December 2026 as intended effective date (adjust if deployment occurs later). The approved
+[Privacy Policy](../../deploy/landing/privacy/index.html) and
+[Terms of Service](../../deploy/landing/terms/index.html) are staged for the next separately
+authorized release; they are not yet publicly deployed. Approval of text is not approval of
+production changes or broad learner access. See the [learner rollout gates](learner-pilot.md).
+No legal sufficiency claim or acceptance mechanism is invented.
+
 ## Public URLs and hosting
 
 | Purpose              | Production URL                                             |

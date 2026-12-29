@@ -9,6 +9,8 @@
   margin: 0;
 }
 .student-portal .sp-controls h3 {
+  color: inherit;
+  font-family: inherit;
   font-size: 1.03rem;
   margin: 0.5rem 0;
 }
@@ -67,6 +69,10 @@
   padding: 0.8rem;
   border-radius: 0.6rem;
 }
+.student-portal .sp-controls .sp-unconfirmed[role="status"] {
+  background: #fbf1e4;
+  color: #74470f;
+}
 .student-portal .sp-choice,
 .student-portal .sp-days {
   display: flex;
@@ -82,11 +88,35 @@
 .student-portal .sp-choice > h2 {
   margin-right: auto;
 }
+.student-portal :is(.sp-confirm, .sp-times) {
+  scroll-margin-block: 1rem;
+}
+@media (max-width: 760px) {
+  .student-portal :is(.sp-confirm, .sp-times) {
+    scroll-margin-bottom: calc(6rem + env(safe-area-inset-bottom));
+  }
+}
+@media (max-width: 520px) {
+  .student-portal .sp-change > strong {
+    flex-basis: 100%;
+  }
+}
 .student-portal .sp-days {
   overflow-x: auto;
   flex-wrap: nowrap;
   padding: 0.3rem 0 0.6rem;
   scrollbar-width: thin;
+}
+/* Run to the card's edge, so that a cut-off day shows there are more. */
+@media (max-width: 760px) {
+  .student-portal .sp-days {
+    margin-right: calc(-1 * clamp(1rem, 4vw, 1.65rem));
+  }
+}
+@media (min-width: 761px) {
+  .student-portal .sp-days {
+    flex-wrap: wrap;
+  }
 }
 .student-portal .sp-days button {
   flex-shrink: 0;

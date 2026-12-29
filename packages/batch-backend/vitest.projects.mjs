@@ -53,6 +53,7 @@ const workerFiles = [
   'integration.ioredis-v6-runtime.test.ts',
   'integration.student-memory-pacing-delay.test.ts',
   'integration.assignment-share-recovery.redis.test.ts',
+  'integration.learner-pairing-limits.redis.test.ts',
   'infrastructure.transcribe-queue.redis.integration.test.ts',
   'integration.transcription-execution-worker.redis.test.ts',
 ];

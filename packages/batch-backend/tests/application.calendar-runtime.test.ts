@@ -35,6 +35,7 @@ import { defaultRules } from '../src/application/portal-availability.js';
 import { bookingView, submitBooking } from '../src/application/portal-booking.js';
 import { readPortalPolicy, savePortalPolicy } from '../src/application/portal-booking-settings.js';
 import { dispatchBookingNotice } from '../src/application/portal-notices.js';
+import { dismissLearnerRequest, readLearnerRequests } from '../src/application/portal-requests.js';
 import { getStudentActivity } from '../src/application/student-activity.js';
 import {
   getStudentLesson,
@@ -731,6 +732,854 @@ describePg('Calendar durable runtime with PostgreSQL and a controlled provider',
     );
     await dispatchCalendarWork(provider, 4);
     expect(f.cancel).toHaveBeenCalledExactlyOnceWith(connection, expect.any(String), id, 'v1');
+  });
+
+  it('revalidates local admission on retry and adopt for unwritten portal operations while preserving GET-first recovery', async ({
+    onTestFinished,
+  }) => {
+    onTestFinished(() => {
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+    });
+    vi.stubEnv('STUDENT_PORTAL_ENABLED', 'true');
+    vi.stubEnv('STUDENT_BOOKING_ENABLED', 'true');
+    vi.stubEnv('STUDENT_BOOKING_NOTICES_ENABLED', 'true');
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime('2030-01-06T00:00:00Z');
+
+    const studentB = randomUUID();
+    await q("INSERT INTO students(id,student,workspace_id) VALUES($1,'Learner B',$2)", [
+      studentB,
+      workspace,
+    ]);
+    const login = async (id: string) => {
+      const token = portalToken();
+      const email = `${id}@example.test`;
+      await q(
+        'INSERT INTO student_portal_enrollments(student_id,workspace_id,email,booking_enabled,schedule_notifications) VALUES($1,$2,$3,true,true)',
+        [id, workspace, email],
+      );
+      await portalStore.startSession({ subject: id, email, googleControlsMailbox: true }, token);
+      return token;
+    };
+    const tokenA = await login(student);
+    const tokenB = await login(studentB);
+    await q('INSERT INTO portal_booking_rules(workspace_id,approved_by,rules) VALUES($1,$2,$3)', [
+      workspace,
+      owner,
+      {
+        ...defaultRules,
+        limit: 1,
+        horizon: 7,
+        weekly: Array.from({ length: 7 }, (_, weekday) => ({
+          weekday,
+          start: '09:00',
+          end: '17:00',
+        })),
+      },
+    ]);
+
+    const f = providerFixture();
+    let failBusy = false;
+    const move = vi.fn(
+      async (
+        _c: string,
+        _g: string,
+        id: string,
+        _version: string,
+        patch: Record<string, unknown>,
+      ) => {
+        const updated = confirmed({ ...f.events.get(id), ...patch }, { etag: 'v2' });
+        f.events.set(id, updated);
+        return updated;
+      },
+    );
+    const provider: CalendarProvider = {
+      ...f.provider,
+      move,
+      busyEvents: async () => {
+        if (failBusy) throw new GoogleCalendarError('provider_unavailable', false);
+        return { items: [...f.events.values()] };
+      },
+    };
+
+    // Day 1 (2030-01-07, Asia/Bangkok +07:00): Learner A claims 09:00, then busy read fails pre-write.
+    const day1_09 = '2030-01-07T02:00:00.000Z';
+    const day1_13 = '2030-01-07T06:00:00.000Z';
+    const day1_15 = '2030-01-07T08:00:00.000Z';
+    const day2_09 = '2030-01-08T02:00:00.000Z';
+    const day2_13 = '2030-01-08T06:00:00.000Z';
+
+    const reqA = await submitBooking(
+      tokenA,
+      { action: 'book', key: randomUUID(), startsAt: day1_09 },
+      provider,
+    );
+    const opAId = (
+      await q('SELECT operation_id FROM portal_booking_requests WHERE id=$1', [reqA.id])
+    ).rows[0].operation_id as string;
+
+    failBusy = true;
+    await dispatchCalendarWork(provider, 1);
+    const failedA = await opFor(opAId);
+    expect(failedA.state).toBe('needs_review');
+    expect(failedA.write_attempted_at).toBeNull();
+    expect(f.insert).toHaveBeenCalledTimes(0);
+
+    // Calendar read recovers; Learner B books 13:00 on the same day (limit=1) and succeeds.
+    failBusy = false;
+    const reqB = await submitBooking(
+      tokenB,
+      { action: 'book', key: randomUUID(), startsAt: day1_13 },
+      provider,
+    );
+    expect(reqB.state).toBe('pending');
+    await dispatchCalendarWork(provider, 4);
+    expect(f.insert).toHaveBeenCalledTimes(1);
+    expect(
+      (await q('SELECT id FROM student_lessons WHERE workspace_id=$1', [workspace])).rowCount,
+    ).toBe(1);
+    expect(
+      (
+        await q(
+          'SELECT n.request_id FROM portal_booking_notices n JOIN portal_booking_requests r ON r.id=n.request_id JOIN calendar_operations o ON o.id=r.operation_id WHERE o.workspace_id=$1',
+          [workspace],
+        )
+      ).rowCount,
+    ).toBe(1);
+
+    // Owner retry and adopt of unwritten op A must fail closed with slot_unavailable (no cap bypass).
+    await expect(retryCalendarOperation(workspace, owner, opAId)).rejects.toMatchObject({
+      code: 'slot_unavailable',
+    });
+    const reviewedA = await reviewCalendarOperation(workspace, owner, opAId);
+    await expect(
+      adoptCalendarOperation(workspace, owner, opAId, reviewedA.requestHash),
+    ).rejects.toMatchObject({ code: 'slot_unavailable' });
+    expect((await opFor(opAId)).state).toBe('needs_review');
+    expect(f.insert).toHaveBeenCalledTimes(1);
+
+    // Same-day move retry with limit=1 must exclude own lesson + own op and succeed.
+    const lessonB = (await bookingView(tokenB, undefined, provider)).lessons[0]!;
+    const reqSameDayMove = await submitBooking(
+      tokenB,
+      {
+        action: 'move',
+        key: randomUUID(),
+        lessonId: lessonB.id,
+        expectedStartsAt: lessonB.startsAt,
+        startsAt: day1_15,
+      },
+      provider,
+    );
+    const sameDayMoveOpId = (
+      await q('SELECT operation_id FROM portal_booking_requests WHERE id=$1', [reqSameDayMove.id])
+    ).rows[0].operation_id as string;
+    failBusy = true;
+    await dispatchCalendarWork(provider, 1);
+    expect((await opFor(sameDayMoveOpId)).state).toBe('needs_review');
+    expect((await opFor(sameDayMoveOpId)).write_attempted_at).toBeNull();
+    failBusy = false;
+    await retryCalendarOperation(workspace, owner, sameDayMoveOpId);
+    await dispatchCalendarWork(provider, 4);
+    expect((await opFor(sameDayMoveOpId)).state).toBe('succeeded');
+    expect(move).toHaveBeenCalledTimes(1);
+
+    // Cross-day move retry into a day that later filled up must reject with slot_unavailable.
+    const movedLessonB = (await bookingView(tokenB, undefined, provider)).lessons[0]!;
+    const reqCrossDayMove = await submitBooking(
+      tokenB,
+      {
+        action: 'move',
+        key: randomUUID(),
+        lessonId: movedLessonB.id,
+        expectedStartsAt: movedLessonB.startsAt,
+        startsAt: day2_13,
+      },
+      provider,
+    );
+    const crossDayMoveOpId = (
+      await q('SELECT operation_id FROM portal_booking_requests WHERE id=$1', [reqCrossDayMove.id])
+    ).rows[0].operation_id as string;
+    failBusy = true;
+    await dispatchCalendarWork(provider, 1);
+    expect((await opFor(crossDayMoveOpId)).state).toBe('needs_review');
+    failBusy = false;
+
+    // Learner A takes day 2 (limit=1), blocking B's cross-day move retry.
+    const reqADay2 = await submitBooking(
+      tokenA,
+      { action: 'book', key: randomUUID(), startsAt: day2_09 },
+      provider,
+    );
+    await dispatchCalendarWork(provider, 4);
+    expect(reqADay2.state).toBe('pending');
+    expect(f.insert).toHaveBeenCalledTimes(2);
+    await expect(retryCalendarOperation(workspace, owner, crossDayMoveOpId)).rejects.toMatchObject({
+      code: 'slot_unavailable',
+    });
+
+    // Once day 1 frees up (cancel B's lesson), retrying A's unwritten op excludes itself and succeeds.
+    await submitBooking(
+      tokenB,
+      {
+        action: 'cancel',
+        key: randomUUID(),
+        lessonId: movedLessonB.id,
+        expectedStartsAt: movedLessonB.startsAt,
+      },
+      provider,
+    );
+    await dispatchCalendarWork(provider, 4);
+    await retryCalendarOperation(workspace, owner, opAId);
+    await dispatchCalendarWork(provider, 4);
+    expect((await opFor(opAId)).state).toBe('succeeded');
+    expect(f.insert).toHaveBeenCalledTimes(3);
+
+    // GET-first recovery remains allowed when write_attempted_at IS NOT NULL (even on a full day),
+    // while a write that never landed on Google Calendar still fails closed before a second insert.
+    const day3_09 = '2030-01-09T02:00:00.000Z';
+    const day3_13 = '2030-01-09T06:00:00.000Z';
+    const reqLost = await submitBooking(
+      tokenA,
+      { action: 'book', key: randomUUID(), startsAt: day3_09 },
+      provider,
+    );
+    const opLostId = (
+      await q('SELECT operation_id FROM portal_booking_requests WHERE id=$1', [reqLost.id])
+    ).rows[0].operation_id as string;
+    f.insert.mockImplementationOnce(async (_c, _g, event) => {
+      // Simulate lost reply where provider event exists with mismatched boundary -> needs_review.
+      const created = confirmed(event, {
+        end: { dateTime: new Date(Date.parse(day3_09) + 30 * 60000).toISOString() },
+      });
+      f.events.set(created.id, created);
+      throw new GoogleCalendarError('provider_unavailable', true);
+    });
+    await dispatchCalendarWork(provider, 1);
+    await q('UPDATE calendar_operations SET due_at=now() WHERE id=$1', [opLostId]);
+    await dispatchCalendarWork(provider, 1);
+    expect((await opFor(opLostId)).state).toBe('needs_review');
+    expect((await opFor(opLostId)).write_attempted_at).not.toBeNull();
+
+    // Fix the provider event boundary and add another local lesson on day 3 so limit=1 is full;
+    // retry must still recover via GET without a second insert.
+    const lostEventId = (await opFor(opLostId)).provider_event_id!;
+    const lostEvent = f.events.get(lostEventId)!;
+    f.events.set(lostEventId, {
+      ...lostEvent,
+      end: { dateTime: new Date(Date.parse(day3_09) + 50 * 60000).toISOString() },
+    });
+    await q(
+      `INSERT INTO student_lessons(id,student_id,workspace_id,starts_at,timezone,duration_minutes,status,consumes_credit,planned_charge)
+       VALUES($1,$2,$3,$4,'Asia/Bangkok',50,'scheduled',false,true)`,
+      [randomUUID(), studentB, workspace, day3_13],
+    );
+    const insertsBeforeRecovery = f.insert.mock.calls.length;
+    await retryCalendarOperation(workspace, owner, opLostId);
+    await dispatchCalendarWork(provider, 1);
+    expect((await opFor(opLostId)).state).toBe('succeeded');
+    expect(f.insert).toHaveBeenCalledTimes(insertsBeforeRecovery);
+
+    // If write_attempted_at IS NOT NULL but provider.get returns null (write never landed) on a full day,
+    // the pre-write admission gate blocks a new insert with slot_unavailable.
+    const day4_09 = '2030-01-10T02:00:00.000Z';
+    const day4_13 = '2030-01-10T06:00:00.000Z';
+    const reqNeverLanded = await submitBooking(
+      tokenA,
+      { action: 'book', key: randomUUID(), startsAt: day4_09 },
+      provider,
+    );
+    const opNeverLandedId = (
+      await q('SELECT operation_id FROM portal_booking_requests WHERE id=$1', [reqNeverLanded.id])
+    ).rows[0].operation_id as string;
+    f.insert.mockImplementationOnce(async () => {
+      throw new GoogleCalendarError('provider_unavailable', false);
+    });
+    await dispatchCalendarWork(provider, 1);
+    expect((await opFor(opNeverLandedId)).state).toBe('needs_review');
+    expect((await opFor(opNeverLandedId)).write_attempted_at).not.toBeNull();
+    await q(
+      `INSERT INTO student_lessons(id,student_id,workspace_id,starts_at,timezone,duration_minutes,status,consumes_credit,planned_charge)
+       VALUES($1,$2,$3,$4,'Asia/Bangkok',50,'scheduled',false,true)`,
+      [randomUUID(), studentB, workspace, day4_13],
+    );
+    const insertsBeforeBlockedRetry = f.insert.mock.calls.length;
+    await retryCalendarOperation(workspace, owner, opNeverLandedId);
+    await dispatchCalendarWork(provider, 1);
+    expect((await opFor(opNeverLandedId)).state).toBe('needs_review');
+    expect((await opFor(opNeverLandedId)).error_code).toBe('slot_unavailable');
+    expect(f.insert).toHaveBeenCalledTimes(insertsBeforeBlockedRetry);
+  });
+
+  async function bookingWorld(limit: number) {
+    vi.stubEnv('STUDENT_PORTAL_ENABLED', 'true');
+    vi.stubEnv('STUDENT_BOOKING_ENABLED', 'true');
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime('2030-01-06T00:00:00Z');
+    const second = randomUUID();
+    await q("INSERT INTO students(id,student,workspace_id) VALUES($1,'Learner B',$2)", [
+      second,
+      workspace,
+    ]);
+    const login = async (id: string) => {
+      const token = portalToken();
+      const email = `${id}@example.test`;
+      await q(
+        'INSERT INTO student_portal_enrollments(student_id,workspace_id,email,booking_enabled,schedule_notifications) VALUES($1,$2,$3,true,true)',
+        [id, workspace, email],
+      );
+      await portalStore.startSession({ subject: id, email, googleControlsMailbox: true }, token);
+      return token;
+    };
+    const a = await login(student);
+    const b = await login(second);
+    const weekly = Array.from({ length: 7 }, (_, weekday) => ({
+      weekday,
+      start: '09:00',
+      end: '17:00',
+    }));
+    await q('INSERT INTO portal_booking_rules(workspace_id,approved_by,rules) VALUES($1,$2,$3)', [
+      workspace,
+      owner,
+      { ...defaultRules, limit, horizon: 21, weekly },
+    ]);
+    const f = providerFixture();
+    const move = vi.fn(
+      async (_c: string, _g: string, id: string, _v: string, patch: Record<string, unknown>) => {
+        const updated = confirmed({ ...f.events.get(id), ...patch }, { etag: 'v2' });
+        f.events.set(id, updated);
+        return updated;
+      },
+    );
+    const provider: CalendarProvider = {
+      ...f.provider,
+      move,
+      busyEvents: async () => ({ items: [...f.events.values()] }),
+    };
+    const operationId = async (requestId: string): Promise<string> =>
+      (await q('SELECT operation_id FROM portal_booking_requests WHERE id=$1', [requestId])).rows[0]
+        .operation_id;
+    const book = async (token: string, startsAt: string) =>
+      operationId(
+        (await submitBooking(token, { action: 'book', key: randomUUID(), startsAt }, provider)).id,
+      );
+    const moveOwnLesson = async (token: string, startsAt: string) => {
+      const lesson = (await bookingView(token, undefined, provider)).lessons[0]!;
+      const action = {
+        action: 'move' as const,
+        key: randomUUID(),
+        lessonId: lesson.id,
+        expectedStartsAt: lesson.startsAt,
+        startsAt,
+      };
+      return operationId((await submitBooking(token, action, provider)).id);
+    };
+    const slots = async (token: string) => (await bookingView(token, undefined, provider)).slots;
+    const creditEvents = async () =>
+      (
+        await q('SELECT 1 FROM student_credit_events WHERE student_id=ANY($1::uuid[])', [
+          [student, second],
+        ])
+      ).rowCount;
+    return { f, move, provider, a, b, book, moveOwnLesson, slots, creditEvents };
+  }
+  const at = (day: number, hour: number) =>
+    new Date(Date.UTC(2030, 0, day, hour - 7)).toISOString();
+
+  it('counts a lesson and its pending same-day move once while blocking both times', async ({
+    onTestFinished,
+  }) => {
+    onTestFinished(() => {
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+    });
+    const w = await bookingWorld(2);
+    await w.book(w.a, at(7, 9));
+    await dispatchCalendarWork(w.provider, 8);
+    const moveId = await w.moveOwnLesson(w.a, at(7, 15));
+    const offered = await w.slots(w.b);
+    expect(offered).toContain(at(7, 13));
+    expect(offered).not.toContain(at(7, 9));
+    expect(offered).not.toContain(at(7, 15));
+    const bookId = await w.book(w.b, at(7, 13));
+    // The worker writes the create first, with the move still pending.
+    await dispatchCalendarWork(w.provider, 8);
+    expect((await opFor(bookId)).state).toBe('succeeded');
+    expect((await opFor(moveId)).state).toBe('succeeded');
+    expect(w.f.insert).toHaveBeenCalledTimes(2);
+    expect(w.move).toHaveBeenCalledTimes(1);
+    expect(await w.creditEvents()).toBe(0);
+  });
+
+  it('holds capacity on both days of a pending cross-day move', async ({ onTestFinished }) => {
+    onTestFinished(() => {
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+    });
+    const w = await bookingWorld(1);
+    await w.book(w.a, at(7, 9));
+    await dispatchCalendarWork(w.provider, 8);
+    const moveId = await w.moveOwnLesson(w.a, at(8, 15));
+    const offered = await w.slots(w.b);
+    expect(offered).not.toContain(at(7, 13));
+    expect(offered).not.toContain(at(8, 13));
+    await dispatchCalendarWork(w.provider, 8);
+    expect((await opFor(moveId)).state).toBe('succeeded');
+    const after = await w.slots(w.b);
+    expect(after).toContain(at(7, 13));
+    expect(after).not.toContain(at(8, 13));
+  });
+
+  it('counts a projected move with a lost reply once and recovers it by GET', async ({
+    onTestFinished,
+  }) => {
+    onTestFinished(() => {
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+    });
+    const w = await bookingWorld(2);
+    await w.book(w.a, at(7, 9));
+    await dispatchCalendarWork(w.provider, 8);
+    const moveId = await w.moveOwnLesson(w.a, at(7, 15));
+    w.move.mockImplementationOnce(async (_c, _g, id, _v, patch) => {
+      w.f.events.set(id, confirmed({ ...w.f.events.get(id), ...patch }, { etag: 'v2' }));
+      throw new GoogleCalendarError('provider_unavailable', true);
+    });
+    await dispatchCalendarWork(w.provider, 1);
+    await q(
+      'UPDATE calendar_schedule_bindings SET next_projection_at=now() WHERE workspace_id=$1',
+      [workspace],
+    );
+    await dispatchCalendarWork(w.provider, 8);
+    expect((await opFor(moveId)).state).toBe('retry_wait');
+    expect((await bookingView(w.a, undefined, w.provider)).lessons).toEqual([]);
+    expect(await w.slots(w.b)).toContain(at(7, 13));
+    const bookId = await w.book(w.b, at(7, 13));
+    await dispatchCalendarWork(w.provider, 8);
+    expect((await opFor(bookId)).state).toBe('succeeded');
+    await q('UPDATE calendar_operations SET due_at=now() WHERE id=$1', [moveId]);
+    await dispatchCalendarWork(w.provider, 8);
+    expect((await opFor(moveId)).state).toBe('succeeded');
+    expect(w.move).toHaveBeenCalledTimes(1);
+    expect(w.f.insert).toHaveBeenCalledTimes(2);
+    expect(await w.creditEvents()).toBe(0);
+  });
+
+  it('releases a teacher series or learner move only when its first write was definitely rejected', async ({
+    onTestFinished,
+  }) => {
+    onTestFinished(() => {
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+    });
+    const w = await bookingWorld(8);
+    const rejected = () => new GoogleCalendarError('invalid_request', false, true);
+    const series = async (key: string, localTime: string) =>
+      (
+        await createCalendarSetup(workspace, student, member, key, {
+          title: 'Series',
+          timezone: 'Asia/Bangkok',
+          sendInvitation: false,
+          slots: [
+            {
+              kind: 'weekly',
+              weekday: 1,
+              startDate: '2030-01-07',
+              localTime,
+              durationMinutes: 50,
+            },
+          ],
+        })
+      ).operations[0]!.id;
+
+    const refused = await series('refused', '11:00');
+    w.f.insert.mockImplementationOnce(async () => {
+      throw rejected();
+    });
+    await dispatchCalendarWork(w.provider, 1);
+    const closed = {
+      state: 'needs_review',
+      error_code: 'write_rejected',
+      write_attempted_at: null,
+    };
+    expect(await opFor(refused)).toMatchObject(closed);
+    // The same immutable request can neither be retried nor adopted, so it never reserves again.
+    await expect(retryCalendarOperation(workspace, member, refused)).rejects.toMatchObject({
+      code: 'operation_not_retryable',
+    });
+    const review = await reviewCalendarOperation(workspace, owner, refused);
+    await expect(
+      adoptCalendarOperation(workspace, owner, refused, review.requestHash),
+    ).rejects.toMatchObject({ code: 'operation_not_retryable' });
+    expect(await opFor(refused)).toMatchObject({ ...closed, adopted_by: null });
+    expect(await w.slots(w.b)).toEqual(expect.arrayContaining([at(7, 11), at(21, 11)]));
+
+    // A corrected setup is a new request and warns about whoever took the time meanwhile.
+    await w.book(w.b, at(14, 11));
+    await expect(series('corrected', '11:00')).rejects.toMatchObject({
+      code: 'learner_booking_conflict',
+    });
+    await dispatchCalendarWork(w.provider, 8);
+
+    // An earlier unanswered attempt keeps protection, even if a later one is refused.
+    const unknown = await series('unknown', '12:00');
+    w.f.insert.mockImplementationOnce(async () => {
+      throw new GoogleCalendarError('provider_unavailable', true);
+    });
+    await dispatchCalendarWork(w.provider, 1);
+    await q('UPDATE calendar_operations SET due_at=now() WHERE id=$1', [unknown]);
+    w.f.insert.mockImplementationOnce(async () => {
+      throw rejected();
+    });
+    await dispatchCalendarWork(w.provider, 1);
+    expect((await opFor(unknown)).state).toBe('needs_review');
+    expect((await opFor(unknown)).write_attempted_at).not.toBeNull();
+    expect(await w.slots(w.b)).not.toContain(at(21, 12));
+
+    // So does an error that does not prove the write was refused.
+    const vague = await series('vague', '14:00');
+    w.f.insert.mockImplementationOnce(async () => {
+      throw new GoogleCalendarError('invalid_request');
+    });
+    await dispatchCalendarWork(w.provider, 1);
+    expect((await opFor(vague)).write_attempted_at).not.toBeNull();
+    expect(await w.slots(w.b)).not.toContain(at(21, 14));
+
+    // A landed write with a lost reply is read back, never inserted again.
+    const landed = await series('landed', '16:00');
+    w.f.insert.mockImplementationOnce(async (_c, _g, event) => {
+      w.f.events.set(String(event.id), confirmed(event));
+      throw new GoogleCalendarError('provider_unavailable', true);
+    });
+    await dispatchCalendarWork(w.provider, 1);
+    const inserts = w.f.insert.mock.calls.length;
+    await q('UPDATE calendar_operations SET due_at=now() WHERE id=$1', [landed]);
+    await dispatchCalendarWork(w.provider, 1);
+    expect((await opFor(landed)).state).toBe('succeeded');
+    expect(w.f.insert).toHaveBeenCalledTimes(inserts);
+
+    await w.book(w.a, at(8, 9));
+    await dispatchCalendarWork(w.provider, 8);
+    const moveId = await w.moveOwnLesson(w.a, at(8, 15));
+    w.move.mockImplementationOnce(async () => {
+      throw rejected();
+    });
+    await dispatchCalendarWork(w.provider, 8);
+    expect(await opFor(moveId)).toMatchObject({
+      state: 'needs_review',
+      error_code: 'write_rejected',
+      write_attempted_at: null,
+    });
+    await expect(retryCalendarOperation(workspace, owner, moveId)).rejects.toMatchObject({
+      code: 'operation_not_retryable',
+    });
+    const offered = await w.slots(w.b);
+    expect(offered).toContain(at(8, 15));
+    expect(offered).not.toContain(at(8, 9));
+    expect(w.move).toHaveBeenCalledTimes(1);
+
+    // The learner's refused booking and move are dismissed, then asked for afresh.
+    w.f.insert.mockImplementationOnce(async () => {
+      throw rejected();
+    });
+    const bookId = await w.book(w.b, at(9, 9));
+    await dispatchCalendarWork(w.provider, 8);
+    const { requests } = await readLearnerRequests(workspace, owner);
+    for (const operationId of [moveId, bookId]) {
+      const request = requests.find((item) => item.operationId === operationId)!;
+      expect(request).toMatchObject({
+        errorCode: 'write_rejected',
+        canDismiss: true,
+        canRetry: false,
+      });
+      await dismissLearnerRequest(workspace, owner, request.id);
+    }
+    expect((await readLearnerRequests(workspace, owner)).requests).toEqual([]);
+    const freshMove = await w.moveOwnLesson(w.a, at(8, 15));
+    const freshBook = await w.book(w.b, at(9, 9));
+    await dispatchCalendarWork(w.provider, 8);
+    expect((await opFor(freshMove)).state).toBe('succeeded');
+    expect((await opFor(freshBook)).state).toBe('succeeded');
+
+    // A stored generic 400 is not proof of an unwritten rejection and keeps its retry.
+    await q("UPDATE calendar_operations SET error_code='invalid_request' WHERE id=$1", [unknown]);
+    await retryCalendarOperation(workspace, member, unknown);
+    expect((await opFor(unknown)).state).toBe('pending');
+    expect(await w.creditEvents()).toBe(0);
+  });
+
+  it('blocks later weekly teacher series occurrences and yields on simultaneous teacher-learner claim', async ({
+    onTestFinished,
+  }) => {
+    onTestFinished(() => {
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+    });
+    vi.stubEnv('STUDENT_PORTAL_ENABLED', 'true');
+    vi.stubEnv('STUDENT_BOOKING_ENABLED', 'true');
+    vi.stubEnv('STUDENT_BOOKING_NOTICES_ENABLED', 'true');
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime('2030-01-06T00:00:00Z');
+
+    const learnerId = randomUUID();
+    await q("INSERT INTO students(id,student,workspace_id) VALUES($1,'Portal learner',$2)", [
+      learnerId,
+      workspace,
+    ]);
+    const token = portalToken();
+    const email = `${learnerId}@example.test`;
+    await q(
+      'INSERT INTO student_portal_enrollments(student_id,workspace_id,email,booking_enabled,schedule_notifications) VALUES($1,$2,$3,true,true)',
+      [learnerId, workspace, email],
+    );
+    await portalStore.startSession(
+      { subject: learnerId, email, googleControlsMailbox: true },
+      token,
+    );
+    const rules = {
+      ...defaultRules,
+      limit: 2,
+      horizon: 21,
+      weekly: [{ weekday: 1, start: '09:00', end: '17:00' }],
+    };
+    await q('INSERT INTO portal_booking_rules(workspace_id,approved_by,rules) VALUES($1,$2,$3)', [
+      workspace,
+      owner,
+      rules,
+    ]);
+
+    const f = providerFixture();
+    const provider: CalendarProvider = {
+      ...f.provider,
+      busyEvents: async () => ({ items: [...f.events.values()] }),
+    };
+
+    // Teacher queues weekly Monday 11:00 covering T (Jan 7) and T+7 (Jan 14), ending before T+14 (Jan 21).
+    const setup = await createCalendarSetup(workspace, student, member, 'teacher-weekly-t7', {
+      title: 'Weekly lesson',
+      timezone: 'Asia/Bangkok',
+      sendInvitation: false,
+      slots: [
+        {
+          kind: 'weekly',
+          weekday: 1,
+          startDate: '2030-01-07',
+          endDate: '2030-01-14',
+          localTime: '11:00',
+          durationMinutes: 50,
+        },
+      ],
+    });
+    const teacherOpId = setup.operations[0]!.id;
+    const t0 = '2030-01-07T04:00:00.000Z';
+    const t7 = '2030-01-14T04:00:00.000Z';
+    const t7OtherHour = '2030-01-14T06:00:00.000Z';
+    const t14 = '2030-01-21T04:00:00.000Z';
+
+    // 1. While teacher create is pending, T and T+7 are blocked while T+14 (after UNTIL) stays open.
+    const viewPending = await bookingView(token, undefined, provider);
+    expect(viewPending.slots).not.toContain(t0);
+    expect(viewPending.slots).not.toContain(t7);
+    expect(viewPending.slots).toContain(t14);
+    await expect(
+      submitBooking(token, { action: 'book', key: randomUUID(), startsAt: t7 }, provider),
+    ).rejects.toMatchObject({ code: 'slot_unavailable' });
+
+    // 2. While teacher create is needs_review with write_attempted_at set, T+7 remains blocked.
+    await q(
+      "UPDATE calendar_operations SET state='needs_review',write_attempted_at=now() WHERE id=$1",
+      [teacherOpId],
+    );
+    expect((await bookingView(token, undefined, provider)).slots).not.toContain(t7);
+
+    // 3. After teacher create succeeds but BEFORE refresh projects the series (projected_until IS NULL),
+    // T+7 remains blocked and counts toward the daily cap on T+7.
+    await q("UPDATE calendar_operations SET state='pending',write_attempted_at=NULL WHERE id=$1", [
+      teacherOpId,
+    ]);
+    await dispatchCalendarWork(provider, 1);
+    expect((await opFor(teacherOpId)).state).toBe('succeeded');
+    expect(
+      (
+        await q(
+          'SELECT projected_until FROM calendar_schedule_bindings WHERE setup_operation_id=$1',
+          [teacherOpId],
+        )
+      ).rows[0],
+    ).toEqual({ projected_until: null });
+    expect((await bookingView(token, undefined, provider)).slots).not.toContain(t7);
+    expect((await bookingView(token, undefined, provider)).slots).toContain(t14);
+
+    // With limit=1, the unprojected T+7 occurrence also enforces the daily cap for other hours on Jan 14.
+    await q('UPDATE portal_booking_rules SET rules=$1 WHERE workspace_id=$2', [
+      { ...rules, limit: 1 },
+      workspace,
+    ]);
+    const cappedView = await bookingView(token, undefined, provider);
+    expect(cappedView.slots).not.toContain(t7OtherHour);
+    expect(cappedView.slots).toContain(t14);
+
+    // 4. Warn-and-allow explicitly when teacher setup overlaps an in-flight or confirmed learner booking,
+    // rejecting stale/superseded confirmations and never canceling/moving/charging the learner booking.
+    await q('UPDATE portal_booking_rules SET rules=$1 WHERE workspace_id=$2', [rules, workspace]);
+    await q("DELETE FROM calendar_operations WHERE workspace_id=$1 AND kind='refresh'", [
+      workspace,
+    ]);
+    const learnerReq = await submitBooking(
+      token,
+      { action: 'book', key: randomUUID(), startsAt: t14 },
+      provider,
+    );
+    const learnerOpId = (
+      await q('SELECT operation_id FROM portal_booking_requests WHERE id=$1', [learnerReq.id])
+    ).rows[0].operation_id as string;
+    const t14Afternoon = '2030-01-21T08:00:00.000Z';
+    const teacherOverlapInput = {
+      title: 'Competing weekly lesson',
+      timezone: 'Asia/Bangkok',
+      sendInvitation: false,
+      slots: [
+        {
+          kind: 'weekly' as const,
+          weekday: 1,
+          startDate: '2030-01-14',
+          endDate: '2030-01-21',
+          localTime: '11:00',
+          durationMinutes: 50,
+        },
+        {
+          kind: 'one_off' as const,
+          startDate: '2030-01-21',
+          localTime: '15:00',
+          durationMinutes: 50,
+        },
+      ],
+    };
+
+    // Unconfirmed teacher setup must not silently create an overlap.
+    type Refused = {
+      code?: string;
+      status?: number;
+      details?: { confirmationToken: string; conflicts: Array<Record<string, unknown>> };
+    };
+    const refusalOf = (work: Promise<unknown>) =>
+      work.then(
+        () => null,
+        (error) => error as Refused,
+      );
+    const firstConflict = await refusalOf(
+      createCalendarSetup(workspace, student, member, 'teacher-overlap-1', teacherOverlapInput),
+    );
+    expect(firstConflict?.code).toBe('learner_booking_conflict');
+    expect(firstConflict?.status).toBe(409);
+    expect(firstConflict?.details?.conflicts).toHaveLength(1);
+    expect(firstConflict?.details?.conflicts[0]).toMatchObject({
+      slotIndex: 0,
+      bookingKind: 'in_flight',
+      bookingStartsAt: t14,
+      studentName: 'Portal learner',
+    });
+    expect(
+      (
+        await q(
+          "SELECT 1 FROM calendar_operations WHERE workspace_id=$1 AND idempotency_key='teacher-overlap-1'",
+          [workspace],
+        )
+      ).rowCount,
+    ).toBe(0);
+
+    // A second learner booking appears between check and confirm -> replaying the first token must fail.
+    const learnerReq2 = await submitBooking(
+      token,
+      { action: 'book', key: randomUUID(), startsAt: t14Afternoon },
+      provider,
+    );
+    const learnerOp2Id = (
+      await q('SELECT operation_id FROM portal_booking_requests WHERE id=$1', [learnerReq2.id])
+    ).rows[0].operation_id as string;
+    const secondConflict = await refusalOf(
+      createCalendarSetup(workspace, student, member, 'teacher-overlap-2', {
+        ...teacherOverlapInput,
+        overlapConfirmation: firstConflict!.details!.confirmationToken,
+      }),
+    );
+    expect(secondConflict?.code).toBe('learner_booking_conflict');
+    expect(secondConflict?.details?.conflicts).toHaveLength(2);
+    expect(secondConflict?.details?.confirmationToken).not.toBe(
+      firstConflict!.details!.confirmationToken,
+    );
+
+    // Confirming with the fresh token creates the setup; replaying the same key returns it idempotently.
+    const confirmedSetup = await createCalendarSetup(
+      workspace,
+      student,
+      member,
+      'teacher-overlap-3',
+      {
+        ...teacherOverlapInput,
+        overlapConfirmation: secondConflict!.details!.confirmationToken,
+      },
+    );
+    expect(confirmedSetup.operations).toHaveLength(2);
+    expect(
+      await createCalendarSetup(workspace, student, member, 'teacher-overlap-3', {
+        ...teacherOverlapInput,
+        overlapConfirmation: secondConflict!.details!.confirmationToken,
+      }),
+    ).toEqual(confirmedSetup);
+
+    // Both teacher operations AND the learner's existing bookings succeed cleanly (never canceled/charged).
+    await dispatchCalendarWork(provider, 8);
+    expect((await opFor(learnerOpId)).state).toBe('succeeded');
+    expect((await opFor(learnerOp2Id)).state).toBe('succeeded');
+    expect((await opFor(confirmedSetup.operations[0]!.id)).state).toBe('succeeded');
+    expect((await opFor(confirmedSetup.operations[1]!.id)).state).toBe('succeeded');
+    expect(
+      (
+        await q('SELECT request_id FROM portal_booking_notices WHERE request_id=ANY($1::uuid[])', [
+          [learnerReq.id, learnerReq2.id],
+        ])
+      ).rowCount,
+    ).toBe(2);
+    expect(
+      (
+        await q(
+          "SELECT id FROM student_lessons WHERE workspace_id=$1 AND student_id=$2 AND status='scheduled' AND NOT consumes_credit",
+          [workspace, learnerId],
+        )
+      ).rowCount,
+    ).toBe(2);
+
+    // Confirmed learner booking also triggers warning on a fresh overlapping teacher setup.
+    await expect(
+      createCalendarSetup(workspace, student, member, 'teacher-confirmed-conflict', {
+        title: 'One-off overlapping confirmed booking',
+        timezone: 'Asia/Bangkok',
+        sendInvitation: false,
+        slots: [
+          {
+            kind: 'one_off',
+            startDate: '2030-01-21',
+            localTime: '11:00',
+            durationMinutes: 50,
+          },
+        ],
+      }),
+    ).rejects.toMatchObject({
+      code: 'learner_booking_conflict',
+      status: 409,
+      details: {
+        conflicts: [
+          expect.objectContaining({
+            slotIndex: 0,
+            bookingKind: 'confirmed',
+            bookingStartsAt: t14,
+            studentName: 'Portal learner',
+          }),
+        ],
+      },
+    });
   });
 
   it('shows the frozen assignment title for a completed Calendar lesson', async ({

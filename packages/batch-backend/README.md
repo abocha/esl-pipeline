@@ -1323,8 +1323,9 @@ new pair. Stop it with Ctrl+C. For automated coverage, run the PostgreSQL projec
 ### Homework publication email (ESL-129, disabled by default)
 
 Migration 0089 adds a PostgreSQL outbox and enrollment fields. No backfill. The batch worker
-requires `STUDENT_HOMEWORK_EMAIL_ENABLED=true` to enqueue and dispatch. Without a configured
-`RESEND_API_KEY` or dedicated learner bot, delivery stays paused. The portal must be available at
+requires `STUDENT_PORTAL_ENABLED=true` and `STUDENT_HOMEWORK_EMAIL_ENABLED=true` to enqueue and
+dispatch. Without a configured `RESEND_API_KEY` or dedicated learner bot, delivery stays paused.
+Work published while either switch is off is never announced later. The portal must be available at
 `https://learner.eslpipeline.com/portal` before any future rollout. The isolated closed-pilot
 worksheet server uses its own URL scheme and is excluded.
 
@@ -1340,6 +1341,10 @@ to A counts as a change. No network call occurs inside publication. The worker l
 for two minutes and uses the job UUID for a stable Resend key. A timeout, 408, 409, 429 or 5xx
 retries with backoff (1–64 minutes). After 23 hours from first claim, unresolved attempts
 expire to avoid replay outside [Resend's 24-hour window](https://resend.com/docs/dashboard/emails/idempotency-keys).
+A row that has waited 23 hours without a first attempt also expires, so a long pause does not
+release old notices. Until the first attempt, `due_at` holds the time the row was queued.
+Booking notices follow both limits and are also dropped once the lesson time in the notice has
+passed; their terminal status is `suppressed`.
 An uncertain outcome can therefore leave a message undelivered. Terminal rows remain while
 the job and enrollment exist. `accepted` means provider acceptance only.
 

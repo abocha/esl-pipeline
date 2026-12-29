@@ -2210,7 +2210,10 @@ CREATE TABLE public.student_portal_enrollments (
     telegram_chat_id bigint,
     telegram_messages boolean DEFAULT false NOT NULL,
     schedule_notifications boolean DEFAULT false NOT NULL,
+    access_attested_at timestamp with time zone,
+    access_attested_by uuid,
     CONSTRAINT linked_telegram_account CHECK ((((telegram_chat_id IS NULL) OR ((telegram_chat_id > 0) AND (telegram_subject IS NOT NULL))) AND ((NOT telegram_messages) OR (telegram_chat_id IS NOT NULL)))),
+    CONSTRAINT portal_attestation_actor_requires_time CHECK (((access_attested_by IS NULL) OR (access_attested_at IS NOT NULL))),
     CONSTRAINT student_portal_enrollments_email_check CHECK (((email = lower(btrim(email))) AND (email <> ''::text))),
     CONSTRAINT verified_portal_mailbox CHECK (((verified_email IS NULL) OR ((verified_email = email) AND ((google_subject IS NOT NULL) OR (code_verified_at IS NOT NULL)))))
 );
@@ -3800,6 +3803,9 @@ ALTER TABLE ONLY public.student_portal_codes
     ADD CONSTRAINT student_portal_codes_enrollment_id_fkey FOREIGN KEY (enrollment_id) REFERENCES public.student_portal_enrollments(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.student_portal_enrollments
+    ADD CONSTRAINT student_portal_enrollments_access_attested_by_fkey FOREIGN KEY (access_attested_by) REFERENCES public.users(id) ON DELETE SET NULL;
+
+ALTER TABLE ONLY public.student_portal_enrollments
     ADD CONSTRAINT student_portal_enrollments_student_id_workspace_id_fkey FOREIGN KEY (student_id, workspace_id) REFERENCES public.students(id, workspace_id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.student_portal_sessions
@@ -4138,5 +4144,6 @@ VALUES
   ('0093_learner_telegram_pairing', '5e46bf2af33657dfd03e3468d29cd82e51ac687b53909a743149022ee1e45f4d', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0094_acoustic_attempts', '5dbc6f5254638a880b4560d9d13116f3d3133929a5221d7ac786d9d90c872491', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0095_share_attempt', '64e1c54b7d09a0800578b6bd7d850a1c1b96451d46b798f40b8ee55a1dcb613b', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
-  ('0096_homework_generation_luna_model', 'd132f041d5e014215992978053447a2008d0b29c5ace888a975b9bbe85080264', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
+  ('0096_homework_generation_luna_model', 'd132f041d5e014215992978053447a2008d0b29c5ace888a975b9bbe85080264', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
+  ('0097_learner_enrollment_attestation', '047d8e5834a7a1f47944aa7f66a9416b06e963766512c66629990c03ca53ac2c', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
 ON CONFLICT (id) DO NOTHING;

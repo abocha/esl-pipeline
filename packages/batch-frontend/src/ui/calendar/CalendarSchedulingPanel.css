@@ -197,6 +197,22 @@
   background: color-mix(in srgb, var(--cs-error) 7%, white);
 }
 
+.calendar-scheduling-panel .calendar-overlap-list {
+  display: grid;
+  gap: 0.45rem;
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+.calendar-scheduling-panel .calendar-overlap-list li {
+  display: grid;
+  gap: 0.1rem;
+}
+
+.calendar-scheduling-panel .calendar-overlap-list span {
+  color: var(--cs-ink-muted);
+}
+
 .calendar-scheduling-panel .calendar-issue-list {
   display: grid;
   gap: 0.75rem;

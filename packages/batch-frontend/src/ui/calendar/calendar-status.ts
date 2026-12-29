@@ -1,4 +1,62 @@
-import type { CalendarSchedulingStatusDto } from '@esl-pipeline/contracts';
+import { isAxiosError } from 'axios';
+
+import type {
+  CalendarLearnerBookingConflictDto,
+  CalendarLearnerBookingConflictResponseDto,
+  CalendarSchedulingStatusDto,
+} from '@esl-pipeline/contracts';
+
+const CONFLICT_TOKEN_RE = /^[a-f0-9]{64}$/;
+
+export function parseLearnerBookingConflict(
+  error: unknown,
+): CalendarLearnerBookingConflictResponseDto | null {
+  if (!isAxiosError(error) || error.response?.status !== 409) return null;
+  const data = error.response.data as
+    | Partial<CalendarLearnerBookingConflictResponseDto>
+    | undefined;
+  if (
+    !data ||
+    data.error !== 'learner_booking_conflict' ||
+    typeof data.confirmationToken !== 'string' ||
+    !CONFLICT_TOKEN_RE.test(data.confirmationToken) ||
+    !Array.isArray(data.conflicts) ||
+    data.conflicts.length === 0
+  ) {
+    return null;
+  }
+  const conflicts: CalendarLearnerBookingConflictDto[] = [];
+  for (const item of data.conflicts) {
+    if (
+      !item ||
+      typeof item !== 'object' ||
+      typeof item.slotIndex !== 'number' ||
+      typeof item.slotStartsAt !== 'string' ||
+      typeof item.slotEndsAt !== 'string' ||
+      (item.bookingKind !== 'confirmed' && item.bookingKind !== 'in_flight') ||
+      typeof item.bookingStartsAt !== 'string' ||
+      typeof item.bookingEndsAt !== 'string' ||
+      typeof item.studentName !== 'string'
+    ) {
+      return null;
+    }
+    conflicts.push(item);
+  }
+  return {
+    error: 'learner_booking_conflict',
+    confirmationToken: data.confirmationToken,
+    conflicts,
+  };
+}
+
+import type { Policy } from './LearnerBookingSettings';
+
+export function hasBookingHours(rules: Policy['rules'], today: string) {
+  return (
+    rules.weekly.length > 0 ||
+    rules.overrides.some((row) => row.date >= today && row.ranges.length > 0)
+  );
+}
 
 export const calendarErrorMessage = (error: unknown) =>
   error instanceof Error ? error.message : 'Calendar action failed. Try again.';
@@ -31,6 +89,8 @@ export const attentionCopy = (code: string) => {
       return 'Google canceled the event. Review the ESL lesson record.';
     case 'event_write_forbidden':
       return 'Google did not allow ESL to cancel this event. Check the event in Google Calendar.';
+    case 'write_rejected':
+      return 'Google rejected this request, so nothing was saved. Check the details and create it again.';
     case 'sync_stale':
       return 'Calendar sync is behind. Use Sync now to request an update.';
   }
@@ -80,7 +140,7 @@ export function calendarAttention(status: CalendarSchedulingStatusDto | null) {
       status?.errorCode && (status.errorCode !== 'lesson_attention_required' || !open.length)
         ? attentionCopy(status.errorCode)
         : status?.state === 'needs_attention' && !open.length && !cancellations.length
-          ? 'A calendar operation needs review. Check the submitted setup for recovery options.'
+          ? 'A change did not reach Google Calendar. Check learner requests in Your day, or the lesson setup you submitted.'
           : null,
   };
 }
@@ -90,7 +150,7 @@ export function calendarLessonPath(lessonId: string, studentId: string, studioV2
 }
 
 export const calendarPermissionScope =
-  'Google grants access to events across your calendars. ESL Pipeline uses only the calendar you select.';
+  'Google grants access to events across your calendars. ESL Pipeline writes only to the lesson calendar. Other calendars you select block busy times.';
 
 /** This many calendars are shown at once; more of them get a list of limited height. */
 export const shortCalendarList = 4;

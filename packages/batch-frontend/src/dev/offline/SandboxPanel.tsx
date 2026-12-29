@@ -85,7 +85,10 @@ export function SandboxPanel() {
     });
   const openPortal = async (enrollmentId: string) => {
     await withOffline((next) => {
-      signIn(next, next.enrollments.find((item) => item.id === enrollmentId)!);
+      signIn(
+        next,
+        next.enrollments.find((item) => item.id === enrollmentId)!,
+      );
     });
     window.location.assign('/portal');
   };
@@ -189,10 +192,26 @@ export function SandboxPanel() {
             <label>
               <input
                 type="checkbox"
+                checked={state.faults.bookingDisabled ?? false}
+                onChange={(event) => void setFaults({ bookingDisabled: event.target.checked })}
+              />
+              Disable learner booking (reload to see changes)
+            </label>
+            <label>
+              <input
+                type="checkbox"
                 checked={state.faults.loseNextReply}
                 onChange={(event) => void setFaults({ loseNextReply: event.target.checked })}
               />
               Lose the reply to the next change
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={Boolean(state.faults.takeNextSlot)}
+                onChange={(event) => void setFaults({ takeNextSlot: event.target.checked })}
+              />
+              Next time a learner picks is taken in Google first
             </label>
             <label>
               <input

@@ -116,11 +116,24 @@ export async function createSession(db: PoolClient, id: string, token: string) {
   );
 }
 
+// An expired link can no longer be claimed, read or confirmed. Remove the name and chat it holds.
+// A row in use by a portal request is left for the next sweep.
+export async function deleteExpiredPairings() {
+  await calendarTransaction((db) =>
+    db.query(
+      `DELETE FROM student_portal_telegram_pairings WHERE enrollment_id IN
+       (SELECT enrollment_id FROM student_portal_telegram_pairings WHERE expires_at<=now()
+        FOR UPDATE SKIP LOCKED)`,
+    ),
+  );
+}
+
 export const enrollmentChange = z.discriminatedUnion('action', [
   z
     .object({
       action: z.literal('grant'),
       email: z.string().trim().toLowerCase().pipe(z.email().max(254)),
+      accessAttested: z.literal(true),
     })
     .strict(),
   z.object({ action: z.literal('revoke'), id: z.uuid() }).strict(),
@@ -131,6 +144,7 @@ export async function manageEnrollment(
   db: PoolClient,
   studentId: string,
   workspaceId: string,
+  actorId: string,
   change?: z.infer<typeof enrollmentChange>,
 ) {
   if (change?.action === 'grant') {
@@ -138,10 +152,12 @@ export async function manageEnrollment(
     return (
       (
         await db.query(
-          `INSERT INTO student_portal_enrollments(student_id,workspace_id,email)
-   SELECT id,workspace_id,$3 FROM students WHERE id=$1 AND workspace_id=$2 AND archived_at IS NULL
+          `INSERT INTO student_portal_enrollments
+    (student_id,workspace_id,email,access_attested_at,access_attested_by)
+   SELECT id,workspace_id,$3,now(),$4 FROM students
+   WHERE id=$1 AND workspace_id=$2 AND archived_at IS NULL
    ON CONFLICT DO NOTHING`,
-          [studentId, workspaceId, change.email],
+          [studentId, workspaceId, change.email, actorId],
         )
       ).rowCount === 1
     );

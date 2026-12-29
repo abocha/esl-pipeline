@@ -62,7 +62,12 @@ export function queueOperation(
   state.calendar.operations.length = Math.min(state.calendar.operations.length, 80);
   return operation;
 }
-export function operationDto({ dueAt, work, ...dto }: OfflineOperation): CalendarOperationDto {
+export function operationDto({
+  dueAt,
+  work,
+  attempted,
+  ...dto
+}: OfflineOperation): CalendarOperationDto {
   return dto;
 }
 
@@ -179,8 +184,12 @@ function perform(state: OfflineState, operation: OfflineOperation) {
       operation.eventUrl ??= eventUrl(event.id);
       // The product's Calendar sync only admits events that have not started yet. An event made for
       // a past date therefore stays in Google and never becomes a lesson.
-      if (Date.parse(startsAt) >= Date.now())
-        state.lessons.push(newLesson(operation.studentId!, event, work.request.title));
+      if (Date.parse(startsAt) >= Date.now()) {
+        const lesson = newLesson(operation.studentId!, event, work.request.title);
+        state.lessons.push(lesson);
+        const request = state.requests.find((item) => item.operationId === operation.id);
+        if (request) request.bookedLessonId = lesson.id;
+      }
     }
     const first = starts[0];
     addEffect(
@@ -249,6 +258,106 @@ function syncFromGoogle(state: OfflineState) {
   }
 }
 
+function timeTaken(state: OfflineState, operation: OfflineOperation): boolean {
+  const request = state.requests.find((item) => item.operationId === operation.id);
+  if (!request?.startsAt) return false;
+  const start = Date.parse(request.startsAt);
+  const gap = state.booking.rules.buffer * minute;
+  const end = start + request.durationMinutes * minute;
+  const own = state.lessons.find((item) => item.id === request.lessonId)?.eventId;
+  const calendars = [state.calendar.calendarId, ...state.booking.conflictIds];
+  return (
+    start <= Date.now() ||
+    state.calendar.events.some((event) => {
+      const from = Date.parse(event.startsAt);
+      return (
+        !event.cancelled &&
+        event.id !== own &&
+        calendars.includes(event.calendarId) &&
+        from < end + gap &&
+        from + event.durationMinutes * minute > start - gap
+      );
+    })
+  );
+}
+
+/** A refused learner request that never reached Google. Only these may be dismissed. */
+export const neverWritten = (operation: OfflineOperation | undefined) =>
+  operation?.state === 'needs_review' &&
+  operation.errorCode === 'slot_unavailable' &&
+  !operation.attempted;
+
+export type BookingOverlap = {
+  slotIndex: number;
+  slotStartsAt: string;
+  slotEndsAt: string;
+  bookingKind: 'confirmed' | 'in_flight';
+  bookingStartsAt: string;
+  bookingEndsAt: string;
+  studentName: string;
+};
+/** Times learners hold through the portal, saved or on their way, that new lessons would overlap. */
+export function bookingOverlaps(
+  state: OfflineState,
+  request: CalendarSetupRequestDto,
+): BookingOverlap[] {
+  const ends = (startsAt: string, minutes: number) =>
+    new Date(Date.parse(startsAt) + minutes * minute).toISOString();
+  const held = new Map<string, Pick<BookingOverlap, 'bookingKind' | 'studentName'> & Span>();
+  for (const item of state.requests) {
+    const operation = state.calendar.operations.find((row) => row.id === item.operationId);
+    const name = studentName(state, item.studentId);
+    // Google may already have a change that was sent, so its time stays taken until that is known.
+    const waiting =
+      operation &&
+      (open.includes(operation.state) ||
+        (operation.state === 'needs_review' && operation.attempted));
+    if (waiting && item.startsAt)
+      held.set(item.id, {
+        bookingKind: 'in_flight',
+        studentName: name,
+        from: item.startsAt,
+        to: ends(item.startsAt, item.durationMinutes),
+      });
+    const moved = item.action === 'move' && operation?.state === 'succeeded' ? item.lessonId : null;
+    const lesson = state.lessons.find((row) => row.id === (item.bookedLessonId ?? moved));
+    if (lesson?.status === 'scheduled')
+      held.set(lesson.id, {
+        bookingKind: 'confirmed',
+        studentName: name,
+        from: lesson.startsAt,
+        to: ends(lesson.startsAt, lesson.durationMinutes),
+      });
+  }
+  return request.slots
+    .flatMap((slot, slotIndex) =>
+      occurrences(slot, request.timezone).flatMap((slotStartsAt) => {
+        const slotEndsAt = ends(slotStartsAt, slot.durationMinutes);
+        return [...held.values()]
+          .filter(
+            ({ from, to }) => Date.parse(to) > Date.now() && from < slotEndsAt && to > slotStartsAt,
+          )
+          .map(({ from, to, bookingKind, studentName }) => ({
+            slotIndex,
+            slotStartsAt,
+            slotEndsAt,
+            bookingKind,
+            bookingStartsAt: from,
+            bookingEndsAt: to,
+            studentName,
+          }));
+      }),
+    )
+    .sort(
+      (a, b) =>
+        a.slotIndex - b.slotIndex ||
+        a.slotStartsAt.localeCompare(b.slotStartsAt) ||
+        a.bookingStartsAt.localeCompare(b.bookingStartsAt) ||
+        a.studentName.localeCompare(b.studentName),
+    );
+}
+type Span = { from: string; to: string };
+
 /** Runs the pretend Calendar worker up to the present moment. */
 export function settleCalendar(state: OfflineState) {
   const now = Date.now();
@@ -273,6 +382,13 @@ export function settleCalendar(state: OfflineState) {
       operation.state = 'retry_wait';
       continue;
     }
+    // The backend reads Google once more before a learner's change. A refusal here sends nothing.
+    if (timeTaken(state, operation)) {
+      operation.state = 'needs_review';
+      operation.errorCode = 'slot_unavailable';
+      continue;
+    }
+    if (operation.kind !== 'sync') operation.attempted = true;
     if (state.faults.google === 'refuse' && operation.kind !== 'sync') {
       operation.state = 'needs_review';
       operation.errorCode = 'event_write_forbidden';

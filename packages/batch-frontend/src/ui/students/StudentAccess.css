@@ -20,7 +20,18 @@
   margin-left: 0.7rem;
   font-size: 0.9rem;
 }
+.sa-access .sa-address {
+  user-select: all;
+}
+.sa-access small a {
+  display: inline-block;
+}
+.sa-access .sa-address,
+.sa-access .sa-row strong {
+  overflow-wrap: anywhere;
+}
 .sa-access .sa-row {
+  min-width: 0;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -35,6 +46,9 @@
   min-width: 0;
   margin-top: 0.8rem;
 }
+.sa-access .sa-body > p {
+  margin: 0;
+}
 .sa-access .sa-fields {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
@@ -45,7 +59,15 @@
   font-weight: 500;
   max-width: 100%;
 }
-.sa-access input:not([type="checkbox"]),
+.sa-access .sa-attestation {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+.sa-access input[type='email'] {
+  width: 26ch;
+}
+.sa-access input:not([type='checkbox']),
 .sa-access select {
   display: block;
   font: inherit;
@@ -66,7 +88,7 @@
   border-radius: 0.55rem;
   background: transparent;
 }
-.sa-access button[type="submit"] {
+.sa-access button[type='submit'] {
   color: white;
   background: #185953;
   border-color: #185953;

@@ -24,6 +24,9 @@ it('keeps a neutral response after a code request and handles an expired code', 
     .mockResolvedValueOnce(new Response('', { status: 401 }));
   vi.stubGlobal('fetch', fetcher);
   render(<StudentSignIn en />);
+  expect(screen.getByRole('link', { name: 'Privacy Policy' }).getAttribute('href')).toBe(
+    'https://eslpipeline.com/privacy/',
+  );
   await user.type(await screen.findByLabelText('Email address'), 'anna@example.test');
   await user.click(screen.getByRole('button', { name: 'Email me a code' }));
   await screen.findByText(/If your teacher approved/);

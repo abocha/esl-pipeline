@@ -10,6 +10,7 @@ import {
   enqueueCalendarRefresh,
   lockCalendarConnection,
   lockCalendarOperation,
+  WRITE_REJECTED,
 } from '../domain/calendar-repository.js';
 import {
   assertWorkspaceCalendarRole,
@@ -32,7 +33,11 @@ import {
   safeCalendarEventUrl,
 } from './calendar-sync.js';
 import { providerInstant } from './portal-availability.js';
-import { assertPortalDispatch, checkPortalDispatch } from './portal-booking.js';
+import {
+  assertPortalDispatch,
+  assertPortalLocalAdmission,
+  checkPortalDispatch,
+} from './portal-booking.js';
 import { processPortalMove } from './portal-move.js';
 import { enqueueBookingNotice } from './portal-notices.js';
 
@@ -146,10 +151,14 @@ export async function processCalendarCreate(
   const learner = op.idempotency_key.startsWith('portal:');
   const policy = learner ? await checkPortalDispatch(op, provider) : undefined;
   await calendarTransaction(async (client) => {
-    if (learner) await assertPortalDispatch(client, op, policy);
+    const portal = learner ? await assertPortalDispatch(client, op, policy) : null;
     // Match authority lock ordering: initiator first, authorizer/grant/connection, operation.
     await mayWrite(client, op);
     await lockCalendarOperation(client, op);
+    if (portal)
+      await assertPortalLocalAdmission(client, op, portal, {
+        enforceDailyLimit: Boolean(op.write_attempted_at),
+      });
     await client.query(
       'UPDATE calendar_operations SET write_attempted_at=COALESCE(write_attempted_at,now()) WHERE id=$1 AND lease_token=$2',
       [op.id, op.lease_token],
@@ -281,7 +290,7 @@ async function finishCalendarOperation(op: CalendarOperation): Promise<void> {
   });
 }
 async function failCalendarOperation(op: CalendarOperation, error: unknown): Promise<void> {
-  const code =
+  let code =
     error instanceof CalendarError ||
     error instanceof GoogleCalendarError ||
     error instanceof CalendarConnectionError
@@ -292,10 +301,17 @@ async function failCalendarOperation(op: CalendarOperation, error: unknown): Pro
     (error instanceof CalendarConnectionError && error.status === 503) ||
     code === 'calendar_internal_error' ||
     code === 'calendar_shutdown';
+  // `op` is the row as claimed. With no earlier attempt marked, a rejected write proves nothing ever
+  // landed, so clear the mark and release the time. An earlier attempt may still have landed.
+  const nothingWritten =
+    error instanceof GoogleCalendarError && error.writeRejected && !op.write_attempted_at;
+  // The stored request cannot change, so retry and adoption must never send or reserve it again.
+  if (nothingWritten) code = WRITE_REJECTED;
   await calendarTransaction(async (client) => {
     // Failure recording cannot revive stale generations or a worker whose lease was superseded.
     await client.query(
-      `UPDATE calendar_operations SET state=$3,error_code=$4,due_at=now()+($5*interval '1 second'),lease_token=NULL,lease_expires_at=NULL,updated_at=now()
+      `UPDATE calendar_operations SET state=$3,error_code=$4,due_at=now()+($5*interval '1 second'),lease_token=NULL,lease_expires_at=NULL,updated_at=now(),
+        write_attempted_at=CASE WHEN $6 THEN NULL ELSE write_attempted_at END
       WHERE id=$1 AND lease_token=$2 AND state='running'`,
       [
         op.id,
@@ -303,6 +319,7 @@ async function failCalendarOperation(op: CalendarOperation, error: unknown): Pro
         retry ? 'retry_wait' : 'needs_review',
         code,
         Math.min(3600, 15 * 2 ** Math.min(op.attempts, 8)) + Math.floor(Math.random() * 10),
+        nothingWritten,
       ],
     );
     if (

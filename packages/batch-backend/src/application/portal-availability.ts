@@ -10,6 +10,208 @@ import { resolveCalendarWallTime } from './calendar-scheduling.js';
 const minute = 60000;
 const hour = 60 * minute;
 const day = 24 * hour;
+const rruleWeekdays = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'] as const;
+
+function wallParts(date: Date, timezone: string): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: timezone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(date);
+  const get = (type: string) => parts.find((p) => p.type === type)?.value;
+  return `${get('year')}-${get('month')}-${get('day')}T${get('hour')}:${get('minute')}`;
+}
+
+function resolveOccurrenceStarts(date: string, wallTime: string, timezone: string): number[] {
+  try {
+    return [resolveCalendarWallTime(date, wallTime, timezone).getTime()];
+  } catch (error) {
+    if (
+      !(error instanceof CalendarError) ||
+      !['ambiguous_local_time', 'nonexistent_local_time'].includes(error.code)
+    )
+      return [];
+    const wall = `${date}T${wallTime}`;
+    const naive = Date.parse(`${wall}:00Z`);
+    if (!Number.isFinite(naive)) return [];
+    const offsets = new Set<number>();
+    for (let h = -24; h <= 24; h += 6) {
+      const probe = naive + h * hour;
+      offsets.add(Date.parse(`${wallParts(new Date(probe), timezone)}:00Z`) - probe);
+    }
+    if (error.code === 'ambiguous_local_time') {
+      return [...offsets]
+        .map((offset) => naive - offset)
+        .filter((candidate) => wallParts(new Date(candidate), timezone) === wall)
+        .sort((a, b) => a - b);
+    }
+    // On a spring-forward gap, block both adjacent-offset projections fail-safely.
+    return [...new Set([...offsets].map((offset) => naive - offset))].sort((a, b) => a - b);
+  }
+}
+
+function parseRruleUntil(value: string): number | undefined {
+  const utc = value.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/);
+  if (utc) {
+    return Date.UTC(
+      Number(utc[1]),
+      Number(utc[2]) - 1,
+      Number(utc[3]),
+      Number(utc[4]),
+      Number(utc[5]),
+      Number(utc[6]),
+    );
+  }
+  const dateOnly = value.match(/^(\d{4})(\d{2})(\d{2})$/);
+  if (dateOnly) {
+    return Date.UTC(
+      Number(dateOnly[1]),
+      Number(dateOnly[2]) - 1,
+      Number(dateOnly[3]),
+      23,
+      59,
+      59,
+      999,
+    );
+  }
+  return undefined;
+}
+
+export type PlannedCreateEvent = {
+  start?: { dateTime?: string; timeZone?: string };
+  end?: { dateTime?: string; timeZone?: string };
+  recurrence?: string[];
+};
+
+export type PlannedOccurrence = Busy & { folded?: true };
+
+/** Expand a queued or unprojected create-operation payload within [windowStartMs, windowEndMs). */
+export function expandPlannedCreateOccurrences(
+  event: PlannedCreateEvent | null | undefined,
+  windowStartMs: number,
+  windowEndMs: number,
+): PlannedOccurrence[] {
+  const startRaw = event?.start?.dateTime;
+  const endRaw = event?.end?.dateTime;
+  if (!startRaw || !endRaw) return [];
+  const firstStartMs = Date.parse(startRaw);
+  const firstEndMs = Date.parse(endRaw);
+  const durationMs = firstEndMs - firstStartMs;
+  if (!Number.isFinite(firstStartMs) || !Number.isFinite(firstEndMs) || durationMs <= 0) return [];
+
+  const rruleLine = Array.isArray(event.recurrence)
+    ? event.recurrence.find((line) => typeof line === 'string' && line.startsWith('RRULE:'))
+    : undefined;
+  if (!rruleLine) {
+    return firstEndMs > windowStartMs && firstStartMs < windowEndMs
+      ? [{ start: firstStartMs, end: firstEndMs }]
+      : [];
+  }
+
+  const params = new Map<string, string>();
+  for (const part of rruleLine.slice(6).split(';')) {
+    const eq = part.indexOf('=');
+    if (eq > 0) params.set(part.slice(0, eq).toUpperCase(), part.slice(eq + 1));
+  }
+  if (params.get('FREQ') !== 'WEEKLY') {
+    return firstEndMs > windowStartMs && firstStartMs < windowEndMs
+      ? [{ start: firstStartMs, end: firstEndMs }]
+      : [];
+  }
+
+  const intervalRaw = params.get('INTERVAL');
+  const interval = intervalRaw ? Number.parseInt(intervalRaw, 10) : 1;
+  if (!Number.isInteger(interval) || interval < 1) return [];
+  const countRaw = params.get('COUNT');
+  const count = countRaw ? Number.parseInt(countRaw, 10) : undefined;
+  if (count !== undefined && (!Number.isInteger(count) || count < 1)) return [];
+  const untilRaw = params.get('UNTIL');
+  const untilMs = untilRaw ? parseRruleUntil(untilRaw) : undefined;
+  const byDayRaw = params.get('BYDAY');
+  const byDaySet = byDayRaw
+    ? new Set(
+        byDayRaw
+          .split(',')
+          .map((token) => rruleWeekdays.indexOf(token.trim() as (typeof rruleWeekdays)[number]))
+          .filter((idx) => idx >= 0),
+      )
+    : null;
+
+  const eventTimezone = event.start?.timeZone || 'UTC';
+  let clock: ReturnType<typeof compiler>;
+  try {
+    clock = compiler(eventTimezone);
+    clock.date(firstStartMs);
+  } catch {
+    return firstEndMs > windowStartMs && firstStartMs < windowEndMs
+      ? [{ start: firstStartMs, end: firstEndMs }]
+      : [];
+  }
+
+  const firstDateStr = clock.date(firstStartMs);
+  const wallTime = clock.time(firstStartMs);
+  const firstDateUtc = Date.parse(`${firstDateStr}T00:00:00Z`);
+  const firstWeekday = new Date(firstDateUtc).getUTCDay();
+  const weekdays =
+    byDaySet && byDaySet.size > 0
+      ? [...byDaySet].sort((a, b) => ((a - firstWeekday + 7) % 7) - ((b - firstWeekday + 7) % 7))
+      : [firstWeekday];
+
+  const occurrences: PlannedOccurrence[] = [];
+  const weekStepDays = 7 * interval;
+  // When COUNT is unset we can fast-forward directly near the window start.
+  const startWeek =
+    count === undefined
+      ? Math.max(
+          0,
+          Math.floor((windowStartMs - durationMs - day - firstDateUtc) / (weekStepDays * day)),
+        )
+      : 0;
+  let emitted = 0;
+
+  for (let week = startWeek, guard = 0; guard < 400; week++, guard++) {
+    const weekBaseUtc = firstDateUtc + week * weekStepDays * day;
+    if (weekBaseUtc - day > windowEndMs) break;
+    if (untilMs !== undefined && weekBaseUtc - day > untilMs) break;
+
+    for (const weekday of weekdays) {
+      const offsetDays = (weekday - firstWeekday + 7) % 7;
+      const dateUtc = weekBaseUtc + offsetDays * day;
+      const dateStr = new Date(dateUtc).toISOString().slice(0, 10);
+      const starts =
+        week === 0 && offsetDays === 0
+          ? [firstStartMs]
+          : resolveOccurrenceStarts(dateStr, wallTime, eventTimezone);
+      const validStarts = starts.filter(
+        (occStart) => occStart >= firstStartMs && (untilMs === undefined || occStart <= untilMs),
+      );
+      if (!validStarts.length) {
+        if (untilMs !== undefined && starts.some((occStart) => occStart > untilMs)) {
+          return occurrences;
+        }
+        continue;
+      }
+      if (count !== undefined && emitted >= count) return occurrences;
+      emitted++;
+      for (let i = 0; i < validStarts.length; i++) {
+        const occStart = validStarts[i]!;
+        const occEnd = occStart + durationMs;
+        if (occEnd > windowStartMs && occStart < windowEndMs) {
+          occurrences.push(
+            i === 0
+              ? { start: occStart, end: occEnd }
+              : { start: occStart, end: occEnd, folded: true },
+          );
+        }
+      }
+    }
+  }
+  return occurrences;
+}
 const time = z.string().regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/);
 const interval = z.object({ start: time, end: time }).strict();
 const valid = (slot: { start: string; end: string }) => slot.start < slot.end;
@@ -50,7 +252,7 @@ export const defaultRules: Rules = {
   lateCharge: true,
   noShowCharge: true,
 };
-export type Busy = { start: number; end: number; event?: string };
+export type Busy = { start: number; end: number; event?: string; recurringEventId?: string };
 export const withinNotice = (start: number, now: number, hours: number) =>
   start > now && start - now >= hours * hour;
 export function compiler(timezone: string) {
@@ -170,7 +372,16 @@ export async function calendarBusy(
           end = eventBoundary(item.end, zone ?? 'UTC');
         if (!(end > start)) throw new CalendarError('calendar_busy_unknown', 503);
         // Only the original occurrence on the lesson calendar can be excluded during a move.
-        busy.push(calendar ? { start, end } : { start, end, event: item.id });
+        busy.push(
+          calendar
+            ? { start, end }
+            : {
+                start,
+                end,
+                event: item.id,
+                ...(item.recurringEventId ? { recurringEventId: item.recurringEventId } : {}),
+              },
+        );
       }
       if (result.nextPageToken === undefined) return busy;
       if (!result.nextPageToken.trim() || seen.has(result.nextPageToken)) break;

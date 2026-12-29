@@ -24,6 +24,7 @@ import {
   readPortalPolicy,
   savePortalPolicy,
 } from '../../application/portal-booking-settings.js';
+import { dismissLearnerRequest, readLearnerRequests } from '../../application/portal-requests.js';
 import { CalendarError } from '../../domain/calendar-repository.js';
 import { CalendarConnectionError } from '../../domain/google-connection-repository.js';
 import { GoogleCalendarError } from '../../infrastructure/google-calendar-client.js';
@@ -66,7 +67,10 @@ export function registerCalendarSchedulingRoutes(
           if (error instanceof z.ZodError)
             return reply.code(400).send({ error: 'invalid_calendar_request' });
           if (error instanceof CalendarError || error instanceof CalendarConnectionError)
-            return reply.code(error.status).send({ error: error.code });
+            return reply.code(error.status).send({
+              error: error.code,
+              ...(error instanceof CalendarError ? error.details : undefined),
+            });
           if (error instanceof GoogleCalendarError)
             return reply.code(503).send({ error: error.code });
           // Provider/event payloads and contacts must never reach the ordinary error logger.
@@ -90,6 +94,14 @@ export function registerCalendarSchedulingRoutes(
       savePortalPolicy(workspace, user, portalPolicyChange.parse(request.body)),
     200,
     true,
+  );
+  route('GET', `${base}/learner-requests`, readLearnerRequests);
+  route('POST', `${base}/learner-requests/:requestId/dismiss`, (workspace, user, req) =>
+    dismissLearnerRequest(
+      workspace,
+      user,
+      z.uuid().parse((req.params as { requestId: string }).requestId),
+    ),
   );
   route('GET', `${base}/scheduling-status`, (workspace, user) =>
     getCalendarSchedulingStatus(workspace, user),

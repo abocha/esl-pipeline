@@ -13,9 +13,11 @@ import { calendarSetupRequestSchema } from '@esl-pipeline/contracts';
 
 import { createStudentMaterialsSandbox } from '../student-materials-sandbox';
 import {
+  bookingOverlaps,
   conflictsNeedReview,
   createSetup,
   inLessonCalendar,
+  neverWritten,
   newLesson,
   operationDto,
   queueOperation,
@@ -57,6 +59,11 @@ const refuse = (status: number, error: string, message: string): OfflineReply =>
 const notFound = refuse(404, 'not_found', 'Not found in the offline sandbox.');
 const optionalText = (value: unknown) => (typeof value === 'string' ? value : null);
 const maxStoredFile = 400_000;
+async function digest(value: unknown): Promise<string> {
+  const bytes = new TextEncoder().encode(JSON.stringify(value));
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  return [...hash].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
 
 export function studentDto(student: OfflineStudent) {
   return {
@@ -733,6 +740,38 @@ function calendarRoute(
       issues: { items: [], hasMore: false },
     });
   }
+  if (state.faults.bookingDisabled && action.startsWith('learner-booking')) return notFound;
+  if (reading && action === 'learner-requests')
+    return ok({
+      requests: state.requests
+        .map((item) => ({
+          item,
+          operation: calendar.operations.find((row) => row.id === item.operationId),
+        }))
+        .filter(
+          ({ item, operation }) =>
+            !item.resolved &&
+            (!item.operationId ||
+              (operation?.state === 'needs_review' &&
+                (item.action !== 'cancel' || Date.parse(item.originalStart!) > Date.now()))),
+        )
+        .map(({ item, operation }) => ({
+          id: item.id,
+          studentId: item.studentId,
+          studentName: studentName(state, item.studentId),
+          action: item.action,
+          originalStart: item.originalStart,
+          startsAt: item.startsAt,
+          operationId: item.operationId,
+          errorCode: operation?.errorCode ?? null,
+          upcoming: Date.parse((item.startsAt ?? item.originalStart)!) > Date.now(),
+          canDismiss: neverWritten(operation),
+          canRetry: Boolean(
+            operation?.attempted ||
+              (operation && Date.parse((item.startsAt ?? item.originalStart)!) > Date.now()),
+          ),
+        })),
+    });
   if (action === 'learner-booking') {
     if (method === 'post') {
       if (
@@ -840,6 +879,17 @@ function calendarRoute(
     calendar.lastAppliedAt = new Date().toISOString();
     return ok({});
   }
+  const dismissed = /^learner-requests\/([^/]+)\/dismiss$/.exec(action)?.[1];
+  if (method === 'post' && dismissed) {
+    const item = state.requests.find((row) => row.id === dismissed);
+    if (!item) return refuse(404, 'request_not_found', 'No such request.');
+    const refused = calendar.operations.find((row) => row.id === item.operationId);
+    if (item.resolved || !refused || !neverWritten(refused))
+      return refuse(409, 'request_changed', 'Request changed.');
+    refused.state = 'superseded';
+    item.resolved = true;
+    return ok({ ok: true });
+  }
   const operationRoute = /^operations\/([^/]+)\/(retry|review|adopt)$/.exec(action);
   const operation = calendar.operations.find((item) => item.id === operationRoute?.[1]);
   if (operation && operationRoute) {
@@ -858,6 +908,8 @@ function calendarRoute(
         invitationRecipient: guest,
       });
     }
+    if (['succeeded', 'superseded'].includes(operation.state))
+      return refuse(409, 'operation_not_retryable', 'This change is already closed.');
     operation.state = 'pending';
     operation.errorCode = null;
     operation.dueAt = Date.now() + 1500;
@@ -909,6 +961,8 @@ function portalAccess(
   if (method === 'post') {
     const enrollment = current();
     if (body.action === 'grant') {
+      if (body.accessAttested !== true)
+        return refuse(400, 'access_attestation_required', 'Confirm the access declaration.');
       const email = String(body.email ?? '')
         .trim()
         .toLowerCase();
@@ -928,6 +982,9 @@ function portalAccess(
     } else if (body.action === 'revoke') {
       state.enrollments = state.enrollments.filter((item) => item !== enrollment);
       if (state.session?.enrollmentId === enrollment.id) state.session = null;
+      if (state.signInCode?.email === enrollment.email) state.signInCode = null;
+    } else if (state.faults.bookingDisabled) {
+      return refuse(409, 'access_not_changed', 'Access not changed.');
     } else enrollment.booking = body.enabled === true;
   }
   const enrollment = current();
@@ -940,7 +997,7 @@ function portalAccess(
           booking: enrollment.booking,
         }
       : null,
-    bookingAvailable: true,
+    bookingAvailable: !state.faults.bookingDisabled,
   });
 }
 
@@ -1016,10 +1073,23 @@ export async function answerTutor(
       return refuse(409, 'calendar_unavailable', 'Connect Google Calendar first.');
     const parsed = calendarSetupRequestSchema.safeParse(body);
     if (!parsed.success) return refuse(400, 'invalid_request', 'Check the lesson times.');
+    const { overlapConfirmation, ...input } = parsed.data;
     if (parsed.data.timezone !== state.settings.timezone)
       return refuse(409, 'workspace_timezone_changed', 'Tutor timezone changed.');
     const key = request.headers['idempotency-key'] ?? crypto.randomUUID();
-    return ok(createSetup(state, decodeURIComponent(setup[1]!), parsed.data, key));
+    const studentId = decodeURIComponent(setup[1]!);
+    // A repeated key is the same request, already accepted.
+    const conflicts = state.calendar.setupKeys[key] ? [] : bookingOverlaps(state, input);
+    if (conflicts.length) {
+      // Covers the exact lesson and the exact overlaps, so a change to either asks again.
+      const confirmationToken = await digest({ studentId, request: input, conflicts });
+      if (overlapConfirmation !== confirmationToken)
+        return {
+          status: 409,
+          data: { error: 'learner_booking_conflict', confirmationToken, conflicts },
+        };
+    }
+    return ok(createSetup(state, studentId, input, key));
   }
   const cancel =
     /^\/workspaces\/[^/]+\/students\/([^/]+)\/calendar\/lessons\/([^/]+)\/cancel$/.exec(path);
@@ -1070,7 +1140,8 @@ export async function answerTutor(
     return ok(studentDto(student));
   }
   if (rest === '/portal-access') return portalAccess(state, studentId, request);
-  if (rest === '/portal-booking') return bookingReviews(state, studentId, request);
+  if (rest === '/portal-booking')
+    return state.faults.bookingDisabled ? notFound : bookingReviews(state, studentId, request);
   if (/^\/materials(\/|$)/.test(rest)) return materials(state, studentId, request);
   if (reading && rest === '/activity') return ok(activity(state, studentId, query));
   if (reading && rest === '/surfaces/schedule-billing')

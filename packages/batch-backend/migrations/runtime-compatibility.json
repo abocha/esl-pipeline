@@ -96,6 +96,7 @@
     "0093_learner_telegram_pairing": "compatible",
     "0094_acoustic_attempts": "compatible",
     "0095_share_attempt": "incompatible",
-    "0096_homework_generation_luna_model": "compatible"
+    "0096_homework_generation_luna_model": "compatible",
+    "0097_learner_enrollment_attestation": "incompatible"
   }
 }

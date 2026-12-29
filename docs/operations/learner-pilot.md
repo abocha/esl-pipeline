@@ -42,7 +42,26 @@ authorize opening access to real learners or sending messages. No automatic enro
 
 ## 2. Individual access and optional sign-in codes
 
-Only workspace owners and admins grant or revoke. The grant does not send an invitation.
+Only workspace owners and admins grant or revoke. For each new grant, including a re-grant,
+the owner or admin must confirm that the learner is an adult or that their parent or guardian
+has given permission for portal access. If neither condition can be confirmed, leave access
+off. The grant does not send an invitation.
+
+Migration 0097 adds nullable attestation time and actor ID to the enrollment. The API records
+both when it creates the grant, and the actor ID is cleared if that user is deleted. The
+attestation stays with the enrollment on revocation. The grant stores neither which condition
+applies nor any birth dates or guardian details. Stop old grant-serving API instances before
+migrating, then start the new API with the updated grant UI. The new API rejects old requests
+that omit the declaration. The release classifies 0097 as runtime-incompatible because old
+writers can bypass the declaration, so follow the database recovery procedure for rollback.
+
+Keep the existing pilot scope during rollout. Before widening access, an operator must review
+all active legacy grants (`revoked_at IS NULL AND access_attested_at IS NULL` in
+`student_portal_enrollments`). For each, establish that access is still approved and confirm
+eligibility with the responsible owner or admin. If verified, have them revoke and issue a fresh
+attested grant before broad opening. Otherwise revoke access. Re-granting requires the learner to
+sign in again, and booking or notification preferences on the old grant do not carry over.
+
 Use a new grant, not an in-place mailbox edit. With explicit test-send approval, enable email
 codes using a dedicated Resend key and the verified sender `notifications@eslpipeline.com`.
 The same browser needs both the short-lived private cookie and the eight-digit code. One
@@ -53,6 +72,11 @@ Leave homework delivery off until a separate approval for the target mailbox. Tu
 feature, then opt in from the synthetic learner's Settings. Publishing changed homework should
 notify once. An unchanged republication, revoked account, or unverified address must not send.
 Resend acceptance is not proof of receipt.
+
+Notices do not survive a long pause. Nothing is queued while the portal or the matching notice
+switch is off. A notice queued earlier is dropped after 23 hours without an attempt, and a booking
+notice also once its lesson time has passed. Anything newer is still sent on resume. After a first
+attempt, email retries have their own 23-hour limit.
 
 ## 3. Calendar and Telegram
 
@@ -83,7 +107,10 @@ Resend acceptance is not proof of receipt.
   during review. A retry checks the provider first and can insert again if the event is missing.
 - Default self-service cutoff is 12 hours, inclusive. Inside the cutoff, an unchanged lesson and a
   pending teacher request are saved. The teacher arranges the change, uses Schedule/Billing to
-  make any separate decision, then marks the request handled. Neither a late request nor a
+  make any separate decision, then marks the request handled. The teacher gets no message: open
+  requests, and bookings the calendar refused, are listed under Learner requests in Your day. The
+  teacher can dismiss a refused request only when no Calendar write was attempted
+  (`write_attempted_at` is empty); anything else stays there for Check again. Neither a late request nor a
   recommendation deducts a credit. The booking flow never writes the billing ledger.
 - Configure a **separate** learner bot in [BotFather](https://core.telegram.org/bots/telegram-login)
   for `https://learner.eslpipeline.com` and `https://learner.eslpipeline.com/api/student/auth/telegram/callback`.
@@ -109,6 +136,31 @@ Migration 0092 adds policy and consent fences; do not switch to an old worker th
 the selected calendars. Preflight rejects duplicate learner feature keys before loading settings,
 without printing any values.
 
+## 4. Before opening access beyond the pilot
+
+Each item needs its own evidence or approval. None is implied by a merge or a passing test.
+
+1. The [publication checklist](../drafts/learner-privacy/README.md#publication-checklist) for the
+   Privacy Policy and Terms is complete, including the check of the adult-or-guardian-permission
+   declaration on the released commit. The live policy opens from the learner sign-in screen.
+2. The API and every worker run the release with notice expiry **before** any notice switch is
+   turned on. An older worker still sends old notices.
+3. With notices off, count waiting rows by age. Expect old ones to expire on the first check after
+   delivery resumes, and look into any unexpected recent ones before turning a switch on:
+
+   ```sql
+   SELECT 'homework' AS queue, count(*), min(due_at) FROM homework_email_outbox WHERE status='pending'
+   UNION ALL
+   SELECT 'booking', count(*), min(due_at) FROM portal_booking_notices WHERE status='pending';
+   ```
+
+4. Find out which address Caddy sees as `remote_host` for the learner host. Sign-in allows 30
+   requests a minute and 10 in five seconds per address; codes allow 12 and 5. If a proxy makes
+   learners share one address, they share these limits. Resolve this before inviting a group.
+   Telegram status checks have a separate limit of 240 a minute, about 12 learners waiting at once.
+5. Two test learners pair Telegram from the same network while a third signs in with Google.
+6. Homework delivery, then booking notices, are turned on one at a time, each after a test send.
+
 ## Stop / roll back
 
 Disable the outbound flags first, then disable booking. Check pending Calendar operations before
@@ -124,7 +176,9 @@ request a single-use Start link. Starting the bot records the responding private
 chat as a pending destination, without enabling notifications. The same signed-in browser
 session must confirm the displayed account before it receives learner content. The bot
 only returns a generic prompt to finish in the portal. A new link replaces the old one;
-links expire after ten minutes. Disconnecting invalidates pending links.
+links expire after ten minutes. Disconnecting invalidates pending links. The batch worker removes
+expired links within about 30 seconds, including the name and chat identifier of an account that
+was never confirmed. While no worker runs, they stay until it restarts or another cleanup runs.
 
 Deploy the code and verify the closed learner pilot before configuring inbound Telegram.
 Set both `STUDENT_TELEGRAM_BOT_USERNAME` (verified against Bot API getMe by the operator)

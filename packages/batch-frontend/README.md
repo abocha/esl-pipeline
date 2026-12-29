@@ -198,6 +198,8 @@ Canonical behavior and current status live in:
     the connection is slow. File buttons can
     take a built-in sample, so no file is needed. It also lists every email, calendar change and link that would have
     left the app. **Reset…** starts again with two learners or as a new tutor.
+    **Disable learner booking** simulates a workspace with booking turned off. Reload after
+    toggling it. Portal access and saved booking permissions stay intact.
   - Google sign-in, consent and Calendar are local pages under `/sandbox/`. Sign-in codes appear in
     the panel. An event moved or deleted in the simulated Calendar reaches the lesson within a minute.
     The account has two lesson calendars, so Business → Calendar & booking can switch between them.
@@ -654,8 +656,13 @@ two-profile preview and access checks.
 The desktop sidebar and mobile bottom navigation share the same destinations. On mobile, More
 contains Materials, Payments and Progress. Settings keeps the language and time zone in this
 browser only. Booking is available only to eligible learners. Notification preferences and optional Telegram
-linking live in Settings. Owners and admins grant or revoke access and manage workspace hours in
-Student Overview. Workspace booking hours, date-specific closures and conflict calendars live in Business → Calendar & booking. Only the lesson calendar receives writes. Progress and email changes are not implemented. The learner host uses a separate
+linking live in Settings. Owners and admins grant access in Students → Overview → Learner portal.
+Share the displayed portal address separately. No invitation is sent. The learner signs in with
+the approved email. Booking requires a separate permission there for each active student.
+Select a lesson calendar and save weekly or date-specific hours and conflict calendars in
+Business → Calendar & booking. Only the lesson calendar receives writes. Review late requests in
+the student's Overview. Marking one handled leaves the lesson and billing unchanged.
+Progress and email changes are not implemented. The learner host uses a separate
 generated HTML entry with no third-party fonts. See [controlled rollout](../../docs/operations/learner-pilot.md).
 
 Schedule keeps the submitted booking request in memory across portal navigation and access

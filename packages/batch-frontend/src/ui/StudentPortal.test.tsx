@@ -467,3 +467,69 @@ it('keeps the key of a rejected first booking for a reviewed booking of the same
   await screen.findByText(/Request received/);
   expect(writes).toEqual([writes[0], writes[0], writes[0]]);
 });
+
+it('shows a booking as confirmed once the lesson exists, without a refresh', async () => {
+  localStorage.setItem('portal-language', 'en');
+  localStorage.setItem('portal-zone', 'Asia/Tokyo');
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const startsAt = calendar.slots[0]!;
+  let accepted = false;
+  let applied = false;
+  openPortal('/portal?tab=schedule', async (path, init) => {
+    const lesson = { id: 'new', startsAt, durationMinutes: 50, status: 'scheduled', homework: [] };
+    if (path.endsWith('/home'))
+      return Response.json({ ...home, materials: [], lessons: applied ? [lesson] : [] });
+    if (init?.method !== 'POST') return Response.json({ ...calendar, lessons: [] });
+    accepted = true;
+    return Response.json({ state: 'pending' }, { status: 202 });
+  });
+  try {
+    fireEvent.click(await screen.findByText('22:00'));
+    fireEvent.click(screen.getByText('Book this time'));
+    await screen.findByText(/Request received/);
+    await vi.advanceTimersByTimeAsync(3500);
+    expect(accepted).toBe(true);
+    expect(screen.queryByText(/You are booked/)).toBeNull();
+    applied = true;
+    await vi.advanceTimersByTimeAsync(3500);
+    expect(await screen.findByText(/You are booked for/)).toBeTruthy();
+    expect(screen.queryByText(/Request received/)).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('says a refused booking is not confirmed and lets the learner pick another time', async () => {
+  localStorage.setItem('portal-language', 'en');
+  localStorage.setItem('portal-zone', 'Asia/Tokyo');
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const startsAt = calendar.slots[0]!;
+  let refused = false;
+  openPortal('/portal?tab=schedule', async (path, init) => {
+    if (path.endsWith('/home')) return Response.json({ ...home, materials: [], lessons: [] });
+    if (init?.method === 'POST') {
+      refused = true;
+      return Response.json({ state: 'pending' }, { status: 202 });
+    }
+    const past = { action: 'book', state: 'needs_review', originalStart: null };
+    return Response.json({
+      ...calendar,
+      lessons: [],
+      pending: [
+        { ...past, id: 'old', startsAt: '2025-01-01T10:00:00Z' },
+        ...(refused ? [{ ...past, id: 'refused', startsAt }] : []),
+      ],
+    });
+  });
+  try {
+    fireEvent.click(await screen.findByText('22:00'));
+    fireEvent.click(screen.getByText('Book this time'));
+    await screen.findByText(/Request received/);
+    await vi.advanceTimersByTimeAsync(16_000);
+    expect(await screen.findByText(/Booking for .* not confirmed/)).toBeTruthy();
+    expect(screen.queryByText(/2025/)).toBeNull();
+    expect((screen.getByText('22:00') as HTMLButtonElement).disabled).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});

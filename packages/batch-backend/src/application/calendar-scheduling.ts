@@ -3,6 +3,7 @@ import type { PoolClient } from 'pg';
 
 import type {
   CalendarIssueDto,
+  CalendarLearnerBookingConflictDto,
   CalendarOperationDto,
   CalendarOperationReviewDto,
   CalendarSchedulingStatusDto,
@@ -19,10 +20,18 @@ import {
   hashCalendarRequest,
   lockCalendarConnection,
   newCalendarEventId,
+  WRITE_REJECTED,
 } from '../domain/calendar-repository.js';
 import { assertWorkspaceCalendarRole } from '../domain/google-connection-repository.js';
 import { normalizeWorkspaceTimezone, readWorkspaceTimezone } from '../domain/workspace-timezone.js';
 import { safeCalendarEventUrl } from './calendar-sync.js';
+import { expandPlannedCreateOccurrences, type PlannedCreateEvent } from './portal-availability.js';
+import {
+  assertPortalDispatch,
+  assertPortalLocalAdmission,
+  isPortalWriteOperation,
+  lockPortalRetryContext,
+} from './portal-booking.js';
 
 function wallParts(date: Date, timezone: string): string {
   const parts = new Intl.DateTimeFormat('en-CA', {
@@ -127,6 +136,149 @@ export async function assertCalendarStudent(
   if (!rows[0]) throw new CalendarError('student_not_found', 404);
   return rows[0];
 }
+interface LearnerBookingConflict extends CalendarLearnerBookingConflictDto {
+  bookingKey: string;
+  operationId: string | null;
+}
+
+async function findLearnerBookingConflicts(
+  client: PoolClient,
+  workspaceId: string,
+  connectionId: string,
+  timezone: string,
+  slots: CalendarSlotDto[],
+  children: Array<{ index: number; event: Record<string, unknown> }>,
+): Promise<LearnerBookingConflict[]> {
+  let minStartMs = Number.POSITIVE_INFINITY;
+  let maxEndMs: number | null = Number.NEGATIVE_INFINITY;
+  for (let i = 0; i < children.length; i++) {
+    const event = children[i]!.event as PlannedCreateEvent;
+    const slot = slots[i]!;
+    const startMs = Date.parse(event.start?.dateTime ?? '');
+    const endMs = Date.parse(event.end?.dateTime ?? '');
+    if (startMs < minStartMs) minStartMs = startMs;
+    if (maxEndMs !== null) {
+      if (slot.kind === 'one_off') {
+        if (endMs > maxEndMs) maxEndMs = endMs;
+      } else if (slot.endDate) {
+        const seriesEndMs =
+          resolveCalendarWallTime(slot.endDate, '23:59', timezone).getTime() +
+          (slot.durationMinutes + 1) * 60_000;
+        if (seriesEndMs > maxEndMs) maxEndMs = seriesEndMs;
+      } else {
+        maxEndMs = null;
+      }
+    }
+  }
+  if (!Number.isFinite(minStartMs)) return [];
+  const rows = (
+    await client.query<{
+      booking_kind: 'confirmed' | 'in_flight';
+      booking_key: string;
+      operation_id: string | null;
+      starts_at: Date;
+      duration_minutes: number;
+      student_name: string;
+    }>(
+      `SELECT
+         'confirmed'::text AS booking_kind,
+         'lesson:' || l.id::text AS booking_key,
+         NULL::uuid AS operation_id,
+         l.starts_at,
+         l.duration_minutes,
+         s.student AS student_name
+       FROM student_lessons l
+       JOIN calendar_lesson_bindings lb ON lb.lesson_id=l.id
+       JOIN calendar_schedule_bindings sb ON sb.id=lb.schedule_binding_id
+       JOIN students s ON s.id=l.student_id
+       WHERE l.workspace_id=$1 AND lb.connection_id=$2
+         AND l.status='scheduled' AND l.schedule_hidden_at IS NULL
+         AND (l.starts_at + (l.duration_minutes * interval '1 minute')) > $3::timestamptz
+         AND ($4::timestamptz IS NULL OR l.starts_at < $4::timestamptz)
+         AND EXISTS (
+           SELECT 1 FROM portal_booking_requests r
+           JOIN calendar_operations ro ON ro.id=r.operation_id
+           WHERE ro.state='succeeded'
+             AND (
+               (r.action='book' AND r.operation_id=sb.setup_operation_id)
+               OR (r.action='move' AND r.lesson_id=l.id)
+             )
+         )
+       UNION ALL
+       SELECT
+         'in_flight'::text AS booking_kind,
+         'op:' || o.id::text AS booking_key,
+         o.id AS operation_id,
+         r.starts_at,
+         r.duration_minutes,
+         s.student AS student_name
+       FROM portal_booking_requests r
+       JOIN calendar_operations o ON o.id=r.operation_id
+       JOIN student_portal_enrollments e ON e.id=r.enrollment_id
+       JOIN students s ON s.id=e.student_id
+       WHERE o.workspace_id=$1 AND o.connection_id=$2
+         AND r.starts_at IS NOT NULL
+         AND (r.starts_at + (r.duration_minutes * interval '1 minute')) > $3::timestamptz
+         AND ($4::timestamptz IS NULL OR r.starts_at < $4::timestamptz)
+         AND (
+           o.state IN ('pending','running','retry_wait')
+           OR (o.state='needs_review' AND o.write_attempted_at IS NOT NULL)
+         )`,
+      [
+        workspaceId,
+        connectionId,
+        new Date(minStartMs),
+        maxEndMs === null ? null : new Date(maxEndMs),
+      ],
+    )
+  ).rows;
+  if (!rows.length) return [];
+
+  const seen = new Set<string>();
+  const conflicts: LearnerBookingConflict[] = [];
+  for (const row of rows) {
+    const bookingStartMs = row.starts_at.getTime();
+    const bookingEndMs = bookingStartMs + row.duration_minutes * 60_000;
+    const bookingStartsAt = new Date(bookingStartMs).toISOString();
+    const bookingEndsAt = new Date(bookingEndMs).toISOString();
+    for (const child of children) {
+      const occurrences = expandPlannedCreateOccurrences(
+        child.event as PlannedCreateEvent,
+        bookingStartMs,
+        bookingEndMs,
+      );
+      for (const occ of occurrences) {
+        if (!(occ.start < bookingEndMs && occ.end > bookingStartMs)) continue;
+        const slotStartsAt = new Date(occ.start).toISOString();
+        const slotEndsAt = new Date(occ.end).toISOString();
+        const dedupeKey = `${child.index}:${slotStartsAt}:${slotEndsAt}:${row.booking_key}`;
+        if (seen.has(dedupeKey)) continue;
+        seen.add(dedupeKey);
+        conflicts.push({
+          slotIndex: child.index,
+          slotStartsAt,
+          slotEndsAt,
+          bookingKind: row.booking_kind,
+          bookingStartsAt,
+          bookingEndsAt,
+          studentName: row.student_name,
+          bookingKey: row.booking_key,
+          operationId: row.operation_id,
+        });
+      }
+    }
+  }
+  conflicts.sort(
+    (a, b) =>
+      a.slotIndex - b.slotIndex ||
+      a.slotStartsAt.localeCompare(b.slotStartsAt) ||
+      a.bookingStartsAt.localeCompare(b.bookingStartsAt) ||
+      a.bookingKind.localeCompare(b.bookingKind) ||
+      a.bookingKey.localeCompare(b.bookingKey),
+  );
+  return conflicts;
+}
+
 export async function createCalendarSetup(
   workspaceId: string,
   studentId: string,
@@ -145,8 +297,10 @@ export async function saveCalendarSetup(
   userId: string,
   key: string,
   input: CalendarSetupRequestDto,
+  options: { checkLearnerConflicts?: boolean } = {},
 ) {
   const request = calendarSetupRequestSchema.parse(input);
+  const { overlapConfirmation, ...baseInput } = request;
   if (!key || key.length > 150) throw new CalendarError('invalid_idempotency_key', 400);
   await assertWorkspaceCalendarRole(client, workspaceId, userId);
   const student = await assertCalendarStudent(client, workspaceId, studentId);
@@ -166,8 +320,8 @@ export async function saveCalendarSetup(
       hashCalendarRequest({
         studentId,
         request: {
-          ...request,
-          sendInvitation: request.sendInvitation ?? accepted.sendInvitation,
+          ...baseInput,
+          sendInvitation: baseInput.sendInvitation ?? accepted.sendInvitation,
         },
       }) !== hashCalendarRequest({ studentId: old.request_payload.studentId, request: accepted })
     )
@@ -179,16 +333,16 @@ export async function saveCalendarSetup(
   const timezone = await readWorkspaceTimezone(client, workspaceId);
   let submittedTimezone: string;
   try {
-    submittedTimezone = normalizeWorkspaceTimezone(request.timezone);
+    submittedTimezone = normalizeWorkspaceTimezone(baseInput.timezone);
   } catch {
     throw new CalendarError('invalid_timezone', 400);
   }
   if (submittedTimezone !== timezone) throw new CalendarError('workspace_timezone_changed');
-  const invite = request.sendInvitation ?? Boolean(student.email);
+  const invite = baseInput.sendInvitation ?? Boolean(student.email);
   if (invite && !student.email) throw new CalendarError('invitation_email_required', 400);
   const payload = {
     studentId,
-    request: { ...request, sendInvitation: invite },
+    request: { ...baseInput, sendInvitation: invite },
     recipient: invite ? student.email : null,
   };
   const hash = hashCalendarRequest(payload);
@@ -200,7 +354,7 @@ export async function saveCalendarSetup(
   const connection = await lockCalendarConnection(client, connectionRows.rows[0].id);
   const setupId = randomUUID();
   // Validate every child before storing any intent.
-  const children = request.slots.map((slot, index) => {
+  const children = baseInput.slots.map((slot, index) => {
     const id = randomUUID(),
       eventId = newCalendarEventId(),
       marker = randomUUID(),
@@ -211,7 +365,7 @@ export async function saveCalendarSetup(
       marker,
       index,
       event: calendarEventProjection(
-        { ...request, timezone },
+        { ...baseInput, timezone },
         slot,
         eventId,
         marker,
@@ -221,6 +375,56 @@ export async function saveCalendarSetup(
       childHash,
     };
   });
+  const approvedBySlot = new Map<number, string[]>();
+  let confirmedOverlapToken: string | undefined;
+  if (options.checkLearnerConflicts !== false) {
+    const conflicts = await findLearnerBookingConflicts(
+      client,
+      workspaceId,
+      connection.id,
+      timezone,
+      baseInput.slots,
+      children,
+    );
+    if (conflicts.length > 0) {
+      const confirmationToken = hashCalendarRequest({
+        v: 1,
+        workspaceId,
+        connectionId: connection.id,
+        connectionGeneration: String(connection.generation),
+        studentId,
+        requestHash: hash,
+        conflicts: conflicts.map((c) => ({
+          slotIndex: c.slotIndex,
+          slotStartsAt: c.slotStartsAt,
+          slotEndsAt: c.slotEndsAt,
+          bookingKey: c.bookingKey,
+          bookingKind: c.bookingKind,
+          bookingStartsAt: c.bookingStartsAt,
+          bookingEndsAt: c.bookingEndsAt,
+        })),
+      });
+      if (overlapConfirmation !== confirmationToken) {
+        const publicConflicts: CalendarLearnerBookingConflictDto[] = conflicts.map(
+          ({ bookingKey: _key, operationId: _opId, ...item }) => item,
+        );
+        throw new CalendarError('learner_booking_conflict', 409, {
+          confirmationToken,
+          conflicts: publicConflicts,
+        });
+      }
+      confirmedOverlapToken = confirmationToken;
+      for (const c of conflicts) {
+        if (!c.operationId) continue;
+        const list = approvedBySlot.get(c.slotIndex) ?? [];
+        if (!list.includes(c.operationId)) list.push(c.operationId);
+        approvedBySlot.set(c.slotIndex, list);
+      }
+    }
+  }
+  const storedSetupPayload = confirmedOverlapToken
+    ? { ...payload, overlapConfirmation: confirmedOverlapToken }
+    : payload;
   await client.query(
     `INSERT INTO calendar_operations(id,workspace_id,connection_id,connection_generation,student_id,initiating_user_id,authority_policy,kind,idempotency_key,request_hash,request_payload,state)
       VALUES($1,$2,$3,$4,$5,$6,'initiator','setup',$7,$8,$9,'succeeded')`,
@@ -233,10 +437,11 @@ export async function saveCalendarSetup(
       userId,
       key,
       hash,
-      JSON.stringify(payload),
+      JSON.stringify(storedSetupPayload),
     ],
   );
-  for (const child of children)
+  for (const child of children) {
+    const approvedPortalOperations = (approvedBySlot.get(child.index) ?? []).sort();
     await client.query(
       `INSERT INTO calendar_operations(id,workspace_id,connection_id,connection_generation,student_id,initiating_user_id,authority_policy,parent_id,kind,idempotency_key,request_hash,request_payload,provider_event_id,association_marker,slot_index)
       VALUES($1,$2,$3,$4,$5,$6,'initiator',$7,'create',$8,$9,$10,$11,$12,$13)`,
@@ -250,12 +455,17 @@ export async function saveCalendarSetup(
         setupId,
         `${key}:${child.index}`,
         child.childHash,
-        JSON.stringify({ event: child.event, invite }),
+        JSON.stringify({
+          event: child.event,
+          invite,
+          ...(approvedPortalOperations.length ? { approvedPortalOperations } : {}),
+        }),
         child.eventId,
         child.marker,
         child.index,
       ],
     );
+  }
   return loadSetup(client, workspaceId, setupId);
 }
 async function loadSetup(
@@ -290,6 +500,8 @@ export async function retryCalendarOperation(workspaceId: string, userId: string
       throw new CalendarError('operation_adoption_required', 403);
     if (op.authority_policy === 'workspace_service')
       await assertWorkspaceCalendarRole(client, workspaceId, userId, true);
+    if (!op.write_attempted_at && isPortalWriteOperation(op))
+      await lockPortalRetryContext(client, op);
     await lockCalendarConnection(client, op.connection_id, op.connection_generation);
     const current = (
       await client.query<CalendarOperation>(
@@ -299,8 +511,18 @@ export async function retryCalendarOperation(workspaceId: string, userId: string
     ).rows[0]!;
     if (op.student_id) await assertCalendarStudent(client, workspaceId, op.student_id);
     if (current.state === 'running') throw new CalendarError('operation_in_flight');
-    if (current.state === 'succeeded' || current.state === 'superseded' || current.kind === 'setup')
+    if (
+      current.state === 'succeeded' ||
+      current.state === 'superseded' ||
+      current.kind === 'setup' ||
+      current.error_code === WRITE_REJECTED
+    )
       throw new CalendarError('operation_not_retryable');
+    // Revalidate local admission only for a new write; preserve GET-first recovery when a prior write may exist.
+    if (!current.write_attempted_at && isPortalWriteOperation(current)) {
+      const portal = await assertPortalDispatch(client, current);
+      if (portal) await assertPortalLocalAdmission(client, current, portal);
+    }
     const restartDiscovery =
       typeof current.request_payload.discoveryFrom === 'string' &&
       ['cursor_expired', 'invalid_request', 'provider_pagination_cycle'].includes(
@@ -362,6 +584,8 @@ export async function adoptCalendarOperation(
       )
     ).rows[0];
     if (!snapshot) throw new CalendarError('operation_not_found', 404);
+    if (!snapshot.write_attempted_at && isPortalWriteOperation(snapshot))
+      await lockPortalRetryContext(client, snapshot);
     await lockCalendarConnection(client, snapshot.connection_id, snapshot.connection_generation);
     const op = (
       await client.query<CalendarOperation>(
@@ -372,9 +596,13 @@ export async function adoptCalendarOperation(
     if (op.request_hash !== reviewedRequestHash)
       throw new CalendarError('operation_review_changed');
     if (op.state === 'running') throw new CalendarError('operation_in_flight');
-    if (op.state === 'succeeded' || op.state === 'superseded')
+    if (op.state === 'succeeded' || op.state === 'superseded' || op.error_code === WRITE_REJECTED)
       throw new CalendarError('operation_not_retryable');
     await assertCalendarStudent(client, workspaceId, op.student_id!);
+    if (!op.write_attempted_at && isPortalWriteOperation(op)) {
+      const portal = await assertPortalDispatch(client, op);
+      if (portal) await assertPortalLocalAdmission(client, op, portal);
+    }
     await client.query(
       "UPDATE calendar_operations SET adopted_by=$2,state='pending',error_code=NULL,due_at=now(),updated_at=now() WHERE id=$1",
       [id, userId],

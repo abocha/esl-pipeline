@@ -46,6 +46,12 @@ export async function dispatchHomeworkEmail(send: SendHomeworkEmail) {
   // Commit the lease and the start of the retry window BEFORE any network I/O.
   // Keep the network call outside withPgClient, which can replay its callback.
   const claim = await withPgClient(async (db) => {
+    // Until the first attempt due_at is the time of publication. Delivery may have been paused
+    // since then, so drop the whole old backlog instead of sending it on resume.
+    await db.query(
+      `UPDATE homework_email_outbox SET status='expired'
+       WHERE status='pending' AND first_attempt_at IS NULL AND due_at<=now()-interval '23 hours'`,
+    );
     const { rows } = await db.query<Claim>(
       `UPDATE homework_email_outbox SET first_attempt_at=coalesce(first_attempt_at,now()),
        due_at=now()+interval '2 minutes', attempts=attempts+1
