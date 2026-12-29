@@ -65,7 +65,7 @@ export const INITIAL_FOUNDATIONAL_PROFILE_FORM: FoundationalProfileFormState = {
 
 export const CREATE_STUDENT_NAME_REQUIRED_MESSAGE = 'Student name is required.';
 
-const PROFILE_FORM_FIELD_LABELS: Record<keyof FoundationalProfileFormState, string> = {
+export const PROFILE_FORM_FIELD_LABELS: Record<keyof FoundationalProfileFormState, string> = {
   overallLevel: 'Current Level',
   primaryGoals: 'Primary Goals',
   communicationContexts: 'Communication Contexts',

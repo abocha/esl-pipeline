@@ -1741,6 +1741,8 @@ export function createFrontendSandboxApiAdapter(
         });
 
       if (studentRoute[2] === '/memory') return responseFor(config, memory);
+
+      if (studentRoute[2] === '/memory/health') return responseFor(config, null);
     }
 
     if (method === 'post' && path === '/assignment-sessions/confirm-student') {
@@ -2442,6 +2444,14 @@ export function createFrontendSandboxApiAdapter(
         candidates: emptyCandidateList(),
       });
     }
+
+    // Learning asks for the list again after a profile is saved, for students added here too.
+    const candidatesOf = /^\/students\/([^/]+)\/profile-candidates$/.exec(path)?.[1];
+    if (method === 'get' && candidatesOf)
+      return responseFor(
+        config,
+        candidatesOf === 'student-alex' ? profileCandidateList() : emptyCandidateList(),
+      );
 
     if (method === 'get' && path === `/students/${sandboxFirstProfileStudentId}/memory/health`) {
       return responseFor(config, firstProfileMemoryHealth());

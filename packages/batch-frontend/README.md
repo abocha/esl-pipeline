@@ -318,6 +318,11 @@ Canonical behavior and current status live in:
   edits. Cancel and failed saves retain the editor; draft saves remain drafts. Candidate-review
   text requires explicit discard or completion in Learning. In-flight writes must finish before
   leaving. This does not redesign student-page content or change backend ownership.
+- Add student (`ui/students/CreateStudentDialog`) opens a side panel: name, level and goals, with the
+  other profile fields folded. Only the name is required. `/students?add=1` opens it directly. The
+  backend allows one student per name, archived ones included, so a taken name offers to open or
+  restore that student. When no answer comes, the panel looks the student up by name and opens them
+  if the stored profile matches what was typed; otherwise it keeps the entries for another try.
 - Closing the profile editor, Add student, a credit adjustment, lesson or lesson-default edits, the
   Materials dialog or Calendar & booking with unsaved booking settings asks **Keep editing** or
   **Discard changes** (`ui/system/DiscardChangesPrompt`). Escape in that prompt keeps editing. A

@@ -982,6 +982,14 @@ export async function answerTutor(
   if (reading && path === '/business/stats') return ok(businessStats(state, query));
   if (reading && path === '/config/students')
     return ok({ students: listed.map(({ id, name }) => ({ id, name })) });
+  if (method === 'post' && path === '/students') {
+    // The backend derives a student's id from the name, so an archived name is taken too.
+    const key = (name: string) => name.trim().replaceAll(/\s+/g, ' ').toLowerCase();
+    const name = key(String(body.student ?? ''));
+    if (state.students.some((item) => key(item.name) === name))
+      return refuse(409, 'student_exists', 'Student profile already exists');
+    // A new student is stored by the older adapter, which also keeps the starter profile.
+  }
   if (reading && path === '/students') {
     const text = (query.get('q') ?? '').trim().toLowerCase();
     const limit = Number(query.get('limit') ?? 200);

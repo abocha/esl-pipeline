@@ -1,13 +1,19 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { AxiosError } from 'axios';
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { StudentDirectoryPage } from './StudentDirectoryPage';
+import {
+  foundationalProfileFormToStructuredContent,
+  INITIAL_CREATE_STUDENT_FORM,
+} from './StudentProfileUi.logic';
 
 const apiMocks = vi.hoisted(() => ({
   archiveStudentProfile: vi.fn(),
   createStudentProfile: vi.fn(),
+  getProfileContent: vi.fn(),
   listStudents: vi.fn(),
   restoreStudentProfile: vi.fn(),
 }));
@@ -98,9 +104,9 @@ describe('StudentDirectoryPage', () => {
 
     renderDirectory();
 
-    expect(
-      await screen.findByText('No students yet. Create the first learner to begin.'),
-    ).toBeTruthy();
+    expect(await screen.findByText('No students yet.')).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: 'Add a student' }));
+    expect(screen.getByRole('dialog', { name: 'Add student' })).toBeTruthy();
   });
 
   it('uses the same student-owned create form without loading profile options', async () => {
@@ -115,7 +121,7 @@ describe('StudentDirectoryPage', () => {
     await user.click(screen.getByRole('button', { name: /Add student/i }));
     expect(screen.queryByLabelText(/Initial Profile/i)).toBeNull();
     expect(screen.queryByText(/Advanced fields/i)).toBeNull();
-    fireEvent.change(screen.getByLabelText(/Student Name/i), { target: { value: 'Nadia' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'Nadia' } });
     fireEvent.change(screen.getByLabelText(/Stable Strengths/i), {
       target: { value: 'Comfortable with prepared speaking.' },
     });
@@ -147,7 +153,7 @@ describe('StudentDirectoryPage', () => {
 
     expect(screen.getByText('Student name is required.')).toBeTruthy();
 
-    fireEvent.change(screen.getByLabelText(/Student Name/i), { target: { value: 'Mina' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'Mina' } });
 
     expect(screen.queryByText('Student name is required.')).toBeNull();
   });
@@ -249,16 +255,14 @@ describe('StudentDirectoryPage', () => {
     apiMocks.createStudentProfile.mockResolvedValue({ id: 'student-nadia', student: 'Nadia' });
     renderDirectory();
     await user.click(screen.getByRole('button', { name: 'Add student' }));
-    expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Student Name' }));
+    expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Name' }));
     await user.keyboard('{Enter}');
     expect(await screen.findByRole('alert')).toHaveProperty(
       'textContent',
       'Student name is required.',
     );
-    expect(screen.getByRole('textbox', { name: 'Student Name' }).getAttribute('aria-invalid')).toBe(
-      'true',
-    );
-    await user.type(screen.getByRole('textbox', { name: 'Student Name' }), 'Nadia{Enter}');
+    expect(screen.getByRole('textbox', { name: 'Name' }).getAttribute('aria-invalid')).toBe('true');
+    await user.type(screen.getByRole('textbox', { name: 'Name' }), 'Nadia{Enter}');
     await waitFor(() =>
       expect(apiMocks.createStudentProfile).toHaveBeenCalledWith({ student: 'Nadia' }),
     );
@@ -271,11 +275,11 @@ describe('StudentDirectoryPage', () => {
     const user = userEvent.setup();
     renderDirectory();
     await user.click(screen.getByRole('button', { name: 'Add student' }));
-    await user.type(screen.getByRole('textbox', { name: 'Student Name' }), 'Nadia');
+    await user.type(screen.getByRole('textbox', { name: 'Name' }), 'Nadia');
     await user.keyboard('{Escape}');
     expect(screen.getByRole('group', { name: 'Unsaved new student' })).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Keep editing' }));
-    const name = screen.getByRole<HTMLInputElement>('textbox', { name: 'Student Name' });
+    const name = screen.getByRole<HTMLInputElement>('textbox', { name: 'Name' });
     expect(name.value).toBe('Nadia');
     expect(document.activeElement).toBe(name);
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
@@ -283,7 +287,82 @@ describe('StudentDirectoryPage', () => {
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add student' }));
     expect(apiMocks.createStudentProfile).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'Add student' }));
-    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Student Name' }).value).toBe('');
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Name' }).value).toBe('');
+  });
+
+  describe('when the answer to adding a student is a refusal or never comes', () => {
+    const failure = (status?: number) =>
+      new Error('Request failed.', {
+        cause: new AxiosError(
+          'failed',
+          undefined,
+          undefined,
+          {},
+          status ? ({ status } as never) : undefined,
+        ),
+      });
+    const roster = (...items: { id: string; student: string; archivedAt?: string }[]) => ({
+      items,
+      total: items.length,
+    });
+    async function submit(user: ReturnType<typeof userEvent.setup>) {
+      render(
+        <MemoryRouter>
+          <StudentDirectoryPage />
+          <Routes>
+            <Route path="/" element={null} />
+            <Route path="/students/:id/learning" element={<p>Learning</p>} />
+          </Routes>
+        </MemoryRouter>,
+      );
+      await user.click(screen.getByRole('button', { name: 'Add student' }));
+      await user.type(screen.getByRole('textbox', { name: 'Name' }), 'nadia  petrova');
+      await user.type(screen.getByRole('textbox', { name: 'Current Level' }), 'B1{Enter}');
+    }
+
+    it('opens the student when the lost answer turns out to have been stored', async () => {
+      const user = userEvent.setup();
+      apiMocks.createStudentProfile.mockRejectedValueOnce(failure());
+      apiMocks.listStudents.mockResolvedValue(roster({ id: 'nadia', student: 'nadia petrova' }));
+      apiMocks.getProfileContent.mockResolvedValue({
+        structuredContent: {
+          ...foundationalProfileFormToStructuredContent(INITIAL_CREATE_STUDENT_FORM),
+          overallLevel: 'B1',
+        },
+      });
+      await submit(user);
+      expect(await screen.findByText('Learning')).toBeTruthy();
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
+    it('keeps the entries and allows another try when nothing was stored', async () => {
+      const user = userEvent.setup();
+      apiMocks.createStudentProfile
+        .mockRejectedValueOnce(failure(502))
+        .mockResolvedValue({ id: 'nadia', student: 'nadia petrova' });
+      await submit(user);
+      expect((await screen.findByRole('alert')).textContent).toMatch(/couldn’t confirm/);
+      expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Current Level' }).value).toBe(
+        'B1',
+      );
+      await user.keyboard('{Enter}');
+      expect(await screen.findByText('Learning')).toBeTruthy();
+    });
+
+    it('offers the archived student who has the name, and asks before dropping new notes', async () => {
+      const user = userEvent.setup();
+      apiMocks.createStudentProfile.mockRejectedValue(failure(409));
+      apiMocks.listStudents.mockResolvedValue(
+        roster({ id: 'nadia', student: 'Nadia Petrova', archivedAt: '2026-01-03' }),
+      );
+      apiMocks.restoreStudentProfile.mockResolvedValue({ id: 'nadia', student: 'Nadia Petrova' });
+      await submit(user);
+      await user.click(await screen.findByRole('button', { name: 'Restore Nadia Petrova' }));
+      expect(apiMocks.restoreStudentProfile).not.toHaveBeenCalled();
+      await user.click(screen.getByRole('button', { name: 'Discard changes' }));
+      expect(await screen.findByText('Learning')).toBeTruthy();
+      expect(apiMocks.restoreStudentProfile).toHaveBeenCalledExactlyOnceWith('nadia');
+    });
   });
 
   it('opens billing after creating a name-only student', async () => {
@@ -299,7 +378,7 @@ describe('StudentDirectoryPage', () => {
       </MemoryRouter>,
     );
     await user.click(screen.getByRole('button', { name: 'Add student' }));
-    await user.type(screen.getByRole('textbox', { name: 'Student Name' }), 'Sam');
+    await user.type(screen.getByRole('textbox', { name: 'Name' }), 'Sam');
     await user.click(screen.getByRole('button', { name: 'Add and open billing' }));
     expect(await screen.findByText('Billing for Sam')).toBeTruthy();
     expect(apiMocks.createStudentProfile).toHaveBeenCalledExactlyOnceWith({ student: 'Sam' });

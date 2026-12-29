@@ -2195,9 +2195,14 @@ export async function createStudentProfile(payload: StudentProfileInput): Promis
   } catch (error: unknown) {
     const axiosError = toAxiosError(error);
     if (axiosError && isAuthError(axiosError)) {
-      throw new Error('Authentication required. Please login to create students.');
+      throw new Error('Authentication required. Please login to create students.', {
+        cause: error,
+      });
     }
-    throw new Error(axiosError ? handleApiError(axiosError) : formatUnknownError(error));
+    // The caller tells a refused name from an answer that never came.
+    throw new Error(axiosError ? handleApiError(axiosError) : formatUnknownError(error), {
+      cause: error,
+    });
   }
 }
 

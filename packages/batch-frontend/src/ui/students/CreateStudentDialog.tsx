@@ -1,334 +1,335 @@
-import { Plus } from 'lucide-react';
-import { type Dispatch, type SetStateAction, useEffect, useId, useRef, useState } from 'react';
+import { isAxiosError } from 'axios';
+import { ChevronRight } from 'lucide-react';
+import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 
+import {
+  createStudentProfile,
+  getProfileContent,
+  listStudents,
+  restoreStudentProfile,
+  type StudentProfile,
+} from '../../utils/api';
+import { StudioV2Dialog } from '../studio-v2/StudioV2Dialog';
 import { DiscardChangesPrompt } from '../system/DiscardChangesPrompt';
-import { StudentDialog } from './StudentDialog';
-import { type CreateStudentFormState } from './StudentProfileUi.logic';
+import { ProductButton } from '../system/ProductButton';
+import {
+  buildCreateStudentPayload,
+  buildProfileDraftDiff,
+  type CreateStudentFormState,
+  type FoundationalProfileFormState,
+  foundationalProfileFormToStructuredContent,
+  foundationalProfileToFormState,
+  INITIAL_CREATE_STUDENT_FORM,
+  PROFILE_FORM_FIELD_LABELS,
+} from './StudentProfileUi.logic';
+import { useStudentPageEdits } from './StudentWorkspaceContext';
+import './CreateStudentDialog.css';
 
-export interface CreateStudentDialogProps {
-  isOpen: boolean;
+export type NewStudentDestination = 'learning' | 'billing';
 
-  isBusy: boolean;
+type ProfileField = keyof FoundationalProfileFormState;
 
-  error: string | null;
+/** The rest of the learner profile, in the order the profile editor uses. */
+const MORE_FIELDS: readonly { key: ProfileField; placeholder: string }[] = [
+  { key: 'communicationContexts', placeholder: 'Client calls\nTeam updates' },
+  { key: 'interestsAndUsefulThemes', placeholder: 'Photography\nTravel' },
+  { key: 'stableStrengths', placeholder: 'High motivation\nFast comprehension' },
+  { key: 'persistentChallenges', placeholder: 'Articles\nSpoken transitions' },
+  { key: 'studyPreferences', placeholder: 'Short practice\nLikes explicit correction' },
+  { key: 'durableConstraints', placeholder: 'Limited evening time\nMostly on a phone' },
+  { key: 'teacherNotes', placeholder: 'Anything else to keep in mind' },
+];
 
-  success: string | null;
+/** The server treats names that differ only in case or spacing as one student. */
+const sameName = (left: string, right: string) => nameKey(left) === nameKey(right);
+const nameKey = (name: string) => name.trim().replaceAll(/\s+/g, ' ').toLowerCase();
 
-  createStudentForm: CreateStudentFormState;
+async function findByName(name: string): Promise<StudentProfile | undefined> {
+  const { items } = await listStudents({
+    q: name.replaceAll(/\s+/g, ' '),
+    status: 'all',
+    limit: 200,
+  });
+  return items.find((item) => sameName(item.student, name));
+}
 
-  onToggleOpen: () => void;
-
-  onCancel: () => void;
-
-  onSubmit: (destination: 'learning' | 'billing') => void;
-
-  setCreateStudentForm: Dispatch<SetStateAction<CreateStudentFormState>>;
+/** Whether the stored profile is the one typed here, so a lost answer can be settled. */
+async function hasTypedProfile(studentId: string, form: CreateStudentFormState): Promise<boolean> {
+  const stored = await getProfileContent(studentId).catch(() => null);
+  if (!stored?.structuredContent) return false;
+  // Both sides lose list marks and blank lines, whichever of them the server kept.
+  const plain = (fields: FoundationalProfileFormState) =>
+    foundationalProfileToFormState(foundationalProfileFormToStructuredContent(fields));
+  const base = plain(foundationalProfileToFormState(stored.structuredContent));
+  return buildProfileDraftDiff({ base, draft: plain(form) }).length === 0;
 }
 
 export function CreateStudentDialog({
-  isOpen,
-
-  isBusy,
-
-  error,
-
-  success,
-
-  createStudentForm,
-
-  onToggleOpen,
-
-  onCancel,
-
-  onSubmit,
-
-  setCreateStudentForm,
-}: CreateStudentDialogProps) {
-  const nameInputRef = useRef<HTMLInputElement>(null);
-
-  const toggleRef = useRef<HTMLButtonElement>(null);
-
-  const wasOpen = useRef(false);
-
-  const errorId = useId();
-
-  const [confirmDiscard, setConfirmDiscard] = useState(false);
-
-  // Every starter field begins empty, so any text is the tutor's own.
-  const requestCancel = () => {
-    if (isBusy) return;
-    if (Object.values(createStudentForm).some((value) => value !== '')) setConfirmDiscard(true);
-    else onCancel();
-  };
+  onClose,
+  onReady,
+}: {
+  /** `recheck` means a student may have been added without an answer. */
+  onClose: (recheck: boolean) => void;
+  /** The student exists and can be opened: just added, found under the same name, or restored. */
+  onReady: (student: StudentProfile, destination: NewStudentDestination, added: boolean) => void;
+}) {
+  const [form, setForm] = useState(INITIAL_CREATE_STUDENT_FORM);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [nameError, setNameError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [existing, setExisting] = useState<StudentProfile | null>(null);
+  const [discarding, setDiscarding] = useState<'close' | 'existing' | null>(null);
+  const unconfirmed = useRef(false);
+  const nameInput = useRef<HTMLInputElement>(null);
+  const submitButton = useRef<HTMLButtonElement>(null);
+  const mounted = useRef(true);
+  const nameErrorId = useId();
+  // Every field begins empty, so any text is the tutor's own.
+  const dirty = Object.values(form).some((value) => value !== '');
+  const hasNotes = Object.entries(form).some(([key, value]) => key !== 'student' && value.trim());
 
   useEffect(() => {
-    setConfirmDiscard(false);
-    if (isOpen) nameInputRef.current?.focus();
-    else if (wasOpen.current) toggleRef.current?.focus();
+    mounted.current = true;
+    // After the dialog has opened, or it would focus its own close button.
+    nameInput.current?.focus();
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
-    wasOpen.current = isOpen;
-  }, [isOpen]);
+  // Fields are disabled while a request runs, which drops the keyboard's place in the form.
+  useEffect(() => {
+    if (busy) return;
+    if (nameError) nameInput.current?.focus();
+    else if (error) submitButton.current?.focus();
+  }, [busy, nameError, error]);
+
+  useEffect(() => {
+    if (!dirty) return undefined;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+
+  // The browser's Back button leaves the page under this form.
+  useStudentPageEdits({
+    dirty,
+    busy: busy !== null,
+    question:
+      'The new student has not been added yet. Cancel to go back and finish, or discard what you typed.',
+    discard: () => onClose(unconfirmed.current),
+  });
+
+  const change = (key: keyof CreateStudentFormState, value: string) => {
+    setForm((current) => ({ ...current, [key]: value }));
+    setError(null);
+    if (key === 'student') {
+      setNameError(null);
+      setExisting(null);
+    }
+  };
+
+  const requestClose = () => {
+    if (busy) return;
+    if (dirty) setDiscarding('close');
+    else onClose(unconfirmed.current);
+  };
+
+  const showExisting = (student: StudentProfile | undefined) => {
+    setExisting(student ?? null);
+    setNameError(
+      !student
+        ? 'This name is already in use. Use another name.'
+        : student.archivedAt
+          ? `“${student.student}” is in Archived. Restore them, or use another name.`
+          : unconfirmed.current
+            ? `“${student.student}” is in your students now, perhaps from your last try. Open them to check.`
+            : `You already have “${student.student}”. For a new student, use another name.`,
+    );
+  };
+
+  const add = async (destination: NewStudentDestination) => {
+    if (busy || discarding) return;
+    const { payload, validationError } = buildCreateStudentPayload(form);
+    setError(null);
+    if (!payload) {
+      setNameError(validationError ?? 'Enter a name.');
+      return;
+    }
+    setBusy('Adding…');
+    try {
+      const student = await createStudentProfile(payload);
+      if (mounted.current) onReady(student, destination, true);
+      return;
+    } catch (failure) {
+      const { cause, message } = failure as Error;
+      const status = isAxiosError(cause) ? cause.response?.status : undefined;
+      const taken = status === 409;
+      if (!taken && status !== undefined && status < 500) {
+        if (mounted.current) setError(message);
+        return;
+      }
+      // No answer, or a refusal after an attempt without one: the student may be stored already.
+      if (!taken) unconfirmed.current = true;
+      const found = await findByName(payload.student).catch(() => undefined);
+      const ours = found && !found.archivedAt && unconfirmed.current;
+      if (ours && (!hasNotes || (await hasTypedProfile(found.id, form)))) {
+        if (mounted.current) onReady(found, destination, true);
+        return;
+      }
+      if (!mounted.current) return;
+      if (taken || found) showExisting(found);
+      else
+        setError(
+          `We couldn’t confirm that “${payload.student}” was added. Try again: it won’t make a second copy.`,
+        );
+    } finally {
+      if (mounted.current) setBusy(null);
+    }
+  };
+
+  const openExisting = async () => {
+    if (!existing) return;
+    if (!existing.archivedAt) {
+      onReady(existing, 'learning', false);
+      return;
+    }
+    setBusy('Restoring…');
+    try {
+      const restored = await restoreStudentProfile(existing.id);
+      if (mounted.current) onReady(restored, 'learning', false);
+    } catch (failure) {
+      if (mounted.current)
+        setError(failure instanceof Error ? failure.message : 'Unable to restore student.');
+    } finally {
+      if (mounted.current) setBusy(null);
+    }
+  };
+
+  const note = (key: ProfileField, placeholder: string, rows = 2) => (
+    <label key={key}>
+      {PROFILE_FORM_FIELD_LABELS[key]}
+      <textarea
+        rows={rows}
+        value={form[key]}
+        placeholder={placeholder}
+        onChange={(event) => change(key, event.target.value)}
+      />
+    </label>
+  );
 
   return (
-    <>
-      <button
-        ref={toggleRef}
-        type="button"
-        className="roster-add"
-        aria-label="Add student"
-        title="Add student"
-        disabled={isBusy}
-        onClick={onToggleOpen}
+    <StudioV2Dialog title="Add student" drawer closeDisabled={busy !== null} onClose={requestClose}>
+      <form
+        className="add-student"
+        noValidate
+        onSubmit={(event: FormEvent) => {
+          event.preventDefault();
+          void add('learning');
+        }}
       >
-        <Plus size={19} aria-hidden="true" />
-      </button>
-      {success && (
-        <span role="status" className="student-workspace-sr-only">
-          {success}
-        </span>
-      )}
-      <StudentDialog open={isOpen} titleId="create-student-title" onCancel={requestCancel}>
-        <h2 id="create-student-title">Add student</h2>
-        <form
-          className="student-workspace-create"
-          onSubmit={(event) => {
-            event.preventDefault();
-
-            if (isBusy || confirmDiscard) return;
-            const submitter = (event.nativeEvent as SubmitEvent).submitter;
-            onSubmit(submitter?.getAttribute('value') === 'billing' ? 'billing' : 'learning');
-          }}
-        >
-          <label className="workspace-field">
-            Student Name
-            <input
-              ref={nameInputRef}
-              aria-label="Student Name"
-              aria-invalid={Boolean(error && !createStudentForm.student.trim())}
-              aria-describedby={error ? errorId : undefined}
-              value={createStudentForm.student}
-              onChange={(event) =>
-                setCreateStudentForm((current) => ({
-                  ...current,
-
-                  student: event.target.value,
-                }))
-              }
-              placeholder="e.g. Alex"
-            />
-          </label>
-
-          <details className="workspace-starter-profile">
-            <summary className="workspace-starter-summary">
-              <span>
-                <span className="workspace-starter-title">Starter profile</span>
-                <span className="workspace-starter-description">
-                  Optional notes for the first learning profile
-                </span>
-              </span>
-              <span className="workspace-starter-badge">Optional</span>
+        <fieldset className="add-student__fields" disabled={busy !== null}>
+          <div className="add-student__identity">
+            <label>
+              Name
+              <input
+                ref={nameInput}
+                autoComplete="off"
+                required
+                aria-invalid={nameError ? true : undefined}
+                aria-describedby={nameError ? nameErrorId : undefined}
+                value={form.student}
+                onChange={(event) => change('student', event.target.value)}
+              />
+            </label>
+            <label>
+              {PROFILE_FORM_FIELD_LABELS.overallLevel}
+              <input
+                autoComplete="off"
+                value={form.overallLevel}
+                placeholder="A2, B1, mixed"
+                onChange={(event) => change('overallLevel', event.target.value)}
+              />
+            </label>
+          </div>
+          {nameError ? (
+            <div className="add-student__name-error">
+              <p id={nameErrorId} role="alert">
+                {nameError}
+              </p>
+              {existing ? (
+                <ProductButton
+                  type="button"
+                  variant="secondary"
+                  onClick={() => (hasNotes ? setDiscarding('existing') : void openExisting())}
+                >
+                  {existing.archivedAt ? 'Restore' : 'Open'} {existing.student}
+                </ProductButton>
+              ) : null}
+            </div>
+          ) : null}
+          {note('primaryGoals', 'Job interviews\nTravel')}
+          <details className="add-student__more">
+            <summary>
+              <ChevronRight size={16} aria-hidden="true" />
+              More for the learner profile
             </summary>
-            <div className="workspace-starter-groups">
-              <fieldset className="workspace-starter-group">
-                <legend>Learning direction</legend>
-                <label className="workspace-field">
-                  Current Level
-                  <input
-                    aria-label="Current Level"
-                    value={createStudentForm.overallLevel}
-                    onChange={(event) =>
-                      setCreateStudentForm((current) => ({
-                        ...current,
-
-                        overallLevel: event.target.value,
-                      }))
-                    }
-                    placeholder="A2, B1, mixed"
-                  />
-                </label>
-
-                <label className="workspace-field workspace-field-span-2">
-                  Primary Goals
-                  <textarea
-                    aria-label="Primary Goals"
-                    value={createStudentForm.primaryGoals}
-                    onChange={(event) =>
-                      setCreateStudentForm((current) => ({
-                        ...current,
-
-                        primaryGoals: event.target.value,
-                      }))
-                    }
-                    rows={2}
-                    placeholder="Work calls, travel, exams"
-                  />
-                </label>
-              </fieldset>
-
-              <fieldset className="workspace-starter-group">
-                <legend>Context</legend>
-                <label className="workspace-field workspace-field-span-2">
-                  Communication Contexts
-                  <textarea
-                    aria-label="Communication Contexts"
-                    value={createStudentForm.communicationContexts}
-                    onChange={(event) =>
-                      setCreateStudentForm((current) => ({
-                        ...current,
-
-                        communicationContexts: event.target.value,
-                      }))
-                    }
-                    rows={2}
-                    placeholder="Meetings, clients, daily life"
-                  />
-                </label>
-
-                <label className="workspace-field workspace-field-span-2">
-                  Interests & Useful Themes
-                  <textarea
-                    aria-label="Interests & Useful Themes"
-                    value={createStudentForm.interestsAndUsefulThemes}
-                    onChange={(event) =>
-                      setCreateStudentForm((current) => ({
-                        ...current,
-
-                        interestsAndUsefulThemes: event.target.value,
-                      }))
-                    }
-                    rows={2}
-                    placeholder="Topics that make practice stick"
-                  />
-                </label>
-              </fieldset>
-
-              <fieldset className="workspace-starter-group">
-                <legend>Teaching notes</legend>
-                <label className="workspace-field workspace-field-span-2">
-                  Stable Strengths
-                  <textarea
-                    aria-label="Stable Strengths"
-                    value={createStudentForm.stableStrengths}
-                    onChange={(event) =>
-                      setCreateStudentForm((current) => ({
-                        ...current,
-
-                        stableStrengths: event.target.value,
-                      }))
-                    }
-                    rows={2}
-                    placeholder="What already works"
-                  />
-                </label>
-
-                <label className="workspace-field workspace-field-span-2">
-                  Persistent Challenges
-                  <textarea
-                    aria-label="Persistent Challenges"
-                    value={createStudentForm.persistentChallenges}
-                    onChange={(event) =>
-                      setCreateStudentForm((current) => ({
-                        ...current,
-
-                        persistentChallenges: event.target.value,
-                      }))
-                    }
-                    rows={2}
-                    placeholder="Recurring friction"
-                  />
-                </label>
-
-                <label className="workspace-field workspace-field-span-2">
-                  Study Preferences
-                  <textarea
-                    aria-label="Study Preferences"
-                    value={createStudentForm.studyPreferences}
-                    onChange={(event) =>
-                      setCreateStudentForm((current) => ({
-                        ...current,
-
-                        studyPreferences: event.target.value,
-                      }))
-                    }
-                    rows={2}
-                    placeholder="Correction style, homework habits"
-                  />
-                </label>
-
-                <label className="workspace-field workspace-field-span-2">
-                  Durable Constraints
-                  <textarea
-                    aria-label="Durable Constraints"
-                    value={createStudentForm.durableConstraints}
-                    onChange={(event) =>
-                      setCreateStudentForm((current) => ({
-                        ...current,
-
-                        durableConstraints: event.target.value,
-                      }))
-                    }
-                    rows={2}
-                    placeholder="Time, device, schedule"
-                  />
-                </label>
-
-                <label className="workspace-field workspace-field-span-2">
-                  Teacher Notes
-                  <textarea
-                    aria-label="Teacher Notes"
-                    value={createStudentForm.teacherNotes}
-                    onChange={(event) =>
-                      setCreateStudentForm((current) => ({
-                        ...current,
-
-                        teacherNotes: event.target.value,
-                      }))
-                    }
-                    rows={2}
-                    placeholder="Anything else to preserve"
-                  />
-                </label>
-              </fieldset>
+            <div className="add-student__notes">
+              {MORE_FIELDS.map((field) => note(field.key, field.placeholder))}
             </div>
           </details>
-
-          {confirmDiscard ? (
-            <DiscardChangesPrompt
-              label="Unsaved new student"
-              onKeepEditing={() => setConfirmDiscard(false)}
-              onDiscard={onCancel}
-            />
-          ) : (
-            <div className="workspace-create-actions">
-              <button type="submit" className="workspace-primary-btn" disabled={isBusy}>
-                {isBusy ? 'Adding…' : 'Add student'}
-              </button>
-              <button
-                type="submit"
-                value="billing"
-                className="workspace-secondary-btn"
-                disabled={isBusy}
-              >
-                Add and open billing
-              </button>
-              <button
-                type="button"
-                className="workspace-secondary-btn"
-                onClick={requestCancel}
-                disabled={isBusy}
-              >
-                Cancel
-              </button>
-            </div>
-          )}
-
+          <p className="add-student__hint">
+            Only the name is required. You can fill in the rest later in Learning.
+          </p>
+        </fieldset>
+        <footer className="add-student__footer">
           {error ? (
-            <p id={errorId} className="workspace-error" role="alert">
+            <p className="add-student__error" role="alert">
               {error}
             </p>
           ) : null}
-        </form>
-      </StudentDialog>
-    </>
+          {discarding ? (
+            <DiscardChangesPrompt
+              label="Unsaved new student"
+              onKeepEditing={() => setDiscarding(null)}
+              onDiscard={() => {
+                if (discarding === 'close') onClose(unconfirmed.current);
+                else {
+                  setDiscarding(null);
+                  void openExisting();
+                }
+              }}
+            />
+          ) : (
+            <div className="add-student__actions">
+              <ProductButton
+                type="button"
+                variant="quiet"
+                disabled={busy !== null}
+                onClick={requestClose}
+              >
+                Cancel
+              </ProductButton>
+              <ProductButton
+                type="button"
+                variant="secondary"
+                disabled={busy !== null}
+                onClick={() => void add('billing')}
+              >
+                Add and open billing
+              </ProductButton>
+              <ProductButton
+                ref={submitButton}
+                type="submit"
+                className="add-student__submit"
+                busy={busy !== null}
+              >
+                {busy ?? 'Add student'}
+              </ProductButton>
+            </div>
+          )}
+        </footer>
+      </form>
+    </StudioV2Dialog>
   );
 }
