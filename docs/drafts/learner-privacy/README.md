@@ -7,7 +7,7 @@
 - Last Verified Against: 2026-12-29 integrated candidate 57eaeb13, including learner declaration.
 - Owner: founder-maintainer.
 - Review Cadence: once, before learner access opens beyond the pilot.
-- Status: `draft`.
+- Status: `approved for staged publication; deployment separately gated`.
 
 [Privacy Policy draft](privacy.html) and [Terms draft](terms.html) are the live
 [policy](../../../deploy/landing/privacy/index.html) and
