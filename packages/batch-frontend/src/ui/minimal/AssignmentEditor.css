@@ -224,7 +224,7 @@
   border-radius: 4px;
   outline: 1px solid transparent;
   line-height: 1.65;
-  font-size: 15px;
+  font-size: var(--editor-text, 15px);
 }
 .assignment-editor-text:hover {
   outline-color: #b1c7da70;
@@ -396,7 +396,7 @@
   grid-template-columns: minmax(0, 1fr) minmax(150px, 0.62fr);
   gap: 30px;
   margin-top: 22px;
-  padding: 0 0 12px 31px;
+  padding: 0 0 12px;
   color: var(--editor-muted);
   font-size: 12px;
 }
@@ -1047,5 +1047,66 @@
       "status status status status"
       "switch switch . continue"
       "history sections sections sections";
+  }
+}
+
+/* V2 desktop workspace: readable controls, and width goes to the outline and the student's measure. */
+@media (min-width: 768px) {
+  .assignment-workflow--v2 .assignment-editor-outline button,
+  .assignment-workflow--v2 .assignment-editor-toolbar button {
+    font-size: 14px;
+  }
+  .assignment-workflow--v2 .assignment-editor-outline .assignment-editor-parts button,
+  .assignment-workflow--v2 .assignment-editor-title > span,
+  .assignment-workflow--v2 .assignment-editor-toolbar > [role="status"],
+  .assignment-workflow--v2 .assignment-editor-add,
+  .assignment-workflow--v2 .assignment-editor-hint,
+  .assignment-workflow--v2 .assignment-editor-question-heading {
+    font-size: 13px;
+  }
+  .assignment-workflow--v2 .assignment-editor-related {
+    font-size: 13px !important;
+  }
+  .assignment-workflow--v2 .assignment-editor-title .assignment-editor-text {
+    font-size: 18px;
+  }
+  .assignment-workflow--v2 .assignment-editor-continue {
+    margin-left: auto;
+  }
+  .assignment-workflow--v2 .assignment-editor-workbook {
+    --editor-text: 16px;
+    max-width: 1040px;
+  }
+  /* The outline column runs the full height; its list stays together above the fold. */
+  .assignment-workflow--v2 .assignment-editor-layout {
+    --outline-width: 200px;
+    grid-template-columns: var(--outline-width) minmax(0, 1fr);
+    background: linear-gradient(
+      to right,
+      var(--cs-background, #f6f8fa) calc(var(--outline-width) - 1px),
+      var(--editor-line) calc(var(--outline-width) - 1px) var(--outline-width),
+      transparent var(--outline-width)
+    );
+  }
+  .assignment-workflow--v2 .assignment-editor-outline-secondary {
+    margin-top: 10px;
+  }
+  .assignment-workflow--v2 .assignment-editor-workbook .assignment-editor-field {
+    max-width: var(--cs-reading);
+  }
+  /* Settings open level with the item they belong to, so they never cover the toolbar. */
+  .assignment-workflow--v2 .assignment-editor-layout {
+    position: relative;
+  }
+  .assignment-workflow--v2 .assignment-editor-context {
+    position: absolute;
+    top: auto;
+    right: 20px;
+    z-index: 10;
+  }
+}
+@media (min-width: 1280px) {
+  .assignment-workflow--v2 .assignment-editor-layout {
+    --outline-width: 248px;
   }
 }

@@ -153,6 +153,11 @@ route parity before retiring V1. See the [switch plan](../plans/calm-studio-v2-s
   [CalmStudio.tokens.css](../../packages/batch-frontend/src/ui/system/CalmStudio.tokens.css) for
   shared colors, spacing of controls, borders and focus. Check the cascade and compare computed
   styles and screenshots in affected views before consolidating any aliases.
+- **Page width**. The V2 shell gives a page all the space beside the navigation, and the page centers
+  one measure in it: `--cs-page` for lists and records, `--cs-workspace` for one task with regions
+  side by side. Spend extra width on another useful region, not on longer rows, and hold learner text
+  to `--cs-reading`. Keep the page header the same shape and height across the steps of one task.
+  The Students area still fills the window and has not adopted these measures.
 - **Actions**. Use [ProductButton](../../packages/batch-frontend/src/ui/system/ProductButton.tsx)
   for ordinary labeled actions. Use primary for the next decision, secondary for alternatives, quiet
   for low-emphasis actions, and danger for an explicit destructive confirmation. Links still own

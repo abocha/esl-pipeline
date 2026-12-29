@@ -135,24 +135,22 @@ export function AssignmentWorkflow({
       className={`assignment-workflow${editorActive ? ' assignment-workflow--editing' : ''}${studioV2 ? ' assignment-workflow--v2' : ''}`}
       aria-label="Assignment builder"
     >
-      {studioV2 ? (
-        <div className="assignment-workflow__top">
-          <Link className="assignment-workflow__back-list" to="/">
-            <ArrowLeft size={16} aria-hidden="true" />
-            Assignments
-          </Link>
-          {editorActive ? lessonLink : null}
-        </div>
-      ) : null}
-      {!editorActive && (studentName?.trim() || saveState || (studioV2 && lesson)) && (
+      {(studioV2 || (!editorActive && (studentName?.trim() || saveState))) && (
         <div className="assignment-workflow__status">
+          {studioV2 ? (
+            <Link className="assignment-workflow__back-list" to="/">
+              <ArrowLeft size={16} aria-hidden="true" />
+              Assignments
+            </Link>
+          ) : null}
           {lessonLink ??
             (studentName?.trim() ? (
               <span className="assignment-workflow__identity">
                 {lessonOnly ? 'Lesson' : 'Assignment'} for {studentName.trim()}
               </span>
             ) : null)}
-          {saveState && (
+          {/* The editor reports its own saves beside its controls. */}
+          {saveState && !editorActive && (
             <span
               className={`assignment-workflow__save assignment-workflow__save--${saveState}`}
               role="status"

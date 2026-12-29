@@ -27,10 +27,12 @@
 .calm-shell--v2 .calm-shell__nav-label {
   display: none;
 }
+/* The main area is all the space beside the navigation; each page centres its own measure in it. */
 .calm-shell--v2 .calm-shell__main {
-  max-width: none;
+  width: 100%;
 }
 .calm-shell--v2 .minimal-assignment {
+  max-width: var(--cs-workspace);
   --color-primary-200: #c5e6dc;
   --color-primary-300: #96cbbb;
   --color-primary-600: #0f766e;

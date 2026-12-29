@@ -127,7 +127,7 @@
 .page-loading--day,
 .page-loading--business,
 .page-loading--assignments {
-  max-inline-size: 1120px;
+  max-inline-size: var(--cs-page, 1120px);
   margin-inline: auto;
 }
 

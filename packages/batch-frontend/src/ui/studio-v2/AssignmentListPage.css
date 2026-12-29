@@ -1,5 +1,5 @@
 .studio-assignment-list {
-  width: min(100%, 1120px);
+  width: min(100%, var(--cs-page));
   margin: 0 auto;
   color: var(--cs-ink);
 }
