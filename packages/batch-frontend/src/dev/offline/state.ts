@@ -53,7 +53,7 @@ export type OfflineFaults = {
   loseNextReply: boolean;
   slow: boolean;
   /** What the pretend analysis of a new student's first lesson comes to. */
-  analysis: 'ok' | 'nothing_new' | 'fail';
+  analysis: 'ok' | 'nothing_new' | 'fail' | 'never';
   /** A file button takes a built-in sample instead of opening the computer's file window. */
   sampleFiles: boolean;
 };

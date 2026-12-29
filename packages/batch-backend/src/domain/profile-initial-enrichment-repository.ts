@@ -79,12 +79,16 @@ export async function reconcileInitialEnrichmentIntent(
     live.rows[0]?.transcript_hash === source.transcriptHash;
   if (same) return;
   if (live.rows[0]) {
-    if (live.rows[0].state === 'submitting' || live.rows[0].state === 'uncertain') return;
+    if (live.rows[0].state === 'submitting') return;
+    const unresolved = live.rows[0].state === 'uncertain';
+    // An unanswered call is never repeated for its own lesson. Another confirmed lesson may take
+    // its place: a superseded operation can no longer store or publish a late answer.
+    if (unresolved && live.rows[0].assignment_session_id === session.id) return;
     await client.query(
       `UPDATE profile_initial_enrichment_operations
-       SET state = 'superseded', updated_at = NOW(), failure_code = 'source_replaced'
+       SET state = 'superseded', updated_at = NOW(), failure_code = $2
        WHERE id = $1`,
-      [live.rows[0].id],
+      [live.rows[0].id, unresolved ? 'unresolved_source_replaced' : 'source_replaced'],
     );
   }
   await client.query(

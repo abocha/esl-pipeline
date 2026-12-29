@@ -1733,6 +1733,62 @@ describe('MinimalAssignment - staged workflow UI', () => {
   );
 
   it(
+    'goes on without a slow analysis when the tutor chooses not to wait',
+    async () => {
+      const user = createMinimalUser();
+      vi.mocked(api.fetchStudentOptions).mockResolvedValue({
+        students: [{ id: 'student-cora', name: 'Cora' }],
+      });
+      const recording = makeRecording({
+        studentId: 'student-cora',
+        status: 'transcribed',
+        transcriptId: 'tx-1',
+      });
+      vi.mocked(api.uploadRecording).mockResolvedValue(recording);
+      vi.mocked(api.getRecording).mockResolvedValue(recording);
+      const preparing = {
+        assignmentSessionId: 'session-1',
+        studentId: 'student-cora',
+        source: { recordingId: 'rec-1', transcriptId: 'tx-1', transcriptHash: 'a'.repeat(64) },
+        eligibility: 'eligible' as const,
+        state: 'preparing' as const,
+        operationState: 'waiting_evidence' as const,
+        profile: null,
+        pinned: null,
+        confirmationAvailable: false,
+        analysisOverdue: true,
+        warning: null,
+      };
+      vi.mocked(api.fetchAssignmentLearnerContext).mockResolvedValue(preparing);
+
+      renderMinimalAssignment();
+      await user.click(screen.getByRole('button', { name: /Start new assignment/i }));
+      await screen.findByRole('option', { name: 'Cora' });
+      await user.selectOptions(
+        screen.getByRole('combobox', { name: /Choose learner/i }),
+        'student-cora',
+      );
+      await user.click(screen.getByRole('button', { name: 'Continue' }));
+      await user.click(screen.getByRole('button', { name: /Drop audio file/i }));
+      await screen.findByDisplayValue('Student transcript text');
+      await user.click(screen.getByRole('button', { name: 'Confirm and continue' }));
+      await user.click(await screen.findByRole('button', { name: 'Continue without waiting' }));
+      const contextRequests = () =>
+        vi
+          .mocked(api.confirmAssignmentSessionStep)
+          .mock.calls.map(([, request]) => request)
+          .filter((request) => request.step === 'context');
+      await waitFor(() =>
+        expect(contextRequests()).toEqual([
+          expect.objectContaining({ profileRevisionId: null, continueWithoutAnalysis: true }),
+        ]),
+      );
+      expect(await screen.findByRole('button', { name: 'Generate' })).toBeTruthy();
+    },
+    INTEGRATION_TEST_TIMEOUT_MS,
+  );
+
+  it(
     'recovers a new student learner context with only revision lineage fields',
     async () => {
       const user = createMinimalUser();

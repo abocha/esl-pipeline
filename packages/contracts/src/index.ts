@@ -407,6 +407,8 @@ export interface AssignmentLearnerContextDto {
     revisionHash: string | null;
   } | null;
   confirmationAvailable: boolean;
+  /** The analysis takes longer than usual: offer to go on without it. */
+  analysisOverdue?: boolean;
   warning: 'enrichment_failed' | 'enrichment_uncertain' | null;
 }
 
@@ -475,6 +477,8 @@ export type ConfirmAssignmentSessionStepRequest =
       material?: AssignmentMaterial;
       profileRevisionId: string | null;
       profileRevisionHash: string | null;
+      /** The tutor chose not to wait for the lesson analysis, which keeps running. */
+      continueWithoutAnalysis?: true;
     }
   | {
       step: 'create';

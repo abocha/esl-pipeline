@@ -176,7 +176,6 @@ const FOCUSED_STEP_ORDER: AssignmentStepId[] = [
   'review',
 ];
 const FALLBACK_TTS_PROVIDERS = ['elevenlabs', 'google', 'inworld', 'gemini'] as const;
-type TeacherNotesCommitResult = 'unchanged' | 'committed' | 'invalidated' | null;
 const FALLBACK_PRONUNCIATION_CHUNK_TTS_PROVIDERS = [
   'google',
   'elevenlabs',
@@ -2449,8 +2448,14 @@ export const MinimalAssignment: React.FC = () => {
   const [preparingHomework, setPreparingHomework] = useState(false);
   const authoringOperationBusy =
     preparingHomework || authoring.promptLoading || authoring.generatingDraft;
-  const commitTeacherNotes = useCallback(async (): Promise<TeacherNotesCommitResult> => {
-    if (!learnerContext?.confirmationAvailable) return null;
+  // A confirmed Context during an analysis means that the tutor chose not to wait for it.
+  const learnerContextReady = Boolean(
+    learnerContext &&
+      (learnerContext.confirmationAvailable ||
+        (learnerContext.state === 'preparing' && activeAssignmentSession?.confirmed.context)),
+  );
+  const commitTeacherNotes = useCallback(async (withoutAnalysis?: boolean) => {
+    if (!learnerContext || (!learnerContextReady && !withoutAnalysis)) return null;
     const contextHydrationId = hydrationIdRef.current;
     const contextSessionId = activeAssignmentSessionRef.current?.id;
     const isCurrentContext = () =>
@@ -2494,6 +2499,7 @@ export const MinimalAssignment: React.FC = () => {
       material,
       profileRevisionId: durableProfileLineage.selectedProfileRevisionId,
       profileRevisionHash: durableProfileLineage.selectedProfileRevisionHash,
+      ...(withoutAnalysis ? { continueWithoutAnalysis: true as const } : {}),
     }));
     if (!confirmed || !isCurrentContext()) return null;
     if (
@@ -2513,13 +2519,18 @@ export const MinimalAssignment: React.FC = () => {
     return hadDownstream ? 'invalidated' : 'committed';
   }, [
     confirmAssignmentStep,
-    learnerContext?.confirmationAvailable,
+    learnerContext,
+    learnerContextReady,
     durableProfileLineage,
     refreshDebouncedRecoveryPendingState,
     saveAssignmentSessionProgress,
     teacherNotes,
     material,
   ]);
+  const handleContinueWithoutAnalysis = useCallback(async () => {
+    if (transcriptWorkflowBusy || authoringOperationBusy) return;
+    if (await commitTeacherNotes(true)) setActiveStep('assignment');
+  }, [authoringOperationBusy, commitTeacherNotes, transcriptWorkflowBusy]);
   const handleGenerateAssignment = useCallback(async () => {
     if (completedReferenceMode || authoringOperationBusy) return;
     markAssignmentUserEdit();
@@ -2542,6 +2553,18 @@ export const MinimalAssignment: React.FC = () => {
     markAssignmentUserEdit,
     prepareGeneration,
   ]);
+  const confirmedContext = activeAssignmentSession?.confirmed.context;
+  // Confirming a newer profile discards the draft. A profile can change by itself, for example when
+  // a slow lesson analysis ends, so with a draft only the tutor's own edits count here. Generating
+  // again takes the newer profile.
+  const contextNeedsConfirmation =
+    !confirmedContext ||
+    teacherNotes.trim() !== (confirmedContext.teacherNotes ?? '').trim() ||
+    JSON.stringify(effectiveAssignmentMaterial(material)) !==
+      JSON.stringify(confirmedContext.material ?? emptyAssignmentMaterial()) ||
+    (!activeAssignmentSession?.draftId &&
+      (context.selectedProfileRevisionId !== confirmedContext.profileRevisionId ||
+        context.selectedProfileRevisionHash !== confirmedContext.profileRevisionHash));
   const handleFocusedStepRequest = useCallback(
     async (requestedStep: AssignmentStepId) => {
       if (
@@ -2555,16 +2578,9 @@ export const MinimalAssignment: React.FC = () => {
         return;
       }
       const requested = focusedWorkflowSteps.find((step) => step.id === requestedStep);
-      const confirmedContext = activeAssignmentSession?.confirmed.context;
       const activeStepHasLocalDirtyWork =
         (activeStep === 'source' && source.transcriptDirty) ||
-        (activeStep === 'context' &&
-          (!confirmedContext ||
-            teacherNotes.trim() !== (confirmedContext.teacherNotes ?? '').trim() ||
-            JSON.stringify(effectiveAssignmentMaterial(material)) !==
-              JSON.stringify(confirmedContext.material ?? emptyAssignmentMaterial()) ||
-            context.selectedProfileRevisionId !== confirmedContext.profileRevisionId ||
-            context.selectedProfileRevisionHash !== confirmedContext.profileRevisionHash)) ||
+        (activeStep === 'context' && contextNeedsConfirmation) ||
         (activeStep === 'assignment' && authoring.draftDirty && !correctionMode);
       if (
         FOCUSED_STEP_ORDER.indexOf(requestedStep) > activeStepIndex &&
@@ -2577,19 +2593,15 @@ export const MinimalAssignment: React.FC = () => {
     [
       noHomework,
       transcriptWorkflowBusy,
-      activeAssignmentSession,
       activeStep,
       activeStepIndex,
       authoring.draftDirty,
       authoringOperationBusy,
-      context.selectedProfileRevisionHash,
-      context.selectedProfileRevisionId,
       completedReferenceMode,
+      contextNeedsConfirmation,
       correctionMode,
       focusedWorkflowSteps,
       source.transcriptDirty,
-      teacherNotes,
-      material,
     ],
   );
   const handleFocusedBack = useCallback(() => {
@@ -2674,7 +2686,8 @@ export const MinimalAssignment: React.FC = () => {
       }
     }
     if (activeStep === 'context') {
-      if (!(await commitTeacherNotes())) return;
+      const keepsDraft = activeAssignmentSession?.draftId && !contextNeedsConfirmation;
+      if (!keepsDraft && !(await commitTeacherNotes())) return;
       setActiveStep('assignment');
       return;
     }
@@ -2727,9 +2740,11 @@ export const MinimalAssignment: React.FC = () => {
     transcriptWorkflowBusy,
     authoring,
     authoringOperationBusy,
+    activeAssignmentSession?.draftId,
     commitTeacherNotes,
     completedReferenceMode,
     confirmAssignmentStep,
+    contextNeedsConfirmation,
     ensureAssignmentSourceAttached,
     linkedLessonId,
     saveAssignmentSessionProgress,
@@ -3122,7 +3137,7 @@ export const MinimalAssignment: React.FC = () => {
         ? !transcriptReady ||
           (mixedSpeakerRoles.length > 0 && mixedSpeakerRoles.some((item) => !item.role))
         : activeStep === 'context'
-          ? !learnerContext?.confirmationAvailable
+          ? !learnerContextReady
           : activeStep === 'assignment'
             ? !hasAssignmentContent ||
               !authoring.draftValid ||
@@ -3805,7 +3820,7 @@ export const MinimalAssignment: React.FC = () => {
                     : 'Confirm and continue',
               continueDisabled,
               continueFeedback:
-                activeStep === 'context' && !learnerContext?.confirmationAvailable ? (
+                activeStep === 'context' && !learnerContextReady ? (
                   <span role="status">
                     {learnerContextError
                       ? 'Learner context is unavailable.'
@@ -4096,6 +4111,7 @@ export const MinimalAssignment: React.FC = () => {
               materialAttempted={materialAttempted}
               materialFetchEpoch={materialFetchEpoch}
               onRetryContext={() => setLearnerContextRetry((value) => value + 1)}
+              onContinueWithoutAnalysis={() => void handleContinueWithoutAnalysis()}
               onMaterialChange={(value) => {
                 markAssignmentUserEdit();
                 setMaterial(value);

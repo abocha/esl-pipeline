@@ -12,7 +12,8 @@ import { loadOffline, type OfflineState, withOffline } from './state';
  *
  * Kept from the backend: only a learner whose profile no lesson has filled yet is analysed, once per
  * confirmed transcript; a profile typed by the tutor is only added to; a profile changed meanwhile
- * wins over the analysis; after a failure the next lesson tries again.
+ * wins over the analysis; after a failure the next lesson tries again; an analysis that takes too
+ * long can be left running, and it still fills the profile if it ends.
  */
 export type OfflineAnalysis = {
   studentId: string;
@@ -27,6 +28,8 @@ export type OfflineAnalysis = {
 /** Long enough to see each stage at the page's five-second checks. */
 const lessonReadMs = 8_000;
 const profileWrittenMs = 18_000;
+/** The backend waits two minutes before it offers to go on without the analysis. */
+const overdueMs = 25_000;
 
 const emptyProfile = (): FoundationalProfile => ({
   schemaVersion: 'foundational_profile_v1',
@@ -88,7 +91,8 @@ const isDue = (item: OfflineAnalysis) =>
 
 /** Finishes every analysis that is due by now, whichever page is open. */
 export async function settleAnalyses(base: AxiosAdapter) {
-  if (!loadOffline().analyses.some(isDue)) return;
+  const { analyses, faults } = loadOffline();
+  if (faults.analysis === 'never' || !analyses.some(isDue)) return;
   await withOffline(async (state) => {
     for (const item of state.analyses.filter(isDue)) {
       const current = await profileOf(base, item.studentId);
@@ -131,12 +135,19 @@ export function analysisStatus(
   session: AssignmentSessionDto,
 ): Pick<
   AssignmentLearnerContextDto,
-  'eligibility' | 'state' | 'operationState' | 'confirmationAvailable' | 'warning'
+  | 'eligibility'
+  | 'state'
+  | 'operationState'
+  | 'confirmationAvailable'
+  | 'analysisOverdue'
+  | 'pinned'
+  | 'warning'
 > {
   const analysis = analysisOf(state, session);
   const enriched = state.students.find((item) => item.id === session.studentId)?.profileFromLesson;
   const elapsed = analysis ? Date.now() - analysis.startedAt : 0;
   const running = analysis?.result === 'running';
+  const context = session.confirmed.context;
   const failed = analysis?.result === 'failed';
   const done = analysis?.result === 'updated' || analysis?.result === 'nothing_new';
   return {
@@ -149,7 +160,7 @@ export function analysisStatus(
     operationState: !analysis
       ? null
       : running
-        ? elapsed < lessonReadMs
+        ? elapsed < lessonReadMs || state.faults.analysis === 'never'
           ? 'waiting_evidence'
           : 'submitting'
         : done
@@ -157,7 +168,15 @@ export function analysisStatus(
           : analysis.result === 'failed'
             ? 'failed'
             : 'superseded',
-    confirmationAvailable: Boolean(session.confirmed.source) && !running,
+    confirmationAvailable: Boolean(session.confirmed.source) && (!running || Boolean(context)),
+    analysisOverdue: running && elapsed >= overdueMs,
+    pinned: context
+      ? {
+          profileId: null,
+          revisionId: context.profileRevisionId,
+          revisionHash: context.profileRevisionHash,
+        }
+      : null,
     warning: failed ? 'enrichment_failed' : null,
   };
 }
