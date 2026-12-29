@@ -25,7 +25,7 @@
   margin-top: 0.7rem;
   border-top: 1px solid var(--cs-border, #dfe6eb);
 }
-.learner-requests li > div {
+.learner-requests li > div:first-child {
   flex: 1 1 18rem;
   min-width: 0;
 }
@@ -35,4 +35,9 @@
 .learner-requests p {
   margin: 0.2rem 0 0;
   font-size: 0.9rem;
+}
+.learner-request-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
 }

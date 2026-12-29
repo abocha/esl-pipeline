@@ -7,7 +7,8 @@ import cookie from '@fastify/cookie';
 import Fastify from 'fastify';
 import { afterAll, afterEach, expect, it, vi } from 'vitest';
 
-import { readLearnerRequests } from '../src/application/portal-requests.js';
+import { retryCalendarOperation } from '../src/application/calendar-scheduling.js';
+import { dismissLearnerRequest, readLearnerRequests } from '../src/application/portal-requests.js';
 import { calendarTransaction } from '../src/domain/calendar-repository.js';
 import { issueCode, manageEnrollment, verifyCode } from '../src/domain/portal-access.js';
 import { portalStore, portalToken, portalTokenHash } from '../src/domain/student-portal-store.js';
@@ -559,4 +560,189 @@ it('lists unsettled learner requests for the managing tutor of that workspace on
   });
   vi.stubEnv('STUDENT_BOOKING_ENABLED', 'false');
   expect(await readLearnerRequests(a.workspace, owner)).toEqual({ requests: [] });
+});
+
+it('dismisses only a refused request that never reached Google, once, and leaves the lesson alone', async () => {
+  vi.stubEnv('STUDENT_PORTAL_ENABLED', 'true');
+  vi.stubEnv('STUDENT_BOOKING_ENABLED', 'true');
+  for (const [name, value] of Object.entries({
+    GOOGLE_CALENDAR_ENABLED: 'true',
+    GOOGLE_CALENDAR_CLIENT_ID: 'fixture',
+    GOOGLE_CALENDAR_CLIENT_SECRET: 'fixture',
+    GOOGLE_CALENDAR_REDIRECT_URI: 'http://127.0.0.1/api/google/calendar/callback',
+    INTEGRATION_CREDENTIAL_ACTIVE_KEY_ID: 't',
+    INTEGRATION_CREDENTIAL_KEYS: JSON.stringify({ t: Buffer.alloc(32, 7).toString('base64') }),
+  }))
+    vi.stubEnv(name, value);
+  const [a] = await seed();
+  const [foreign] = await seed();
+  const sql = (q: string, values: unknown[]) => withPgClient((db) => db.query(q, values));
+  const member = async (workspace: string, role: string) => {
+    const id = randomUUID();
+    await sql("INSERT INTO users(id,email,password_hash) VALUES($1,$2,'x')", [id, id + '@x.test']);
+    await sql('INSERT INTO workspace_memberships(workspace_id,user_id,role) VALUES($1,$2,$3)', [
+      workspace,
+      id,
+      role,
+    ]);
+    return id;
+  };
+  const owner = await member(a.workspace, 'owner');
+  const admin = await member(a.workspace, 'admin');
+  const helper = await member(a.workspace, 'member');
+  const stranger = await member(foreign.workspace, 'owner');
+  const grant = randomUUID();
+  const connection = randomUUID();
+  await sql(
+    `INSERT INTO google_oauth_grants(id,workspace_id,authorizing_user_id,issuer,subject,client_id,google_email,granted_scopes,refresh_credential)
+     VALUES($1,$2,$3,'https://accounts.google.com',$1::uuid::text,'fixture','t@x.test','{}','{}')`,
+    [grant, a.workspace, owner],
+  );
+  await sql(
+    `INSERT INTO workspace_calendar_connections(id,workspace_id,grant_id,calendar_id,calendar_name,calendar_timezone,status)
+     VALUES($1,$2,$3,$1::uuid::text,'Lessons','UTC','connected')`,
+    [connection, a.workspace, grant],
+  );
+  const kinds = { book: 'create', move: 'move_lesson', cancel: 'cancel_lesson' } as const;
+  const request = async (
+    action: keyof typeof kinds,
+    code: string,
+    { state = 'needs_review', written = false, hours = 30, event = randomUUID() } = {},
+  ) => {
+    const operation = randomUUID();
+    await sql(
+      `INSERT INTO calendar_operations(id,workspace_id,connection_id,connection_generation,student_id,initiating_user_id,
+         authority_policy,kind,idempotency_key,request_hash,provider_event_id,state,error_code,write_attempted_at)
+       SELECT $1,$2,c.id,c.generation,$3,$4,'initiator',$5,'portal:'||$1::uuid::text,'x',$6,$7,$8,CASE WHEN $9 THEN now() END
+       FROM workspace_calendar_connections c WHERE c.id=$10`,
+      [
+        operation,
+        a.workspace,
+        a.student,
+        owner,
+        kinds[action],
+        event,
+        state,
+        code,
+        written,
+        connection,
+      ],
+    );
+    const { rows } = await sql(
+      `INSERT INTO portal_booking_requests(enrollment_id,request_key,payload_hash,action,lesson_id,original_start,starts_at,duration_minutes,operation_id)
+       SELECT e.id,gen_random_uuid(),'x',$2,CASE WHEN $2<>'book' THEN $3::uuid END,
+         CASE WHEN $2<>'book' THEN now()+$4*interval '1 hour' END,
+         CASE WHEN $2<>'cancel' THEN now()+$4*interval '1 hour' END,50,$5
+       FROM student_portal_enrollments e WHERE e.student_id=$1 RETURNING id`,
+      [a.student, action, a.upcoming, hours, operation],
+    );
+    return { id: rows[0].id as string, operation, event };
+  };
+  const snapshot = async () =>
+    (
+      await sql(
+        `SELECT (SELECT jsonb_agg(l ORDER BY l.id) FROM student_lessons l WHERE student_id=$1) AS lessons,
+           (SELECT jsonb_agg(c ORDER BY c.id) FROM student_credit_events c WHERE student_id=$1) AS credits,
+           (SELECT count(*) FROM portal_booking_notices) AS notices`,
+        [a.student],
+      )
+    ).rows[0];
+  const before = await snapshot();
+  const listed = async (id: string, user = owner) =>
+    (await readLearnerRequests(a.workspace, user)).requests.find((item) => item.id === id);
+  const stateOf = async (operation: string) =>
+    (await sql('SELECT state FROM calendar_operations WHERE id=$1', [operation])).rows[0].state;
+
+  const taken = await request('book', 'slot_unavailable');
+  expect(await listed(taken.id)).toMatchObject({ canDismiss: true, canRetry: true });
+  expect(await listed(taken.id, admin)).toMatchObject({ canDismiss: true, canRetry: false });
+  await expect(dismissLearnerRequest(a.workspace, helper, taken.id)).rejects.toMatchObject({
+    status: 403,
+  });
+  await expect(dismissLearnerRequest(a.workspace, stranger, taken.id)).rejects.toMatchObject({
+    status: 403,
+  });
+  await expect(dismissLearnerRequest(foreign.workspace, stranger, taken.id)).rejects.toMatchObject({
+    status: 404,
+  });
+  expect(await stateOf(taken.operation)).toBe('needs_review');
+
+  // A retry that holds the row first wins: the dismissal judges the state it left behind.
+  let dismissal: Promise<unknown> | undefined;
+  await calendarTransaction(async (db) => {
+    await db.query("UPDATE calendar_operations SET state='pending' WHERE id=$1", [taken.operation]);
+    dismissal = dismissLearnerRequest(a.workspace, owner, taken.id).catch((error) => error);
+    await vi.waitFor(async () =>
+      expect(
+        (
+          await sql(
+            "SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE '%calendar_operations%FOR UPDATE%'",
+            [],
+          )
+        ).rowCount,
+      ).toBeGreaterThan(0),
+    );
+  });
+  expect(await dismissal).toMatchObject({ code: 'request_changed' });
+  expect(await stateOf(taken.operation)).toBe('pending');
+  await sql("UPDATE calendar_operations SET state='needs_review' WHERE id=$1", [taken.operation]);
+
+  const results = await Promise.allSettled(
+    [owner, admin].map((user) => dismissLearnerRequest(a.workspace, user, taken.id)),
+  );
+  expect(results.map((result) => result.status).sort()).toEqual(['fulfilled', 'rejected']);
+  expect(await stateOf(taken.operation)).toBe('superseded');
+  expect(await listed(taken.id)).toBeUndefined();
+  await expect(retryCalendarOperation(a.workspace, owner, taken.operation)).rejects.toMatchObject({
+    code: 'operation_not_retryable',
+  });
+
+  for (const [action, code, options] of [
+    ['move', 'move_source_changed', {}],
+    ['cancel', 'lesson_cancellation_changed', {}],
+    ['book', 'settings_changed', {}],
+    ['book', 'slot_unavailable', { hours: -30 }],
+  ] as const) {
+    const item = await request(action, code, options);
+    expect(await listed(item.id)).toMatchObject({
+      canDismiss: true,
+      canRetry: code === 'lesson_cancellation_changed',
+    });
+    await dismissLearnerRequest(a.workspace, owner, item.id);
+    expect(await stateOf(item.operation)).toBe('superseded');
+  }
+
+  const linked = await request('book', 'slot_unavailable');
+  await sql(
+    `INSERT INTO calendar_schedule_bindings(id,workspace_id,student_id,connection_id,provider_event_id,kind,association_marker)
+     VALUES(gen_random_uuid(),$1,$2,$3,$4,'one_off','x')`,
+    [a.workspace, a.student, connection, linked.event],
+  );
+  for (const item of [
+    linked,
+    await request('book', 'slot_unavailable', { written: true }),
+    await request('move', 'settings_changed', { written: true }),
+    await request('cancel', 'lesson_cancellation_review'),
+    ...(await Promise.all(
+      ['pending', 'running', 'retry_wait', 'succeeded', 'superseded'].map((state) =>
+        request('book', 'slot_unavailable', { state }),
+      ),
+    )),
+  ]) {
+    const state = await stateOf(item.operation);
+    await expect(dismissLearnerRequest(a.workspace, owner, item.id)).rejects.toMatchObject({
+      code: 'request_changed',
+    });
+    expect(await stateOf(item.operation)).toBe(state);
+    expect((await listed(item.id))?.canDismiss ?? false).toBe(false);
+  }
+  expect(await snapshot()).toEqual(before);
+  // The dispatcher is global, so leave it nothing of this workspace to pick up.
+  await sql("UPDATE workspace_calendar_connections SET status='disconnected' WHERE id=$1", [
+    connection,
+  ]);
+  vi.stubEnv('STUDENT_BOOKING_ENABLED', 'false');
+  await expect(dismissLearnerRequest(a.workspace, owner, linked.id)).rejects.toMatchObject({
+    status: 404,
+  });
 });

@@ -745,7 +745,7 @@ function calendarRoute(
             !item.resolved &&
             (!item.operationId ||
               (operation?.state === 'needs_review' &&
-                Date.parse((item.startsAt ?? item.originalStart)!) > Date.now())),
+                (item.action !== 'cancel' || Date.parse(item.originalStart!) > Date.now()))),
         )
         .map(({ item, operation }) => ({
           id: item.id,
@@ -756,6 +756,10 @@ function calendarRoute(
           startsAt: item.startsAt,
           operationId: item.operationId,
           errorCode: operation?.errorCode ?? null,
+          upcoming: Date.parse((item.startsAt ?? item.originalStart)!) > Date.now(),
+          // Pretend Google refuses only after the write was sent, so nothing here may be dismissed.
+          canDismiss: false,
+          canRetry: Boolean(operation),
         })),
     });
   if (action === 'learner-booking') {
