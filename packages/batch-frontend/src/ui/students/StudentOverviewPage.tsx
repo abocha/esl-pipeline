@@ -17,11 +17,15 @@ import { timezoneName } from '../../utils/timezones';
 import { formatPlainDate, formatTutorTime } from '../../utils/tutor-time';
 import { useStudioV2 } from '../studio-v2/StudioV2Context';
 import { PageLoading } from '../system/LoadingPlaceholder';
+import { LearnerGoals } from './LearnerGoals';
 import { StudentAccess } from './StudentAccess';
 import { useStudentAreaContext } from './StudentAreaContext';
 import { getActionableDraftRevisions } from './StudentProfileUi.logic';
 import { StudentRecentAssignments } from './StudentRecentAssignments';
 import './StudentOverviewPage.css';
+
+/** One or two short goals open the page as a headline. Anything longer is read as a list. */
+const HEADLINE_GOALS_LENGTH = 160;
 
 interface OverviewData {
   profile: ProfileContentResponse | null;
@@ -514,6 +518,9 @@ export const StudentOverviewPage: React.FC = () => {
   if (studioV2) {
     const memoryUnavailable = getMemoryUnavailableNotice(renderedOverviewData.memory);
     const nextLesson = scheduleBilling?.nextLesson;
+    const allGoals = profile?.primaryGoals ?? [];
+    const goalsReadAsHeadline =
+      allGoals.length <= 2 && allGoals.join(' ').length <= HEADLINE_GOALS_LENGTH;
     return (
       <section className="student-overview-page student-v2" aria-busy={shellLoading}>
         <header className="student-v2-overview-heading">
@@ -531,13 +538,17 @@ export const StudentOverviewPage: React.FC = () => {
         <div className="student-v2-overview-composition">
           <section className="student-v2-overview-story" aria-label="Learner profile">
             <h3>What we are working toward</h3>
-            <p className="student-v2-overview-lead">
-              {profile?.primaryGoals.length
-                ? profile.primaryGoals.join('\n')
-                : profile
-                  ? getStudentSummary(profile)
-                  : 'Add learner context in Learning.'}
-            </p>
+            {goalsReadAsHeadline ? (
+              <p className="student-v2-overview-lead">
+                {allGoals.length
+                  ? allGoals.join('\n')
+                  : profile
+                    ? getStudentSummary(profile)
+                    : 'Add learner context in Learning.'}
+              </p>
+            ) : (
+              <LearnerGoals key={studentId} goals={allGoals} />
+            )}
             <dl>
               <div className="student-v2-overview-focus">
                 <dt>Current focus</dt>

@@ -1,0 +1,119 @@
+.profile-changes-field {
+  padding: 16px 0;
+  border-top: 1px solid var(--cs-border);
+}
+
+.profile-changes-field > header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 32px;
+}
+
+.profile-changes-field h3 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.profile-changes-field > header > span,
+.profile-changes-note {
+  color: var(--cs-ink-muted);
+  font-size: var(--cs-text-support);
+}
+
+.profile-changes-field > header > .product-button {
+  min-height: 32px;
+  margin-left: auto;
+  padding: 2px 8px;
+  font-size: var(--cs-text-support);
+}
+
+.profile-changes-field :is(ul, p) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.profile-changes-field li {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  gap: 0 12px;
+  padding: 6px 0;
+}
+
+.profile-changes-field li > p,
+.profile-changes-level {
+  color: var(--cs-ink);
+  max-width: var(--cs-reading);
+  overflow-wrap: anywhere;
+}
+
+.profile-changes-field li > strong {
+  font-size: var(--cs-text-support);
+  font-weight: 600;
+  line-height: 24px;
+}
+
+.profile-changes-field li[data-change="added"] > strong {
+  color: var(--cs-success);
+}
+
+.profile-changes-field li[data-change="removed"] > strong {
+  color: var(--cs-error);
+}
+
+.profile-changes-field li[data-change="removed"] > p {
+  color: var(--cs-ink-muted);
+}
+
+.profile-changes-field :is(ins, del) {
+  padding: 1px 3px;
+  border-radius: 3px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+.profile-changes-field ins {
+  background: color-mix(in srgb, var(--cs-success) 18%, transparent);
+  text-decoration: none;
+}
+
+.profile-changes-field del {
+  background: color-mix(in srgb, var(--cs-error) 10%, transparent);
+  color: var(--cs-ink-muted);
+}
+
+.profile-changes-field summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  color: var(--cs-action);
+  font-size: var(--cs-text-support);
+  cursor: pointer;
+  list-style: none;
+}
+
+.profile-changes-field summary::-webkit-details-marker {
+  display: none;
+}
+
+.profile-changes-field details[open] > summary svg {
+  transform: rotate(90deg);
+}
+
+.profile-changes-field details li > p {
+  grid-column: 2;
+  color: var(--cs-ink-muted);
+}
+
+@media (max-width: 520px) {
+  .profile-changes-field li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .profile-changes-field details li > p {
+    grid-column: 1;
+  }
+}

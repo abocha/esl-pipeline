@@ -35,9 +35,12 @@ import { useStudioV2 } from '../studio-v2/StudioV2Context';
 import { StudioV2Dialog } from '../studio-v2/StudioV2Dialog';
 import { DiscardChangesPrompt } from '../system/DiscardChangesPrompt';
 import { LoadingPlaceholder, PageLoading } from '../system/LoadingPlaceholder';
+import { ProductButton } from '../system/ProductButton';
+import { LearnerGoals } from './LearnerGoals';
 import { LearningLessonContext } from './LearningLessonContext';
 import { LessonTranscriptDisclosure } from './LessonTranscriptDisclosure';
 import { ProfileCandidatesPanel } from './ProfileCandidatesPanel';
+import { ProfileChangeList } from './ProfileChangeList';
 import { ProfileDecisions } from './ProfileDecisions';
 import { ProfileUpdatesDialog } from './ProfileUpdatesDialog';
 import { useStudentAreaContext } from './StudentAreaContext';
@@ -451,7 +454,10 @@ function LearningField({
   onChange,
   disabled,
 }: LearningFieldProps): React.JSX.Element {
+  const studioV2 = useStudioV2();
   const inputId = `learning-${config.key}`;
+  const isList = config.kind !== 'input' && config.key !== 'teacherNotes';
+  const hintId = studioV2 && isList ? `${inputId}-hint` : undefined;
   const fieldClassName =
     config.span === 'full'
       ? 'student-learning-field student-learning-field-full'
@@ -460,6 +466,11 @@ function LearningField({
   return (
     <div className={fieldClassName}>
       <label htmlFor={inputId}>{config.label}</label>
+      {hintId && (
+        <span id={hintId} className="student-learning-field-hint">
+          One per line
+        </span>
+      )}
       {config.kind === 'input' ? (
         <input
           id={inputId}
@@ -480,6 +491,7 @@ function LearningField({
           value={value}
           onChange={(event) => onChange(config.key, event.target.value)}
           rows={config.rows ?? 4}
+          aria-describedby={hintId}
           placeholder={config.placeholder}
         />
       )}
@@ -642,6 +654,16 @@ function formatDraftDiffChangeType(changeType: ProfileDraftDiffItem['changeType'
   return 'Changed';
 }
 
+function draftName(revision: ProfileRevisionSummaryResponse): string {
+  return revision.versionLabel ? `Draft ${revision.versionLabel}` : 'The draft';
+}
+
+function describePromotion(promotion: ProfileRevisionDetailResponse['candidatePromotion']): string {
+  if (!promotion?.linkedCandidateCount) return '';
+  const { linkedCandidateCount: linked, promotedCandidateIds, omittedCandidates } = promotion;
+  return ` ${promotedCandidateIds.length} of ${linked} approved ${linked === 1 ? 'suggestion' : 'suggestions'} applied.${describeCandidateOmissions(omittedCandidates)}`;
+}
+
 function describeCandidateOmissions(omissions: Array<{ reason: string }>): string {
   const reasons: Record<string, string> = {
     empty_approved_fact: 'Approved wording was empty.',
@@ -664,7 +686,12 @@ export const StudentLearningPage: React.FC = () => {
   const studioV2 = useStudioV2();
   const [editing, setEditing] = useState(false);
   const [profilePanel, setProfilePanel] = useState<'versions' | 'suggestions' | null>(null);
-  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  // A draft opens for review; its fields appear only when the tutor chooses to edit.
+  const [draftFieldsOpen, setDraftFieldsOpen] = useState(false);
+  const fieldToEditRef = useRef<ProfileFieldKey | null>(null);
+  const reviewSummaryRef = useRef<HTMLParagraphElement>(null);
+  const comparisonRef = useRef<HTMLElement>(null);
+  const [confirmDiscard, setConfirmDiscard] = useState<'close' | 'review' | null>(null);
   const profileHeadingRef = useRef<HTMLHeadingElement>(null);
   const pageHeadingRef = useRef<HTMLHeadingElement>(null);
   const dialogWasOpenRef = useRef(false);
@@ -689,14 +716,6 @@ export const StudentLearningPage: React.FC = () => {
   const [loadedProfileForm, setLoadedProfileForm] = useState<FoundationalProfileFormState>(
     INITIAL_FOUNDATIONAL_PROFILE_FORM,
   );
-  const [profileDraftDiffBase, setProfileDraftDiffBase] =
-    useState<FoundationalProfileFormState | null>(null);
-  const reviewingDraftChanges = profileDraftDiffBase !== null;
-  useEffect(() => {
-    // Draft review starts at the comparison, not at a field below it.
-    if (studioV2 && editing && !reviewingDraftChanges)
-      profileEditorRef.current?.querySelector<HTMLInputElement>('input, textarea')?.focus();
-  }, [studioV2, editing, reviewingDraftChanges]);
   const [profileAvailable, setProfileAvailable] = useState<boolean | null>(null);
   const [learningRetryCount, setLearningRetryCount] = useState(0);
   const [currentRevision, setCurrentRevision] = useState<ProfileRevisionDetailResponse | null>(
@@ -722,6 +741,15 @@ export const StudentLearningPage: React.FC = () => {
     activeRevisionId: string | null | undefined;
   } | null>(null);
   const draftNeedsSave = keptEditsBase !== null && currentRevision?.status === 'draft';
+  const reviewingDraft = studioV2 && currentRevision?.status === 'draft' && !draftFieldsOpen;
+  useEffect(() => {
+    if (!studioV2 || !editing || reviewingDraft) return;
+    const field = fieldToEditRef.current;
+    fieldToEditRef.current = null;
+    profileEditorRef.current
+      ?.querySelector<HTMLElement>(field ? `[name="${field}"]` : 'input, textarea')
+      ?.focus();
+  }, [studioV2, editing, reviewingDraft]);
   const [updatesOpen, setUpdatesOpen] = useState(false);
   const profileRefreshRequestRef = useRef(0);
 
@@ -775,15 +803,19 @@ export const StudentLearningPage: React.FC = () => {
       );
     }) || profileCandidatePromotionNote.trim() !== '';
 
+  // Always the active version, also for a draft generated on top of another draft: activating it
+  // brings in the changes of both.
   const profileDraftDiffItems = useMemo(
     () =>
-      currentRevision?.status === 'draft' && profileDraftDiffBase
+      currentRevision?.status === 'draft' &&
+      latestProfile?.structuredContent &&
+      latestProfile.activeRevisionId === bufferActiveRevisionId
         ? buildProfileDraftDiff({
-            base: profileDraftDiffBase,
+            base: foundationalProfileToFormState(latestProfile.structuredContent),
             draft: profileForm,
           })
-        : [],
-    [currentRevision?.status, profileDraftDiffBase, profileForm],
+        : null,
+    [currentRevision?.status, latestProfile, bufferActiveRevisionId, profileForm],
   );
 
   const approvedCandidatesReadyForPromotion = useMemo(
@@ -830,7 +862,6 @@ export const StudentLearningPage: React.FC = () => {
     setShowAllProfileVersions(false);
     setProfileForm(INITIAL_FOUNDATIONAL_PROFILE_FORM);
     setLoadedProfileForm(INITIAL_FOUNDATIONAL_PROFILE_FORM);
-    setProfileDraftDiffBase(null);
     setProfileLegacyNotice(null);
     setBufferActiveRevisionId(undefined);
     setLatestProfile(null);
@@ -841,7 +872,8 @@ export const StudentLearningPage: React.FC = () => {
     setUpdatesOpen(false);
     setEditing(false);
     setProfilePanel(null);
-    setConfirmDiscard(false);
+    setDraftFieldsOpen(false);
+    setConfirmDiscard(null);
     profileRefreshRequestRef.current += 1;
     setMemoryOverview(null);
     setMemoryHealth(null);
@@ -901,14 +933,6 @@ export const StudentLearningPage: React.FC = () => {
       setProfileForm(form);
       setLoadedProfileForm(form);
       const activeRevisionId = latestProfile?.activeRevisionId ?? null;
-      setProfileDraftDiffBase(
-        revision.status === 'draft' &&
-          revision.baseActiveRevisionKnown &&
-          revision.baseActiveRevisionId === activeRevisionId &&
-          latestProfile?.structuredContent
-          ? foundationalProfileToFormState(latestProfile.structuredContent)
-          : null,
-      );
       setProfileLegacyNotice(getLegacyProfileNotice(revision));
       if (revision.status === 'draft') {
         setBufferActiveRevisionId(
@@ -938,7 +962,6 @@ export const StudentLearningPage: React.FC = () => {
         setProfileRevisions([]);
         setProfileForm(INITIAL_FOUNDATIONAL_PROFILE_FORM);
         setLoadedProfileForm(INITIAL_FOUNDATIONAL_PROFILE_FORM);
-        setProfileDraftDiffBase(null);
         setProfileLegacyNotice(null);
         return;
       }
@@ -977,7 +1000,6 @@ export const StudentLearningPage: React.FC = () => {
         setCurrentRevision(revision);
         setProfileForm(form);
         setLoadedProfileForm(form);
-        setProfileDraftDiffBase(null);
         setProfileRevisions(revisions.items ?? []);
         setProfileLegacyNotice(getLegacyProfileNotice(revision ?? profile));
         setBufferActiveRevisionId(
@@ -1255,17 +1277,17 @@ export const StudentLearningPage: React.FC = () => {
     if (error instanceof Error && error.name === 'ProfileRevisionConflictApiError') {
       setComparisonOpen(true);
       void refreshLatestProfile();
+      // The save button stays in view at the end of a long form; the comparison opens at its start.
+      requestAnimationFrame(() => comparisonRef.current?.scrollIntoView?.());
     }
   };
   const profileUpdated = latestProfile && latestProfile.activeRevisionId !== bufferActiveRevisionId;
   const comparisonItems = useMemo(
     () =>
-      latestProfile
-        ? buildProfileDraftDiff({
-            base: foundationalProfileToFormState(latestProfile.structuredContent),
-            draft: profileForm,
-          })
-        : [],
+      buildProfileDraftDiff({
+        base: foundationalProfileToFormState(latestProfile?.structuredContent),
+        draft: profileForm,
+      }),
     [latestProfile, profileForm],
   );
 
@@ -1321,8 +1343,11 @@ export const StudentLearningPage: React.FC = () => {
       });
       if (!isCurrentPageLoadRequest(page)) return false;
       setProfileRevisions(revisions.items ?? []);
-      setProfileSuccess('Profile draft saved.');
-      if (studioV2) setEditing(false);
+      setProfileSuccess(
+        studioV2 ? `${draftName(saved)} saved. It is not active yet.` : 'Profile draft saved.',
+      );
+      setDraftFieldsOpen(false);
+      requestAnimationFrame(() => reviewSummaryRef.current?.focus());
       return true;
     } catch (error) {
       if (!isCurrentPageLoadRequest(page)) return false;
@@ -1416,7 +1441,6 @@ export const StudentLearningPage: React.FC = () => {
       setCurrentRevision(activated);
       setProfileForm(form);
       setLoadedProfileForm(form);
-      setProfileDraftDiffBase(null);
       setProfileLegacyNotice(null);
       setProfileRevisions([{ ...activated }]);
       setBufferActiveRevisionId(activated.id);
@@ -1469,13 +1493,15 @@ export const StudentLearningPage: React.FC = () => {
       if (!isCurrentPageLoadRequest(page)) return;
       await Promise.all([reloadCurrentLearningSurface(), refreshStudent()]);
       if (!isCurrentPageLoadRequest(page)) return;
-      setProfileDraftDiffBase(null);
       setProfileError(null);
       const promotion = activated.candidatePromotion;
+      if (studioV2) setEditing(false);
       setProfileSuccess(
-        promotion
-          ? `Draft activated. ${promotion.promotedCandidateIds.length} of ${promotion.linkedCandidateCount} linked facts promoted; ${promotion.omittedCandidates.length} omitted.${describeCandidateOmissions(promotion.omittedCandidates)}`
-          : 'Draft activated. Candidate promotion was not reported by the server.',
+        studioV2
+          ? `${draftName(activated)} is now the current version.${describePromotion(promotion)}`
+          : promotion
+            ? `Draft activated. ${promotion.promotedCandidateIds.length} of ${promotion.linkedCandidateCount} linked facts promoted; ${promotion.omittedCandidates.length} omitted.${describeCandidateOmissions(promotion.omittedCandidates)}`
+            : 'Draft activated. Candidate promotion was not reported by the server.',
       );
     } catch (error) {
       if (!isCurrentPageLoadRequest(page)) return;
@@ -1515,7 +1541,6 @@ export const StudentLearningPage: React.FC = () => {
       setCurrentRevision(restoredRevision);
       setProfileForm(form);
       setLoadedProfileForm(form);
-      setProfileDraftDiffBase(null);
       setProfileLegacyNotice(getLegacyProfileNotice(restoredRevision ?? restored));
       setBufferActiveRevisionId(restored.activeRevisionId);
       setLatestProfile(restored);
@@ -1546,6 +1571,7 @@ export const StudentLearningPage: React.FC = () => {
       const revision = await loadProfileRevisionIntoEditor(profileStudentId, revisionId);
       if (studioV2 && isCurrentPageLoadRequest(page)) {
         setProfilePanel(null);
+        setDraftFieldsOpen(false);
         if (revision.status === 'draft') setEditing(true);
         else requestAnimationFrame(() => profileHeadingRef.current?.focus());
       }
@@ -1578,7 +1604,6 @@ export const StudentLearningPage: React.FC = () => {
     setProfileCandidatePromotionBusy(true);
     setProfileCandidatePromotionError(null);
     setProfileCandidatePromotionSuccess(null);
-    const draftDiffBase = loadedProfileForm;
     try {
       const response = await refreshProfileDraftFromApprovedCandidates(studentId, {
         expectedActiveRevisionId: bufferActiveRevisionId,
@@ -1599,7 +1624,6 @@ export const StudentLearningPage: React.FC = () => {
         setCurrentRevision(revision);
         setProfileForm(form);
         setLoadedProfileForm(form);
-        setProfileDraftDiffBase(draftDiffBase);
         setProfileLegacyNotice(getLegacyProfileNotice(revision));
         setBufferActiveRevisionId(
           revision.baseActiveRevisionKnown ? revision.baseActiveRevisionId : undefined,
@@ -1797,23 +1821,37 @@ export const StudentLearningPage: React.FC = () => {
           ? 'No learning summary yet.'
           : 'No established student-memory snapshot is available yet.';
   const canActivateDraft = currentRevision?.status === 'draft';
+  const draftCanBeActivated =
+    profileBusy === null &&
+    !profileDirty &&
+    !draftNeedsSave &&
+    !profileUpdated &&
+    !comparisonOpen &&
+    Boolean(currentRevision?.baseActiveRevisionKnown);
   const actionableDrafts = getActionableDraftRevisions({
     profile: latestProfile,
     revisions: profileRevisions,
   });
   const latestDraft = actionableDrafts[0];
   const activeRevisionId = latestProfile?.activeRevisionId ?? null;
-  const activeVersionLabel =
-    profileRevisions.find((revision) => revision.id === activeRevisionId)?.versionLabel ??
-    'the active version';
+  const knownActiveLabel = profileRevisions.find(
+    (revision) => revision.id === activeRevisionId,
+  )?.versionLabel;
+  const activeVersionLabel = knownActiveLabel ?? 'the active version';
+  const currentVersionName = knownActiveLabel
+    ? `${knownActiveLabel}, the current version`
+    : 'the current version';
   const revisionActionBlocked = profileDirty || draftNeedsSave || reviewDirty;
   // The open draft can be returned to with its own unsaved work; opening another would replace it.
   const draftReviewBlocked = (revisionId: string) =>
     revisionId === currentRevision?.id ? reviewDirty : revisionActionBlocked;
   const reviewDraftRevision = (revisionId: string) => {
     setProfilePanel(null);
-    if (currentRevision?.id === revisionId) setEditing(true);
-    else void handleOpenRevision(revisionId);
+    setProfileSuccess(null);
+    if (currentRevision?.id === revisionId) {
+      setDraftFieldsOpen(false);
+      setEditing(true);
+    } else void handleOpenRevision(revisionId);
   };
   const reviewDraft = () => {
     if (latestDraft) reviewDraftRevision(latestDraft.id);
@@ -1822,16 +1860,40 @@ export const StudentLearningPage: React.FC = () => {
     setProfileCandidateFilter(filter);
     setProfilePanel('suggestions');
   };
-  const discardEditorChanges = () => {
-    discardProfileEdits();
-    setConfirmDiscard(false);
-    setEditing(false);
+  const showDraftReview = () => {
+    setConfirmDiscard(null);
     setProfileError(null);
+    setDraftFieldsOpen(false);
+    requestAnimationFrame(() => reviewSummaryRef.current?.focus());
+  };
+  const leaveEditor = (target: 'close' | 'review') => {
+    if (target === 'review') {
+      // The version chosen in a comparison stays chosen; the review shows it against the current one.
+      setProfileForm(loadedProfileForm);
+      showDraftReview();
+      return;
+    }
+    discardProfileEdits();
+    setComparisonOpen(false);
+    setConfirmDiscard(null);
+    setProfileError(null);
+    setEditing(false);
   };
   const closeEditor = () => {
-    if (profileDirty || draftNeedsSave) setConfirmDiscard(true);
-    else discardEditorChanges();
+    if (profileDirty || draftNeedsSave) setConfirmDiscard('close');
+    else leaveEditor('close');
   };
+  const cancelEditing = () => {
+    if (!canActivateDraft) closeEditor();
+    else if (profileDirty) setConfirmDiscard('review');
+    else showDraftReview();
+  };
+  const editDraftFields = (field: ProfileFieldKey | null = null) => {
+    fieldToEditRef.current = field;
+    setProfileSuccess(null);
+    setDraftFieldsOpen(true);
+  };
+  const learningGoals = loadedProfileForm.primaryGoals.split('\n').filter((goal) => goal.trim());
   const unresolvedIssues = latestSnapshot?.unresolvedIssues ?? [];
   const recentLessons = memoryOverview?.recentReadyLessonMemory ?? [];
   const recentHomework = memoryOverview?.recentReadyHomeworkMemory ?? [];
@@ -1877,74 +1939,56 @@ export const StudentLearningPage: React.FC = () => {
     );
   }
 
-  const profileActions = (
+  const saveBusy = profileBusy === 'saving';
+  const profileActions = studioV2 ? null : (
     <div className="student-learning-action-row student-learning-action-row-main">
-      {!studioV2 && (
-        <button
-          type="button"
-          className="workspace-secondary-btn"
-          onClick={() =>
-            void handleRefreshDraftFromCandidates(
-              approvedCandidatesReadyForPromotion.map((candidate) => candidate.id),
-            )
-          }
-          disabled={
-            profileBusy !== null ||
-            candidatesUnavailable ||
-            approvedCandidatesReadyForPromotion.length === 0
-          }
-        >
-          {profileBusy === 'promoting'
-            ? 'Refreshing…'
-            : candidatesUnavailable
-              ? 'Refresh Draft From Approved Candidates'
-              : `Refresh Draft From Approved Candidates (${approvedCandidatesReadyForPromotion.length})`}
-        </button>
-      )}
-      {(!studioV2 || editing) &&
-        (canActivateDraft ? (
-          <>
-            <button
-              type="button"
-              className={studioV2 ? 'workspace-secondary-btn' : 'workspace-primary-btn'}
-              onClick={() => void handleSaveDraft()}
-              disabled={profileBusy !== null || (!profileDirty && !draftNeedsSave)}
-            >
-              {profileBusy === 'saving' ? 'Saving…' : 'Save Draft'}
-            </button>
-            <button
-              type="button"
-              className="workspace-primary-btn"
-              onClick={() => void handleActivateDraft()}
-              disabled={
-                profileBusy !== null ||
-                profileDirty ||
-                draftNeedsSave ||
-                Boolean(profileUpdated) ||
-                !currentRevision?.baseActiveRevisionKnown
-              }
-            >
-              {profileBusy === 'activating' ? 'Activating…' : 'Activate Draft'}
-            </button>
-          </>
-        ) : (
+      <button
+        type="button"
+        className="workspace-secondary-btn"
+        onClick={() =>
+          void handleRefreshDraftFromCandidates(
+            approvedCandidatesReadyForPromotion.map((candidate) => candidate.id),
+          )
+        }
+        disabled={
+          profileBusy !== null ||
+          candidatesUnavailable ||
+          approvedCandidatesReadyForPromotion.length === 0
+        }
+      >
+        {profileBusy === 'promoting'
+          ? 'Refreshing…'
+          : candidatesUnavailable
+            ? 'Refresh Draft From Approved Candidates'
+            : `Refresh Draft From Approved Candidates (${approvedCandidatesReadyForPromotion.length})`}
+      </button>
+      {canActivateDraft ? (
+        <>
           <button
             type="button"
             className="workspace-primary-btn"
-            onClick={() => void handleSaveProfile()}
-            disabled={profileBusy !== null || !profileDirty}
+            onClick={() => void handleSaveDraft()}
+            disabled={profileBusy !== null || (!profileDirty && !draftNeedsSave)}
           >
-            {profileBusy === 'saving' ? 'Saving…' : 'Save learner profile'}
+            {saveBusy ? 'Saving…' : 'Save Draft'}
           </button>
-        ))}
-      {studioV2 && editing && (
+          <button
+            type="button"
+            className="workspace-primary-btn"
+            onClick={() => void handleActivateDraft()}
+            disabled={!draftCanBeActivated}
+          >
+            {profileBusy === 'activating' ? 'Activating…' : 'Activate Draft'}
+          </button>
+        </>
+      ) : (
         <button
           type="button"
-          className="workspace-secondary-btn"
-          disabled={profileBusy !== null}
-          onClick={closeEditor}
+          className="workspace-primary-btn"
+          onClick={() => void handleSaveProfile()}
+          disabled={profileBusy !== null || !profileDirty}
         >
-          Cancel editing
+          {saveBusy ? 'Saving…' : 'Save learner profile'}
         </button>
       )}
     </div>
@@ -1962,6 +2006,161 @@ export const StudentLearningPage: React.FC = () => {
         />
       ))}
     </div>
+  );
+
+  const keepEdits = () => {
+    if (!latestProfile) return;
+    setKeptEditsBase((base) => base ?? { activeRevisionId: bufferActiveRevisionId });
+    setBufferActiveRevisionId(latestProfile.activeRevisionId);
+    setComparisonOpen(false);
+    setProfileError(null);
+  };
+  const switchToCurrentProfile = () => {
+    if (!latestProfile) return;
+    const form = foundationalProfileToFormState(latestProfile.structuredContent);
+    setProfileForm(form);
+    setLoadedProfileForm(form);
+    setCurrentRevision(
+      buildRevisionDetailFromProfile(
+        studentId,
+        latestProfile,
+        findCurrentProfileRevisionSummary(latestProfile, profileRevisions),
+      ),
+    );
+    setBufferActiveRevisionId(latestProfile.activeRevisionId);
+    setKeptEditsBase(null);
+    setComparisonOpen(false);
+    setProfileError(null);
+  };
+
+  const draftIsOutdated = comparisonOpen || Boolean(profileUpdated);
+  const draftReview = canActivateDraft ? (
+    <>
+      <p className="student-v2-review-summary" ref={reviewSummaryRef} tabIndex={-1}>
+        {[
+          describeRevisionOrigin(currentRevision, profileRevisions),
+          formatDateTime(currentRevision.createdAt),
+        ]
+          .filter(Boolean)
+          .join(' · ')}
+        <strong>
+          {!activeRevisionId
+            ? 'There is no current version yet, so everything here is new.'
+            : !latestProfile?.structuredContent
+              ? 'The current version is plain text, so everything here is shown as new.'
+              : comparisonItems.length
+                ? `${comparisonItems.length} of ${Object.keys(profileForm).length} fields differ from ${currentVersionName}.`
+                : `Nothing differs from ${currentVersionName}.`}
+        </strong>
+      </p>
+      {comparisonBusy ? <LoadingPlaceholder label="Loading current profile" kind="lines" /> : null}
+      <ProfileChangeList
+        items={comparisonItems}
+        busy={profileBusy !== null}
+        onEdit={draftIsOutdated ? undefined : editDraftFields}
+      />
+    </>
+  ) : null;
+  const reviewActions = draftIsOutdated ? (
+    <>
+      <p role="status">
+        {comparisonError ??
+          'This draft was not made from the current version. Check the changes above, then choose which one to continue with.'}
+      </p>
+      <div className="student-v2-editor-actions">
+        {latestProfile && !comparisonError ? (
+          <>
+            <ProductButton
+              type="button"
+              variant="secondary"
+              disabled={profileBusy !== null || comparisonBusy}
+              onClick={() => {
+                switchToCurrentProfile();
+                setEditing(false);
+              }}
+            >
+              Use current profile
+            </ProductButton>
+            <ProductButton
+              type="button"
+              variant="secondary"
+              disabled={profileBusy !== null || comparisonBusy}
+              onClick={keepEdits}
+            >
+              Keep this draft
+            </ProductButton>
+          </>
+        ) : (
+          <ProductButton
+            type="button"
+            variant="secondary"
+            busy={comparisonBusy}
+            onClick={() => void refreshLatestProfile()}
+          >
+            Retry current profile
+          </ProductButton>
+        )}
+      </div>
+    </>
+  ) : (
+    <>
+      <p>
+        {draftNeedsSave
+          ? 'Save this draft as a new version before activating it.'
+          : activeRevisionId
+            ? `Activating replaces ${knownActiveLabel ?? 'the current version'}, which stays in Profile versions.`
+            : 'Activating makes this the current version.'}
+      </p>
+      <div className="student-v2-editor-actions">
+        <ProductButton
+          type="button"
+          variant="secondary"
+          disabled={profileBusy !== null}
+          onClick={() => editDraftFields()}
+        >
+          Edit draft
+        </ProductButton>
+        {draftNeedsSave ? (
+          <ProductButton
+            type="button"
+            disabled={profileBusy !== null}
+            onClick={() => void handleSaveDraft()}
+          >
+            {saveBusy ? 'Saving…' : 'Save draft'}
+          </ProductButton>
+        ) : (
+          <ProductButton
+            type="button"
+            disabled={!draftCanBeActivated}
+            onClick={() => void handleActivateDraft()}
+          >
+            {profileBusy === 'activating' ? 'Activating…' : 'Activate draft'}
+          </ProductButton>
+        )}
+      </div>
+    </>
+  );
+  const editActions = (
+    <>
+      {profileDirty && <p>Unsaved profile changes</p>}
+      <div className="student-v2-editor-actions">
+        <ProductButton
+          type="button"
+          variant="secondary"
+          disabled={profileBusy !== null}
+          onClick={cancelEditing}
+        >
+          Cancel editing
+        </ProductButton>
+        <ProductButton
+          type="button"
+          disabled={profileBusy !== null || !(profileDirty || draftNeedsSave)}
+          onClick={() => void (canActivateDraft ? handleSaveDraft() : handleSaveProfile())}
+        >
+          {saveBusy ? 'Saving…' : canActivateDraft ? 'Save draft' : 'Save learner profile'}
+        </ProductButton>
+      </div>
+    </>
   );
 
   const profileCard = (
@@ -2013,7 +2212,9 @@ export const StudentLearningPage: React.FC = () => {
               className="product-button product-button--secondary"
               disabled={profileBusy !== null}
               onClick={() => {
-                setConfirmDiscard(false);
+                setConfirmDiscard(null);
+                // An outdated draft needs a choice of version before its fields.
+                setDraftFieldsOpen(!(draftIsOutdated && !profileDirty));
                 if (profileAvailable || currentRevision) setEditing(true);
                 else void handleStartEmptyProfile();
               }}
@@ -2083,7 +2284,11 @@ export const StudentLearningPage: React.FC = () => {
                 <span className="student-v2-level">{loadedProfileForm.overallLevel}</span>
               ) : null}
             </div>
-            <p>{loadedProfileForm.primaryGoals || 'No learning goals recorded yet.'}</p>
+            {learningGoals.length > 1 ? (
+              <LearnerGoals key={studentId} goals={learningGoals} />
+            ) : (
+              <p>{learningGoals[0] ?? 'No learning goals recorded yet.'}</p>
+            )}
           </section>
           {PROFILE_SECTION_CONFIGS.slice(1).map((section) => {
             const fields = section.fields.filter((field) => loadedProfileForm[field.key].trim());
@@ -2338,7 +2543,7 @@ export const StudentLearningPage: React.FC = () => {
     />
   );
 
-  const profileFeedback = (
+  const profileComparison = (
     <>
       {profileUpdated && !comparisonOpen ? (
         <div className="student-profile-updated" role="status">
@@ -2356,7 +2561,11 @@ export const StudentLearningPage: React.FC = () => {
         </div>
       ) : null}
       {comparisonOpen ? (
-        <section className="student-profile-comparison" aria-label="Compare profile versions">
+        <section
+          ref={comparisonRef}
+          className="student-profile-comparison"
+          aria-label="Compare profile versions"
+        >
           <h3>Profile updated</h3>
           <p>Your edits are kept. Compare before saving.</p>
           {comparisonBusy ? (
@@ -2365,37 +2574,34 @@ export const StudentLearningPage: React.FC = () => {
           {comparisonError ? <p role="alert">{comparisonError}</p> : null}
           {latestProfile && !comparisonBusy ? (
             <>
-              <div className="student-profile-comparison-list">
-                {comparisonItems.map((item) => (
-                  <article key={item.key}>
-                    <h4>{item.label}</h4>
-                    <div>
-                      <section aria-label="Current profile">
-                        <h5>Current profile</h5>
-                        <p>{item.before || 'Not recorded'}</p>
-                      </section>
-                      <section aria-label="Your edits">
-                        <h5>Your edits</h5>
-                        <p>{item.after || 'Not recorded'}</p>
-                      </section>
-                    </div>
-                  </article>
-                ))}
-              </div>
+              {studioV2 ? (
+                <ProfileChangeList items={comparisonItems} />
+              ) : (
+                <div className="student-profile-comparison-list">
+                  {comparisonItems.map((item) => (
+                    <article key={item.key}>
+                      <h4>{item.label}</h4>
+                      <div>
+                        <section aria-label="Current profile">
+                          <h5>Current profile</h5>
+                          <p>{item.before || 'Not recorded'}</p>
+                        </section>
+                        <section aria-label="Your edits">
+                          <h5>Your edits</h5>
+                          <p>{item.after || 'Not recorded'}</p>
+                        </section>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              )}
               {!comparisonItems.length ? <p>The profile values match.</p> : null}
               <div className="student-learning-action-row">
                 <button
                   type="button"
                   className="workspace-secondary-btn"
                   disabled={profileBusy !== null}
-                  onClick={() => {
-                    setKeptEditsBase(
-                      (base) => base ?? { activeRevisionId: bufferActiveRevisionId },
-                    );
-                    setBufferActiveRevisionId(latestProfile.activeRevisionId);
-                    setComparisonOpen(false);
-                    setProfileError(null);
-                  }}
+                  onClick={keepEdits}
                 >
                   Keep my edits
                 </button>
@@ -2403,23 +2609,7 @@ export const StudentLearningPage: React.FC = () => {
                   type="button"
                   className="workspace-secondary-btn"
                   disabled={profileBusy !== null}
-                  onClick={() => {
-                    const form = foundationalProfileToFormState(latestProfile.structuredContent);
-                    setProfileForm(form);
-                    setLoadedProfileForm(form);
-                    setCurrentRevision(
-                      buildRevisionDetailFromProfile(
-                        studentId,
-                        latestProfile,
-                        findCurrentProfileRevisionSummary(latestProfile, profileRevisions),
-                      ),
-                    );
-                    setBufferActiveRevisionId(latestProfile.activeRevisionId);
-                    setKeptEditsBase(null);
-                    setComparisonOpen(false);
-                    setProfileDraftDiffBase(null);
-                    setProfileError(null);
-                  }}
+                  onClick={switchToCurrentProfile}
                 >
                   Use current profile
                 </button>
@@ -2440,6 +2630,10 @@ export const StudentLearningPage: React.FC = () => {
           )}
         </section>
       ) : null}
+    </>
+  );
+  const profileMessages = (
+    <>
       {profileError ? (
         <p className="workspace-error" aria-live="polite">
           {profileError}
@@ -2450,6 +2644,13 @@ export const StudentLearningPage: React.FC = () => {
           {profileSuccess}
         </p>
       ) : null}
+    </>
+  );
+
+  const profileFeedback = (
+    <>
+      {profileComparison}
+      {profileMessages}
     </>
   );
 
@@ -2664,7 +2865,7 @@ export const StudentLearningPage: React.FC = () => {
 
       <div className="student-learning-main">
         <div className="student-learning-primary-column">
-          {!studioV2 && currentRevision?.status === 'draft' && profileDraftDiffBase ? (
+          {!studioV2 && profileDraftDiffItems ? (
             <ProfileDraftDiffPanel items={profileDraftDiffItems} />
           ) : null}
 
@@ -2708,33 +2909,31 @@ export const StudentLearningPage: React.FC = () => {
       </div>
       {studioV2 && editing && (
         <StudioV2Dialog
-          title={canActivateDraft ? 'Edit profile draft' : 'Edit profile'}
+          title={
+            canActivateDraft
+              ? `${reviewingDraft ? 'Review' : 'Edit'} draft ${currentRevision.versionLabel ?? ''}`.trim()
+              : 'Edit profile'
+          }
           drawer
           wide
           onClose={closeEditor}
           closeDisabled={profileBusy !== null}
         >
           <div className="studio-v2-dialog__body student-v2-profile-editor">
-            {profileFeedback}
-            {canActivateDraft && profileDraftDiffBase && (
-              <ProfileDraftDiffPanel items={profileDraftDiffItems} />
-            )}
-            {profileFields}
-            <footer className="student-learning-editor-footer">
+            {reviewingDraft ? draftReview : profileComparison}
+            {!reviewingDraft && profileFields}
+            <footer className="student-v2-editor-footer">
               {confirmDiscard ? (
                 <DiscardChangesPrompt
                   label="Unsaved profile changes"
-                  onKeepEditing={() => setConfirmDiscard(false)}
-                  onDiscard={() => {
-                    setComparisonOpen(false);
-                    discardEditorChanges();
-                  }}
+                  onKeepEditing={() => setConfirmDiscard(null)}
+                  onDiscard={() => leaveEditor(confirmDiscard)}
                 />
               ) : (
                 <>
-                  {profileDirty && <strong>Unsaved profile changes</strong>}
-                  {profileLegacyNotice && <p className="workspace-muted">{profileLegacyNotice}</p>}
-                  {profileActions}
+                  {profileMessages}
+                  {profileLegacyNotice && <p>{profileLegacyNotice}</p>}
+                  {reviewingDraft ? reviewActions : editActions}
                 </>
               )}
             </footer>

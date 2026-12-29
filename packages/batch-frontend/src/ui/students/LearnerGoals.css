@@ -1,0 +1,37 @@
+.learner-goals {
+  max-width: var(--cs-reading);
+  font-size: 17px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.learner-goals ul {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0 0 0 20px;
+}
+
+.learner-goals li::marker {
+  color: var(--cs-ink-muted);
+}
+
+.learner-goals summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  color: var(--cs-action);
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+
+.learner-goals summary::-webkit-details-marker {
+  display: none;
+}
+
+.learner-goals details[open] > summary svg {
+  transform: rotate(90deg);
+}

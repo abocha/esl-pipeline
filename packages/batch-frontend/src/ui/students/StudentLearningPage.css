@@ -1089,6 +1089,10 @@ details > .workspace-candidate-summary::-webkit-details-marker {
   overflow-wrap: anywhere;
 }
 
+.student-v2-profile-goals .learner-goals {
+  margin-top: 7px;
+}
+
 .student-v2-profile-group,
 .student-learning-layout.student-v2 .student-learning-memory-column {
   border-top: 1px solid var(--cs-border);
@@ -1280,20 +1284,92 @@ details > .workspace-candidate-summary::-webkit-details-marker {
   line-height: 1.5;
 }
 
-.student-v2-profile-editor .student-learning-editor-footer {
+.student-v2-profile-editor textarea {
+  /* Long goals stay readable while they are edited. */
+  field-sizing: content;
+  min-height: 6.5rem;
+  max-height: 28rem;
+}
+
+.student-v2-profile-editor .student-learning-field {
+  grid-template-columns: auto 1fr;
+  align-items: baseline;
+  align-content: start;
+  column-gap: 10px;
+}
+
+.student-v2-profile-editor .student-learning-field :is(input, textarea) {
+  grid-column: 1 / -1;
+}
+
+.student-learning-field-hint {
+  color: var(--cs-ink-muted);
+  font-size: var(--cs-text-support);
+}
+
+.student-learning-layout.student-v2 :is(.workspace-success, .workspace-error) {
+  border-radius: var(--cs-radius-control);
+}
+
+.student-v2-review-summary {
+  display: grid;
+  gap: 2px;
+  margin: 0 0 18px;
+  color: var(--cs-ink-muted);
+  font-size: var(--cs-text-support);
+  outline: none;
+}
+
+.student-v2-review-summary strong {
+  color: var(--cs-ink);
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.student-v2-editor-footer {
   position: sticky;
-  bottom: -1px;
+  bottom: 0;
   z-index: 2;
-  padding: 14px 0 0;
+  display: grid;
+  gap: 10px;
+  margin: 0 -22px -22px;
+  padding: 14px 22px;
+  border-top: 1px solid var(--cs-border);
   background: var(--cs-surface);
 }
 
-.student-v2-profile-editor .student-learning-editor-footer strong {
-  font-size: 14px;
+@media (max-width: 520px) {
+  .student-v2-editor-footer {
+    margin-inline: -16px;
+    padding-inline: 16px;
+  }
 }
 
-.student-v2-profile-editor .student-learning-action-row-main {
+.student-v2-editor-footer p {
+  margin: 0;
+  color: var(--cs-ink-muted);
+  font-size: var(--cs-text-support);
+}
+
+.student-learning-layout.student-v2
+  .student-v2-editor-footer
+  :is(.workspace-success, .workspace-error) {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--cs-ink);
+  font-weight: 600;
+}
+
+.student-learning-layout.student-v2 .student-v2-editor-footer .workspace-error {
+  color: var(--cs-error);
+}
+
+.student-v2-editor-actions {
+  display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
+  gap: 10px;
 }
 
 .student-v2-profile-versions .student-learning-revision-list {
