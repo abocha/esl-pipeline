@@ -48,6 +48,7 @@ import { confirmStudentAssignmentSession } from '../src/domain/assignment-sessio
 import {
   type CalendarOperation,
   calendarTransaction,
+  hashCalendarRequest,
   lockCalendarOperation,
 } from '../src/domain/calendar-repository.js';
 import { portalStore, portalToken } from '../src/domain/student-portal-store.js';
@@ -583,13 +584,15 @@ describePg('Calendar durable runtime with PostgreSQL and a controlled provider',
     const base = await bookingView(token, undefined, provider);
     expect(base.slots.length).toBeGreaterThan(4);
     expect(busyEvents.mock.calls.every((c) => c[3] === undefined)).toBe(true);
-    const [slotA, slotB, transparent, booked] = base.slots as [
-      string,
-      string,
-      string,
-      string,
-      ...string[],
-    ];
+    const distinct: string[] = [];
+    for (const candidate of base.slots) {
+      const previous = distinct.at(-1);
+      if (!previous || Date.parse(candidate) - Date.parse(previous) >= rules.duration * 60000)
+        distinct.push(candidate);
+      if (distinct.length === 4) break;
+    }
+    expect(distinct).toHaveLength(4);
+    const [slotA, slotB, transparent, booked] = distinct as [string, string, string, string];
     const policy = await savePortalPolicy(
       workspace,
       owner,
@@ -1580,6 +1583,235 @@ describePg('Calendar durable runtime with PostgreSQL and a controlled provider',
         ],
       },
     });
+  });
+
+  it('uses civil 30-minute increments for new bookings while enforcing buffers and reconciling already-accepted old-grid requests', async ({
+    onTestFinished,
+  }) => {
+    onTestFinished(() => {
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+    });
+    vi.stubEnv('STUDENT_PORTAL_ENABLED', 'true');
+    vi.stubEnv('STUDENT_BOOKING_ENABLED', 'true');
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime('2030-01-08T17:00:00Z'); // Wed 2030-01-09 00:00 Asia/Ho_Chi_Minh
+
+    await q(
+      "UPDATE workspace_business_settings SET timezone='Asia/Ho_Chi_Minh' WHERE workspace_id=$1",
+      [workspace],
+    );
+    await q(
+      "UPDATE workspace_calendar_connections SET calendar_timezone='Asia/Ho_Chi_Minh' WHERE id=$1",
+      [connection],
+    );
+    const learnerB = randomUUID();
+    await q("INSERT INTO students(id,student,workspace_id) VALUES($1,'Learner B',$2)", [
+      learnerB,
+      workspace,
+    ]);
+    const login = async (id: string) => {
+      const token = portalToken();
+      const email = `${id}@example.test`;
+      const row = await q(
+        'INSERT INTO student_portal_enrollments(student_id,workspace_id,email,booking_enabled) VALUES($1,$2,$3,true) RETURNING id',
+        [id, workspace, email],
+      );
+      await portalStore.startSession({ subject: id, email, googleControlsMailbox: true }, token);
+      return { token, enrollmentId: row.rows[0].id as string };
+    };
+    const learnerA = await login(student);
+    const learnerBAuth = await login(learnerB);
+    const policyRow = await q(
+      'INSERT INTO portal_booking_rules(workspace_id,approved_by,rules) VALUES($1,$2,$3) RETURNING version',
+      [
+        workspace,
+        owner,
+        {
+          ...defaultRules,
+          duration: 50,
+          buffer: 10,
+          limit: 8,
+          horizon: 14,
+          notice: 12,
+          move: 12,
+          cancel: 12,
+          weekly: [{ weekday: 3, start: '16:10', end: '21:00' }],
+        },
+      ],
+    );
+    const policyVersion = policyRow.rows[0].version as string;
+
+    const f = providerFixture();
+    const move = vi.fn(
+      async (_c: string, _g: string, id: string, _v: string, patch: Record<string, unknown>) => {
+        const updated = confirmed({ ...f.events.get(id), ...patch }, { etag: 'v2' });
+        f.events.set(id, updated);
+        return updated;
+      },
+    );
+    const provider: CalendarProvider = {
+      ...f.provider,
+      move,
+      busyEvents: async () => ({ items: [...f.events.values()] }),
+    };
+
+    const wed = (hh: number, mm: number, day = 9) =>
+      new Date(Date.UTC(2030, 0, day, hh - 7, mm)).toISOString();
+    const wedSlots = (slots: string[]) => slots.filter((s) => s.startsWith('2030-01-09T'));
+
+    // Empty Wed 16:10-21:00 offers civil :00/:30 grid from 16:30 through 20:00.
+    expect(wedSlots((await bookingView(learnerA.token, undefined, provider)).slots)).toEqual([
+      wed(16, 30),
+      wed(17, 0),
+      wed(17, 30),
+      wed(18, 0),
+      wed(18, 30),
+      wed(19, 0),
+      wed(19, 30),
+      wed(20, 0),
+    ]);
+
+    // Fresh off-grid booking at 17:10 is rejected outside policy.
+    await expect(
+      submitBooking(
+        learnerA.token,
+        { action: 'book', key: randomUUID(), startsAt: wed(17, 10) },
+        provider,
+      ),
+    ).rejects.toMatchObject({ code: 'slot_unavailable' });
+
+    // Simulate an already-accepted pre-upgrade pending booking on the old 17:10 grid.
+    const legacyAction = {
+      action: 'book' as const,
+      key: randomUUID(),
+      startsAt: wed(17, 10),
+    };
+    const legacySetup = await createCalendarSetup(
+      workspace,
+      student,
+      owner,
+      `portal:${learnerA.enrollmentId}:${legacyAction.key}`,
+      {
+        title: 'English lesson',
+        timezone: 'Asia/Ho_Chi_Minh',
+        sendInvitation: false,
+        slots: [
+          {
+            kind: 'one_off',
+            startDate: '2030-01-09',
+            localTime: '17:10',
+            durationMinutes: 50,
+          },
+        ],
+      },
+    );
+    const legacyOpId = legacySetup.operations[0]!.id;
+    await q(
+      `INSERT INTO portal_booking_requests(enrollment_id,request_key,payload_hash,action,starts_at,duration_minutes,operation_id,policy_version)
+       VALUES($1,$2,$3,'book',$4,50,$5,$6)`,
+      [
+        learnerA.enrollmentId,
+        legacyAction.key,
+        hashCalendarRequest(legacyAction),
+        wed(17, 10),
+        legacyOpId,
+        policyVersion,
+      ],
+    );
+    // Idempotent replay of the already-accepted old-grid booking remains valid.
+    expect((await submitBooking(learnerA.token, legacyAction, provider)).state).toBe('pending');
+
+    // Pending 17:10-18:00 + 10m buffer excludes 16:30..18:00 and leaves 18:30..20:00 open.
+    expect(wedSlots((await bookingView(learnerBAuth.token, undefined, provider)).slots)).toEqual([
+      wed(18, 30),
+      wed(19, 0),
+      wed(19, 30),
+      wed(20, 0),
+    ]);
+    await expect(
+      submitBooking(
+        learnerBAuth.token,
+        { action: 'book', key: randomUUID(), startsAt: wed(18, 0) },
+        provider,
+      ),
+    ).rejects.toMatchObject({ code: 'slot_unavailable' });
+    const reqB = await submitBooking(
+      learnerBAuth.token,
+      { action: 'book', key: randomUUID(), startsAt: wed(18, 30) },
+      provider,
+    );
+    expect(reqB.state).toBe('pending');
+    const opBId = (
+      await q('SELECT operation_id FROM portal_booking_requests WHERE id=$1', [reqB.id])
+    ).rows[0].operation_id as string;
+
+    // Worker dispatches both the legacy 17:10 booking and the new 18:30 booking without drift.
+    await dispatchCalendarWork(provider, 8);
+    expect((await opFor(legacyOpId)).state).toBe('succeeded');
+    expect((await opFor(opBId)).state).toBe('succeeded');
+    expect((await submitBooking(learnerA.token, legacyAction, provider)).state).toBe('succeeded');
+
+    // Moving learner A's confirmed 17:10 lesson omits its own event/row so 17:00 is available,
+    // while learner B's 18:30-19:20 lesson + 10m buffer still blocks 18:00..19:00.
+    const [lessonA] = (await bookingView(learnerA.token, undefined, provider)).lessons;
+    expect(lessonA?.startsAt).toBe(wed(17, 10));
+    expect(wedSlots((await bookingView(learnerA.token, lessonA!.id, provider)).slots)).toEqual([
+      wed(16, 30),
+      wed(17, 0),
+      wed(17, 30),
+      wed(19, 30),
+      wed(20, 0),
+    ]);
+    await expect(
+      submitBooking(
+        learnerA.token,
+        {
+          action: 'move',
+          key: randomUUID(),
+          lessonId: lessonA!.id,
+          expectedStartsAt: lessonA!.startsAt,
+          startsAt: wed(18, 0),
+        },
+        provider,
+      ),
+    ).rejects.toMatchObject({ code: 'slot_unavailable' });
+    const moveReq = await submitBooking(
+      learnerA.token,
+      {
+        action: 'move',
+        key: randomUUID(),
+        lessonId: lessonA!.id,
+        expectedStartsAt: lessonA!.startsAt,
+        startsAt: wed(17, 0),
+      },
+      provider,
+    );
+    expect(moveReq.state).toBe('pending');
+    await dispatchCalendarWork(provider, 8);
+    expect((await bookingView(learnerA.token, undefined, provider)).lessons[0]?.startsAt).toBe(
+      wed(17, 0),
+    );
+
+    // Concurrent overlapping claims on adjacent 30m grid slots (17:00 vs 17:30 on Jan 16) admit only one.
+    const overlapRace = await Promise.allSettled([
+      submitBooking(
+        learnerA.token,
+        { action: 'book', key: randomUUID(), startsAt: wed(17, 0, 16) },
+        provider,
+      ),
+      submitBooking(
+        learnerBAuth.token,
+        { action: 'book', key: randomUUID(), startsAt: wed(17, 30, 16) },
+        provider,
+      ),
+    ]);
+    expect(overlapRace.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    const rejected = overlapRace.filter(
+      (r): r is PromiseRejectedResult => r.status === 'rejected',
+    );
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0]!.reason).toMatchObject({ code: 'slot_unavailable' });
   });
 
   it('shows the frozen assignment title for a completed Calendar lesson', async ({
