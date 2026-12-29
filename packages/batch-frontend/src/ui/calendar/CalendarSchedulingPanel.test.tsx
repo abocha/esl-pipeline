@@ -343,6 +343,23 @@ describe('Google Calendar scheduling panel', () => {
     view.rerender(studio(<CalendarSchedulingPanel {...props} presentationActive routeHash="" />));
     expect(screen.queryByRole('dialog')).toBeNull();
   });
+  it('offers no retry or adoption for a request Google rejected', async () => {
+    const setup = {
+      id: 'setup-1',
+      operations: [{ ...child('friday', 0, 'needs_review'), errorCode: 'write_rejected' }],
+    };
+    api.createCalendarSetup.mockResolvedValue(setup);
+    api.getCalendarSetup.mockResolvedValue(setup);
+    render(<CalendarSchedulingPanel {...props} />);
+    await screen.findByText('Up to date');
+    fireEvent.click(screen.getByRole('button', { name: 'Create in Google' }));
+    await screen.findByText(/Google rejected this request, so nothing was saved/);
+    expect(screen.queryByRole('button', { name: /Retry row|Review row/ })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Start another setup' })).toHaveProperty(
+      'disabled',
+      false,
+    );
+  });
   it('creates Monday and Friday independently with email invitations on by default and opt-out available', async () => {
     render(<CalendarSchedulingPanel {...props} email="student@example.test" />);
     await screen.findByText('Up to date');

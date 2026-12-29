@@ -504,37 +504,42 @@ export function CalendarSchedulingPanel({
       onOpenLesson={openLesson}
     />
   );
-  const operationActions = (op: CalendarSetupDto['operations'][number]) => (
-    <>
-      {op.eventUrl ? (
-        <a href={op.eventUrl} target="_blank" rel="noreferrer">
-          Open in Google
-        </a>
-      ) : null}
-      {['needs_review', 'retry_wait'].includes(op.state) ? (
-        <button
-          className="calendar-button"
-          type="button"
-          disabled={busy}
-          onClick={() => void run(() => retryCalendarOperation(workspaceId, op.id))}
-        >
-          Retry row {(op.slotIndex ?? 0) + 1}
-        </button>
-      ) : null}
-      {connection?.canManage && ['needs_review', 'retry_wait'].includes(op.state) ? (
-        <button
-          className="calendar-button"
-          type="button"
-          disabled={busy}
-          onClick={() =>
-            void run(async () => setReview(await reviewCalendarOperation(workspaceId, op.id)))
-          }
-        >
-          Review row {(op.slotIndex ?? 0) + 1} for adoption
-        </button>
-      ) : null}
-    </>
-  );
+  const operationActions = (op: CalendarSetupDto['operations'][number]) => {
+    // A rejected request is closed: only a new setup with corrected details can succeed.
+    const repeatable =
+      op.errorCode !== 'write_rejected' && ['needs_review', 'retry_wait'].includes(op.state);
+    return (
+      <>
+        {op.eventUrl ? (
+          <a href={op.eventUrl} target="_blank" rel="noreferrer">
+            Open in Google
+          </a>
+        ) : null}
+        {repeatable ? (
+          <button
+            className="calendar-button"
+            type="button"
+            disabled={busy}
+            onClick={() => void run(() => retryCalendarOperation(workspaceId, op.id))}
+          >
+            Retry row {(op.slotIndex ?? 0) + 1}
+          </button>
+        ) : null}
+        {connection?.canManage && repeatable ? (
+          <button
+            className="calendar-button"
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              void run(async () => setReview(await reviewCalendarOperation(workspaceId, op.id)))
+            }
+          >
+            Review row {(op.slotIndex ?? 0) + 1} for adoption
+          </button>
+        ) : null}
+      </>
+    );
+  };
   const calendarActions =
     studioV2 && canLink && studentId ? (
       <div className="calendar-v2-actions" role="group" aria-label="Calendar actions">

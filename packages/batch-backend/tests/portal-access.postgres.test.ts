@@ -757,6 +757,17 @@ it('dismisses only a refused request that never reached Google, once, and leaves
     expect(await stateOf(item.operation)).toBe('superseded');
   }
 
+  // A later reconnect resumes connection_changed rows, so dismissal must not leave that code.
+  const interrupted = await request('book', 'connection_changed');
+  await dismissLearnerRequest(a.workspace, owner, interrupted.id);
+  expect(
+    (
+      await sql('SELECT state,error_code FROM calendar_operations WHERE id=$1', [
+        interrupted.operation,
+      ])
+    ).rows[0],
+  ).toEqual({ state: 'superseded', error_code: 'request_dismissed' });
+
   const linked = await request('book', 'slot_unavailable');
   await sql(
     `INSERT INTO calendar_schedule_bindings(id,workspace_id,student_id,connection_id,provider_event_id,kind,association_marker)

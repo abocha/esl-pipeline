@@ -10,6 +10,7 @@ import {
   enqueueCalendarRefresh,
   lockCalendarConnection,
   lockCalendarOperation,
+  WRITE_REJECTED,
 } from '../domain/calendar-repository.js';
 import {
   assertWorkspaceCalendarRole,
@@ -289,7 +290,7 @@ async function finishCalendarOperation(op: CalendarOperation): Promise<void> {
   });
 }
 async function failCalendarOperation(op: CalendarOperation, error: unknown): Promise<void> {
-  const code =
+  let code =
     error instanceof CalendarError ||
     error instanceof GoogleCalendarError ||
     error instanceof CalendarConnectionError
@@ -304,6 +305,8 @@ async function failCalendarOperation(op: CalendarOperation, error: unknown): Pro
   // landed, so clear the mark and release the time. An earlier attempt may still have landed.
   const nothingWritten =
     error instanceof GoogleCalendarError && error.writeRejected && !op.write_attempted_at;
+  // The stored request cannot change, so retry and adoption must never send or reserve it again.
+  if (nothingWritten) code = WRITE_REJECTED;
   await calendarTransaction(async (client) => {
     // Failure recording cannot revive stale generations or a worker whose lease was superseded.
     await client.query(
