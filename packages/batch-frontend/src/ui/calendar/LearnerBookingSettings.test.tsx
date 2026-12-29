@@ -12,6 +12,61 @@ vi.mock('../../utils/api-client', () => ({
 
 beforeEach(() => vi.clearAllMocks());
 
+it('previews edits without submitting the form, loading calendars or changing the saved zone', async () => {
+  const user = userEvent.setup();
+  const onEditsChange = vi.fn();
+  api.get.mockResolvedValue({
+    data: {
+      version: 'first',
+      timezone: 'UTC',
+      conflictIds: [],
+      connectionId: 'selected',
+      conflictSelectionNeedsReview: false,
+      rules: {
+        weekly: Array.from({ length: 7 }, (_, weekday) => ({
+          weekday,
+          start: '09:00',
+          end: '10:00',
+        })),
+        overrides: [],
+        duration: 50,
+        buffer: 10,
+        horizon: 7,
+        limit: 3,
+        notice: 0,
+        move: 12,
+        cancel: 12,
+        lateCharge: false,
+        noShowCharge: false,
+      },
+    },
+  });
+  render(
+    <LearnerBookingSettings
+      workspaceId="w"
+      lessonCalendar="Lessons"
+      onEditsChange={onEditsChange}
+    />,
+  );
+  await user.click(await screen.findByText('Preview learner booking'));
+  const zone = await screen.findByLabelText<HTMLSelectElement>('Learner time zone');
+  fireEvent.change(zone, { target: { value: 'Asia/Bangkok' } });
+  await user.click(screen.getByRole('button', { name: 'Next preview day' }));
+  // Two days out is always inside the window in both zones.
+  await user.click(screen.getByRole('button', { name: 'Next preview day' }));
+  expect(screen.getAllByRole('listitem')).toHaveLength(1);
+  expect(onEditsChange).toHaveBeenLastCalledWith('none');
+  const duration = screen.getByLabelText(/Lesson length/);
+  fireEvent.change(duration, { target: { value: '' } });
+  expect(screen.queryByRole('listitem')).toBeNull();
+  fireEvent.change(duration, { target: { value: '20' } });
+  expect(screen.getAllByRole('listitem')).toHaveLength(2);
+  expect(screen.getByLabelText<HTMLSelectElement>('Learner time zone').value).toBe('Asia/Bangkok');
+  expect(onEditsChange).toHaveBeenLastCalledWith('unsaved');
+  expect(api.get).toHaveBeenCalledTimes(1);
+  expect(api.post).not.toHaveBeenCalled();
+});
+
 it('distinguishes regular, closed, and custom times and persists only deliberate Calendar selections', async () => {
   const user = userEvent.setup();
   const base = '/api/workspaces/w/calendar/learner-booking';

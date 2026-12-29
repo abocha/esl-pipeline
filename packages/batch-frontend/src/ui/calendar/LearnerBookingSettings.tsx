@@ -7,6 +7,7 @@ import { dateInputInTimezone } from '../../utils/scheduling-time';
 import { timezoneName } from '../../utils/timezones';
 import { focusOnMount } from '../system/focusOnMount';
 import { ProductButton } from '../system/ProductButton';
+import { BookingPreview } from './BookingPreview';
 import { hasBookingHours, shortCalendarList } from './calendar-status';
 import './LearnerBookingSettings.css';
 
@@ -369,6 +370,20 @@ export function LearnerBookingSettings({
         ? 'Show the selected calendars to save.'
         : 'Check the hours and dates marked in red to save.';
   const worthSaving = edits === 'unsaved' || reviewing || version === null;
+  const previewRules = savedChoices(policy, dates).rules;
+  const invalidLimit = limits.find(
+    ([id, , , min, max]) => !Number.isInteger(rules[id]) || rules[id] < min || rules[id] > max,
+  );
+  const incomplete = ({ start, end }: Range) => !start || !end || start >= end;
+  const previewProblem = duplicateDate
+    ? 'Use one row per date to preview.'
+    : invalidLimit
+      ? `Check “${invalidLimit[1]}” to preview.`
+      : rules.weekly.some(incomplete) ||
+          dates.some((d) => !d.date || (d.kind === 'custom' && !d.ranges.length)) ||
+          previewRules.overrides.some((d) => d.ranges.some(incomplete))
+        ? 'Complete the dates and hours to preview.'
+        : null;
   function change(next: Partial<Rules>) {
     setPolicy((old) => (old ? { ...old, rules: { ...old.rules, ...next } } : old));
     setSaved(false);
@@ -507,6 +522,12 @@ export function LearnerBookingSettings({
           again.
         </p>
       ) : null}
+      <BookingPreview
+        rules={previewRules}
+        timezone={timezone}
+        draft={edits !== 'none' || version === null}
+        problem={previewProblem}
+      />
       <fieldset className="booking-settings__grid" disabled={saving}>
         <legend className="booking-visually-hidden">Hours, calendars and rules</legend>
         <Section title="Weekly hours">
