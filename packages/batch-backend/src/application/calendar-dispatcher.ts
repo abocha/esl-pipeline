@@ -32,7 +32,11 @@ import {
   safeCalendarEventUrl,
 } from './calendar-sync.js';
 import { providerInstant } from './portal-availability.js';
-import { assertPortalDispatch, checkPortalDispatch } from './portal-booking.js';
+import {
+  assertPortalDispatch,
+  assertPortalLocalAdmission,
+  checkPortalDispatch,
+} from './portal-booking.js';
 import { processPortalMove } from './portal-move.js';
 import { enqueueBookingNotice } from './portal-notices.js';
 
@@ -146,10 +150,14 @@ export async function processCalendarCreate(
   const learner = op.idempotency_key.startsWith('portal:');
   const policy = learner ? await checkPortalDispatch(op, provider) : undefined;
   await calendarTransaction(async (client) => {
-    if (learner) await assertPortalDispatch(client, op, policy);
+    const portal = learner ? await assertPortalDispatch(client, op, policy) : null;
     // Match authority lock ordering: initiator first, authorizer/grant/connection, operation.
     await mayWrite(client, op);
     await lockCalendarOperation(client, op);
+    if (portal)
+      await assertPortalLocalAdmission(client, op, portal, {
+        enforceDailyLimit: Boolean(op.write_attempted_at),
+      });
     await client.query(
       'UPDATE calendar_operations SET write_attempted_at=COALESCE(write_attempted_at,now()) WHERE id=$1 AND lease_token=$2',
       [op.id, op.lease_token],

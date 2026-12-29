@@ -1,4 +1,51 @@
-import type { CalendarSchedulingStatusDto } from '@esl-pipeline/contracts';
+import { isAxiosError } from 'axios';
+
+import type {
+  CalendarLearnerBookingConflictDto,
+  CalendarLearnerBookingConflictResponseDto,
+  CalendarSchedulingStatusDto,
+} from '@esl-pipeline/contracts';
+
+const CONFLICT_TOKEN_RE = /^[a-f0-9]{64}$/;
+
+export function parseLearnerBookingConflict(
+  error: unknown,
+): CalendarLearnerBookingConflictResponseDto | null {
+  if (!isAxiosError(error) || error.response?.status !== 409) return null;
+  const data = error.response.data as Partial<CalendarLearnerBookingConflictResponseDto> | undefined;
+  if (
+    !data ||
+    data.error !== 'learner_booking_conflict' ||
+    typeof data.confirmationToken !== 'string' ||
+    !CONFLICT_TOKEN_RE.test(data.confirmationToken) ||
+    !Array.isArray(data.conflicts) ||
+    data.conflicts.length === 0
+  ) {
+    return null;
+  }
+  const conflicts: CalendarLearnerBookingConflictDto[] = [];
+  for (const item of data.conflicts) {
+    if (
+      !item ||
+      typeof item !== 'object' ||
+      typeof item.slotIndex !== 'number' ||
+      typeof item.slotStartsAt !== 'string' ||
+      typeof item.slotEndsAt !== 'string' ||
+      (item.bookingKind !== 'confirmed' && item.bookingKind !== 'in_flight') ||
+      typeof item.bookingStartsAt !== 'string' ||
+      typeof item.bookingEndsAt !== 'string' ||
+      typeof item.studentName !== 'string'
+    ) {
+      return null;
+    }
+    conflicts.push(item);
+  }
+  return {
+    error: 'learner_booking_conflict',
+    confirmationToken: data.confirmationToken,
+    conflicts,
+  };
+}
 
 import type { Policy } from './LearnerBookingSettings';
 

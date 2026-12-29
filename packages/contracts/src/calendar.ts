@@ -26,10 +26,28 @@ export const calendarSetupRequestSchema = z
     timezone: z.string().min(1).max(100),
     sendInvitation: z.boolean().optional(),
     slots: z.array(calendarSlotSchema).min(1).max(20),
+    overlapConfirmation: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
   })
   .strict();
 export type CalendarSlotDto = z.infer<typeof calendarSlotSchema>;
 export type CalendarSetupRequestDto = z.infer<typeof calendarSetupRequestSchema>;
+export interface CalendarLearnerBookingConflictDto {
+  slotIndex: number;
+  slotStartsAt: string;
+  slotEndsAt: string;
+  bookingKind: 'confirmed' | 'in_flight';
+  bookingStartsAt: string;
+  bookingEndsAt: string;
+  studentName: string;
+}
+export interface CalendarLearnerBookingConflictResponseDto {
+  error: 'learner_booking_conflict';
+  confirmationToken: string;
+  conflicts: CalendarLearnerBookingConflictDto[];
+}
 export type CalendarOperationState =
   | 'pending'
   | 'running'

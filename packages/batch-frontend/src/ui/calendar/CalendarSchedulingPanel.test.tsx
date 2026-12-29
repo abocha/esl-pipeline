@@ -622,4 +622,92 @@ describe('Google Calendar scheduling panel', () => {
       ),
     );
   });
+  it('warns on learner booking conflict, requires explicit confirmation, refreshes on new conflicts, and clears on edit', async () => {
+    const token1 = 'a'.repeat(64);
+    const token2 = 'b'.repeat(64);
+    const conflictError = (
+      confirmationToken: string,
+      conflicts: Array<{
+        slotIndex: number;
+        slotStartsAt: string;
+        slotEndsAt: string;
+        bookingKind: 'confirmed' | 'in_flight';
+        bookingStartsAt: string;
+        bookingEndsAt: string;
+        studentName: string;
+      }>,
+    ) =>
+      Object.assign(new Error('learner_booking_conflict'), {
+        isAxiosError: true,
+        response: {
+          status: 409,
+          data: { error: 'learner_booking_conflict', confirmationToken, conflicts },
+        },
+      });
+    const firstConflict = {
+      slotIndex: 0,
+      slotStartsAt: '2030-01-07T04:00:00.000Z',
+      slotEndsAt: '2030-01-07T05:00:00.000Z',
+      bookingKind: 'confirmed' as const,
+      bookingStartsAt: '2030-01-07T04:00:00.000Z',
+      bookingEndsAt: '2030-01-07T04:50:00.000Z',
+      studentName: 'Alice',
+    };
+    const secondConflict = {
+      slotIndex: 0,
+      slotStartsAt: '2030-01-14T04:00:00.000Z',
+      slotEndsAt: '2030-01-14T05:00:00.000Z',
+      bookingKind: 'in_flight' as const,
+      bookingStartsAt: '2030-01-14T04:00:00.000Z',
+      bookingEndsAt: '2030-01-14T04:50:00.000Z',
+      studentName: 'Bob',
+    };
+    api.createCalendarSetup
+      .mockRejectedValueOnce(conflictError(token1, [firstConflict]))
+      .mockRejectedValueOnce(conflictError(token2, [firstConflict, secondConflict]));
+
+    render(<CalendarSchedulingPanel {...props} />);
+    await screen.findByText('Up to date');
+    fireEvent.click(screen.getByRole('button', { name: 'Create in Google' }));
+
+    const region = await screen.findByRole('region', { name: 'Learner booking conflict' });
+    expect(within(region).getByText('Overlaps a learner booking')).toBeTruthy();
+    expect(within(region).getByText('Alice')).toBeTruthy();
+    expect(within(region).getByText(/Confirmed booking/)).toBeTruthy();
+    expect(localStorage.getItem('calendar-setup:workspace-1:student-1')).toBeNull();
+    expect(api.createCalendarSetup.mock.calls[0]?.[2]).not.toHaveProperty('overlapConfirmation');
+
+    // Confirming with token1 when a new conflict appeared updates the warning with token2.
+    fireEvent.click(within(region).getByRole('button', { name: 'Schedule anyway' }));
+    await waitFor(() => expect(api.createCalendarSetup).toHaveBeenCalledTimes(2));
+    expect(api.createCalendarSetup.mock.calls[1]?.[2]).toMatchObject({
+      overlapConfirmation: token1,
+    });
+    expect(api.createCalendarSetup.mock.calls[1]?.[3]).not.toBe(
+      api.createCalendarSetup.mock.calls[0]?.[3],
+    );
+    expect(await within(region).findByText('Overlaps 2 learner bookings')).toBeTruthy();
+    expect(within(region).getByText('Bob')).toBeTruthy();
+    expect(within(region).getByText(/Booking in progress/)).toBeTruthy();
+
+    // Editing the form clears the warning so a stale token cannot be submitted accidentally.
+    fireEvent.change(screen.getByLabelText('Invitation title'), {
+      target: { value: 'Adjusted lesson' },
+    });
+    expect(screen.queryByRole('region', { name: 'Learner booking conflict' })).toBeNull();
+
+    // Re-trigger conflict, then confirm with fresh token2 to succeed.
+    api.createCalendarSetup
+      .mockRejectedValueOnce(conflictError(token2, [firstConflict, secondConflict]))
+      .mockResolvedValueOnce(setup);
+    fireEvent.click(screen.getByRole('button', { name: 'Create in Google' }));
+    const updatedRegion = await screen.findByRole('region', { name: 'Learner booking conflict' });
+    expect(api.createCalendarSetup.mock.calls[2]?.[2]).not.toHaveProperty('overlapConfirmation');
+    fireEvent.click(within(updatedRegion).getByRole('button', { name: 'Schedule anyway' }));
+    await waitFor(() => expect(api.createCalendarSetup).toHaveBeenCalledTimes(4));
+    expect(api.createCalendarSetup.mock.calls[3]?.[2]).toMatchObject({
+      overlapConfirmation: token2,
+    });
+    expect(screen.queryByRole('region', { name: 'Learner booking conflict' })).toBeNull();
+  });
 });
