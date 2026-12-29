@@ -170,7 +170,7 @@ export interface GenerationOptionsPayload {
   quota: GenerationQuotaView;
 }
 
-export const HOMEWORK_MODELS = ['gpt-6.3-astra', 'gpt-6.1-sol'] as const;
+export const HOMEWORK_MODELS = ['gpt-6.3-astra', 'gpt-6.1-sol', 'gpt-5.6-luna'] as const;
 export type HomeworkModel = (typeof HOMEWORK_MODELS)[number];
 
 export interface HomeworkGeneration {

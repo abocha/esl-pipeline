@@ -1450,7 +1450,7 @@ CREATE TABLE public.homework_email_outbox (
 CREATE TABLE public.homework_generation_settings (
     singleton boolean DEFAULT true NOT NULL,
     model text NOT NULL,
-    CONSTRAINT homework_generation_settings_model_check CHECK ((model = ANY (ARRAY['gpt-6.3-astra'::text, 'gpt-6.1-sol'::text]))),
+    CONSTRAINT homework_generation_settings_model_check CHECK ((model = ANY (ARRAY['gpt-6.3-astra'::text, 'gpt-6.1-sol'::text, 'gpt-5.6-luna'::text]))),
     CONSTRAINT homework_generation_settings_singleton_check CHECK (singleton)
 );
 
@@ -4137,5 +4137,6 @@ VALUES
   ('0092_learner_pilot_stability', '3ea34377a8662d5d8451a411edfaa6a1685673118c7fda6a88b72b735ecaac12', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0093_learner_telegram_pairing', '5e46bf2af33657dfd03e3468d29cd82e51ac687b53909a743149022ee1e45f4d', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0094_acoustic_attempts', '5dbc6f5254638a880b4560d9d13116f3d3133929a5221d7ac786d9d90c872491', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
-  ('0095_share_attempt', '64e1c54b7d09a0800578b6bd7d850a1c1b96451d46b798f40b8ee55a1dcb613b', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
+  ('0095_share_attempt', '64e1c54b7d09a0800578b6bd7d850a1c1b96451d46b798f40b8ee55a1dcb613b', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
+  ('0096_homework_generation_luna_model', 'd132f041d5e014215992978053447a2008d0b29c5ace888a975b9bbe85080264', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
 ON CONFLICT (id) DO NOTHING;

@@ -493,6 +493,17 @@ The assignment builder separates automatic recovery from tutor-owned confirmatio
   finish evidence alone do not suppress follow-up. Linking an eligible elapsed scheduled lesson
   at Student confirmation/recovery retains existing completion and credit behavior. Finish does not
   charge or refund; concurrent completion shares the lesson lock and retains one active debit.
+- Each user may hold at most one unfinished resumable assignment session per `lesson_id` (matching
+  the lesson homework projection predicate: `confirmed_step <> 'share'`, `transcript_completed_at IS NULL`,
+  and not holding a clearly-cancelled unconfirmed Share reservation). Student confirmation, recovery
+  lesson relinking, Source lesson relinking, and `start-homework` promotion serialize on the target
+  `student_lessons` row lock before acquiring session locks. Same-`requestId` Student confirmation
+  replays continue to return HTTP 200 idempotently, unlinked (`lesson_id IS NULL`) sessions and
+  distinct lessons remain unrestricted, and completed homework, completed transcript-only, and
+  clearly-cancelled unconfirmed Share sessions do not block starting new work. A conflicting write
+  with a different request or session returns HTTP 409 with `code: 'assignment_lesson_already_active'`
+  and the active `AssignmentSessionDto` without mutating drafts or billing; any pre-existing legacy
+  duplicate rows remain preserved and editable.
 - Migration 0066 is runtime-incompatible despite additive columns: previous images cannot safely
   read/write transcript-only sessions. Recovery after these writes requires capable readers and
   writers, or restoring the paired pre-migration backup; no image-only downgrade is implied.
@@ -553,7 +564,7 @@ High-signal env groups for this package:
 - optional ChatGPT OAuth foundation: `MCP_OAUTH_*` (see below)
 - optional ops control: `BATCH_BACKEND_OPS_CONTROL_*`
 - Web homework defaults to `gpt-6.3-astra` at medium reasoning. Admins can switch all future runs to
-  `gpt-6.1-sol` or back in `/admins`. Memory/profile workloads use
+  `gpt-6.1-sol`, `gpt-5.6-luna`, or back in `/admins`. Memory/profile workloads use
   `gpt-5.6-luna` at medium or high reasoning according to the versioned request envelope
 
 Each generation workload resolves one provider/model target via `resolveGenerationTarget()`.

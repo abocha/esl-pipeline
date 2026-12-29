@@ -60,13 +60,17 @@ describe('HomeworkAdmin model switch', () => {
     expect(confirmation.textContent).toContain('Sol 6.1');
     expect(confirmation.textContent).toContain('всех пользователей');
     // The backend snapshots the model when a run starts (startHomeworkRun).
-    expect(confirmation.textContent).toContain('Уже начатые генерации останутся на Astra 6.3');
+    expect(confirmation.textContent).toContain('Уже начатые генерации не изменятся');
     const cancel = within(confirmation).getByRole('button', { name: 'Отмена' });
     expect(document.activeElement).toBe(cancel);
 
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('group', { name: 'Подтверждение смены модели' })).toBeNull();
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Sol 6.1' }));
+
+    await user.click(screen.getByRole('button', { name: 'Sol 6.1' }));
+    await user.click(screen.getByRole('button', { name: 'Astra 6.3' }));
+    expect(screen.queryByRole('group', { name: 'Подтверждение смены модели' })).toBeNull();
 
     await user.click(screen.getByRole('button', { name: 'Sol 6.1' }));
     await user.click(screen.getByRole('button', { name: 'Отмена' }));
@@ -104,6 +108,24 @@ describe('HomeworkAdmin model switch', () => {
       'true',
     );
     expect(screen.queryByRole('group', { name: 'Подтверждение смены модели' })).toBeNull();
+  });
+
+  it('supports switching to Luna 5.6 after confirmation', async () => {
+    const user = userEvent.setup();
+    renderAdmin();
+
+    await user.click(await modelButton('Luna 5.6'));
+    await user.click(screen.getByRole('button', { name: 'Переключить на Luna 5.6' }));
+
+    await waitFor(() => expect(api.updateHomeworkModel).toHaveBeenCalledWith('gpt-5.6-luna'));
+    await waitFor(() =>
+      expect(screen.getByRole('status').textContent).toBe(
+        'Новые генерации будут использовать Luna 5.6.',
+      ),
+    );
+    expect(screen.getByRole('button', { name: 'Luna 5.6' }).getAttribute('aria-pressed')).toBe(
+      'true',
+    );
   });
 
   it('re-reads the saved model when a switch cannot be confirmed', async () => {

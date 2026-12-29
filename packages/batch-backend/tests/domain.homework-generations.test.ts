@@ -24,7 +24,8 @@ it('pins the global choice per run, guards concurrent dispatch and restricts rec
     transcript = randomUUID(),
     prompt = randomUUID(),
     first = randomUUID(),
-    second = randomUUID();
+    second = randomUUID(),
+    third = randomUUID();
   await withPgClient(async (c) => {
     await c.query('DELETE FROM homework_generation_settings');
     await c.query("INSERT INTO users(id,email,password_hash) VALUES ($1,$2,'hash')", [
@@ -87,12 +88,36 @@ it('pins the global choice per run, guards concurrent dispatch and restricts rec
     });
     expect(await startHomeworkRun(second, user, prompt, 240000)).toBe('gpt-6.1-sol');
     await finishHomeworkRun(second, null, undefined);
+    await setHomeworkModel('gpt-5.6-luna');
+    expect(await getHomeworkModel()).toBe('gpt-5.6-luna');
+    expect(await startHomeworkRun(third, user, prompt, 240000)).toBe('gpt-5.6-luna');
+    await finishHomeworkRun(
+      third,
+      {
+        text: 'luna draft',
+        provider: 'openai',
+        model: 'gpt-5.6-luna',
+        quota: { source: 'hybrid', lastUpdatedAt: new Date().toISOString() },
+      },
+      {
+        model: 'gpt-5.6-luna-2026-07-01',
+        providerRequestId: 'resp_luna',
+        usage: { inputTokens: 30, outputTokens: 12 },
+      },
+    );
     const recent = await recentHomeworkRuns();
     expect(recent.find((r) => r.id === first)).toMatchObject({
       actualModel: 'gpt-6.3-astra-2026-12-01',
       requestedModel: 'gpt-6.3-astra',
       responseId: 'resp_test',
       tokens: 54,
+      promptVersion: 'revision-42',
+    });
+    expect(recent.find((r) => r.id === third)).toMatchObject({
+      actualModel: 'gpt-5.6-luna-2026-07-01',
+      requestedModel: 'gpt-5.6-luna',
+      responseId: 'resp_luna',
+      tokens: 42,
       promptVersion: 'revision-42',
     });
     expect(JSON.stringify(recent)).not.toContain('private draft');

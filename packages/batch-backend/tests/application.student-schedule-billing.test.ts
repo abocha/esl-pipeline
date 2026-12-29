@@ -1572,13 +1572,25 @@ describeIfPg('application/student-schedule-billing', () => {
     );
     await checkPublishing(session.id, null);
 
-    // A more recent session for the same lesson must not steal a Share reservation.
-    const other = await confirmStudentAssignmentSessionForUser(userId, {
-      requestId: randomUUID(),
-      studentId,
-      lessonId,
-    });
-    expect(other.id).not.toBe(session.id);
+    // A pre-existing newer session for the same lesson must not steal a Share reservation.
+    const otherId = randomUUID();
+    await withPgClientSessionContext({ rlsBypass: true }, (client) =>
+      client.query(
+        `INSERT INTO assignment_sessions (
+           id, user_id, student_id, lesson_id, revision, confirmed_step, confirmed_snapshot,
+           created_at, updated_at
+         )
+         VALUES ($1, $2, $3, $4, 1, 'student', $5::jsonb, NOW() + interval '1 second', NOW() + interval '1 second')`,
+        [
+          otherId,
+          userId,
+          studentId,
+          lessonId,
+          JSON.stringify({ student: { studentId }, source: null, context: null, create: null }),
+        ],
+      ),
+    );
+    expect(otherId).not.toBe(session.id);
     await withPgClientSessionContext({ rlsBypass: true }, (client) =>
       client.query("UPDATE jobs SET state = 'queued', user_id = $2 WHERE id = $1", [
         shareJobId,
@@ -1586,7 +1598,7 @@ describeIfPg('application/student-schedule-billing', () => {
       ]),
     );
     const before = await readStudentBusinessMutationSnapshot(studentId);
-    await checkPublishing(other.id, session.id);
+    await checkPublishing(otherId, session.id);
     expect(await readStudentBusinessMutationSnapshot(studentId)).toEqual(before);
 
     await withPgClientSessionContext({ rlsBypass: true }, (client) =>
@@ -1595,7 +1607,7 @@ describeIfPg('application/student-schedule-billing', () => {
         [session.id],
       ),
     );
-    await checkPublishing(other.id, null);
+    await checkPublishing(otherId, null);
   });
 
   it('recovers a failed original Share without inferring an owner from another failed job', async () => {
@@ -2359,27 +2371,58 @@ describeIfPg('application/student-schedule-billing', () => {
     });
   });
 
-  it('serializes concurrent session linking and lesson completion to one active debit', async () => {
+  it('serializes concurrent session linking and lesson completion to one active session and one debit', async () => {
     const { studentId, userId } = await seedStudent();
     const lessonId = await insertBusinessLesson({
       studentId,
       startsAt: '2000-01-01T10:00:00.000Z',
     });
-    const sessions = await Promise.all([
+    const requestA = randomUUID();
+    const requestB = randomUUID();
+    const [attemptA, attemptB, completeA, completeB] = await Promise.allSettled([
       confirmStudentAssignmentSessionForUser(userId, {
-        requestId: randomUUID(),
+        requestId: requestA,
         studentId,
         lessonId,
       }),
       confirmStudentAssignmentSessionForUser(userId, {
-        requestId: randomUUID(),
+        requestId: requestB,
         studentId,
         lessonId,
       }),
       completeElapsedScheduledLessonForHomework(DEFAULT_WORKSPACE_ID, studentId, lessonId, userId),
       completeElapsedScheduledLessonForHomework(DEFAULT_WORKSPACE_ID, studentId, lessonId, userId),
     ]);
-    const session = sessions[0];
+    expect(completeA.status).toBe('fulfilled');
+    expect(completeB.status).toBe('fulfilled');
+    const confirmAttempts = [attemptA, attemptB];
+    const fulfilledConfirm = confirmAttempts.filter((item) => item.status === 'fulfilled');
+    const rejectedConfirm = confirmAttempts.filter((item) => item.status === 'rejected');
+    expect(fulfilledConfirm).toHaveLength(1);
+    expect(rejectedConfirm).toHaveLength(1);
+    const session = fulfilledConfirm[0]!.value;
+    const winningRequestId = attemptA.status === 'fulfilled' ? requestA : requestB;
+    expect(rejectedConfirm[0]!.reason).toMatchObject({
+      code: 'ASSIGNMENT_LESSON_ALREADY_ACTIVE',
+      session: { id: session.id, lessonId },
+    });
+
+    // Replaying the winning requestId after a lost response succeeds idempotently without charging again.
+    const replayed = await confirmStudentAssignmentSessionForUser(userId, {
+      requestId: winningRequestId,
+      studentId,
+      lessonId,
+    });
+    expect(replayed.id).toBe(session.id);
+
+    const sessionCount = await withPgClientSessionContext({ rlsBypass: true }, (client) =>
+      client.query<{ count: string }>(
+        `SELECT COUNT(*) AS count FROM assignment_sessions WHERE user_id = $1 AND lesson_id = $2`,
+        [userId, lessonId],
+      ),
+    );
+    expect(Number(sessionCount.rows[0]?.count)).toBe(1);
+
     // The opt-out saves after the same billing boundary as ordinary homework.
     await updateAssignmentSessionRecoveryForUser(userId, session.id, {
       expectedRevision: session.revision,

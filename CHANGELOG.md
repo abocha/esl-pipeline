@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.21.0] - 2026-12-29
+
+### Changed
+
+- Automated release from PR #618: Add Luna 5.6 to homework generation model choices (https://github.com/abocha/esl-pipeline/pull/618)
+
 ## [25.20.0] - 2026-12-28
 
 ### Changed

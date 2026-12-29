@@ -45,7 +45,8 @@ it('requires admin for history, quota and writes, including after role revocatio
       headers: { role: 'admin' },
       payload: { model },
     });
-  expect((await change('gpt-5.6-luna')).statusCode).toBe(400);
+  expect((await change('gpt-5.6-terra')).statusCode).toBe(400);
+  expect((await change('gpt-5.6-luna')).statusCode).toBe(200);
   expect((await change('gpt-6.1-sol')).statusCode).toBe(200);
-  expect(save).toHaveBeenCalledExactlyOnceWith('gpt-6.1-sol');
+  expect(save.mock.calls).toEqual([['gpt-5.6-luna'], ['gpt-6.1-sol']]);
 });

@@ -95,6 +95,7 @@
     "0092_learner_pilot_stability": "incompatible",
     "0093_learner_telegram_pairing": "compatible",
     "0094_acoustic_attempts": "compatible",
-    "0095_share_attempt": "incompatible"
+    "0095_share_attempt": "incompatible",
+    "0096_homework_generation_luna_model": "compatible"
   }
 }

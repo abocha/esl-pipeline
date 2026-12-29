@@ -29,7 +29,7 @@ Unsupported assignment overrides fail before dispatch. There is no model-driven 
 
 Fresh LLM requests and maintenance overrides admit `openai` only. Google AI Studio and OpenRouter
 adapters, credentials, rosters and limits are retired. Model-only OpenAI overrides remain explicit;
-assignment admission accepts only Astra 6.3 and Sol 6.1. The server ignores client model hints and pins the current admin setting per Web run. Unsupported providers or Gemini/Gemma model
+assignment admission accepts only Astra 6.3, Sol 6.1 and Luna 5.6. The server ignores client model hints and pins the current admin setting per Web run. Unsupported providers or Gemini/Gemma model
 selections fail before dispatch, including frozen jobs. No fallback or automatic retargeting exists.
 Public historical provider identifiers and stored request/model/usage evidence remain readable.
 

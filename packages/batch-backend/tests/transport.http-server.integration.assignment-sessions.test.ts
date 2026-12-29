@@ -627,6 +627,92 @@ describeHttpServerIntegrationSuite(
       });
     });
 
+    it('returns 409 assignment_lesson_already_active with the normalized active session DTO across lesson-linking routes', async () => {
+      const lessonId = '55555555-5555-4555-8555-555555555555';
+      const activeRecord = {
+        ...session,
+        lessonId,
+        creationRequestId: 'internal-request-id',
+        homeworkStartedFromRevision: null,
+        createdAt: new Date(session.createdAt),
+        updatedAt: new Date(session.updatedAt),
+        transcriptCompletedAt: null,
+      };
+      const expectedDto = { ...session, lessonId };
+      const conflictError = { code: 'ASSIGNMENT_LESSON_ALREADY_ACTIVE', session: activeRecord };
+
+      vi.spyOn(
+        assignmentSessionsModule,
+        'confirmStudentAssignmentSessionForUser',
+      ).mockRejectedValueOnce(conflictError);
+      const confirmStudentResponse = await app.inject({
+        method: 'POST',
+        url: '/assignment-sessions/confirm-student',
+        payload: {
+          requestId: '33333333-3333-4333-8333-333333333333',
+          studentId: session.studentId,
+          lessonId,
+        },
+      });
+      expect(confirmStudentResponse.statusCode).toBe(409);
+      expect(confirmStudentResponse.json()).toEqual({
+        code: 'assignment_lesson_already_active',
+        session: expectedDto,
+      });
+
+      vi.spyOn(
+        assignmentSessionsModule,
+        'updateAssignmentSessionRecoveryForUser',
+      ).mockRejectedValueOnce(conflictError);
+      const recoveryResponse = await app.inject({
+        method: 'PATCH',
+        url: `/assignment-sessions/${session.id}/recovery`,
+        payload: { expectedRevision: 1, patch: { lessonId } },
+      });
+      expect(recoveryResponse.statusCode).toBe(409);
+      expect(recoveryResponse.json()).toEqual({
+        code: 'assignment_lesson_already_active',
+        session: expectedDto,
+      });
+
+      vi.spyOn(
+        confirmAssignmentSessionStepModule,
+        'confirmAssignmentSessionStep',
+      ).mockRejectedValueOnce(conflictError);
+      const confirmStepResponse = await app.inject({
+        method: 'POST',
+        url: `/assignment-sessions/${session.id}/confirm`,
+        payload: {
+          step: 'source',
+          expectedRevision: 1,
+          lessonId,
+          recordingId: '33333333-3333-4333-8333-333333333333',
+          transcriptId: '44444444-4444-4444-8444-444444444444',
+          transcriptWorkingVersion: 1,
+        },
+      });
+      expect(confirmStepResponse.statusCode).toBe(409);
+      expect(confirmStepResponse.json()).toEqual({
+        code: 'assignment_lesson_already_active',
+        session: expectedDto,
+      });
+
+      vi.spyOn(
+        finishTranscriptAssignmentSessionModule,
+        'startHomeworkAssignmentSession',
+      ).mockRejectedValueOnce(conflictError);
+      const startHomeworkResponse = await app.inject({
+        method: 'POST',
+        url: `/assignment-sessions/${session.id}/start-homework`,
+        payload: { expectedRevision: 2 },
+      });
+      expect(startHomeworkResponse.statusCode).toBe(409);
+      expect(startHomeworkResponse.json()).toEqual({
+        code: 'assignment_lesson_already_active',
+        session: expectedDto,
+      });
+    });
+
     it('rejects confirmed and Share fields in recovery payloads', async () => {
       const response = await app.inject({
         method: 'PATCH',
