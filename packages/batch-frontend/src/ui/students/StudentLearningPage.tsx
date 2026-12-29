@@ -1351,7 +1351,8 @@ export const StudentLearningPage: React.FC = () => {
         { expectedActiveRevisionId: bufferActiveRevisionId },
       );
       if (!isCurrentPageLoadRequest(page)) return false;
-      await reloadCurrentLearningSurface();
+      // The level is shown beside the student's name as well.
+      await Promise.all([reloadCurrentLearningSurface(), refreshStudent()]);
       if (!isCurrentPageLoadRequest(page)) return false;
       setProfileSuccess('Learner profile saved.');
       if (studioV2) setEditing(false);
