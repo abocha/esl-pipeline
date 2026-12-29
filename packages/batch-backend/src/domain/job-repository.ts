@@ -896,7 +896,6 @@ async function lockReconcilableShareAttempt(
     attempt: string;
     contentHash: string;
     htmlUrl: string;
-    expectShareToken: boolean;
     expectedUserId?: string | null;
     allowFailedAuthorized?: boolean;
   },
@@ -906,7 +905,7 @@ async function lockReconcilableShareAttempt(
      WHERE j.id = $1
        AND (
          (j.state = 'running' AND j.share_lease_until <= clock_timestamp())
-         OR ($9::boolean AND j.state = 'failed' AND j.share_lease_until IS NULL)
+         OR ($8::boolean AND j.state = 'failed' AND j.share_lease_until IS NULL)
        )
        AND j.share_attempt_id = $2
        AND j.share_phase = 'authorized'
@@ -919,10 +918,7 @@ async function lockReconcilableShareAttempt(
        AND j.publication_sequence = 0
        AND j.manifest_path IS NULL
        AND ${assignmentShareJobIntegritySql('j', 's')}
-       AND (
-         ($8::boolean AND j.share_token IS NOT NULL AND $5::text = $6::text || j.share_token)
-         OR (NOT $8::boolean AND j.share_token IS NULL)
-       )
+       AND j.share_token IS NOT NULL AND $5::text = $6::text || j.share_token
        AND ($7::uuid IS NULL OR j.user_id = $7::uuid)
      FOR UPDATE OF s, j`,
     [
@@ -933,7 +929,6 @@ async function lockReconcilableShareAttempt(
       args.htmlUrl,
       `https://${HOMEWORK_SHARE_HOST}/`,
       args.expectedUserId ?? null,
-      args.expectShareToken,
       args.allowFailedAuthorized === true,
     ],
   );
@@ -949,7 +944,6 @@ export async function reconcileShareAttemptSuccess(args: {
   contentHash: string;
   manifestPath: string;
   htmlUrl: string;
-  expectShareToken: boolean;
   expectedUserId?: string | null;
   allowFailedAuthorized?: boolean;
   finishedAt?: Date;
@@ -1164,11 +1158,22 @@ async function lockShareAttempt(
   return result.rows.length === 1 && !(await hasPublishedDescendant(client, owner.id));
 }
 
+/** An authorized attempt may have published. Read its manifest before asking for a retry. */
+export class ShareReconciliationRequiredError extends Error {
+  readonly code = 'share_reconciliation_required';
+
+  constructor() {
+    super('Share attempt needs a manifest check before it can be retried');
+  }
+}
+
 export async function recoverAssignmentShareJob(
   params: {
     sessionId: string;
     userId: string;
     jobId: string;
+    /** The ended attempt whose manifest was read and found missing. Compared under the job lock. */
+    missingManifestAttempt?: string;
   },
   reactivateQueue: () => Promise<void>,
 ): Promise<JobRecord | null> {
@@ -1184,12 +1189,14 @@ export async function recoverAssignmentShareJob(
     const eligible = await client.query<{
       state: JobState;
       share_phase: string | null;
+      share_attempt_id: string | null;
       live: boolean | null;
       renderer: number;
       cancelled: boolean | null;
       has_token: boolean;
     }>(
-      `SELECT j.state, j.share_phase, j.share_lease_until > clock_timestamp() AS live,
+      `SELECT j.state, j.share_phase, j.share_attempt_id,
+              j.share_lease_until > clock_timestamp() AS live,
               j.share_token IS NOT NULL AS has_token,
               j.error ILIKE 'cancelled%' AS cancelled, j.assignment_renderer_version AS renderer
        FROM jobs j JOIN assignment_sessions s ON s.share_job_id = j.id
@@ -1236,6 +1243,14 @@ export async function recoverAssignmentShareJob(
       await client.query('COMMIT');
       transactionOpen = false;
       return await getJobById(params.jobId, { client });
+    }
+    // The lease may have ended, or another attempt may have run, after the caller's last look.
+    // Attempt ids are never reused and an ended lease cannot be renewed, so a match is final.
+    if (
+      job.share_phase === 'authorized' &&
+      job.share_attempt_id !== params.missingManifestAttempt
+    ) {
+      throw new ShareReconciliationRequiredError();
     }
     if (job.state !== 'queued') {
       await client.query(

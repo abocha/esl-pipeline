@@ -13,7 +13,11 @@ import {
   reserveAssignmentShare,
 } from '../domain/assignment-session-repository.js';
 import { publishJobEvent } from '../domain/job-events.js';
-import { approveAssignmentShareJob, recoverAssignmentShareJob } from '../domain/job-repository.js';
+import {
+  approveAssignmentShareJob,
+  recoverAssignmentShareJob,
+  ShareReconciliationRequiredError,
+} from '../domain/job-repository.js';
 import { recoverAssignmentShareQueue } from '../infrastructure/queue-bullmq.js';
 import { toAssignmentSessionDto } from './assignment-sessions.js';
 import { resolveApprovalJobConfig } from './create-approval-job.js';
@@ -21,6 +25,9 @@ import { requireTypedAssignment } from './historical-assignment.js';
 import { jobRecordToDto } from './job-dto.js';
 import { materializeDraft } from './materialize-draft.js';
 import { reconcileShareAttemptForJob } from './reconcile-share-publication.js';
+
+/** Passes over a job that keeps changing between its manifest check and its retry. */
+const MAX_SHARE_RECOVERY_PASSES = 3;
 
 type ShareCheckpoint = 'reservation' | 'materialization' | 'approval' | 'enqueue' | 'confirmation';
 
@@ -145,28 +152,51 @@ export async function shareAssignmentSession(args: {
     userId: args.userId,
     jobId: job.id,
   });
-  let enqueueSatisfied = false;
-  if ((job.state === 'failed' || job.state === 'running') && jobs.reconcileShare) {
-    const reconciled = await jobs.reconcileShare(job.id, { allowFailedAuthorized: true });
-    if (reconciled.outcome === 'reconciled') {
-      job = reconciled.job;
-      enqueueSatisfied = true;
-    } else if (reconciled.outcome === 'review_required') {
-      return {
-        session: toAssignmentSessionDto(reserved.session),
-        job: jobRecordToDto(reconciled.job),
-      };
+  for (let pass = 1; job.state !== 'succeeded'; pass += 1) {
+    if (job.state !== 'queued' && job.state !== 'failed' && job.state !== 'running') {
+      throw new AssignmentSessionShareError('ASSIGNMENT_SHARE_JOB_INTEGRITY_INVALID');
     }
-  }
-  if (!enqueueSatisfied && (job.state === 'queued' || job.state === 'failed' || job.state === 'running')) {
-    const recovered = await jobs.recoverShare(
-      {
+    let missingManifestAttempt: string | undefined;
+    if (job.state !== 'queued' && jobs.reconcileShare) {
+      const reconciled = await jobs.reconcileShare(job.id, { allowFailedAuthorized: true });
+      if (reconciled.outcome === 'reconciled') {
+        job = reconciled.job;
+        break;
+      }
+      if (reconciled.outcome === 'review_required') {
+        return {
+          session: toAssignmentSessionDto(reserved.session),
+          job: jobRecordToDto(reconciled.job),
+        };
+      }
+      if (reconciled.outcome === 'manifest_missing') {
+        missingManifestAttempt = reconciled.shareAttemptId;
+      }
+    }
+
+    let recovered: Awaited<ReturnType<typeof jobs.recoverShare>>;
+    try {
+      recovered = await jobs.recoverShare(
+        {
+          sessionId: args.sessionId,
+          userId: args.userId,
+          jobId: job.id,
+          ...(missingManifestAttempt ? { missingManifestAttempt } : {}),
+        },
+        () => queue.recoverAssignmentShare({ jobId: job.id }),
+      );
+    } catch (error) {
+      if (!(error instanceof ShareReconciliationRequiredError)) throw error;
+      job = await sessions.getShareJob({
         sessionId: args.sessionId,
         userId: args.userId,
         jobId: job.id,
-      },
-      () => queue.recoverAssignmentShare({ jobId: job.id }),
-    );
+      });
+      if (job.state === 'succeeded' || pass < MAX_SHARE_RECOVERY_PASSES) continue;
+      // Defer: report the job as it stands, without enqueue evidence. The next Share or the
+      // worker sweep checks it again.
+      return { session: toAssignmentSessionDto(reserved.session), job: jobRecordToDto(job) };
+    }
     // A review decision reports the retained job, without supplying fresh
     // enqueue evidence for an as-yet unconfirmed reservation.
     if (recovered?.state === 'failed' && recovered.error?.startsWith('review_required:')) {
@@ -184,19 +214,15 @@ export async function shareAssignmentSession(args: {
     } else {
       job = recovered;
     }
-    enqueueSatisfied = true;
     await checkpoint('enqueue');
-  } else if (job.state === 'succeeded') {
-    enqueueSatisfied = true;
-  } else {
-    throw new AssignmentSessionShareError('ASSIGNMENT_SHARE_JOB_INTEGRITY_INVALID');
+    break;
   }
 
   const session = await sessions.completeShare({
     sessionId: args.sessionId,
     userId: args.userId,
     jobId: job.id,
-    enqueueSatisfied,
+    enqueueSatisfied: true,
   });
   job = await sessions.getShareJob({
     sessionId: args.sessionId,

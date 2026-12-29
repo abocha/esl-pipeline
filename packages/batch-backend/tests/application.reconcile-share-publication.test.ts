@@ -1,5 +1,10 @@
-import { createHash, randomUUID } from 'node:crypto';
-import { describe, expect, it, vi } from 'vitest';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { AssignmentV1 } from '@esl-pipeline/contracts';
 import { ASSIGNMENT_HTML_RENDERER_VERSION } from '@esl-pipeline/html-publisher';
@@ -12,12 +17,13 @@ import {
 import { assignmentHash } from '../src/application/assignment-artifact.js';
 import {
   buildShareAttemptManifestMdPath,
+  createDefaultShareEvidenceReader,
   type FrozenAssignmentReadOutcome,
   type ManifestReadOutcome,
-  reconcileExpiredShareAttempts,
-  reconcileShareAttemptForJob,
   type RemoteObjectHead,
   type RemoteObjectHeadOutcome,
+  reconcileExpiredShareAttempts,
+  reconcileShareAttemptForJob,
   type SharePublicationEvidenceReader,
   type SharePublicationStorageEnv,
   type ShareReconciliationDependencies,
@@ -286,10 +292,9 @@ class SyntheticDisposableDb {
             (args.allowFailedAuthorized === true &&
               row.job.state === 'failed' &&
               row.shareLeaseUntil === null);
-          const tokenOk = args.expectShareToken
-            ? row.shareToken !== null &&
-              args.htmlUrl === `https://${HOMEWORK_SHARE_HOST}/${row.shareToken}`
-            : row.shareToken === null;
+          const tokenOk =
+            row.shareToken !== null &&
+            args.htmlUrl === `https://${HOMEWORK_SHARE_HOST}/${row.shareToken}`;
           const ownerOk = !args.expectedUserId || row.job.userId === args.expectedUserId;
           if (
             !stateOk ||
@@ -418,30 +423,27 @@ class SyntheticDisposableDb {
   }
 }
 
-function buildScenario(options: {
-  mode: 'private' | 'standard';
-  withTts?: boolean;
-  includePronunciation?: boolean;
-  leaseExpired?: boolean;
-  sharePhase?: SyntheticJobRow['sharePhase'];
-  state?: JobRecord['state'];
-  rendererVersion?: number;
-  studentId?: string | null;
-} = { mode: 'private' }) {
+function buildScenario(
+  options: {
+    mode: 'private' | 'standard';
+    withTts?: boolean;
+    includePronunciation?: boolean;
+    leaseExpired?: boolean;
+    sharePhase?: SyntheticJobRow['sharePhase'];
+    state?: JobRecord['state'];
+    rendererVersion?: number;
+    studentId?: string | null;
+    token?: string;
+  } = { mode: 'private' },
+) {
   const storage = new SyntheticShareStorage();
   const db = new SyntheticDisposableDb();
   const baseAssignment = assignmentFixture();
+  const shadow = baseAssignment.pronunciation;
+  if (shadow?.mode !== 'shadow_sentence') throw new Error('Fixture lost its shadow sentence');
   const assignment: AssignmentV1 = options.includePronunciation
-    ? {
-        ...baseAssignment,
-        pronunciation: {
-          mode: 'shadow_sentence',
-          title: 'Shadow sentence',
-          sentence: 'I will finish this homework today.',
-          focusNotes: ['Link "will finish" smoothly.'],
-        },
-      }
-    : { ...baseAssignment, pronunciation: undefined };
+    ? baseAssignment
+    : { ...baseAssignment, pronunciation: null };
   const hash = assignmentHash(assignment);
   const jobId = randomUUID();
   const attemptId = randomUUID();
@@ -449,11 +451,10 @@ function buildScenario(options: {
   storage.frozenAssignments.set(storageUri, assignment);
 
   const withTts = options.withTts ?? true;
-  const shareToken = options.mode === 'private' ? SHARE_TOKEN : null;
+  const token = options.token ?? SHARE_TOKEN;
+  const shareToken = options.mode === 'private' ? token : null;
   const storageEnv: SharePublicationStorageEnv = {
     homeworkShareBucket: options.mode === 'private' ? PRIVATE_BUCKET : undefined,
-    s3Bucket: STANDARD_BUCKET,
-    s3Prefix: 'test-prefix',
     awsRegion: REGION,
     filesystemUploadDir: '/synthetic/uploads',
     storageProvider: 's3',
@@ -519,8 +520,8 @@ function buildScenario(options: {
   // Simulate worker having completed uploads + manifest write, then crashing before DB success.
   let manifest: AssignmentManifest;
   if (options.mode === 'private') {
-    const prefix = homeworkSharePrefix(SHARE_TOKEN);
-    const shareUrl = `https://${HOMEWORK_SHARE_HOST}/${SHARE_TOKEN}`;
+    const prefix = homeworkSharePrefix(token);
+    const shareUrl = `https://${HOMEWORK_SHARE_HOST}/${token}`;
     const publishedSlots: string[] = [];
     let studyTextArtifact: NonNullable<AssignmentManifest['audioArtifacts']>['studyText'];
     let pronunciationArtifact: NonNullable<AssignmentManifest['audioArtifacts']>['pronunciation'];
@@ -544,23 +545,23 @@ function buildScenario(options: {
           PRIVATE_BUCKET,
           `${prefix}/audio-1.mp3`,
           'mp3-pron-primary',
-          { identity: `${hash}:audio:shadow-main`, includeChecksum: true },
+          { identity: `${hash}:audio:primary-shadow-sentence`, includeChecksum: true },
         );
-        publishedSlots.push('1:shadow-main');
+        publishedSlots.push('1:primary-shadow-sentence');
         const itemStored = storage.putObject(
           PRIVATE_BUCKET,
           `${prefix}/audio-2.mp3`,
           'mp3-pron-item',
-          { identity: `${hash}:audio:chunk-1`, includeChecksum: true },
+          { identity: `${hash}:audio:shadow-word-1`, includeChecksum: true },
         );
-        publishedSlots.push('2:chunk-1');
+        publishedSlots.push('2:shadow-word-1');
         pronunciationArtifact = {
           mode: 'shadow_sentence',
           primaryClip: {
-            id: 'shadow-main',
+            id: 'primary-shadow-sentence',
             kind: 'shadow_sentence',
             engine: 'provider',
-            text: assignment.pronunciation.sentence,
+            text: shadow.shadowSentence,
             key: `${prefix}/audio-1.mp3`,
             url: `${shareUrl}/audio-1.mp3`,
             sha256: primaryStored.sha256,
@@ -569,10 +570,11 @@ function buildScenario(options: {
           },
           itemClips: [
             {
-              id: 'chunk-1',
-              kind: 'connected_speech_line',
+              id: 'shadow-word-1',
+              itemIndex: 0,
+              kind: 'word_item',
               engine: 'provider',
-              text: 'will finish',
+              text: shadow.words[0]!.text,
               key: `${prefix}/audio-2.mp3`,
               url: `${shareUrl}/audio-2.mp3`,
               sha256: itemStored.sha256,
@@ -670,10 +672,10 @@ function buildScenario(options: {
         pronunciationArtifact = {
           mode: 'shadow_sentence',
           primaryClip: {
-            id: 'shadow-main',
+            id: 'primary-shadow-sentence',
             kind: 'shadow_sentence',
             engine: 'provider',
-            text: assignment.pronunciation.sentence,
+            text: shadow.shadowSentence,
             hash: pronHash,
             key: pronKey,
             url: pronUrl,
@@ -755,6 +757,18 @@ function buildScenario(options: {
   };
 }
 
+/** Adds another expired private Share to the storage and database of `host`. */
+function addScenario(host: ReturnType<typeof buildScenario>) {
+  const added = buildScenario({ mode: 'private', token: randomBytes(16).toString('base64url') });
+  host.db.insert(added.row);
+  for (const [key, value] of added.storage.objects) host.storage.objects.set(key, value);
+  for (const [key, value] of added.storage.manifests) host.storage.manifests.set(key, value);
+  for (const [key, value] of added.storage.frozenAssignments) {
+    host.storage.frozenAssignments.set(key, value);
+  }
+  return added;
+}
+
 describe('application/reconcile-share-publication', () => {
   it('reconciles an expired private-bucket Share after crash post-manifest with zero extra publish or TTS', async () => {
     const s = buildScenario({ mode: 'private', withTts: true, includePronunciation: true });
@@ -795,16 +809,26 @@ describe('application/reconcile-share-publication', () => {
     expect(s.storage.ttsCount).toBe(0);
   });
 
-  it('reconciles an expired standard-S3 Share (no share_token) once when manifest and remote HTML + audio verify', async () => {
+  it('holds a public-bucket Share for review even when its manifest and objects agree', async () => {
     const s = buildScenario({ mode: 'standard', withTts: true });
+    const reader = s.storage.createReader();
+    const readManifest = vi.fn(reader.readManifest);
+    s.overrides.evidenceReader = { ...reader, readManifest };
 
     const result = await reconcileExpiredShareAttempts({ overrides: s.overrides });
 
-    expect(result.reconciled).toHaveLength(1);
-    expect(result.reconciled[0]?.state).toBe('succeeded');
-    expect(s.row.publicationSequence).toBe(1);
-    expect(s.row.publishedContentHash).toBe(s.hash);
-    expect(s.db.handoffs).toHaveLength(1);
+    expect(result.reconciled).toEqual([]);
+    expect(result.failed).toEqual([]);
+    expect(result.reviewRequired).toHaveLength(1);
+    expect(readManifest).not.toHaveBeenCalled();
+    expect(s.row.job).toMatchObject({
+      state: 'failed',
+      htmlUrl: null,
+      error: 'review_required: Share publication outcome unknown',
+    });
+    expect(s.row.sharePhase).toBe('review_required');
+    expect(s.row.publicationSequence).toBe(0);
+    expect(s.db.handoffs).toEqual([]);
     expect(s.storage.writeCount).toBe(0);
     expect(s.storage.ttsCount).toBe(0);
   });
@@ -832,9 +856,7 @@ describe('application/reconcile-share-publication', () => {
     ]);
 
     const totalReconciled =
-      first.reconciled.length +
-      second.reconciled.length +
-      (third.outcome === 'reconciled' ? 1 : 0);
+      first.reconciled.length + second.reconciled.length + (third.outcome === 'reconciled' ? 1 : 0);
     expect(totalReconciled).toBe(1);
     expect(first.reviewRequired).toEqual([]);
     expect(second.reviewRequired).toEqual([]);
@@ -861,7 +883,11 @@ describe('application/reconcile-share-publication', () => {
     expect(preAuth.row.publicationSequence).toBe(0);
 
     // Pre-0095 manual-review row (share_attempt_id = null, share_phase = review_required)
-    const legacy = buildScenario({ mode: 'standard', state: 'failed', sharePhase: 'review_required' });
+    const legacy = buildScenario({
+      mode: 'standard',
+      state: 'failed',
+      sharePhase: 'review_required',
+    });
     legacy.row.shareAttemptId = null;
     legacy.row.job.error = 'review_required: Share predates publication checkpoints';
     const legacySweep = await reconcileExpiredShareAttempts({ overrides: legacy.overrides });
@@ -1115,5 +1141,148 @@ describe('application/reconcile-share-publication', () => {
       verdict: 'conflicting',
       reason: 'Remote HTML object identity or checksum mismatch',
     });
+  });
+
+  it.each([
+    ['null clip list', { pronunciation: { itemClips: null } }],
+    ['clip list that is an object', { pronunciation: { itemClips: {} } }],
+    ['null clip', { pronunciation: { itemClips: [null] } }],
+    ['null study text', { studyText: null }],
+    ['text in place of audio', { studyText: 'audio-0.mp3' }],
+    ['numeric clip id', { pronunciation: { primaryClip: { id: 7 } } }],
+    ['null pronunciation', { pronunciation: null }],
+  ])(
+    'sends a manifest with a %s to review and still settles the next Share',
+    async (_label, patch) => {
+      const broken = buildScenario({ mode: 'private', includePronunciation: true });
+      const { studyText, pronunciation } = broken.manifest.audioArtifacts!;
+      const { pronunciation: pronunciationPatch, ...rest } = patch as Record<string, unknown>;
+      broken.storage.putManifest(
+        broken.attemptMdPath,
+        JSON.stringify({
+          ...broken.manifest,
+          audioArtifacts: {
+            studyText,
+            ...rest,
+            pronunciation:
+              pronunciationPatch === null
+                ? null
+                : { ...pronunciation, ...(pronunciationPatch as object | undefined) },
+          },
+        }),
+      );
+      const healthy = addScenario(broken);
+
+      const result = await reconcileExpiredShareAttempts({ overrides: broken.overrides });
+
+      expect(result.reviewRequired.map(({ id }) => id)).toEqual([broken.jobId]);
+      expect(broken.row.job.error).toBe('review_required: Share publication evidence conflict');
+      expect(result.reconciled.map(({ id }) => id)).toEqual([healthy.jobId]);
+    },
+  );
+
+  it('isolates a candidate whose evidence or state change throws', async () => {
+    const first = buildScenario({ mode: 'private' });
+    const second = addScenario(first);
+    const third = addScenario(first);
+    const reader = first.storage.createReader();
+    const repository = first.db.createRepository();
+
+    const result = await reconcileExpiredShareAttempts({
+      overrides: {
+        ...first.overrides,
+        evidenceReader: {
+          ...reader,
+          // An unclassified read result is a reader defect, not evidence.
+          readManifest: async (mdPath) =>
+            mdPath.includes(first.jobId) ? (undefined as never) : reader.readManifest(mdPath),
+        },
+        repository: {
+          ...repository,
+          reconcileSuccess: async (args) => {
+            if (args.id === second.jobId) throw new Error('synthetic connection loss');
+            return repository.reconcileSuccess(args);
+          },
+        },
+      },
+    });
+
+    expect(result.reviewRequired.map(({ id }) => id)).toEqual([first.jobId]);
+    expect(result.reconciled.map(({ id }) => id)).toEqual([third.jobId]);
+    // A database failure proves nothing about the publication: the next sweep tries again.
+    expect(second.row.job.state).toBe('running');
+    expect(second.row.sharePhase).toBe('authorized');
+  });
+
+  it('names the exact attempt whose manifest a teacher retry found missing', async () => {
+    const s = buildScenario({ mode: 'private' });
+    s.storage.manifests.delete(s.manifestPath);
+    await expect(reconcileShareAttemptForJob(s.jobId, { overrides: s.overrides })).resolves.toEqual(
+      { outcome: 'manifest_missing', shareAttemptId: s.attemptId },
+    );
+    expect(s.row.job.state).toBe('running');
+  });
+});
+
+describe('share evidence reader', () => {
+  const attemptMd = 'assignments/job.attempt.md';
+  let server: Server | undefined;
+  let directory: string | undefined;
+
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    if (server) await new Promise((resolve) => server!.close(resolve));
+    if (directory) await rm(directory, { recursive: true, force: true });
+    server = undefined;
+    directory = undefined;
+  });
+
+  async function s3Reader(status: number, body: string) {
+    server = createServer((_request, response) => {
+      response.writeHead(status, { 'content-type': 'application/xml' }).end(body);
+    });
+    await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as AddressInfo;
+    vi.stubEnv('S3_ENDPOINT', `http://127.0.0.1:${port}`);
+    vi.stubEnv('AWS_ACCESS_KEY_ID', 'synthetic');
+    vi.stubEnv('AWS_SECRET_ACCESS_KEY', 'synthetic');
+    return createDefaultShareEvidenceReader(
+      {
+        orchestrator: { manifestStore: 's3', manifestBucket: 'synthetic-manifests' },
+      } as BatchBackendConfig,
+      { storageProvider: 's3', awsRegion: REGION },
+    );
+  }
+  const s3Error = (code: string) =>
+    `<?xml version="1.0" encoding="UTF-8"?><Error><Code>${code}</Code><Message>x</Message></Error>`;
+
+  it.each([
+    ['NoSuchKey', 404, s3Error('NoSuchKey'), 'missing'],
+    ['NoSuchBucket', 404, s3Error('NoSuchBucket'), 'inaccessible'],
+    ['a coded generic 404', 404, s3Error('NotFound'), 'inaccessible'],
+    ['a 404 without a body', 404, '', 'inaccessible'],
+    ['AccessDenied', 403, s3Error('AccessDenied'), 'inaccessible'],
+  ])('reads %s for a manifest', async (_label, status, body, expected) => {
+    const reader = await s3Reader(status, body);
+    expect((await reader.readManifest(attemptMd)).status).toBe(expected);
+    reader.close?.();
+  });
+
+  it('never reads a HEAD 404 as a missing key, because it cannot name the bucket', async () => {
+    const reader = await s3Reader(404, '');
+    expect((await reader.headObject('synthetic-bucket', 'key')).status).toBe('inaccessible');
+    reader.close?.();
+  });
+
+  it('reads an absent manifest file as missing only while its directory exists', async () => {
+    directory = await mkdtemp(path.join(tmpdir(), 'share-evidence-'));
+    const reader = createDefaultShareEvidenceReader(
+      { orchestrator: { manifestStore: 'filesystem' } } as BatchBackendConfig,
+      { storageProvider: 'filesystem' },
+    );
+    const target = path.join(directory, attemptMd);
+    expect((await reader.readManifest(target)).status).toBe('inaccessible');
+    await mkdir(path.dirname(target));
+    expect((await reader.readManifest(target)).status).toBe('missing');
   });
 });

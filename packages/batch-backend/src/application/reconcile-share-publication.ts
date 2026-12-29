@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { access, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { GetObjectCommand, HeadObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { z } from 'zod';
 
 import type { AssignmentArtifactReference, AssignmentV1 } from '@esl-pipeline/contracts';
 import { ASSIGNMENT_HTML_RENDERER_VERSION } from '@esl-pipeline/html-publisher';
 import {
-  type AssignmentManifest,
   getHomeworkShareBucket,
   HOMEWORK_SHARE_HOST,
   HOMEWORK_SHARE_TOKEN,
@@ -28,7 +28,10 @@ import {
   type ShareAttemptReconciliationCandidate,
 } from '../domain/job-repository.js';
 import { logger } from '../infrastructure/logger.js';
-import { AssignmentArtifactValidationError, readAssignmentArtifact } from './assignment-artifact.js';
+import {
+  AssignmentArtifactValidationError,
+  readAssignmentArtifact,
+} from './assignment-artifact.js';
 import { requestHomeworkMemoryGeneration } from './request-homework-memory-generation.js';
 
 const EXPECTED_MANIFEST_SCHEMA_VERSION = 6;
@@ -39,13 +42,52 @@ const REVIEW_CONFLICT = 'review_required: Share publication evidence conflict';
 const REVIEW_INACCESSIBLE = 'review_required: Share publication evidence unavailable';
 const REVIEW_AUTHORITY = 'review_required: Share publication authority invalid';
 
-type ManifestAudioArtifact = NonNullable<
-  NonNullable<AssignmentManifest['audioArtifacts']>['studyText']
->;
-type AudioKind = 'study_text' | 'pronunciation_primary' | 'pronunciation_item';
+const Sha256HexSchema = z.string().regex(SHA256_HEX);
+const AudioEvidenceSchema = z.object({
+  key: z.string().min(1),
+  url: z.string().min(1),
+  sha256: Sha256HexSchema,
+  sizeBytes: z.number().int().positive().optional(),
+  etag: z.string().optional(),
+});
+const ClipEvidenceSchema = AudioEvidenceSchema.extend({ id: z.string().regex(/\S/) });
+
+/** Every manifest field that reconciliation relies on. The file is untrusted at any depth. */
+const ManifestEvidenceSchema = z.object({
+  schemaVersion: z.literal(EXPECTED_MANIFEST_SCHEMA_VERSION),
+  publishTarget: z.literal('html'),
+  assignmentHash: Sha256HexSchema,
+  mdHash: Sha256HexSchema,
+  timestamp: z.string().refine((value) => !Number.isNaN(Date.parse(value))),
+  publication: z.object({
+    schemaVersion: z.literal(1),
+    rendererVersion: z.number(),
+    title: z.string(),
+    icon: z.string(),
+    studyTextAudioUrl: z.string().nullable(),
+    pronunciationAudioUrl: z.string().nullable(),
+  }),
+  htmlUrl: z.string().min(1),
+  htmlKey: z.string().min(1),
+  htmlHash: Sha256HexSchema,
+  htmlEtag: z.string().optional(),
+  audioArtifacts: z
+    .object({
+      studyText: AudioEvidenceSchema.optional(),
+      // A field of older manifests; the current renderer never publishes it.
+      pronunciationShadowSentence: z.undefined().optional(),
+      pronunciation: z
+        .object({
+          primaryClip: ClipEvidenceSchema.nullish(),
+          itemClips: z.array(ClipEvidenceSchema).optional(),
+        })
+        .optional(),
+    })
+    .optional(),
+});
 
 export type ManifestReadOutcome =
-  | { status: 'found'; manifestPath: string; manifest: AssignmentManifest }
+  | { status: 'found'; manifestPath: string; manifest: unknown }
   | { status: 'missing'; manifestPath: string }
   | { status: 'invalid'; manifestPath: string; reason: string }
   | { status: 'inaccessible'; manifestPath: string; reason: string };
@@ -81,8 +123,6 @@ export interface SharePublicationEvidenceReader {
 export interface SharePublicationStorageEnv {
   homeworkShareBucket?: string;
   homeworkShareBucketError?: string;
-  s3Bucket?: string;
-  s3Prefix?: string;
   awsRegion?: string;
   filesystemUploadDir?: string;
   storageProvider: 's3' | 'filesystem';
@@ -94,9 +134,9 @@ export type ShareEvidenceVerificationResult =
       manifestPath: string;
       htmlUrl: string;
       publishedContentHash: string;
-      expectShareToken: boolean;
     }
   | { verdict: 'missing_manifest'; reason: string }
+  | { verdict: 'untracked'; reason: string }
   | { verdict: 'conflicting'; reason: string }
   | { verdict: 'inaccessible'; reason: string };
 
@@ -104,6 +144,8 @@ export type ReconcileSingleShareResult =
   | { outcome: 'reconciled'; job: JobRecord }
   | { outcome: 'review_required'; job: JobRecord; reason: string }
   | { outcome: 'retryable_failed'; job: JobRecord }
+  /** Proves only that this attempt left no manifest. A retry must still hold this attempt. */
+  | { outcome: 'manifest_missing'; shareAttemptId: string }
   | { outcome: 'skipped'; reason: string };
 
 export interface ReconcileExpiredShareAttemptsResult {
@@ -161,96 +203,23 @@ function resolveUploadTarget(
   return undefined;
 }
 
-function normalizePrefix(prefix?: string): string {
-  if (!prefix) return '';
-  return prefix.replace(/^[/\\]+/, '').replace(/[/\\]+$/, '');
-}
-
-function buildHtmlArtifactKey(hash: string, keyPrefix?: string): string {
-  const normalizedPrefix = normalizePrefix(keyPrefix);
-  const baseKey = `materials/html/artifacts/${hash}.html`;
-  return normalizedPrefix ? `${normalizedPrefix}/${baseKey}` : baseKey;
-}
-
-function deriveS3ObjectUrl(
-  bucket: string,
-  region: string,
-  key: string,
-  urlStyle: 'regional' | 'global',
-): string {
-  const normalizedKey = key.replace(/^[/\\]+/, '').replaceAll('\\', '/');
-  const encodedKey = normalizedKey.split('/').map(encodeURIComponent).join('/');
-  return urlStyle === 'global'
-    ? `https://${bucket}.s3.amazonaws.com/${encodedKey}`
-    : `https://${bucket}.s3.${region}.amazonaws.com/${encodedKey}`;
-}
-
-function sanitizeStudentFacingTitle(title?: string): string {
-  const unwrapped = title?.replace(/^homework\s+assignment\s*:\s*/i, '').trim() ?? '';
-  const sanitized = unwrapped
-    .replaceAll(/[/\\:*?"<>|]+/g, '-')
-    .replaceAll(/\s+/g, ' ')
-    .replaceAll(/[-.\s]+$/g, '')
-    .trim();
-  return sanitized || 'Homework Assignment';
-}
-
-function resolveStudentFacingFileStem(title: string | undefined, kind: AudioKind): string {
-  const lessonTitle = sanitizeStudentFacingTitle(title);
-  return kind === 'study_text' ? `${lessonTitle} - Study Text` : `${lessonTitle} - Pronunciation`;
-}
-
-function resolveStandardAudioArtifactKey(
-  audioHash: string,
-  prefix: string | undefined,
-  kind: AudioKind,
-  title?: string,
-): string {
-  const normalizedPrefix = normalizePrefix(prefix);
-  const key =
-    kind === 'study_text'
-      ? `audio/final/${audioHash}/${resolveStudentFacingFileStem(title, kind)}.mp3`
-      : kind === 'pronunciation_primary'
-        ? `audio/pronunciation/${audioHash}/${resolveStudentFacingFileStem(title, kind)}.mp3`
-        : `audio/pronunciation-item/${audioHash}.mp3`;
-  return normalizedPrefix ? `${normalizedPrefix}/${key}` : key;
-}
-
-function isValidStandardAudioKey(key: string, prefix: string | undefined): boolean {
-  if (!key || key.split('/').some((part) => part === '' || part === '.' || part === '..')) {
-    return false;
-  }
-  const namespace = normalizePrefix(prefix);
-  const localKey =
-    namespace && key.startsWith(`${namespace}/`) ? key.slice(namespace.length + 1) : key;
-  if (namespace && !key.startsWith(`${namespace}/`)) return false;
-  return /^audio\/(?:final|pronunciation|pronunciation-item)\/.+\.mp3$/u.test(localKey);
-}
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function isS3NotFoundError(error: unknown): boolean {
-  const err = error as {
-    name?: string;
-    Code?: string;
-    code?: string;
-    $metadata?: { httpStatusCode?: number };
-  };
-  return (
-    err?.name === 'NotFound' ||
-    err?.name === 'NoSuchKey' ||
-    err?.Code === 'NotFound' ||
-    err?.Code === 'NoSuchKey' ||
-    err?.code === 'NotFound' ||
-    err?.code === 'NoSuchKey' ||
-    err?.$metadata?.httpStatusCode === 404
-  );
+/**
+ * Only NoSuchKey proves that a key is absent. NoSuchBucket and a bare 404 (all that HEAD can
+ * report) also occur when the storage or its configuration is wrong.
+ */
+function isMissingS3Key(error: unknown): boolean {
+  return (error as { name?: string } | null)?.name === 'NoSuchKey';
 }
 
 function isFsNotFoundError(error: unknown): boolean {
   return (error as NodeJS.ErrnoException | null)?.code === 'ENOENT';
+}
+
+async function pathExists(target: string): Promise<boolean> {
+  return access(target).then(
+    () => true,
+    () => false,
+  );
 }
 
 function parseS3Uri(uri: string): { bucket: string; key: string } | null {
@@ -262,6 +231,17 @@ function parseS3Uri(uri: string): { bucket: string; key: string } | null {
     bucket: withoutScheme.slice(0, slashIndex),
     key: withoutScheme.slice(slashIndex + 1),
   };
+}
+
+function parseManifestBody(body: string | undefined, manifestPath: string): ManifestReadOutcome {
+  if (!body?.trim()) {
+    return { status: 'invalid', manifestPath, reason: 'Empty manifest' };
+  }
+  try {
+    return { status: 'found', manifestPath, manifest: JSON.parse(body) };
+  } catch {
+    return { status: 'invalid', manifestPath, reason: 'Malformed manifest JSON' };
+  }
 }
 
 function createS3ClientFromEnv(region: string): S3Client {
@@ -345,7 +325,7 @@ export function createDefaultShareEvidenceReader(
           );
           body = await response.Body?.transformToString();
         } catch (error) {
-          if (isS3NotFoundError(error)) {
+          if (isMissingS3Key(error)) {
             return { status: 'missing', manifestPath };
           }
           return {
@@ -354,22 +334,7 @@ export function createDefaultShareEvidenceReader(
             reason: 'Manifest storage read failed',
           };
         }
-        if (!body?.trim()) {
-          return { status: 'invalid', manifestPath, reason: 'Empty manifest body' };
-        }
-        try {
-          const parsed: unknown = JSON.parse(body);
-          if (!isPlainRecord(parsed)) {
-            return { status: 'invalid', manifestPath, reason: 'Manifest JSON is not an object' };
-          }
-          return {
-            status: 'found',
-            manifestPath,
-            manifest: parsed as unknown as AssignmentManifest,
-          };
-        } catch {
-          return { status: 'invalid', manifestPath, reason: 'Malformed manifest JSON' };
-        }
+        return parseManifestBody(body, manifestPath);
       }
 
       const manifestPath = manifestPathFor(attemptMdPath);
@@ -377,7 +342,8 @@ export function createDefaultShareEvidenceReader(
       try {
         contents = await readFile(manifestPath, 'utf8');
       } catch (error) {
-        if (isFsNotFoundError(error)) {
+        // Without its directory, an absent file may only mean an unmounted upload volume.
+        if (isFsNotFoundError(error) && (await pathExists(path.dirname(manifestPath)))) {
           return { status: 'missing', manifestPath };
         }
         return {
@@ -386,22 +352,7 @@ export function createDefaultShareEvidenceReader(
           reason: 'Manifest file could not be read',
         };
       }
-      if (!contents.trim()) {
-        return { status: 'invalid', manifestPath, reason: 'Empty manifest file' };
-      }
-      try {
-        const parsed: unknown = JSON.parse(contents);
-        if (!isPlainRecord(parsed)) {
-          return { status: 'invalid', manifestPath, reason: 'Manifest JSON is not an object' };
-        }
-        return {
-          status: 'found',
-          manifestPath,
-          manifest: parsed as unknown as AssignmentManifest,
-        };
-      } catch {
-        return { status: 'invalid', manifestPath, reason: 'Malformed manifest JSON' };
-      }
+      return parseManifestBody(contents, manifestPath);
     },
 
     async headObject(bucket: string, key: string): Promise<RemoteObjectHeadOutcome> {
@@ -420,7 +371,7 @@ export function createDefaultShareEvidenceReader(
           },
         };
       } catch (error) {
-        if (isS3NotFoundError(error)) {
+        if (isMissingS3Key(error)) {
           return { status: 'missing' };
         }
         return { status: 'inaccessible', reason: 'Remote object storage check failed' };
@@ -475,8 +426,6 @@ function resolveDefaultStorageEnv(config: BatchBackendConfig): SharePublicationS
   return {
     homeworkShareBucket,
     homeworkShareBucketError,
-    s3Bucket: process.env.S3_BUCKET?.trim() || config.storage.bucketName?.trim() || undefined,
-    s3Prefix: process.env.S3_PREFIX ?? config.storage.pathPrefix ?? '',
     awsRegion: process.env.AWS_REGION ?? process.env.S3_REGION ?? 'ap-southeast-1',
     filesystemUploadDir: process.env.FILESYSTEM_UPLOAD_DIR || './uploads',
     storageProvider: config.storage.provider,
@@ -484,13 +433,9 @@ function resolveDefaultStorageEnv(config: BatchBackendConfig): SharePublicationS
 }
 
 interface ExpectedAudioObjectCheck {
-  index: number;
-  kind: AudioKind;
-  slot: string;
   key: string;
-  url: string;
   expectedSha256: string;
-  expectedIdentity?: string;
+  expectedIdentity: string;
   expectedSizeBytes?: number;
   expectedEtag?: string;
 }
@@ -520,45 +465,28 @@ export async function verifySharePublicationEvidence(args: {
     return { verdict: 'conflicting', reason: 'Structured job prompt identity is missing' };
   }
 
+  if (shareToken === null) {
+    // The key and URL of a public page derive from the manifest's own htmlHash, and the stored
+    // object carries no assignment identity. Nothing independent ties that page to this assignment.
+    return { verdict: 'untracked', reason: 'Publication outside the private bucket is not bound' };
+  }
+
   if (storageEnv.homeworkShareBucketError) {
     return { verdict: 'conflicting', reason: storageEnv.homeworkShareBucketError };
   }
-
-  const isPrivateMode = shareToken !== null;
-  let targetBucket: string;
-  let sharePrefix: string | undefined;
-  let expectedPrivateHtmlUrl: string | undefined;
-  let expectedPrivateHtmlKey: string | undefined;
-
-  if (isPrivateMode) {
-    if (!HOMEWORK_SHARE_TOKEN.test(shareToken)) {
-      return { verdict: 'conflicting', reason: 'Stored publication token format is invalid' };
-    }
-    if (!storageEnv.homeworkShareBucket) {
-      return {
-        verdict: 'conflicting',
-        reason: 'Homework bucket configuration does not match stored publication',
-      };
-    }
-    targetBucket = storageEnv.homeworkShareBucket;
-    sharePrefix = homeworkSharePrefix(shareToken);
-    expectedPrivateHtmlUrl = `https://${HOMEWORK_SHARE_HOST}/${shareToken}`;
-    expectedPrivateHtmlKey = `${sharePrefix}/index.html`;
-  } else {
-    if (storageEnv.homeworkShareBucket) {
-      return {
-        verdict: 'conflicting',
-        reason: 'Homework bucket configuration does not match untracked publication',
-      };
-    }
-    if (!storageEnv.s3Bucket) {
-      return {
-        verdict: 'inaccessible',
-        reason: 'Standard publication S3 bucket is not configured',
-      };
-    }
-    targetBucket = storageEnv.s3Bucket;
+  if (!HOMEWORK_SHARE_TOKEN.test(shareToken)) {
+    return { verdict: 'conflicting', reason: 'Stored publication token format is invalid' };
   }
+  const targetBucket = storageEnv.homeworkShareBucket;
+  if (!targetBucket) {
+    return {
+      verdict: 'conflicting',
+      reason: 'Homework bucket configuration does not match stored publication',
+    };
+  }
+  const sharePrefix = homeworkSharePrefix(shareToken);
+  const expectedHtmlUrl = `https://${HOMEWORK_SHARE_HOST}/${shareToken}`;
+  const expectedHtmlKey = `${sharePrefix}/index.html`;
 
   const attemptMdPath = buildShareAttemptManifestMdPath(
     job.id,
@@ -581,7 +509,12 @@ export async function verifySharePublicationEvidence(args: {
     return { verdict: 'conflicting', reason: manifestRead.reason };
   }
 
-  const { manifest, manifestPath } = manifestRead;
+  const parsedManifest = ManifestEvidenceSchema.safeParse(manifestRead.manifest);
+  if (!parsedManifest.success) {
+    return { verdict: 'conflicting', reason: 'Manifest is malformed or incomplete' };
+  }
+  const manifest = parsedManifest.data;
+  const { manifestPath } = manifestRead;
 
   let frozenRead: FrozenAssignmentReadOutcome;
   try {
@@ -597,27 +530,14 @@ export async function verifySharePublicationEvidence(args: {
   }
   const assignment = frozenRead.assignment;
 
-  if (manifest.schemaVersion !== EXPECTED_MANIFEST_SCHEMA_VERSION) {
-    return { verdict: 'conflicting', reason: 'Manifest schema version mismatch' };
-  }
-  if (manifest.publishTarget !== 'html') {
-    return { verdict: 'conflicting', reason: 'Manifest publish target mismatch' };
-  }
   if (
     manifest.assignmentHash !== artifact.contentHash ||
     manifest.mdHash !== artifact.contentHash
   ) {
     return { verdict: 'conflicting', reason: 'Manifest assignment hash mismatch' };
   }
-  if (typeof manifest.timestamp !== 'string' || Number.isNaN(Date.parse(manifest.timestamp))) {
-    return { verdict: 'conflicting', reason: 'Manifest timestamp is invalid' };
-  }
-  if (!isPlainRecord(manifest.publication)) {
-    return { verdict: 'conflicting', reason: 'Manifest publication metadata missing' };
-  }
   const expectedIcon = assignment.metadata.icon ?? '🎧';
   if (
-    manifest.publication.schemaVersion !== 1 ||
     manifest.publication.rendererVersion !== job.assignmentRendererVersion ||
     manifest.publication.title !== assignment.metadata.title ||
     manifest.publication.icon !== expectedIcon
@@ -625,47 +545,11 @@ export async function verifySharePublicationEvidence(args: {
     return { verdict: 'conflicting', reason: 'Manifest publication metadata mismatch' };
   }
 
-  if (
-    typeof manifest.htmlUrl !== 'string' ||
-    !manifest.htmlUrl.trim() ||
-    typeof manifest.htmlKey !== 'string' ||
-    !manifest.htmlKey.trim() ||
-    typeof manifest.htmlHash !== 'string' ||
-    !SHA256_HEX.test(manifest.htmlHash)
-  ) {
-    return { verdict: 'conflicting', reason: 'Manifest HTML publication fields incomplete' };
-  }
-
-  const awsRegion = storageEnv.awsRegion ?? 'ap-southeast-1';
-  if (isPrivateMode) {
-    if (
-      manifest.htmlUrl !== expectedPrivateHtmlUrl ||
-      manifest.htmlKey !== expectedPrivateHtmlKey
-    ) {
-      return {
-        verdict: 'conflicting',
-        reason: 'Manifest HTML target does not match authorized publication',
-      };
-    }
-  } else {
-    const expectedStandardHtmlKey = buildHtmlArtifactKey(manifest.htmlHash, storageEnv.s3Prefix);
-    if (manifest.htmlKey !== expectedStandardHtmlKey) {
-      return { verdict: 'conflicting', reason: 'Manifest HTML key mismatch' };
-    }
-    const regionalUrl = deriveS3ObjectUrl(
-      targetBucket,
-      awsRegion,
-      expectedStandardHtmlKey,
-      'regional',
-    );
-    const globalUrl = deriveS3ObjectUrl(targetBucket, awsRegion, expectedStandardHtmlKey, 'global');
-    if (manifest.htmlUrl !== regionalUrl && manifest.htmlUrl !== globalUrl) {
-      return { verdict: 'conflicting', reason: 'Manifest HTML URL mismatch' };
-    }
-  }
-
-  if (manifest.audioArtifacts?.pronunciationShadowSentence !== undefined) {
-    return { verdict: 'conflicting', reason: 'Unexpected legacy pronunciation audio field' };
+  if (manifest.htmlUrl !== expectedHtmlUrl || manifest.htmlKey !== expectedHtmlKey) {
+    return {
+      verdict: 'conflicting',
+      reason: 'Manifest HTML target does not match authorized publication',
+    };
   }
 
   const uploadEnabled = resolveUploadTarget(job.upload, storageEnv.storageProvider) === 's3';
@@ -713,130 +597,35 @@ export async function verifySharePublicationEvidence(args: {
     return { verdict: 'conflicting', reason: 'Manifest publication audio URLs do not match clips' };
   }
 
-  const rawAudioEntries: Array<{
-    index: number;
-    kind: AudioKind;
-    slot: string;
-    artifact: ManifestAudioArtifact;
-  }> = [];
-
-  if (studyText !== undefined) {
-    rawAudioEntries.push({
-      index: 0,
-      kind: 'study_text',
-      slot: 'study_text',
-      artifact: studyText,
-    });
-  }
-  if (primaryClip !== undefined) {
-    if (typeof primaryClip.id !== 'string' || !primaryClip.id.trim()) {
-      return { verdict: 'conflicting', reason: 'Pronunciation primary clip missing slot id' };
-    }
-    rawAudioEntries.push({
-      index: 1,
-      kind: 'pronunciation_primary',
-      slot: primaryClip.id,
-      artifact: primaryClip,
-    });
-  }
-  for (const [offset, clip] of itemClips.entries()) {
-    if (typeof clip.id !== 'string' || !clip.id.trim()) {
-      return { verdict: 'conflicting', reason: 'Pronunciation item clip missing slot id' };
-    }
-    rawAudioEntries.push({
-      index: 2 + offset,
-      kind: 'pronunciation_item',
-      slot: clip.id,
-      artifact: clip,
-    });
-  }
-
+  // Mirrors publishPrivateHomework: the position names the object, and a gap keeps its number.
+  const audioEntries = [
+    ...(studyText ? [{ index: 0, slot: 'study_text', audio: studyText }] : []),
+    ...(primaryClip ? [{ index: 1, slot: primaryClip.id, audio: primaryClip }] : []),
+    ...itemClips.map((clip, offset) => ({ index: 2 + offset, slot: clip.id, audio: clip })),
+  ];
   const audioChecks: ExpectedAudioObjectCheck[] = [];
-  const publishedSlots: string[] = [];
-
-  for (const entry of rawAudioEntries) {
-    const audio = entry.artifact;
+  for (const { index, slot, audio } of audioEntries) {
     if (
-      typeof audio.key !== 'string' ||
-      !audio.key.trim() ||
-      typeof audio.url !== 'string' ||
-      !audio.url.trim()
+      audio.key !== `${sharePrefix}/audio-${index}.mp3` ||
+      audio.url !== `${expectedHtmlUrl}/audio-${index}.mp3`
     ) {
-      return { verdict: 'conflicting', reason: 'Audio artifact missing remote key or URL' };
+      return {
+        verdict: 'conflicting',
+        reason: 'Audio artifact target does not match authorized publication',
+      };
     }
-    if (
-      audio.sizeBytes !== undefined &&
-      (!Number.isInteger(audio.sizeBytes) || audio.sizeBytes <= 0)
-    ) {
-      return { verdict: 'conflicting', reason: 'Audio artifact sizeBytes is invalid' };
-    }
-
-    if (isPrivateMode) {
-      const expectedKey = `${sharePrefix}/audio-${entry.index}.mp3`;
-      const expectedUrl = `${expectedPrivateHtmlUrl}/audio-${entry.index}.mp3`;
-      if (audio.key !== expectedKey || audio.url !== expectedUrl) {
-        return {
-          verdict: 'conflicting',
-          reason: 'Audio artifact target does not match authorized publication',
-        };
-      }
-      if (typeof audio.sha256 !== 'string' || !SHA256_HEX.test(audio.sha256)) {
-        return { verdict: 'conflicting', reason: 'Private audio artifact missing sha256 digest' };
-      }
-      publishedSlots.push(`${entry.index}:${entry.slot}`);
-      audioChecks.push({
-        index: entry.index,
-        kind: entry.kind,
-        slot: entry.slot,
-        key: audio.key,
-        url: audio.url,
-        expectedSha256: audio.sha256,
-        expectedIdentity: `${artifact.contentHash}:audio:${entry.slot}`,
-        expectedSizeBytes: audio.sizeBytes,
-        expectedEtag: audio.etag,
-      });
-    } else {
-      const expectedSha256 = audio.sha256 ?? audio.hash;
-      if (typeof expectedSha256 !== 'string' || !SHA256_HEX.test(expectedSha256)) {
-        return { verdict: 'conflicting', reason: 'Audio artifact missing content digest' };
-      }
-      if (!isValidStandardAudioKey(audio.key, storageEnv.s3Prefix)) {
-        return { verdict: 'conflicting', reason: 'Audio artifact key outside storage namespace' };
-      }
-      if (audio.hash) {
-        const expectedKey = resolveStandardAudioArtifactKey(
-          audio.hash,
-          storageEnv.s3Prefix,
-          entry.kind,
-          assignment.metadata.title,
-        );
-        if (audio.key !== expectedKey) {
-          return { verdict: 'conflicting', reason: 'Audio artifact key mismatch' };
-        }
-      }
-      const regionalUrl = deriveS3ObjectUrl(targetBucket, awsRegion, audio.key, 'regional');
-      const globalUrl = deriveS3ObjectUrl(targetBucket, awsRegion, audio.key, 'global');
-      if (audio.url !== regionalUrl && audio.url !== globalUrl) {
-        return { verdict: 'conflicting', reason: 'Audio artifact URL mismatch' };
-      }
-      audioChecks.push({
-        index: entry.index,
-        kind: entry.kind,
-        slot: entry.slot,
-        key: audio.key,
-        url: audio.url,
-        expectedSha256,
-        expectedSizeBytes: audio.sizeBytes,
-        expectedEtag: audio.etag,
-      });
-    }
+    audioChecks.push({
+      key: audio.key,
+      expectedSha256: audio.sha256,
+      expectedIdentity: `${artifact.contentHash}:audio:${slot}`,
+      expectedSizeBytes: audio.sizeBytes,
+      expectedEtag: audio.etag,
+    });
   }
-
-  const expectedHtmlIdentity = isPrivateMode
-    ? `${artifact.contentHash}:html:r${job.assignmentRendererVersion}:${createHash('sha256')
-        .update(publishedSlots.join('\n'))
-        .digest('hex')}`
-    : undefined;
+  const audioSet = createHash('sha256')
+    .update(audioEntries.map(({ index, slot }) => `${index}:${slot}`).join('\n'))
+    .digest('hex');
+  const expectedHtmlIdentity = `${artifact.contentHash}:html:r${job.assignmentRendererVersion}:${audioSet}`;
 
   let htmlHead: RemoteObjectHeadOutcome;
   try {
@@ -858,13 +647,11 @@ export async function verifySharePublicationEvidence(args: {
   ) {
     return { verdict: 'conflicting', reason: 'Remote HTML object integrity mismatch' };
   }
-  if (isPrivateMode) {
-    if (
-      htmlObj.identityMetadata !== expectedHtmlIdentity ||
-      htmlObj.checksumSha256 !== hexToBase64(manifest.htmlHash)
-    ) {
-      return { verdict: 'conflicting', reason: 'Remote HTML object identity or checksum mismatch' };
-    }
+  if (
+    htmlObj.identityMetadata !== expectedHtmlIdentity ||
+    htmlObj.checksumSha256 !== hexToBase64(manifest.htmlHash)
+  ) {
+    return { verdict: 'conflicting', reason: 'Remote HTML object identity or checksum mismatch' };
   }
 
   for (const check of audioChecks) {
@@ -890,16 +677,14 @@ export async function verifySharePublicationEvidence(args: {
     ) {
       return { verdict: 'conflicting', reason: 'Remote audio object integrity mismatch' };
     }
-    if (isPrivateMode) {
-      if (
-        audioObj.identityMetadata !== check.expectedIdentity ||
-        audioObj.checksumSha256 !== hexToBase64(check.expectedSha256)
-      ) {
-        return {
-          verdict: 'conflicting',
-          reason: 'Remote audio object identity or checksum mismatch',
-        };
-      }
+    if (
+      audioObj.identityMetadata !== check.expectedIdentity ||
+      audioObj.checksumSha256 !== hexToBase64(check.expectedSha256)
+    ) {
+      return {
+        verdict: 'conflicting',
+        reason: 'Remote audio object identity or checksum mismatch',
+      };
     }
   }
 
@@ -908,13 +693,13 @@ export async function verifySharePublicationEvidence(args: {
     manifestPath,
     htmlUrl: manifest.htmlUrl,
     publishedContentHash: artifact.contentHash,
-    expectShareToken: isPrivateMode,
   };
 }
 
-function buildDependencies(
-  overrides?: Partial<ShareReconciliationDependencies>,
-): { deps: ShareReconciliationDependencies; ownsReader: boolean } {
+function buildDependencies(overrides?: Partial<ShareReconciliationDependencies>): {
+  deps: ShareReconciliationDependencies;
+  ownsReader: boolean;
+} {
   const config = overrides?.config ?? loadConfig();
   const storageEnv = overrides?.storageEnv ?? resolveDefaultStorageEnv(config);
   const ownsReader = !overrides?.evidenceReader;
@@ -968,12 +753,33 @@ function dispatchHomeworkMemoryAfterReconcile(
     });
 }
 
+/** Verification only reads. A failure it did not classify must not reopen or publish anything. */
+async function verifyCandidate(
+  candidate: ShareAttemptReconciliationCandidate,
+  deps: ShareReconciliationDependencies,
+): Promise<ShareEvidenceVerificationResult> {
+  try {
+    return await verifySharePublicationEvidence({
+      candidate,
+      storageEnv: deps.storageEnv,
+      evidenceReader: deps.evidenceReader,
+    });
+  } catch (error) {
+    // The message could quote the private link; the error name cannot.
+    logger.error('Share publication evidence could not be evaluated', {
+      jobId: candidate.job.id,
+      errorName: error instanceof Error ? error.name : typeof error,
+    });
+    return { verdict: 'conflicting', reason: 'Evidence evaluation failed' };
+  }
+}
+
 async function reconcileCandidate(
   candidate: ShareAttemptReconciliationCandidate,
   deps: ShareReconciliationDependencies,
-  options: { allowFailedAuthorized: boolean; closeMissingTokenizedRunning: boolean },
+  options: { allowFailedAuthorized: boolean; closeMissingRunning: boolean },
 ): Promise<ReconcileSingleShareResult> {
-  const { job, shareAttemptId, shareToken } = candidate;
+  const { job, shareAttemptId } = candidate;
 
   if (!candidate.authorityValid) {
     const reviewed = await deps.repository.markReviewRequired({
@@ -989,11 +795,7 @@ async function reconcileCandidate(
     return { outcome: 'review_required', job: reviewed, reason: REVIEW_AUTHORITY };
   }
 
-  const verification = await verifySharePublicationEvidence({
-    candidate,
-    storageEnv: deps.storageEnv,
-    evidenceReader: deps.evidenceReader,
-  });
+  const verification = await verifyCandidate(candidate, deps);
 
   if (verification.verdict === 'verified') {
     const succeeded = await deps.repository.reconcileSuccess({
@@ -1002,7 +804,6 @@ async function reconcileCandidate(
       contentHash: verification.publishedContentHash,
       manifestPath: verification.manifestPath,
       htmlUrl: verification.htmlUrl,
-      expectShareToken: verification.expectShareToken,
       expectedUserId: job.userId ?? null,
       allowFailedAuthorized: options.allowFailedAuthorized,
       finishedAt: deps.now(),
@@ -1015,9 +816,9 @@ async function reconcileCandidate(
     return { outcome: 'reconciled', job: succeeded };
   }
 
-  if (verification.verdict === 'missing_manifest' && shareToken !== null) {
-    if (!options.closeMissingTokenizedRunning) {
-      return { outcome: 'skipped', reason: verification.reason };
+  if (verification.verdict === 'missing_manifest') {
+    if (!options.closeMissingRunning) {
+      return { outcome: 'manifest_missing', shareAttemptId };
     }
     const failed = await deps.repository.failExpiredAuthorizedById({
       id: job.id,
@@ -1066,7 +867,7 @@ export async function reconcileShareAttemptForJob(
     }
     return await reconcileCandidate(candidate, deps, {
       allowFailedAuthorized,
-      closeMissingTokenizedRunning: false,
+      closeMissingRunning: false,
     });
   } finally {
     if (ownsReader) deps.evidenceReader.close?.();
@@ -1092,10 +893,20 @@ export async function reconcileExpiredShareAttempts(options?: {
 
     const candidates = await deps.repository.listExpiredAuthorized(limit);
     for (const candidate of candidates) {
-      const result = await reconcileCandidate(candidate, deps, {
-        allowFailedAuthorized: false,
-        closeMissingTokenizedRunning: true,
-      });
+      let result: ReconcileSingleShareResult;
+      try {
+        result = await reconcileCandidate(candidate, deps, {
+          allowFailedAuthorized: false,
+          closeMissingRunning: true,
+        });
+      } catch (error) {
+        // The attempt keeps its state for the next sweep; the others must not wait for it.
+        logger.error('Expired Share attempt could not be reconciled; continuing', {
+          jobId: candidate.job.id,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        continue;
+      }
       if (result.outcome === 'reconciled') {
         reconciled.push(result.job);
       } else if (result.outcome === 'review_required') {

@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { shareAssignmentSession } from '../src/application/share-assignment-session.js';
 import type { AssignmentSessionRecord } from '../src/domain/assignment-session-model.js';
 import type { JobRecord } from '../src/domain/job-model.js';
+import { ShareReconciliationRequiredError } from '../src/domain/job-repository.js';
 
 const request = {
   expectedRevision: 4,
@@ -282,10 +283,11 @@ describe('application/share-assignment-session', () => {
       htmlUrl: 'https://homework.eslpipeline.com/AAAAAAAAAAAAAAAAAAAAAA',
       manifestPath: '/uploads/assignments/job.attempt.manifest.json',
     };
-    const reconcileShare = vi.fn(async () => ({
-      outcome: 'reconciled' as const,
-      job: reconciledJob,
-    }));
+    let job: JobRecord = { ...createJob(), state: 'failed' };
+    const reconcileShare = vi.fn(async () => {
+      job = reconciledJob;
+      return { outcome: 'reconciled' as const, job };
+    });
     const session = createSession();
     session.shareJobId = request.requestId;
     const result = await shareAssignmentSession({
@@ -295,9 +297,9 @@ describe('application/share-assignment-session', () => {
       overrides: {
         sessions: {
           getByIdForUser: async () => ({ ...session }) as never,
-          getShareJob: async () => ({ ...reconciledJob }) as never,
+          getShareJob: async () => ({ ...job }) as never,
           reserveShare: async () =>
-            ({ session: { ...session }, job: { ...createJob(), state: 'failed' }, created: false }) as never,
+            ({ session: { ...session }, job: { ...job }, created: false }) as never,
           completeShare: async () => ({ ...session, confirmedStep: 'share' }) as never,
         },
         jobs: {
@@ -316,6 +318,79 @@ describe('application/share-assignment-session', () => {
     expect(harness.recoverShare).not.toHaveBeenCalled();
     expect(result.session.confirmedStep).toBe('share');
     expect(result.job.state).toBe('succeeded');
+  });
+
+  function createRecoveryRace(attempts: string[]) {
+    const session = { ...createSession(), shareJobId: request.requestId };
+    let job: JobRecord = { ...createJob(), state: 'running' };
+    // The attempt that each manifest check sees. Before the first check the lease is live.
+    const current = [...attempts];
+    let seen: string | undefined;
+    const reconcileShare = vi.fn(async () =>
+      seen
+        ? { outcome: 'manifest_missing' as const, shareAttemptId: seen }
+        : { outcome: 'skipped' as const, reason: 'live lease' },
+    );
+    const enqueue = vi.fn(async () => undefined);
+    const recoverShare = vi.fn(
+      async (params: { missingManifestAttempt?: string }, reactivate: () => Promise<void>) => {
+        const actual = current.shift() ?? attempts.at(-1)!;
+        if (params.missingManifestAttempt !== actual) {
+          seen = actual;
+          throw new ShareReconciliationRequiredError();
+        }
+        job = { ...job, state: 'queued' };
+        await reactivate();
+        return job;
+      },
+    );
+    const completeShare = vi.fn(async () => ({ ...session, confirmedStep: 'share' }));
+    const share = () =>
+      shareAssignmentSession({
+        userId: 'user-1',
+        sessionId: 'session-1',
+        request,
+        overrides: {
+          sessions: {
+            getByIdForUser: async () => session,
+            getShareJob: async () => ({ ...job }),
+            reserveShare: async () => ({ session, job: { ...job }, created: false }),
+            completeShare,
+          },
+          jobs: { approve: vi.fn(), recoverShare, reconcileShare },
+          queue: { recoverAssignmentShare: enqueue },
+          resolveJobConfig: async () => ({ publishTarget: 'html' as const }),
+          materialize: vi.fn(),
+          publishEvent: vi.fn(),
+          checkpoint: vi.fn(),
+        } as never,
+      });
+    return { share, reconcileShare, recoverShare, enqueue, completeShare };
+  }
+
+  it('checks the manifest again when the lease ends between the check and the retry', async () => {
+    const race = createRecoveryRace(['attempt-1']);
+
+    const result = await race.share();
+
+    expect(race.reconcileShare).toHaveBeenCalledTimes(2);
+    expect(race.recoverShare.mock.calls.map(([params]) => params.missingManifestAttempt)).toEqual([
+      undefined,
+      'attempt-1',
+    ]);
+    expect(race.enqueue).toHaveBeenCalledTimes(1);
+    expect(result.session.confirmedStep).toBe('share');
+  });
+
+  it('defers without a dispatch or confirmation when every retry finds another attempt', async () => {
+    const race = createRecoveryRace(['attempt-1', 'attempt-2', 'attempt-3', 'attempt-4']);
+
+    const result = await race.share();
+
+    expect(race.recoverShare).toHaveBeenCalledTimes(3);
+    expect(race.enqueue).not.toHaveBeenCalled();
+    expect(race.completeShare).not.toHaveBeenCalled();
+    expect(result.job.state).toBe('running');
   });
 
   it('holds for manual review without dispatching when Share reconciliation finds conflicting evidence', async () => {
@@ -342,7 +417,11 @@ describe('application/share-assignment-session', () => {
           getByIdForUser: async () => ({ ...session }) as never,
           getShareJob: async () => ({ ...createJob(), state: 'running' }) as never,
           reserveShare: async () =>
-            ({ session: { ...session }, job: { ...createJob(), state: 'running' }, created: false }) as never,
+            ({
+              session: { ...session },
+              job: { ...createJob(), state: 'running' },
+              created: false,
+            }) as never,
           completeShare,
         },
         jobs: {
