@@ -331,6 +331,7 @@ html:has(.calm-shell--v2:not(.calm-shell--students)) {
     width: 44px;
     height: 44px;
     justify-content: center;
+    margin-inline: auto;
     padding: 0;
   }
 }
