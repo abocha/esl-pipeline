@@ -14,7 +14,7 @@ import {
 
 // Active sessions and jobs are selected independently. A publishing job can belong to
 // a shared session even when another unfinished session exists for the same lesson.
-function assignmentLink({ homework }: StudentLessonDto) {
+export function assignmentLink({ homework }: StudentLessonDto) {
   const { status, assignmentSessionId, transcriptResultSessionId, jobId } = homework;
   if (status === 'not_planned' && transcriptResultSessionId)
     return {
@@ -90,6 +90,7 @@ export function LessonHomeworkAction({
         href={lesson.homework.htmlUrl}
         target="_blank"
         rel="noreferrer"
+        className={className}
         aria-label={accessibleName('Open homework')}
       >
         {icon}Open homework
@@ -99,7 +100,7 @@ export function LessonHomeworkAction({
   const link = lesson && assignmentLink(lesson);
   if (link) {
     return (
-      <Link to={link.to} aria-label={accessibleName(link.label)}>
+      <Link to={link.to} className={className} aria-label={accessibleName(link.label)}>
         {lesson.homework.status === 'not_planned'
           ? !legacy && <TextQuote size={16} aria-hidden="true" />
           : icon}
@@ -109,6 +110,8 @@ export function LessonHomeworkAction({
   }
   if (lesson && !canStart(lesson)) {
     if (!followup && lesson.homework.status === 'not_started') return null;
+    // Deliberately no homework: there is no link to miss.
+    if (!followup && !legacy && lesson.homework.status === 'not_planned') return null;
     return (
       <span>
         Assignment link unavailable. <Link to="/">View assignments</Link>

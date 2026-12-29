@@ -141,6 +141,14 @@
   border-radius: var(--cs-radius-surface);
   background: var(--cs-surface);
 }
+.assignment-workflow__alert {
+  margin: 0 0 1rem;
+  color: var(--cs-error);
+}
+/* Focus lands here when the step changes; the canvas itself is not a control. */
+.assignment-workflow__canvas:focus {
+  outline: none;
+}
 .assignment-workflow__guidance {
   display: grid;
   gap: 0.8rem;
@@ -460,11 +468,6 @@
   border-radius: var(--cs-radius-surface);
   background: var(--cs-surface-muted);
 }
-.assignment-entry-step__lesson {
-  grid-template-columns: minmax(0, 1fr);
-  gap: 0.35rem;
-  overflow-wrap: anywhere;
-}
 .assignment-student-choice--open {
   grid-template-columns: minmax(0, 1fr) minmax(240px, 0.8fr);
   align-items: center;
@@ -742,16 +745,58 @@
   --cs-action: #0f766e;
   --cs-action-hover: #115e59;
   --cs-selection: #e8f5f2;
-  width: min(100%, 1120px);
+  --cs-primary: var(--cs-action);
+  --editor-selected: var(--cs-selection);
+  width: 100%;
 }
+/* One header at one height on every step, so nothing moves when the step changes. */
 .assignment-workflow--v2 .assignment-workflow__status {
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  min-height: 52px;
   margin-bottom: 14px;
+}
+.assignment-workflow--v2 .assignment-workflow__save {
+  min-width: 0;
+}
+.assignment-workflow--v2 .assignment-workflow__lesson {
+  margin-right: auto;
+  border-radius: 8px;
+  color: inherit;
+  text-decoration: none;
+}
+.assignment-workflow--v2 .assignment-workflow__lesson:hover strong {
+  color: var(--cs-action);
+}
+.assignment-entry-step--lesson {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.assignment-entry-step--lesson > * {
+  flex: 1 1 100%;
+}
+.assignment-entry-step--lesson > :is(h2, p) {
+  margin: 0;
+}
+.assignment-entry-step--lesson > h2 {
+  font-size: 1.25rem;
+}
+.assignment-entry-step--lesson > .product-button {
+  flex: none;
+}
+.assignment-entry-step--lesson > .product-button--quiet {
+  order: 1;
+  margin-left: auto;
+}
+.assignment-entry-step--lesson > .product-button:last-child:not(.product-button--quiet) {
+  order: 2;
 }
 .assignment-workflow--v2 .assignment-workflow__back-list {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin-bottom: 16px;
   color: var(--cs-action);
   font-size: 14px;
   text-decoration: none;
@@ -762,7 +807,7 @@
   border: 0;
   border-bottom: 1px solid var(--cs-border);
   border-radius: 0;
-  background: var(--cs-surface);
+  background: var(--cs-canvas);
 }
 .assignment-workflow--v2 .assignment-workflow__progress ol {
   gap: 6px;
@@ -803,9 +848,6 @@
 .assignment-workflow--v2 .assignment-workflow__footer {
   margin-top: 20px;
 }
-.assignment-workflow--v2.assignment-workflow--editing {
-  width: 100%;
-}
 .assignment-workflow--v2.assignment-workflow--editing .assignment-workflow__canvas {
   padding: 0;
 }
@@ -828,6 +870,52 @@
 @media (max-width: 620px) {
   .assignment-workflow--v2 .assignment-workflow__canvas {
     padding: 16px;
+  }
+  /* The way back and the save status share a line; the lesson takes the next one. */
+  .assignment-workflow--v2 .assignment-workflow__status {
+    flex-direction: row;
+    align-items: center;
+  }
+  .assignment-workflow--v2 .assignment-workflow__back-list {
+    margin-right: auto;
+  }
+  .assignment-workflow--v2
+    .assignment-workflow__status
+    > :not(.assignment-workflow__back-list, .assignment-workflow__save) {
+    flex-basis: 100%;
+    order: 1;
+  }
+}
+/* The source stays beside its text instead of pushing it down the page. */
+@media (min-width: 1200px) {
+  .assignment-workflow--v2 .assignment-step--source:has(> .assignment-source-pane) {
+    grid-template-columns: minmax(240px, 24%) minmax(0, 1fr);
+    align-items: start;
+    column-gap: 32px;
+  }
+  .assignment-workflow--v2 .assignment-step--source > .lesson-source-header {
+    grid-column: 1 / -1;
+  }
+  .assignment-workflow--v2
+    .assignment-step--source:has(> .assignment-source-pane)
+    .assignment-source-choice__options {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .assignment-workflow--v2 .assignment-source-pane--manual .product-button {
+    justify-self: start;
+  }
+  .assignment-workflow--v2 .lesson-source-body:has(> .lesson-source-transcript) {
+    display: grid;
+    grid-template-columns: minmax(240px, 24%) minmax(0, 1fr);
+    align-items: start;
+    gap: 32px;
+  }
+  .assignment-workflow--v2 .lesson-source-transcript {
+    padding-top: 0;
+    border-top: 0;
+  }
+  .assignment-workflow--v2 .lesson-source-transcript textarea {
+    min-height: max(240px, calc(100vh - 560px));
   }
 }
 

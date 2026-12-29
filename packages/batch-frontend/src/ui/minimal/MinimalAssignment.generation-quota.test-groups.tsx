@@ -40,8 +40,8 @@ export function registerGenerationDefaultsTests() {
         const user = createMinimalUser();
         vi.mocked(api.generateDraft).mockImplementationOnce(() => new Promise(() => {}));
         const first = await renderResumedAssignment();
-        await user.click(screen.getByRole('button', { name: 'Сгенерировать' }));
-        await screen.findByText('Обычно занимает 1–3 минуты');
+        await user.click(screen.getByRole('button', { name: 'Generate' }));
+        await screen.findByText('Usually takes 1–3 minutes');
         const runId = vi.mocked(api.generateDraft).mock.calls[0]![0].runId;
         expect(location.search).toContain('sessionId=session-resumed');
         first.unmount();
@@ -59,7 +59,7 @@ export function registerGenerationDefaultsTests() {
             },
           });
         renderMinimalAssignment();
-        await screen.findByText('Дольше обычного. Генерация продолжается');
+        await screen.findByText('Taking longer than usual. Still generating');
         expect(api.fetchDraftGenerationStatus).toHaveBeenCalledWith(runId, 'pkg-1');
         expect(screen.getByRole('timer').textContent).toMatch(/^3:1[0-4]$/);
         await screen.findByText('Recovered draft', {}, { timeout: 7000 });
@@ -92,7 +92,7 @@ export function registerGenerationDefaultsTests() {
         });
         try {
           renderMinimalAssignment();
-          await screen.findByText('Дольше обычного. Генерация продолжается');
+          await screen.findByText('Taking longer than usual. Still generating');
           expect(api.fetchDraftGenerationStatus).toHaveBeenCalledWith(
             'pending-replacement',
             'pkg-1',
@@ -116,11 +116,11 @@ export function registerGenerationDefaultsTests() {
       expect(screen.queryByText(/RPM:/i)).toBeNull();
       expect(screen.queryByText(/TPM:/i)).toBeNull();
       expect(screen.queryByText(/RPD:/i)).toBeNull();
-      expect(screen.getByRole('button', { name: /^Сгенерировать$/i }).className).toContain(
+      expect(screen.getByRole('button', { name: /^Generate$/i }).className).toContain(
         'minimal-secondary',
       );
 
-      await user.click(screen.getByRole('button', { name: /^Сгенерировать$/i }));
+      await user.click(screen.getByRole('button', { name: /^Generate$/i }));
 
       await waitFor(() => {
         expect(api.generateDraft).toHaveBeenCalledWith({
@@ -141,7 +141,7 @@ export function registerGenerationDefaultsTests() {
         const user = createMinimalUser();
         renderMinimalAssignment();
 
-        expect(screen.queryByRole('button', { name: /^Сгенерировать$/i })).toBeNull();
+        expect(screen.queryByRole('button', { name: /^Generate$/i })).toBeNull();
 
         await preparePromptReady(user);
 
@@ -156,7 +156,7 @@ export function registerGenerationDefaultsTests() {
         const user = createMinimalUser();
         await renderGenerationReadyAssignment();
 
-        await user.click(screen.getByRole('button', { name: /^Сгенерировать$/i }));
+        await user.click(screen.getByRole('button', { name: /^Generate$/i }));
 
         await waitFor(() => {
           expect(api.generateDraft).toHaveBeenCalledWith({
@@ -320,7 +320,7 @@ export function registerGenerationThrottleTests() {
           await renderResumedAssignment();
 
           const generateDraftButton = screen.getByRole('button', {
-            name: /^Сгенерировать$/i,
+            name: /^Generate$/i,
           });
           await user.click(generateDraftButton);
 
@@ -330,7 +330,7 @@ export function registerGenerationThrottleTests() {
           expect(
             (
               screen.getByRole('button', {
-                name: /^Сгенерировать$/i,
+                name: /^Generate$/i,
               }) as HTMLButtonElement
             ).disabled,
           ).toBe(true);
@@ -344,7 +344,7 @@ export function registerGenerationThrottleTests() {
             expect(
               (
                 screen.getByRole('button', {
-                  name: /^Сгенерировать$/i,
+                  name: /^Generate$/i,
                 }) as HTMLButtonElement
               ).disabled,
             ).toBe(false);
@@ -371,7 +371,7 @@ export function registerGenerationThrottleTests() {
         );
 
         await renderGenerationReadyAssignment();
-        await user.click(screen.getByRole('button', { name: /^Сгенерировать$/i }));
+        await user.click(screen.getByRole('button', { name: /^Generate$/i }));
 
         await waitFor(() => {
           expect(api.generateDraft).toHaveBeenCalledWith({
@@ -417,7 +417,7 @@ export function registerGenerationThrottleTests() {
 
         await user.click(screen.getByRole('button', { name: /^Step 4Create$/i }));
         const generateDraftButton = await screen.findByRole('button', {
-          name: /^Сгенерировать$/i,
+          name: /^Generate$/i,
         });
         await waitFor(() => {
           expect((generateDraftButton as HTMLButtonElement).disabled).toBe(false);
@@ -465,7 +465,7 @@ export function registerGenerationThrottleTests() {
 
         await renderResumedAssignment();
 
-        await user.click(screen.getByRole('button', { name: /^Сгенерировать$/i }));
+        await user.click(screen.getByRole('button', { name: /^Generate$/i }));
         await waitFor(() => {
           expect(api.generateDraft).toHaveBeenCalledWith({
             promptPackageId: 'pkg-1',

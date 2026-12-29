@@ -5,7 +5,7 @@ html:has(.business-dashboard-page) {
   color: var(--app-ink);
   font-size: var(--cs-text-support);
   line-height: 1.5;
-  max-width: 1120px;
+  max-width: var(--cs-page);
   margin: 0 auto;
 }
 .business-dashboard-header {
@@ -693,4 +693,19 @@ html:has(.business-dashboard-page) {
 .business-info-tooltip[data-pinned="true"] {
   opacity: 1;
   visibility: visible;
+}
+
+/* V2 schedule, on Your day and in Business: lines separate days; headings and space separate the rest. */
+.calm-shell--v2 .business-agenda ~ :is(.business-followups, .business-disclosure),
+.calm-shell--v2 :is(.business-agenda, .business-agenda ~ .business-followups) .lesson-row {
+  border: 0;
+}
+.calm-shell--v2 .business-agenda ~ .business-followups {
+  padding-top: 12px;
+}
+.calm-shell--v2 .business-agenda ~ .business-disclosure {
+  padding-top: 0;
+}
+.calm-shell--v2 .business-agenda ~ .business-disclosure + .business-disclosure {
+  margin-top: -14px;
 }

@@ -59,6 +59,8 @@ const go = (to: string | number) =>
     await (typeof to === 'number' ? router.navigate(to) : router.navigate(to));
   });
 
+const chooseSource = /^Use an existing transcript/;
+
 describe('V2 assignment entry in the browser router', () => {
   beforeEach(() => {
     setupMinimalAssignmentTest();
@@ -71,13 +73,13 @@ describe('V2 assignment entry in the browser router', () => {
   });
 
   it.each([
-    ['lesson', linked],
-    ['student', '/?studentId=student-alex'],
-  ])('reopens the saved session after a refresh from a %s link', async (_, path) => {
+    ['lesson', linked, chooseSource],
+    ['student', '/?studentId=student-alex', 'Continue'],
+  ])('reopens the saved session after a refresh from a %s link', async (_, path, start) => {
     history.replaceState(null, '', path);
     load();
     const user = createMinimalUser();
-    await user.click(await screen.findByRole('button', { name: 'Continue' }));
+    await user.click(await screen.findByRole('button', { name: start }));
     await waitFor(() => expect(location.search).toBe('?sessionId=session-1'));
 
     reload();
@@ -93,7 +95,7 @@ describe('V2 assignment entry in the browser router', () => {
     await screen.findByRole('button', { name: 'Start new assignment' });
     await go(linked);
     const user = createMinimalUser();
-    await user.click(await screen.findByRole('button', { name: 'Continue' }));
+    await user.click(await screen.findByRole('button', { name: chooseSource }));
     await waitFor(() => expect(location.search).toBe('?sessionId=session-1'));
     expect(history.state).toMatchObject({ idx: 1 });
 
@@ -114,26 +116,25 @@ describe('V2 assignment entry in the browser router', () => {
       new Error('Lost response'),
     );
     const user = createMinimalUser();
-    await user.click(await screen.findByRole('button', { name: 'Continue' }));
+    await user.click(await screen.findByRole('button', { name: chooseSource }));
     await screen.findByText(/Could not confirm that the assignment was saved/);
 
     const prompt = vi.mocked(globalThis.confirm).mockReturnValue(false);
-    await user.click(screen.getByRole('link', { name: 'Change choice' }));
+    await user.click(screen.getByRole('button', { name: 'Student' }));
     await waitFor(() => expect(prompt).toHaveBeenCalledTimes(1));
     expect(prompt).toHaveBeenLastCalledWith(expect.stringContaining('may already be saved'));
     await go(-1);
     await waitFor(() => expect(prompt).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(location.search).toContain('lessonId=lesson-2'));
-    expect(screen.getByText(lesson.title!)).toBeTruthy();
+    expect(screen.getByText(new RegExp(lesson.title!))).toBeTruthy();
 
     prompt.mockReturnValue(true);
-    await user.click(screen.getByRole('link', { name: 'Change choice' }));
-    await user.click(await screen.findByRole('button', { name: 'Start new assignment' }));
-    expect(location.pathname + location.search).toBe('/assignments/new');
+    await user.click(screen.getByRole('button', { name: 'Student' }));
     await user.selectOptions(
       await screen.findByRole('combobox', { name: 'Choose learner' }),
       'student-alex',
     );
+    expect(location.pathname + location.search).toBe('/assignments/new');
     await user.click(screen.getByRole('button', { name: 'Continue' }));
     await waitFor(() => expect(api.confirmStudentAssignmentSession).toHaveBeenCalledTimes(2));
     const [first, second] = vi.mocked(api.confirmStudentAssignmentSession).mock.calls;
@@ -153,7 +154,7 @@ describe('V2 assignment entry in the browser router', () => {
       return save(request);
     });
     const user = createMinimalUser();
-    await user.click(await screen.findByRole('button', { name: 'Continue' }));
+    await user.click(await screen.findByRole('button', { name: chooseSource }));
     await screen.findByText('Saving…');
     await go('/assignments/new');
     await screen.findByRole('button', { name: 'Start new assignment' });

@@ -65,6 +65,7 @@ import {
   type AssignmentEntrySummary,
 } from '../assignments/steps/AssignmentEntryStep';
 import { CreateAssignmentStep } from '../assignments/steps/CreateAssignmentStep';
+import type { LessonSourceMode } from '../assignments/steps/LessonSourceChoice';
 import { LessonSourceStep } from '../assignments/steps/LessonSourceStep';
 import { ReviewShareStep } from '../assignments/steps/ReviewShareStep';
 import { TeachingContextStep } from '../assignments/steps/TeachingContextStep';
@@ -397,6 +398,7 @@ export const MinimalAssignment: React.FC = () => {
     null,
   );
   const [scheduleSurfaceError, setScheduleSurfaceError] = useState<string | null>(null);
+  const [scheduleRefresh, setScheduleRefresh] = useState(0);
   const [lessonRetry, setLessonRetry] = useState(0);
   const [exactLinkedLesson, setExactLinkedLesson] = useState<{
     studentId: string;
@@ -433,6 +435,7 @@ export const MinimalAssignment: React.FC = () => {
     scheduleFollowupContext.startNew ? 'new' : 'choice',
   );
   const [entrySummary, setEntrySummary] = useState<AssignmentEntrySummary | null>(null);
+  const [sourceStart, setSourceStart] = useState<{ mode: LessonSourceMode } | null>(null);
   const [reviewedTranscript, setReviewedTranscript] = useState<{
     request: FinishTranscriptAssignmentSessionRequest;
     text: string;
@@ -622,13 +625,16 @@ export const MinimalAssignment: React.FC = () => {
   }, [fallbackTemplateId, operatorSelectedTemplateId, promptOptions]);
 
   const resetJobShell = useCallback(() => {
-    clearAssignmentResumeQuery();
+    // Adding a source keeps the saved assignment, so a refresh must still reopen it.
+    const sessionId = studioV2 ? activeAssignmentSessionRef.current?.id : undefined;
+    if (sessionId) writeResumeTargetToQuery({ sessionId });
+    else clearAssignmentResumeQuery();
     setTeacherNotes('');
     setMaterial(emptyAssignmentMaterial());
     setMaterialAttempted(false);
     setJobStatusState(null);
     setRerunTargetPronunciationMode(null);
-  }, [setJobStatusState]);
+  }, [setJobStatusState, studioV2]);
 
   const source = useMinimalAssignmentSourceController({
     configuredSttProviders: jobOptions?.sttProviders,
@@ -1383,7 +1389,11 @@ export const MinimalAssignment: React.FC = () => {
   }, [resetForNewAssignment, studioV2, replaceEntryContext]);
 
   const commitNewAssignment = useCallback(
-    async (studentId: string, displayed?: { lesson: ScheduleLesson; ended: boolean }) => {
+    async (
+      studentId: string,
+      displayed?: { lesson: ScheduleLesson; ended: boolean },
+      sourceMode?: LessonSourceMode,
+    ) => {
       const learner = source.studentOptions.find((student) => student.id === studentId);
       if (!learner || startingAssignmentRef.current) return;
       startingAssignmentRef.current = true;
@@ -1456,11 +1466,24 @@ export const MinimalAssignment: React.FC = () => {
         // The tutor may have left while this was saving. Do not rewrite the next page's URL.
         if (!mountedRef.current) return;
         if (!setActiveAssignmentSession(created)) return;
+        if (linkedLessonId) {
+          // This start may have completed the lesson. Drop what was loaded before it and read again.
+          setScheduleSurface(null);
+          setScheduleRefresh((count) => count + 1);
+          void getStudentLesson(studentId, linkedLessonId)
+            .then((lesson) =>
+              setExactLinkedLesson((shown) =>
+                shown?.lesson?.id === lesson.id ? { studentId, lesson } : shown,
+              ),
+            )
+            .catch(() => {});
+        }
         if (studioV2) replaceEntryQueryWithSession(created.id);
         else clearAssignmentResumeQuery();
         setEntrySummary({ learnerName: learner.name, state: 'unfinished', origin: 'new' });
         setEntryView('summary');
         setActiveStep('source');
+        setSourceStart(sourceMode ? { mode: sourceMode } : null);
         setAssignmentSaveState('saved');
         setAssignmentRecoveryError(null);
       } catch (error) {
@@ -1484,7 +1507,7 @@ export const MinimalAssignment: React.FC = () => {
         setAssignmentSaveState('error');
         if (studioV2)
           setAssignmentRecoveryError(
-            'Could not confirm that the assignment was saved. Continue to try again, or check recent work before starting another.',
+            'Could not confirm that the assignment was saved. Try again, or check recent work before starting another.',
           );
       } finally {
         startingAssignmentRef.current = false;
@@ -1863,6 +1886,7 @@ export const MinimalAssignment: React.FC = () => {
     void loadStudentOptions();
   }, [loadJobOptions, loadPromptOptions, loadStudentOptions]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a confirmed start asks for a fresh schedule.
   useEffect(() => {
     const studentId = source.selectedStudentId.trim();
     if (!studentId) {
@@ -1892,7 +1916,7 @@ export const MinimalAssignment: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [source.selectedStudentId, timezone, reconcileTimezone]);
+  }, [source.selectedStudentId, timezone, reconcileTimezone, scheduleRefresh]);
 
   useEffect(() => {
     if (!jobStatus?.jobId || !isActivelyProcessingJobState(jobStatus.state)) return;
@@ -2214,6 +2238,7 @@ export const MinimalAssignment: React.FC = () => {
     activeAssignmentSession?.confirmed.create,
     authoring.draft,
     authoring.draftDirty,
+    jobStatus?.state === 'succeeded' ? jobStatus.assignmentArtifact : null,
   );
   correctionModeRef.current = correctionMode;
   const hasAssignmentContent = authoring.draftText.trim().length > 0;
@@ -2343,6 +2368,23 @@ export const MinimalAssignment: React.FC = () => {
     [authoring, assignmentWorkingArtifacts],
   );
   const activeStepIndex = FOCUSED_STEP_ORDER.indexOf(activeStep);
+  // Review opens on the student page itself. Sharing still requires that exact page to be shown.
+  const previewOnReview =
+    studioV2 &&
+    activeStep === 'review' &&
+    !noHomework &&
+    !historicalReadOnly &&
+    authoring.draftValid &&
+    hasAssignmentContent &&
+    !authoring.draftDirty &&
+    !authoring.savingDraft &&
+    !authoring.previewReadyForCurrentDraft &&
+    !authoring.previewing &&
+    !authoring.previewError;
+  const previewDraft = authoring.previewDraft;
+  useEffect(() => {
+    if (previewOnReview) void previewDraft();
+  }, [previewOnReview, previewDraft]);
   const [preparingHomework, setPreparingHomework] = useState(false);
   const authoringOperationBusy =
     preparingHomework || authoring.promptLoading || authoring.generatingDraft;
@@ -3051,6 +3093,11 @@ export const MinimalAssignment: React.FC = () => {
     setActiveStep('assignment');
   }, [completedReferenceMode, validPublicationParent]);
 
+  const reviewCorrection = async () => {
+    const saved = await authoring.flushDraftAutosave();
+    if (authoring.isCurrentDraftSaved(saved ?? authoring.draft)) setActiveStep('review');
+  };
+
   const handleRetryPublication = useCallback(async () => {
     const current = activeAssignmentSessionRef.current;
     const retryHydration = hydrationIdRef.current;
@@ -3265,6 +3312,22 @@ export const MinimalAssignment: React.FC = () => {
     transcriptRecoveryConflict,
   ]);
   useAssignmentNavigationGuard(flushAssignmentRecoveryForNavigation);
+  const chooseAnotherStudent = async () => {
+    if (startingAssignmentRef.current || !(await flushAssignmentRecoveryForNavigation())) return;
+    // An unsettled start may have saved work that the loaded list does not show yet.
+    if (studentConfirmationRequestRef.current) void resumeLoadResumeJobs();
+    resetForNewAssignment('');
+    replaceEntryContext();
+    setAssignmentSaveState('idle');
+    setAssignmentRecoveryError(null);
+    setEntryView('new');
+  };
+  const leaveLessonEntry = () => {
+    if (startingAssignmentRef.current) return;
+    // Back to where the lesson was opened. Only a directly opened link has nowhere to return to.
+    if (window.history.state?.idx > 0) window.history.back();
+    else void chooseAnotherStudent();
+  };
 
   useEffect(() => {
     const handleFocus = () => {
@@ -3564,6 +3627,15 @@ export const MinimalAssignment: React.FC = () => {
   const reviewStage = workflowStages[4] ?? assignmentStage;
   const advancedStage = workflowStages[5] ?? reviewStage;
 
+  // A lesson already answers the Student step, so its link opens at the lesson source.
+  const startsFromLesson =
+    activeStep === 'student' &&
+    entryView === 'new' &&
+    scheduleFollowupContext.hasLesson &&
+    Boolean(linkedLesson) &&
+    (linkedLesson?.homework.status === 'not_started' ||
+      Boolean(studentConfirmationRequestRef.current));
+
   if (resume.initialResumePending) return <PageLoading label="Opening assignment" />;
 
   if (studioV2 && resume.initialResumeFailed) {
@@ -3587,18 +3659,28 @@ export const MinimalAssignment: React.FC = () => {
         editorActive={
           activeStep === 'assignment' && hasAssignmentContent && Boolean(authoring.structuredDraft)
         }
-        steps={focusedWorkflowSteps}
-        activeStep={activeStep}
+        steps={
+          startsFromLesson
+            ? focusedWorkflowSteps.map((step) =>
+                step.id === 'student' ? { ...step, status: 'complete' as const } : step,
+              )
+            : focusedWorkflowSteps
+        }
+        activeStep={startsFromLesson ? 'source' : activeStep}
         highestAvailableStep={
           [...focusedWorkflowSteps].reverse().find((step) => step.status !== 'locked')?.id ??
           'student'
         }
         saveState={
-          assignmentSaveState === 'idle' &&
-          activeStep === 'student' &&
-          !hasStartedFlow &&
-          !activeAssignmentSession &&
-          !assignmentSessionUserEditedRef.current
+          (assignmentSaveState === 'idle' &&
+            activeStep === 'student' &&
+            !hasStartedFlow &&
+            !activeAssignmentSession &&
+            !assignmentSessionUserEditedRef.current) ||
+          // The run is kept on the server, so there is nothing unsaved to warn about.
+          (studioV2 &&
+            authoring.generatingDraft &&
+            (assignmentSaveState === 'idle' || assignmentSaveState === 'saved'))
             ? null
             : assignmentSaveState === 'saved' && assignmentDebouncedRecoveryPending
               ? 'idle'
@@ -3616,11 +3698,26 @@ export const MinimalAssignment: React.FC = () => {
             : undefined
         }
         studentName={
-          studioV2 && activeStep === 'student' && !hasStartedFlow ? null : selectedStudentName
+          studioV2 && activeStep === 'student' && !hasStartedFlow && !linkedLesson
+            ? null
+            : selectedStudentName
         }
         lessonOnly={noHomework}
-        onStepRequest={handleFocusedStepRequest}
-        onBack={handleFocusedBack}
+        lesson={
+          linkedLesson?.id === linkedLessonId &&
+          linkedLesson?.studentId === source.selectedStudentId
+            ? linkedLesson
+            : undefined
+        }
+        timezone={timezone}
+        onStepRequest={
+          startsFromLesson
+            ? (step) => {
+                if (step === 'student') void chooseAnotherStudent();
+              }
+            : handleFocusedStepRequest
+        }
+        onBack={startsFromLesson ? leaveLessonEntry : handleFocusedBack}
         {...(activeStep === 'review' ||
         activeStep === 'student' ||
         completedReferenceMode ||
@@ -3700,7 +3797,9 @@ export const MinimalAssignment: React.FC = () => {
       >
         {chargeReview}
         {activeStep === 'student' && assignmentRecoveryError ? (
-          <p role="alert">{assignmentRecoveryError}</p>
+          <p role="alert" className="assignment-workflow__alert">
+            {assignmentRecoveryError}
+          </p>
         ) : null}
         <div
           className="assignment-workflow__step-mount"
@@ -3729,6 +3828,7 @@ export const MinimalAssignment: React.FC = () => {
                     studentId: scheduleFollowupContext.studentId,
                     lessonId: scheduleFollowupContext.lessonId,
                     lesson: linkedLesson,
+                    lessonInHeader: true,
                     retrying: Boolean(studentConfirmationRequestRef.current),
                     loading: !exactLinkedLesson && !linkedLesson,
                     onRetry: () => setLessonRetry((count) => count + 1),
@@ -3744,8 +3844,8 @@ export const MinimalAssignment: React.FC = () => {
             onEnterNew={() => setEntryView('new')}
             onChangeChoice={() => {
               if (scheduleFollowupContext.startNew) replaceEntryContext();
-              // An unsettled start may have saved work that the loaded list does not show yet.
-              if (studioV2 && studentConfirmationRequestRef.current) void resume.loadResumeJobs();
+              // A start left unsettled may have finished since the list was loaded.
+              if (studioV2) void resume.loadResumeJobs();
               setEntryView('choice');
             }}
             onSelectRecent={resume.setSelectedResumeJobId}
@@ -3757,8 +3857,8 @@ export const MinimalAssignment: React.FC = () => {
               handleStudentSelectionChange(id);
             }}
             onRetryLearners={() => void loadStudentOptions()}
-            onStartNew={(displayed) =>
-              void commitNewAssignment(source.selectedStudentId, displayed)
+            onStartNew={(displayed, sourceMode) =>
+              void commitNewAssignment(source.selectedStudentId, displayed, sourceMode)
             }
             onChangeAssignment={handleStartNewAssignmentWithSessionReset}
           />
@@ -3772,10 +3872,11 @@ export const MinimalAssignment: React.FC = () => {
         >
           <LessonSourceStep
             studentSelected={Boolean(source.selectedStudentId)}
+            start={sourceStart}
             manualSaving={source.manualTranscriptSaving}
             manualError={source.manualTranscriptError}
             transcriptReady={transcriptReady}
-            lessonSummary={lessonSummary}
+            lessonSummary={studioV2 && linkedLesson ? undefined : lessonSummary}
             manualSource={source.recording?.source === 'manual_transcript'}
             uploading={source.uploading}
             sourcePrepared={Boolean(source.recording || source.transcript)}
@@ -3936,8 +4037,16 @@ export const MinimalAssignment: React.FC = () => {
         >
           <CreateAssignmentStep>
             <AssignmentStageSection
-              onEditorContinue={completedReferenceMode ? undefined : handleFocusedContinue}
-              editorContinueDisabled={continueDisabled}
+              onEditorContinue={
+                !completedReferenceMode
+                  ? handleFocusedContinue
+                  : studioV2 && correctionMode
+                    ? () => void reviewCorrection()
+                    : undefined
+              }
+              editorContinueDisabled={
+                completedReferenceMode ? !authoring.draftValid : continueDisabled
+              }
               editorSessionKey={authoring.editorSessionKey}
               editorValidationContext={authoring.editorValidationContext}
               savingDraft={authoring.savingDraft}
@@ -4048,6 +4157,12 @@ export const MinimalAssignment: React.FC = () => {
                 }
                 jobReady={Boolean(jobReady)}
                 publishUrl={publishUrl}
+                studentName={selectedStudentName}
+                lessonPath={
+                  linkedLesson && linkedLesson.id === linkedLessonId
+                    ? `/students/${encodeURIComponent(linkedLesson.studentId)}/schedule#lesson-${encodeURIComponent(linkedLesson.id)}`
+                    : undefined
+                }
                 onCopyPublishedUrl={(url) => void navigator.clipboard?.writeText(url)}
                 historicalReadOnly={historicalReadOnly}
                 completedReferenceMode={completedReferenceMode}

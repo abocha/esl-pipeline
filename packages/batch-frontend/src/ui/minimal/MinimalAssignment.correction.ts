@@ -60,8 +60,15 @@ export function hasSavedUnpublishedDraft(
     | null
     | undefined,
   draftDirty: boolean,
+  publishedArtifact?: JobStatus['assignmentArtifact'],
 ): boolean {
   if (!confirmedCreate || !draft || draftDirty) return false;
+  // A published correction leaves the confirmed version as it was; its own job names what is live.
+  if (
+    publishedArtifact?.contentHash === draft.contentHash &&
+    publishedArtifact.workingVersion === draft.workingVersion
+  )
+    return false;
   return (
     confirmedCreate.draftId === draft.id &&
     (confirmedCreate.draftWorkingVersion !== draft.workingVersion ||

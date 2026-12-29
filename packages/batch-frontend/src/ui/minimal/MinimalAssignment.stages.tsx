@@ -34,8 +34,11 @@ import type {
   StudentOption,
 } from '../../utils/api';
 import { getRecordingProductLabel } from '../../utils/recording-state';
+import { HomeworkDelivery, HomeworkNextSteps } from '../assignments/HomeworkDelivery';
 import { DropZone } from '../shared/DropZone';
 import { UploadProgress } from '../shared/UploadProgress';
+import { useStudioV2 } from '../studio-v2/StudioV2Context';
+import { LoadingPlaceholder } from '../system/LoadingPlaceholder';
 import { ProductButton } from '../system/ProductButton';
 import { AssignmentEditor } from './AssignmentEditor';
 import { AssignmentMaterialForm } from './AssignmentMaterialForm';
@@ -363,6 +366,9 @@ interface ReviewStageSectionProps {
   onCheckPublication?: () => void;
   onExitCorrection?: () => void;
   onPublishCorrection?: () => void;
+  studentName?: string | null;
+  /** The lesson this homework belongs to, when it has one. */
+  lessonPath?: string;
 }
 
 function formatWorkflowStageStatusLabel(status: WorkflowStageStatus): string {
@@ -834,8 +840,12 @@ export function SourceStageSection({
               }
             >
               <DropZone
-                title={replacingAudio ? 'Drop replacement audio' : 'Drop audio file'}
-                hint="Single supported recording file"
+                title={
+                  replacingAudio
+                    ? 'Drop replacement audio or click to choose'
+                    : 'Drop audio file or click to choose'
+                }
+                hint="One audio or video file"
                 accept={recordingFileAccept}
                 multiple={false}
                 disabled={readOnly || uploading || !selectedStudentId}
@@ -1328,6 +1338,7 @@ export function AssignmentStageSection({
 }: AssignmentStageSectionProps) {
   const assignmentBusy = promptLoading || generatingDraft;
   const hasDraft = draftText.trim().length > 0;
+  const studioV2 = useStudioV2();
   const canGenerateAssignment =
     transcriptReady &&
     promptOptionsReady &&
@@ -1352,7 +1363,7 @@ export function AssignmentStageSection({
         }}
         disabled={!canGenerateAssignment}
       >
-        {assignmentBusy ? 'Генерация идёт…' : 'Сгенерировать'}
+        {assignmentBusy ? 'Generating…' : studioV2 ? 'Generate again' : 'Generate'}
       </button>
     ) : null;
   return (
@@ -1411,7 +1422,7 @@ export function AssignmentStageSection({
                 disabled={!canGenerateAssignment}
                 aria-busy={assignmentBusy || undefined}
               >
-                {assignmentBusy ? 'Генерация идёт…' : 'Сгенерировать'}
+                {assignmentBusy ? 'Generating…' : 'Generate'}
               </button>
             </div>
           ) : null}
@@ -1465,11 +1476,13 @@ export function AssignmentStageSection({
                       ? 'Conflict · local edits not saved'
                       : savingDraft
                         ? 'Saving…'
-                        : draftDirty
-                          ? draftError
-                            ? 'Changes not saved · retry available'
-                            : 'Changes not saved yet'
-                          : 'All changes saved'
+                        : studioV2 && assignmentBusy
+                          ? ''
+                          : draftDirty
+                            ? draftError
+                              ? 'Changes not saved · retry available'
+                              : 'Changes not saved yet'
+                            : 'All changes saved'
                 }
               />
               {draftDirty && draftError && !draftConflict && onRetrySave && (
@@ -1552,7 +1565,10 @@ export function ReviewStageSection({
   onExitCorrection,
   onPublishCorrection,
   onCopyPublishedUrl,
+  studentName,
+  lessonPath,
 }: ReviewStageSectionProps) {
+  const studioV2 = useStudioV2();
   const jobState = currentJobStatus?.state ?? null;
   const hasPublishedArtifact = jobState === 'succeeded' && Boolean(publishUrl?.trim());
   const isPublishing = jobState === 'queued' || jobState === 'running';
@@ -1569,83 +1585,173 @@ export function ReviewStageSection({
           ? 'Preview before you share'
           : 'Assignment preview';
 
-  return (
-    <StageSection
-      stage={stage}
-      sectionRef={sectionRef}
-      headingRef={headingRef}
-      actions={
+  const actions = (
+    <>
+      {completedReferenceMode && !correctionMode && correctionAvailable ? (
+        <button
+          type="button"
+          className="minimal-secondary"
+          onClick={onEnterCorrection}
+          disabled={!onEnterCorrection}
+        >
+          Correct published assignment
+        </button>
+      ) : null}
+      {onCheckPublication ? (
+        <button type="button" className="minimal-primary" onClick={onCheckPublication}>
+          Check publication status
+        </button>
+      ) : null}
+      {completedReferenceMode && !correctionMode && publicationRecoveryAvailable ? (
+        <button
+          type="button"
+          className="minimal-primary"
+          onClick={onRetryPublication}
+          disabled={!onRetryPublication || publishing}
+        >
+          {publishing ? 'Retrying publication...' : 'Retry publication'}
+        </button>
+      ) : null}
+      {correctionMode ? (
         <>
-          {completedReferenceMode && !correctionMode && correctionAvailable ? (
-            <button
-              type="button"
-              className="minimal-secondary"
-              onClick={onEnterCorrection}
-              disabled={!onEnterCorrection}
-            >
-              Correct published assignment
-            </button>
-          ) : null}
-          {onCheckPublication ? (
-            <button type="button" className="minimal-primary" onClick={onCheckPublication}>
-              Check publication status
-            </button>
-          ) : null}
-          {completedReferenceMode && !correctionMode && publicationRecoveryAvailable ? (
-            <button
-              type="button"
-              className="minimal-primary"
-              onClick={onRetryPublication}
-              disabled={!onRetryPublication || publishing}
-            >
-              {publishing ? 'Retrying publication...' : 'Retry publication'}
-            </button>
-          ) : null}
-          {correctionMode ? (
-            <>
-              <button
-                type="button"
-                className="minimal-primary"
-                onClick={onPublishCorrection}
-                disabled={!correctionCanPublish}
-              >
-                {correctionPublishing
-                  ? 'Publishing corrected version...'
-                  : 'Publish corrected version'}
-              </button>
-              <button type="button" className="minimal-secondary" onClick={onExitCorrection}>
-                Exit correction mode
-              </button>
-            </>
-          ) : null}
-          {shareAvailable && !completedReferenceMode && !jobReady ? (
-            <button
-              type="button"
-              className={`${previewReadyForCurrentDraft ? 'minimal-primary' : 'minimal-secondary'}${
-                stage.status === 'current' && previewReadyForCurrentDraft
-                  ? ' minimal-guided-button'
-                  : ''
-              }`}
-              onClick={onPublish}
-              disabled={!canPublishWithPreview || publishing}
-            >
-              {publishing ? 'Sharing...' : 'Share assignment'}
-            </button>
-          ) : null}
-          {isPublishing ? (
-            <ProductButton
-              type="button"
-              variant="secondary"
-              onClick={onCancelJob}
-              disabled={!cancelEnabled}
-              busy={actionBusy === 'cancel'}
-            >
-              {actionBusy === 'cancel' ? 'Cancelling...' : 'Cancel'}
-            </ProductButton>
-          ) : null}
+          <button
+            type="button"
+            className="minimal-primary"
+            onClick={onPublishCorrection}
+            disabled={!correctionCanPublish}
+          >
+            {correctionPublishing ? 'Publishing corrected version...' : 'Publish corrected version'}
+          </button>
+          <button type="button" className="minimal-secondary" onClick={onExitCorrection}>
+            Exit correction mode
+          </button>
         </>
-      }
-    >
+      ) : null}
+      {shareAvailable && !completedReferenceMode && !jobReady ? (
+        <button
+          type="button"
+          className={`${previewReadyForCurrentDraft ? 'minimal-primary' : 'minimal-secondary'}${
+            stage.status === 'current' && previewReadyForCurrentDraft
+              ? ' minimal-guided-button'
+              : ''
+          }`}
+          onClick={onPublish}
+          disabled={!canPublishWithPreview || publishing}
+        >
+          {publishing ? 'Sharing...' : 'Share assignment'}
+        </button>
+      ) : null}
+      {isPublishing && !studioV2 ? (
+        <ProductButton
+          type="button"
+          variant="secondary"
+          onClick={onCancelJob}
+          disabled={!cancelEnabled}
+          busy={actionBusy === 'cancel'}
+        >
+          {actionBusy === 'cancel' ? 'Cancelling...' : 'Cancel'}
+        </ProductButton>
+      ) : null}
+    </>
+  );
+
+  if (studioV2 && !historicalReadOnly) {
+    const student = studentName?.trim() || 'your student';
+    const sending = isPublishing || (publishing && !jobReady);
+    return (
+      <StageSection stage={stage} sectionRef={sectionRef} headingRef={headingRef} actions={actions}>
+        <div className="assignment-review">
+          {[previewError, publishError, correctionError, jobFailureReason]
+            .filter(Boolean)
+            .map((message) => (
+              <p key={message} className="minimal-error" role="alert">
+                {message}
+              </p>
+            ))}
+          {jobFailureReason ? (
+            <HomeworkNextSteps lessonPath={lessonPath} />
+          ) : jobActionFeedback ? (
+            <p className="minimal-success" role="status">
+              {jobActionFeedback}
+            </p>
+          ) : null}
+          {publicationNeedsAttention ? (
+            <p className="minimal-error" role="alert">
+              Publication completed but the shared handout link is unavailable. Contact support.
+            </p>
+          ) : null}
+          {sending ? (
+            <HomeworkDelivery
+              title={`Preparing homework for ${student}…`}
+              note={
+                isPublishing
+                  ? 'You can leave this page. The lesson will show the homework when it is ready.'
+                  : undefined
+              }
+              lessonPath={lessonPath}
+              onCancel={isPublishing ? onCancelJob : undefined}
+              cancelEnabled={cancelEnabled}
+              cancelling={actionBusy === 'cancel'}
+              cancelWarning={
+                currentJobStatus?.sourceJobId
+                  ? 'Cancel this update? The previous version stays available.'
+                  : `Cancel sharing? This assignment cannot be shared again.${lessonPath ? ' New homework for the lesson will need a different recording or transcript.' : ''}`
+              }
+            />
+          ) : hasPublishedArtifact ? (
+            <HomeworkDelivery
+              url={publishUrl}
+              outdated={correctionMode || savedUnpublishedChanges}
+              title={
+                correctionMode
+                  ? 'The published version is still available.'
+                  : savedUnpublishedChanges
+                    ? 'Unpublished changes saved'
+                    : `Homework is ready for ${student}`
+              }
+              note={
+                correctionMode
+                  ? undefined
+                  : savedUnpublishedChanges
+                    ? 'The link still opens the previous version.'
+                    : `Share this link with ${student}.`
+              }
+              studentName={studentName}
+              lessonPath={lessonPath}
+            />
+          ) : null}
+          <div className="assignment-review__page-heading">
+            <h3>
+              {correctionMode || (hasPublishedArtifact && savedUnpublishedChanges)
+                ? 'Corrected student page'
+                : 'Student page'}
+            </h3>
+            <button
+              ref={previewButtonRef}
+              type="button"
+              className="product-button product-button--quiet"
+              onClick={onPreviewDraft}
+              disabled={previewing || !draftHasContent}
+            >
+              {previewing ? 'Refreshing…' : 'Refresh'}
+            </button>
+          </div>
+          {previewHtml ? (
+            <iframe
+              className="minimal-preview-frame"
+              srcDoc={previewHtml}
+              title="Student page preview"
+            />
+          ) : previewing ? (
+            <LoadingPlaceholder label="Preparing the student page" kind="lines" count={6} />
+          ) : null}
+        </div>
+      </StageSection>
+    );
+  }
+
+  return (
+    <StageSection stage={stage} sectionRef={sectionRef} headingRef={headingRef} actions={actions}>
       {historicalReadOnly ? (
         <p>
           Read-only historical record. Original sources and already-produced outputs remain
@@ -1749,6 +1855,7 @@ export function ReviewStageSection({
 }
 
 function GenerationTimer({ progress }: { progress?: HomeworkProgress | null }) {
+  const studioV2 = useStudioV2();
   const [now, setNow] = React.useState(Date.now);
   const [initial] = React.useState(Date.now);
   React.useEffect(() => {
@@ -1758,9 +1865,9 @@ function GenerationTimer({ progress }: { progress?: HomeworkProgress | null }) {
   const seconds = Math.max(0, Math.floor((now - (progress?.startedAt ?? initial)) / 1000));
   const confirmed = progress?.confirmedAt && now - progress.confirmedAt < 15000;
   return (
-    <p className="minimal-muted">
+    <p className="minimal-muted assignment-generation-progress">
       <strong>
-        Генерация идёт ·{' '}
+        Generating ·{' '}
         <span role="timer">
           {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}
         </span>
@@ -1768,11 +1875,12 @@ function GenerationTimer({ progress }: { progress?: HomeworkProgress | null }) {
       {' · '}
       <span role="status">
         {seconds < 180
-          ? 'Обычно занимает 1–3 минуты'
+          ? 'Usually takes 1–3 minutes'
           : confirmed
-            ? 'Дольше обычного. Генерация продолжается'
-            : 'Проверяем статус генерации…'}
+            ? 'Taking longer than usual. Still generating'
+            : 'Checking the generation status…'}
       </span>
+      {studioV2 && progress ? ' · You can leave this page and come back' : null}
     </p>
   );
 }

@@ -6,7 +6,7 @@ import type { StudentLessonDto } from '@esl-pipeline/contracts';
 
 import { useWorkspaceTimezone } from '../../../context/WorkspaceTimezoneContext';
 import type { StudentOption } from '../../../utils/api';
-import { formatTutorTime } from '../../../utils/tutor-time';
+import { LessonSummary } from '../../lessons/LessonSummary';
 import type {
   AssignmentEntryView,
   RecentAssignmentItem,
@@ -14,9 +14,11 @@ import type {
   RecentAssignmentState,
 } from '../../minimal/MinimalAssignment.entry-state';
 import { lessonChargeLabel, lessonHasEnded } from '../../students/LessonChargeReview';
+import { assignmentLink } from '../../students/LessonHomeworkAction';
 import { LoadingPlaceholder } from '../../system/LoadingPlaceholder';
 import { ProductButton } from '../../system/ProductButton';
 import { ProductNotice } from '../../system/ProductNotice';
+import { LessonSourceChoice, type LessonSourceMode } from './LessonSourceChoice';
 import { StudentStep } from './StudentStep';
 
 export interface AssignmentEntrySummary {
@@ -40,6 +42,8 @@ interface AssignmentEntryStepProps {
     studentId: string;
     lessonId: string;
     lesson: StudentLessonDto | null;
+    /** The workflow header already shows this exact lesson. */
+    lessonInHeader?: boolean;
     retrying: boolean;
     loading: boolean;
     onRetry: () => void;
@@ -59,16 +63,12 @@ interface AssignmentEntryStepProps {
   onOpenRecent: () => void;
   onSelectLearner: (id: string) => void;
   onRetryLearners: () => void;
-  onStartNew: (displayed?: { lesson: StudentLessonDto; ended: boolean }) => void;
+  onStartNew: (
+    displayed?: { lesson: StudentLessonDto; ended: boolean },
+    source?: LessonSourceMode,
+  ) => void;
   onChangeAssignment: () => void;
 }
-
-const lessonStatus = {
-  scheduled: 'Scheduled',
-  completed: 'Completed',
-  no_show: 'No-show',
-  canceled: 'Canceled',
-} as const;
 
 const INITIAL_LINEAGE_COUNT = 4;
 const LINEAGE_REVEAL_COUNT = 8;
@@ -143,6 +143,7 @@ export function AssignmentEntryStep({
   const [visibleLineageCount, setVisibleLineageCount] = useState(INITIAL_LINEAGE_COUNT);
   const [expandedLineageIds, setExpandedLineageIds] = useState<Set<string>>(() => new Set());
   const [retryingRecent, setRetryingRecent] = useState(false);
+  const [chosenSource, setChosenSource] = useState<LessonSourceMode | null>(null);
   const entryRef = useRef<HTMLElement>(null);
   const entryRegionProps = { ref: entryRef, tabIndex: -1, className: 'assignment-entry-step' };
   const recentItems = useMemo(
@@ -469,8 +470,51 @@ export function AssignmentEntryStep({
         (context.retrying || lesson.homework.status === 'not_started');
       const ended = Boolean(lesson && lessonHasEnded(lesson));
       const completesLesson = available && lesson.status === 'scheduled' && ended;
+      const existing = verified ? assignmentLink(lesson) : null;
+      if (available && !checking)
+        return (
+          <section
+            {...entryRegionProps}
+            className="assignment-step assignment-step--source"
+            aria-label="Start new assignment"
+          >
+            <header className="lesson-source-header">
+              <div>
+                <h2>Add lesson source</h2>
+                {completesLesson ? (
+                  <p>
+                    Choosing a source completes the lesson ·{' '}
+                    {lesson.plannedCharge == null
+                      ? 'Review charge first'
+                      : lessonChargeLabel(lesson)}
+                  </p>
+                ) : null}
+              </div>
+            </header>
+            {context.lessonInHeader ? null : (
+              <LessonSummary
+                lesson={lesson}
+                timezone={timezone}
+                studentName={selectedLearner.name}
+              />
+            )}
+            {/* Opening the link saves nothing. Choosing a source starts the assignment. */}
+            <LessonSourceChoice
+              mode={starting ? chosenSource : null}
+              busy={starting}
+              onChoose={(mode) => {
+                setChosenSource(mode);
+                onStartNew({ lesson, ended }, mode);
+              }}
+            />
+          </section>
+        );
       return (
-        <section {...entryRegionProps} aria-label="Start new assignment">
+        <section
+          {...entryRegionProps}
+          className="assignment-entry-step assignment-entry-step--lesson"
+          aria-label="Start new assignment"
+        >
           {changeChoice}
           {checking ? (
             <LoadingPlaceholder label="Checking lesson" count={1} />
@@ -489,30 +533,20 @@ export function AssignmentEntryStep({
             </div>
           ) : (
             <>
-              <div className="assignment-student-choice assignment-entry-step__lesson">
-                <h3>{selectedLearner.name}</h3>
-                {lesson.title?.trim() && <strong>{lesson.title.trim()}</strong>}
-                <p>
-                  {formatTutorTime(lesson.startsAt, timezone)} · {lesson.durationMinutes} min ·{' '}
-                  {lessonStatus[lesson.status]}
-                </p>
-                {completesLesson && (
-                  <p>
-                    Completes the lesson ·{' '}
-                    {lesson.plannedCharge == null
-                      ? 'Review charge first'
-                      : lessonChargeLabel(lesson)}
-                  </p>
-                )}
-              </div>
-              {available ? (
-                <ProductButton
-                  type="button"
-                  busy={starting}
-                  onClick={() => onStartNew({ lesson, ended })}
-                >
-                  {starting ? 'Starting…' : 'Continue'}
-                </ProductButton>
+              {context.lessonInHeader ? null : (
+                <LessonSummary
+                  lesson={lesson}
+                  timezone={timezone}
+                  studentName={selectedLearner.name}
+                />
+              )}
+              {existing ? (
+                <>
+                  <p role="alert">This lesson already has an assignment.</p>
+                  <Link className="product-button product-button--primary" to={existing.to}>
+                    {existing.label}
+                  </Link>
+                </>
               ) : (
                 <p role="alert">
                   This lesson is no longer available for a new assignment.{' '}

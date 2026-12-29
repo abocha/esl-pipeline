@@ -5,6 +5,7 @@ export type FrontendSandboxScenario =
   | 'offline'
   | 'calm-studio-v2'
   | 'calendar-setup'
+  | 'lesson-workflow'
   | 'homework-admin'
   | 'prompt-editor'
   | 'assignment-editor'
@@ -22,6 +23,7 @@ const frontendSandboxScenarios = new Set<FrontendSandboxScenario>([
   'offline',
   'calm-studio-v2',
   'calendar-setup',
+  'lesson-workflow',
   'homework-admin',
   'prompt-editor',
   'assignment-editor',

@@ -43,7 +43,10 @@
   font-weight: 600;
   letter-spacing: 0;
   text-transform: none;
-  margin: 0 0 12px;
+  margin: 0;
+}
+.student-operations-v2 .student-schedule-billing-panel:has(> .student-schedule-billing-list) {
+  gap: 4px;
 }
 .student-schedule-heading-actions {
   display: flex;
@@ -78,116 +81,12 @@
   background: transparent;
   padding: 16px 0;
 }
-.student-operations-v2 .student-operations-lesson-title {
-  display: grid;
-  gap: 4px;
-  font-weight: 400;
-}
 .student-operations-v2 .student-schedule-billing-list-row strong {
   font-weight: 500;
 }
 .student-operations-v2 .student-schedule-billing-list-row small {
   color: var(--student-area-muted);
   font-size: 14px;
-}
-.student-operations-v2 .student-operations-lesson-details {
-  grid-column: 1 / -1;
-  min-width: 0;
-}
-.student-operations-v2 .student-operations-lesson-details > summary {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  align-items: center;
-  gap: 12px;
-  padding: 0;
-  color: var(--student-area-ink);
-  list-style: none;
-}
-.student-operations-lesson-details > summary::-webkit-details-marker {
-  display: none;
-}
-.student-operations-lesson-details > summary:focus-visible {
-  outline-offset: 4px;
-}
-.student-operations-v2 .student-operations-lesson-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--student-area-blue);
-  font-size: 14px;
-  font-weight: 500;
-}
-.student-operations-lesson-details[open] .student-operations-lesson-toggle svg {
-  rotate: 180deg;
-}
-.student-operations-lesson-body {
-  display: grid;
-  gap: 12px;
-  margin-top: 12px;
-  padding: 14px 16px;
-  border: 1px solid var(--student-area-line);
-  border-radius: var(--cs-radius-control);
-  background: var(--cs-surface-muted);
-}
-.student-operations-lesson-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 12px;
-}
-.student-operations-lesson-meta .student-area-status-pill-quiet {
-  min-height: 0;
-  padding: 0;
-  background: transparent;
-  color: var(--student-area-muted);
-  font-weight: 500;
-}
-.student-operations-lesson-body .student-schedule-billing-actions {
-  margin: 0;
-  justify-content: flex-start;
-  gap: 8px;
-}
-.student-operations-v2 .student-schedule-billing-actions a,
-.student-operations-v2 .student-schedule-billing-actions button {
-  gap: 6px;
-}
-.student-operations-v2 .student-schedule-billing-edit-form {
-  grid-template-columns: minmax(0, 1fr);
-  align-items: start;
-  padding: 14px 0 4px;
-}
-.student-operations-v2 .student-schedule-billing-edit-form label {
-  font-size: 14px;
-  font-weight: 500;
-}
-.student-operations-v2 .student-schedule-billing-edit-form textarea {
-  width: 100%;
-  min-height: 5rem;
-  padding: 10px 12px;
-  border: 1px solid var(--student-area-line);
-  border-radius: var(--student-area-radius-sm);
-  background: var(--student-area-paper);
-  color: var(--student-area-ink);
-  font: inherit;
-  resize: vertical;
-}
-.student-operations-v2 label.student-operations-v2-chargeable {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.student-operations-v2-chargeable input[type="checkbox"] {
-  width: 18px;
-  min-height: 18px;
-  padding: 0;
-  margin: 0;
-  accent-color: var(--student-area-blue);
-}
-.student-operations-v2-lesson-editor-actions {
-  display: flex;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: 8px;
 }
 .student-operations-v2-schedule-footer {
   display: flex;
@@ -536,16 +435,6 @@
   }
 }
 @media (max-width: 480px) {
-  .student-operations-v2 .student-operations-lesson-details > summary {
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 8px;
-  }
-  .student-operations-v2 .student-operations-lesson-title {
-    grid-column: 1 / -1;
-  }
-  .student-operations-lesson-body {
-    padding: 12px;
-  }
   .student-operations-v2 .student-schedule-billing-form.studio-v2-dialog__body {
     grid-template-columns: 1fr;
   }

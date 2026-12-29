@@ -44,7 +44,7 @@ export async function trackHomework(args: {
           failures = 0;
           if (run.status === 'succeeded' && run.result) return resolve(run.result);
           if (run.status !== 'running' && run.status !== 'checking')
-            return reject(new Error('Генерация остановлена или результат уже недоступен.'));
+            return reject(new Error('Generation stopped, or its result is no longer available.'));
           const confirmedAt = Date.now();
           startedAt = confirmedAt - run.durationMs;
           update({ startedAt, confirmedAt: run.status === 'running' ? confirmedAt : null });
@@ -53,7 +53,7 @@ export async function trackHomework(args: {
           update({ startedAt, confirmedAt: null });
           if (++failures >= 4)
             return reject(
-              new StatusUnavailable('Не удалось проверить статус генерации. Обновите страницу.'),
+              new StatusUnavailable('Could not check the generation status. Refresh the page.'),
             );
         }
         timer = setTimeout(poll, 4000);

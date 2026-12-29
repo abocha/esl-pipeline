@@ -135,6 +135,20 @@ describe('assignment material input', () => {
       expect(sourceText().value).toBe(change === 'edit' ? 'Newer tutor text.' : '');
     },
   );
+  it('gives text pasted before any link the first link entered', () => {
+    render(
+      <Form initial={{ mode: 'authentic', sourceUrl: '', sourceText: '', sourceTextUrl: '' }} />,
+    );
+    fireEvent.change(sourceText(), { target: { value: 'Pasted first.' } });
+    const link = screen.getByLabelText('Source link');
+    for (const value of ['https://e', 'https://example.com/a']) {
+      fireEvent.change(link, { target: { value } });
+      expect(screen.queryByText('This text belongs to the previous link.')).toBeNull();
+    }
+    fireEvent.blur(link);
+    fireEvent.change(link, { target: { value: 'https://example.com/b' } });
+    expect(screen.getByText('This text belongs to the previous link.')).toBeTruthy();
+  });
   it('recognizes equivalent YouTube links but requires explicit association with another source', async () => {
     render(<Form initial={authentic('Keep this text.')} />);
     fireEvent.change(screen.getByLabelText('Source link'), {

@@ -52,6 +52,12 @@ Canonical behavior and current status live in:
   **Cancel lesson**. A cancellation is pending until Calendar confirms it. **Review calendar issues**
   opens current exceptions in Calendar settings. **Past issues** shows historical differences and
   lets the tutor open the lesson or keep its existing ESL record.
+- In v2, `src/ui/lessons/` owns how a lesson looks and what a tutor can do with it. **Schedule lesson**
+  opens the same drawer from Your day (student first) and from the student's Schedule. It starts with
+  one lesson and no preset time, saves a changed student email with the same button, and ends with
+  **Open lesson**. The lesson drawer holds homework, outcome, notes, charge and calendar actions. The
+  lesson stays in the assignment header, and **Continue working** names it. Only a completed lesson
+  is shown as charged.
 - Scheduled legacy lessons can be hidden from the student’s Schedule list and new-assignment
   suggestions in the current browser. **Show hidden legacy lessons** lets the tutor review and restore
   them. Hiding a lesson follow-up also removes that lesson from new-assignment suggestions until undone.
@@ -64,6 +70,8 @@ Canonical behavior and current status live in:
   Share offers new homework again; an uncertain one stays under review. The cancelled assignment
   still owns its source, so new homework needs a different one. Reminders outside the
   loaded calendar check the exact lesson on demand. Roll out the backend first for these states.
+  While a lesson is publishing, an open schedule re-reads that lesson every five seconds until its
+  homework is ready or has failed.
 - The v2 assignment list loads active work, completed history and jobs in pages. Filters and
   search apply to loaded work and stay in the URL; older work remains available through Load
   older assignments. Exact session/job links open the full native editor and publication
@@ -127,11 +135,14 @@ Canonical behavior and current status live in:
   **Start assignment** in the list opens `/assignments/new?intent=new` at the learner picker.
   Student links preselect a known learner. Lesson links require the exact learner and lesson to
   match before showing the time in the tutor's workspace, status and completion consequences.
-  **Change choice** returns to unscoped entry. Opening a link never confirms a new assignment.
-  **Continue** rechecks the lesson before the existing charge review and student confirmation.
+  A lesson link opens at Lesson source with the student already chosen. Opening a link never
+  confirms a new assignment. Choosing a recording or transcript rechecks the lesson, runs the
+  existing charge review when needed, and starts the assignment. **Back** returns to the page
+  that opened the lesson link, and the Student step opens the learner picker. A lesson that already
+  has an assignment links to it instead.
   Saved session and job links take precedence over new-work hints. A confirmed start replaces the
   entry link with its session link, so a refresh reopens the saved work. If the response is lost,
-  **Continue** repeats the same request, and leaving asks first because the work may be saved.
+  choosing a source again repeats the same request, and leaving asks first because the work may be saved.
 - Step 1 shows four recent assignment lineages initially. Reruns are collapsed only when an existing
   `sourceJobId` relationship proves the lineage, while every exact version remains selectable.
   Older lineages are revealed progressively through the existing job and assignment-session APIs;
@@ -220,6 +231,15 @@ Canonical behavior and current status live in:
     refresh. `step-one-slow` shows the loading state. The sandbox does not cover the learner portal
     (use the separate portal preview below), storage or authorization.
   - Sandbox scenarios are allow-listed through `sandboxScenario`; unknown values use the default:
+    - With `VITE_CALM_STUDIO_V2=true`, open `/day?sandboxScenario=lesson-workflow` to walk one
+      fictional teaching week: Schedule lesson, the lesson, its assignment from source to Review &
+      share, a correction, and back to the same lesson and day. The editor, review and student page
+      are the real components. Transcription, generation and sharing are simulated: assignments come
+      from a few prewritten texts chosen by lesson title (authentic text is used as pasted), audio is
+      absent and Support details are not implemented. No model, email, Google or backend is called.
+      The student link opens only in the same browser, which keeps the last 12 pages in local
+      storage; other changes stay in memory and a reload resets them.
+      Add `&loseStart=1` to save the first lesson start but lose its response.
     - With `VITE_CALM_STUDIO_V2=true`, open
       `/students/student-alex/schedule?sandboxScenario=calendar-setup#teaching-calendar` to try the
       integrated Calendar drawer with a fictional account, calendar selection and lesson setup.
@@ -343,7 +363,7 @@ preview use the full width; the toolbar's section button names the current secti
 same outline on demand. Highlight toggles the selected text:
 fully highlighted selections become plain text; plain or mixed selections become highlighted.
 Editor highlights share the learner preview's blue fill and border, including answer explanations.
-Create has one “Сгенерировать” action. The backend selects the model. The session URL and prompt
+Create has one “Generate” action. The backend selects the model. The session URL and prompt
 link are saved before dispatch. Refresh in the same tab resumes by the run ID in session storage,
 scoped to the package and draft version. The timer uses server elapsed time on resume, and the
 long-running message after three minutes requires current server confirmation. Recovery does

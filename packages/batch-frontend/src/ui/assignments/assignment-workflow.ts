@@ -8,11 +8,7 @@ export type AssignmentStepId = 'student' | 'source' | 'context' | 'assignment' |
 export type AssignmentStepStatus = 'complete' | 'current' | 'available' | 'locked' | 'skipped';
 export type AssignmentArtifact = 'transcript' | 'prompt' | 'draft' | 'preview' | 'publishedJob';
 export type AssignmentInputChange =
-  | 'student'
-  | 'recording'
-  | 'transcript'
-  | 'teacherNotes'
-  | 'draft';
+  'student' | 'recording' | 'transcript' | 'teacherNotes' | 'draft';
 
 export interface AssignmentWorkflowStep {
   id: AssignmentStepId;

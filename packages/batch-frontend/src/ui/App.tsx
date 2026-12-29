@@ -14,6 +14,7 @@ import './AppShell.css';
 const CalmStudioV2 = import.meta.env.DEV
   ? lazy(() => import('../dev/calm-studio-v2/CalmStudioV2'))
   : null;
+const SimulatedHandout = import.meta.env.DEV ? lazy(() => import('../dev/SimulatedHandout')) : null;
 
 const AssignmentListPage = lazy(() => import('./studio-v2/AssignmentListPage'));
 const DayPage = lazy(() => import('./studio-v2/DayPage'));
@@ -153,6 +154,15 @@ export const App: React.FC = () => {
     return (
       <Suspense fallback={<PageLoading label="Loading design sandbox" />}>
         <CalmStudioV2 />
+      </Suspense>
+    );
+  }
+  const handoutId =
+    SimulatedHandout && new URLSearchParams(window.location.search).get('sandboxHandout');
+  if (SimulatedHandout && handoutId && isFrontendSandboxEnabled()) {
+    return (
+      <Suspense fallback={<PageLoading label="Opening simulated handout" />}>
+        <SimulatedHandout id={handoutId} />
       </Suspense>
     );
   }
