@@ -29,15 +29,28 @@ function dayStart(date: string, localDate: (ms: number) => string) {
   return high;
 }
 
-/** Draft-only projection. Replace candidate generation with ESL-172's shared utility at integration. */
-export function bookingPreview(rules: Rules, timezone: string, zone: string, now: number) {
-  const teacher = clock(timezone);
-  const learner = clock(zone);
-  const today = Date.parse(teacher.date(now));
-  const starts = new Set<string>();
-  const days = new Map<string, { source: string; reasons: string[]; learnerDates: Set<string> }>();
+type BookingDay = {
+  /** The teacher's local date. */
+  date: string;
+  source: string;
+  starts: number[];
+  reasons: string[];
+};
 
-  for (let delta = 0; delta < rules.horizon; delta++) {
+/**
+ * Lesson starts the rules allow on each teacher date, before any busy time: every :00 and :30 of
+ * the teacher's clock that fits a full lesson. The offline sandbox books on this same grid, and
+ * the booking service must match it (ESL-172).
+ */
+export function openStarts(
+  rules: Pick<Rules, 'weekly' | 'overrides' | 'horizon' | 'notice'>,
+  timezone: string,
+  now: number,
+  duration: number,
+): BookingDay[] {
+  const teacher = clock(timezone);
+  const today = Date.parse(teacher.date(now));
+  return Array.from({ length: rules.horizon }, (_, delta) => {
     const midnight = today + delta * day;
     const date = isoDay(midnight);
     const override = rules.overrides.find((row) => row.date === date);
@@ -45,7 +58,7 @@ export function bookingPreview(rules: Rules, timezone: string, zone: string, now
     const ranges = override?.ranges ?? rules.weekly.filter((row) => row.weekday === weekday);
     const hours = ranges.map(({ start, end }) => `${start}–${end}`).join(', ');
     const reasons = new Set<string>();
-    const learnerDates = new Set<string>();
+    const starts = new Set<number>();
 
     // Resolve both endpoints with the offsets around this day. Skip gaps, repeated
     // wall times and ranges crossing a clock change, just like the booking service.
@@ -69,30 +82,34 @@ export function bookingPreview(rules: Rules, timezone: string, zone: string, now
       // The validated range has one offset. Buffers only apply around actual reservations.
       const step = 30 * minute;
       const firstStart = start + (Math.ceil(from / step) * step - from);
-      if (firstStart + rules.duration * minute > end)
+      if (firstStart + duration * minute > end)
         reasons.add('Extend the hours to fit a full lesson starting on the hour or half hour.');
-      for (let t = firstStart; t + rules.duration * minute <= end; t += step) {
+      for (let t = firstStart; t + duration * minute <= end; t += step) {
         if (t <= now) reasons.add('Past starts are hidden.');
         else if (t - now < rules.notice * 60 * minute)
           reasons.add(`New bookings need ${rules.notice} h notice.`);
-        else {
-          starts.add(new Date(t).toISOString());
-          learnerDates.add(learner.date(t));
-        }
+        else starts.add(t);
       }
     }
-    const source = `${override ? 'Date override' : 'Weekly hours'} · ${hours || 'Closed'}`;
-    days.set(date, { source, reasons: [...reasons], learnerDates });
-  }
+    return {
+      date,
+      source: `${override ? 'Date override' : 'Weekly hours'} · ${hours || 'Closed'}`,
+      starts: [...starts],
+      reasons: [...reasons],
+    };
+  });
+}
 
-  const slots = [...starts].sort();
-  const byDate = new Map<string, string[]>();
-  for (const slot of slots) {
-    const key = learner.date(Date.parse(slot));
-    const times = byDate.get(key) ?? [];
-    times.push(slot);
-    byDate.set(key, times);
-  }
+/** What the rules alone would offer, by learner date. Busy times and daily counts are unknown. */
+export function bookingPreview(rules: Rules, timezone: string, zone: string, now: number) {
+  const teacher = clock(timezone);
+  const learner = clock(zone);
+  const today = Date.parse(teacher.date(now));
+  const open = openStarts(rules, timezone, now, rules.duration);
+  const days = new Map(open.map((row) => [row.date, row]));
+  const slots = [...new Set(open.flatMap(({ starts }) => starts))]
+    .sort((a, b) => a - b)
+    .map((start) => new Date(start).toISOString());
   const first = Date.parse(learner.date(now));
   // Keep the selected date inspectable when the teacher shortens the window.
   const maxHorizon = 60;
@@ -111,10 +128,14 @@ export function bookingPreview(rules: Rules, timezone: string, zone: string, now
           detail?.source ??
           (ms < today ? 'Past date' : `Outside the ${rules.horizon}-day booking window`),
         reasons: detail?.reasons ?? [],
-        otherDates: [...(detail?.learnerDates ?? [])].filter((day) => day !== selected),
+        otherDates: [...new Set(detail?.starts.map((start) => learner.date(start)))].filter(
+          (day) => day !== selected,
+        ),
       });
     }
     return rows;
   }
-  return { slots, dates, byDate, explain };
+  /** Where the learner's calendar would open. */
+  const opening = slots.length ? learner.date(Date.parse(slots[0]!)) : dates[0]!;
+  return { slots, dates, opening, explain };
 }

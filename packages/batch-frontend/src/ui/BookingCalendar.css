@@ -75,7 +75,7 @@
   color: #174f4a;
   font-weight: 700;
 }
-.booking-calendar .bc-grid button.bc-day.bc-day:hover:enabled {
+.booking-calendar .bc-grid button.bc-day.bc-day:hover:enabled:not([aria-pressed="true"]) {
   background: #cbe4db;
 }
 .booking-calendar .bc-grid button.bc-day.bc-day[aria-pressed="true"] {
@@ -121,6 +121,29 @@
 .booking-calendar .bc-grid button.bc-day.bc-day[data-next]:not([aria-pressed="true"]) {
   background: #f0f6f4;
   font-weight: 550;
+}
+/* Teacher preview: starts are facts to read, not buttons, and closed days can be opened. */
+.booking-calendar ul.bc-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bc-list li {
+  padding: 0.55rem 0.25rem;
+  border-radius: 0.5rem;
+  background: #eef4f2;
+  color: #195954;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.booking-calendar .bc-grid button.bc-day.bc-day[data-empty]:not([aria-pressed="true"]) {
+  background: transparent;
+  color: #5d7184;
+  font-weight: 400;
+}
+.bc-times h3 small {
+  font-weight: 400;
+  white-space: nowrap;
 }
 @media (max-width: 760px) {
   .booking-calendar {

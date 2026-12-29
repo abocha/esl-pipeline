@@ -24,7 +24,8 @@ it('applies notice inclusively and replaces weekly hours before grouping by lear
     overrides: [{ date: '2026-12-29', ranges: [{ start: '09:00', end: '11:50' }] }],
   };
   const preview = bookingPreview(draft, 'Asia/Bangkok', 'America/Los_Angeles', now);
-  expect(preview.byDate.get('2026-12-28')).toEqual([
+  expect(preview.opening).toBe('2026-12-28');
+  expect(preview.slots).toEqual([
     '2026-12-29T03:00:00.000Z',
     '2026-12-29T03:30:00.000Z',
     '2026-12-29T04:00:00.000Z',

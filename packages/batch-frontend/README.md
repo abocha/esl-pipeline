@@ -670,7 +670,12 @@ Schedule lists upcoming lessons with Move and Cancel, then the booking calendar.
 changed under the month, and the choice is the same one as in Settings. After a request the portal
 reads the learner's schedule for about two minutes, a fixed number of times, and shows the result
 without a refresh. `src/ui/BookingCalendar.tsx` only presents the free times it is given. It makes no
-requests and holds no rules, so another view of the same availability can reuse it.
+requests and holds no rules. The tutor's **Preview learner booking** in Calendar & booking shows the
+same calendar for the settings on screen, saved or not, and says why a day has no starts. It is an
+estimate from the rules: it asks no server, saves nothing and does not know busy times.
+Starts are every :00 and :30 of the tutor's clock that fits a whole lesson. The preview and the
+offline sandbox share `openStarts` in `src/ui/calendar/booking-preview.ts`. The booking service must
+use the same grid (ESL-172).
 
 Schedule keeps the submitted booking request in memory across portal navigation and access
 checks while a previously visible lesson still identifies the same learner. No request is

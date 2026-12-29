@@ -5,6 +5,7 @@ import type {
   CalendarSlotDto,
 } from '@esl-pipeline/contracts';
 
+import { openStarts } from '../../ui/calendar/booking-preview';
 import {
   addDays,
   addEffect,
@@ -449,30 +450,15 @@ export function freeSlots(
     const date = localDate(Date.parse(item.startsAt!), timezone);
     perDay.set(date, (perDay.get(date) ?? 0) + 1);
   }
-  const found = new Set<string>();
-  const today = localDate(now, timezone);
-  for (let offset = 0; offset < rules.horizon; offset++) {
-    const date = addDays(today, offset);
-    if ((perDay.get(date) ?? 0) >= rules.limit) continue;
-    const weekday = new Date(Date.parse(`${date}T00:00:00Z`)).getUTCDay();
-    const ranges =
-      rules.overrides.find((item) => item.date === date)?.ranges ??
-      rules.weekly.filter((item) => item.weekday === weekday);
-    for (const range of ranges) {
-      const end = zonedInstant(date, range.end, timezone);
-      for (
-        let start = zonedInstant(date, range.start, timezone);
-        start + duration <= end;
-        start += duration + gap
-      ) {
-        if (!withinNotice(start, now, rules.notice)) continue;
-        if (busy.some((item) => item.start < start + duration + gap && item.end > start - gap))
-          continue;
-        found.add(new Date(start).toISOString());
-      }
-    }
-  }
-  return [...found].sort();
+  return openStarts(rules, timezone, now, duration / minute)
+    .filter(({ date }) => (perDay.get(date) ?? 0) < rules.limit)
+    .flatMap(({ starts }) => starts)
+    .filter(
+      (start) =>
+        !busy.some((item) => item.start < start + duration + gap && item.end > start - gap),
+    )
+    .sort((a, b) => a - b)
+    .map((start) => new Date(start).toISOString());
 }
 export const bookingHorizon = (state: OfflineState) =>
   Date.now() + state.booking.rules.horizon * day;

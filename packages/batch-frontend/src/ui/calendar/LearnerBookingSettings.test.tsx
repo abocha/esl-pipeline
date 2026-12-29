@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { LearnerBookingSettings } from './LearnerBookingSettings';
 
@@ -11,8 +11,11 @@ vi.mock('../../utils/api-client', () => ({
 }));
 
 beforeEach(() => vi.clearAllMocks());
+afterEach(() => vi.useRealTimers());
 
 it('previews edits without submitting the form, loading calendars or changing the saved zone', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-29T03:00:00Z'));
   const user = userEvent.setup();
   const onEditsChange = vi.fn();
   api.get.mockResolvedValue({
@@ -51,10 +54,8 @@ it('previews edits without submitting the form, loading calendars or changing th
   await user.click(await screen.findByText('Preview learner booking'));
   const zone = await screen.findByLabelText<HTMLSelectElement>('Learner time zone');
   fireEvent.change(zone, { target: { value: 'Asia/Bangkok' } });
-  await user.click(screen.getByRole('button', { name: 'Next preview day' }));
-  // Two days out is always inside the window in both zones.
-  await user.click(screen.getByRole('button', { name: 'Next preview day' }));
-  expect(screen.getAllByRole('listitem')).toHaveLength(1);
+  await user.click(screen.getByRole('button', { name: 'Thursday 31 December' }));
+  expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toEqual(['16:00']);
   expect(onEditsChange).toHaveBeenLastCalledWith('none');
   const duration = screen.getByLabelText(/Lesson length/);
   fireEvent.change(duration, { target: { value: '' } });
@@ -62,6 +63,10 @@ it('previews edits without submitting the form, loading calendars or changing th
   fireEvent.change(duration, { target: { value: '20' } });
   expect(screen.getAllByRole('listitem')).toHaveLength(2);
   expect(screen.getByLabelText<HTMLSelectElement>('Learner time zone').value).toBe('Asia/Bangkok');
+  // Days without starts still open, to explain why.
+  await user.click(screen.getByRole('button', { name: 'Next month' }));
+  await user.click(screen.getByRole('button', { name: 'Wednesday 20 January, no starts' }));
+  expect(screen.getAllByText(/Outside the 7-day booking window/)).not.toHaveLength(0);
   expect(onEditsChange).toHaveBeenLastCalledWith('unsaved');
   expect(api.get).toHaveBeenCalledTimes(1);
   expect(api.post).not.toHaveBeenCalled();

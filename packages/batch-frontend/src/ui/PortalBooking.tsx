@@ -4,11 +4,12 @@ import { Link, useRevalidator } from 'react-router-dom';
 
 import { BookingCalendar } from './BookingCalendar';
 import { portalRequest } from './portalRequest';
-import type { Lesson } from './studentPortalData';
+import type { Home, Lesson } from './studentPortalData';
 import { TimeZoneSelect } from './TimeZoneSelect';
 import { zoneOffset } from './timeZone';
 import {
   type Attempt,
+  answeredStatus,
   appliedLesson,
   type BookingRequest,
   later,
@@ -99,7 +100,7 @@ export function PortalBooking({
     attempt?.status === 'unknown' ||
     (!!attempt &&
       !attempt.lessonId &&
-      !['dismissed', 'delayed', 'changed'].includes(attempt.status));
+      !['dismissed', 'delayed', 'changed', 'refused', 'closed'].includes(attempt.status));
   // An unanswered request stays until its check resolves. After a rejected
   // check, Refresh acknowledges the unknown result and unlocks Schedule.
   const clearReceipt = () => {
@@ -159,7 +160,7 @@ export function PortalBooking({
   // The answer to a request changes the lessons and times below. Read them again.
   // A refused first try stored nothing, so fresh times are all the learner needs.
   const settled =
-    attempt && ['confirmed', 'delayed', 'changed'].includes(attempt.status)
+    attempt && ['confirmed', 'delayed', 'changed', 'refused', 'closed'].includes(attempt.status)
       ? attempt.status
       : undefined;
   const settledBefore = useRef(settled);
@@ -209,6 +210,18 @@ export function PortalBooking({
   const late = Boolean(
     source && cutoff !== undefined && Date.parse(source.startsAt) - Date.now() < cutoff * 3600000,
   );
+  // The rules change at the cutoff itself, so an open choice must not keep promising a free change.
+  const cutoffAt =
+    source && cutoff !== undefined && !late
+      ? Date.parse(source.startsAt) - cutoff * 3600000
+      : undefined;
+  const [, passCutoff] = useState(0);
+  useEffect(() => {
+    const wait = cutoffAt === undefined ? 0 : cutoffAt - Date.now() + 1;
+    if (wait <= 0 || wait > 2_147_483_647) return;
+    const timer = window.setTimeout(() => passCutoff(Date.now()), wait);
+    return () => window.clearTimeout(timer);
+  }, [cutoffAt]);
   async function submit() {
     if (flight.current || sending || (!key && !uncertain)) return;
     const retry =
@@ -224,12 +237,25 @@ export function PortalBooking({
     remember(request.key);
     setAttempt({ request, lessonId, status: 'sending' });
     fail(false);
-    const finish = (status: Attempt['status']) => {
-      setAttempt((current) => (current?.request === request ? { ...current, status } : current));
+    const finish = (status: Attempt['status'], answer?: Pick<Attempt, 'requestId' | 'reread'>) => {
+      setAttempt((current) =>
+        current?.request === request ? { ...current, ...answer, status } : current,
+      );
     };
     try {
-      const result = await portalRequest<{ state: string }>('booking', 'POST', request);
-      finish(result.state === 'review' ? 'review' : 'received');
+      const result = await portalRequest<{ id?: string; state: string }>(
+        'booking',
+        'POST',
+        request,
+      );
+      let status = answeredStatus(result.state);
+      if (status === 'confirmed') {
+        // Done some time ago, so the lesson may have changed again. Only the schedule can confirm it.
+        const now = await portalRequest<Home>('home').catch(() => undefined);
+        if (!now) status = 'received';
+        else if (!appliedLesson(now.lessons, request)) status = 'closed';
+      }
+      finish(status, { requestId: result.id, reread: status === 'confirmed' });
       setSelected(undefined);
       choose('');
     } catch (err) {
@@ -237,7 +263,9 @@ export function PortalBooking({
         finish('expired');
         return;
       }
-      const rejected = err instanceof Error && err.message === '409';
+      const code = err instanceof Error ? err.message : '';
+      // Booking switched off refuses a first try, but says nothing about a request sent earlier.
+      const rejected = code === '409' || (code === '404' && !retry);
       finish(rejected ? (retry ? 'unknown' : 'changed') : 'uncertain');
     } finally {
       flight.current = false;
@@ -253,9 +281,11 @@ export function PortalBooking({
     node?.scrollIntoView?.({ block: 'start' });
   }, []);
   const isAttempt = (p: Pending) =>
-    attempt?.request.startsAt
-      ? same(p.startsAt, attempt.request.startsAt)
-      : same(p.originalStart, attempt?.request.expectedStartsAt);
+    attempt?.requestId
+      ? p.id === attempt.requestId
+      : attempt?.request.startsAt
+        ? same(p.startsAt, attempt.request.startsAt)
+        : same(p.originalStart, attempt?.request.expectedStartsAt);
   // Say each request once. The receipt speaks for it until the server refuses it. Newest is first.
   const refused = data?.pending.find(isAttempt)?.state === 'needs_review';
   const receipt =
@@ -267,7 +297,8 @@ export function PortalBooking({
   // A time that has passed needs no answer any more.
   const pending = (data?.pending ?? []).filter(
     (p) =>
-      Date.parse(p.startsAt ?? p.originalStart ?? '') > Date.now() && !(receipt && isAttempt(p)),
+      Date.parse(p.startsAt ?? p.originalStart ?? '') > Date.now() &&
+      !((receipt || attempt?.status === 'refused') && isAttempt(p)),
   );
   function pendingText({ action, state, startsAt, originalStart }: Pending) {
     const at = label((startsAt ?? originalStart)!);
@@ -416,27 +447,43 @@ export function PortalBooking({
   useEffect(() => {
     if (toldStatus) intoView(panelNode.current);
   }, [toldStatus, intoView]);
-  const refusal = (attempt?.status === 'unknown' || attempt?.status === 'changed') && (
-    <div role="alert" className="sp-refusal">
-      <p>
-        {attempt.status === 'unknown'
-          ? t(
-              'Проверка не подтвердила запрос, поэтому его результат неизвестен. Обновите расписание и проверьте уроки и запросы, прежде чем отправлять новый.',
-              'The check could not confirm this request, so its result is unknown. Refresh and review your lessons and requests before sending a new one.',
-            )
-          : attempt.request.action === 'cancel'
+  const refusal = attempt &&
+    ['unknown', 'changed', 'refused', 'closed'].includes(attempt.status) && (
+      <div role="alert" className="sp-refusal">
+        <p>
+          {attempt.status === 'unknown'
             ? t(
-                'Урок не отменён: он или правила изменились. Проверьте расписание и попробуйте снова.',
-                'The lesson was not cancelled because it or the rules changed. Check your schedule and try again.',
+                'Проверка не подтвердила запрос, поэтому его результат неизвестен. Обновите расписание и проверьте уроки и запросы, прежде чем отправлять новый.',
+                'The check could not confirm this request, so its result is unknown. Refresh and review your lessons and requests before sending a new one.',
               )
-            : t(
-                'Это время уже недоступно, запрос не принят. Ниже актуальное расписание.',
-                'That time is no longer available, so nothing was changed. Current times are below.',
-              )}
-      </p>
-      {attempt.status === 'unknown' && refreshButton}
-    </div>
-  );
+            : attempt.status === 'refused'
+              ? t(
+                  'Календарь не подтвердил этот запрос. Напишите преподавателю.',
+                  'The calendar did not confirm this request. Message your teacher.',
+                )
+              : attempt.status === 'closed'
+                ? t(
+                    'Этот запрос уже закрыт. Ниже актуальное расписание. Если что-то не так, напишите преподавателю.',
+                    'This request is already closed. Your current schedule is shown here. If something looks wrong, message your teacher.',
+                  )
+                : attempt.request.action === 'cancel'
+                  ? t(
+                      'Урок не отменён: он или правила изменились. Проверьте расписание и попробуйте снова.',
+                      'The lesson was not cancelled because it or the rules changed. Check your schedule and try again.',
+                    )
+                  : !data && !busy && !error
+                    ? t(
+                        'Запись сейчас закрыта, запрос не принят. Напишите преподавателю.',
+                        'Booking is closed right now, so nothing was changed. Message your teacher.',
+                      )
+                    : t(
+                        'Это время уже недоступно, запрос не принят. Ниже актуальное расписание.',
+                        'That time is no longer available, so nothing was changed. Current times are below.',
+                      )}
+        </p>
+        {attempt.status === 'unknown' && refreshButton}
+      </div>
+    );
   // A cancellation is told in its lesson's row, everything else in the booking card.
   const cancelled = attempt?.request.action === 'cancel' ? attempt.request.lessonId : undefined;
   const cardPanel = cancelled ? undefined : panel;
@@ -724,7 +771,7 @@ export function PortalBooking({
           </small>
         )}
       </section>
-      {(data || error || offered || cardPanel) && (
+      {(data || error || offered || cardPanel || (refusal && !cancelled)) && (
         <section className="sp-controls sp-booking" aria-busy={busy || sending}>
           <div className="sp-booking-head" key={move}>
             <h2 tabIndex={-1} ref={move ? takeFocus : undefined}>
@@ -769,7 +816,7 @@ export function PortalBooking({
               </p>
               {refreshButton}
             </div>
-          ) : busy || !data || freeing ? (
+          ) : !data && !busy && refusal ? null : busy || !data || freeing ? (
             <p className="sp-checking" role="status">
               <LoaderCircle size={20} aria-hidden="true" />
               {freeing

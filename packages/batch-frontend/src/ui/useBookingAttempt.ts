@@ -14,6 +14,10 @@ export type BookingRequest = {
 export type Attempt = {
   request: BookingRequest;
   lessonId?: string;
+  /** The server's id for the stored request. */
+  requestId?: string;
+  /** The schedule on screen is older than this answer. */
+  reread?: boolean;
   status:
     | 'sending'
     | 'uncertain'
@@ -24,8 +28,19 @@ export type Attempt = {
     | 'confirmed'
     | 'delayed'
     | 'changed'
+    | 'refused'
+    | 'closed'
     | 'expired';
 };
+
+/** A repeated key answers with the state its request has by now, not always with a new receipt. */
+export function answeredStatus(state: string): Attempt['status'] {
+  if (state === 'review') return 'review';
+  if (state === 'succeeded') return 'confirmed';
+  if (state === 'needs_review') return 'refused';
+  if (state === 'superseded' || state === 'resolved') return 'closed';
+  return 'received';
+}
 
 // The Calendar worker applies an accepted request seconds later. The lesson itself changes only
 // after Google accepted it, so the schedule is the confirmation.
@@ -79,9 +94,10 @@ export function useBookingAttempt(home: Pick<Home, 'lessons'> | 'signed-out' | '
   const { revalidate } = useRevalidator();
   const accepted =
     attempt?.status === 'received' || attempt?.status === 'delayed' ? attempt : undefined;
+  const answered = accepted ?? (attempt?.status === 'confirmed' ? attempt : undefined);
   const applied =
-    accepted && typeof home === 'object'
-      ? appliedLesson(home.lessons, accepted.request)
+    answered && typeof home === 'object'
+      ? appliedLesson(home.lessons, answered.request)
       : undefined;
   // The home DTO has no identity field. An owned lesson is specific to one
   // learner. Drop the operation if it disappears, including on profile switch.
@@ -96,16 +112,19 @@ export function useBookingAttempt(home: Pick<Home, 'lessons'> | 'signed-out' | '
     // The learner's first booking is the one lesson that may appear here.
     setAttempt(
       applied && !attempt.lessonId
-        ? { ...attempt, lessonId: applied.id, status: 'confirmed' }
+        ? { ...attempt, lessonId: applied.id, status: 'confirmed', reread: false }
         : undefined,
     );
-  } else if (attempt && applied) {
-    setAttempt({ ...attempt, status: 'confirmed' });
+  } else if (accepted && applied) {
+    setAttempt({ ...accepted, status: 'confirmed' });
   }
   // Only the surviving operation can invalidate the current route. A late
   // response from a previous learner must not reset somebody else's work.
   useEffect(() => {
-    if (attempt?.lessonId && (attempt.status === 'received' || attempt.status === 'review')) {
+    if (
+      attempt?.reread ||
+      (attempt?.lessonId && ['received', 'review', 'closed'].includes(attempt.status))
+    ) {
       void revalidate();
     }
   }, [attempt, revalidate]);

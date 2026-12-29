@@ -1,5 +1,7 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
+
+import { zoneOffset } from './timeZone';
 import './BookingCalendar.css';
 
 const locale = (en: boolean) => (en ? 'en-GB' : 'ru-RU');
@@ -13,26 +15,30 @@ const nearest = (node: HTMLElement | null) => node?.scrollIntoView?.({ block: 'n
 
 /**
  * Month, times and time zone for a list of free starts. It only presents the slots it is given:
- * the caller owns loading, rules and the request, so a teacher preview can reuse it.
+ * the caller owns loading, rules and the request. Without `onSlot` the times are only listed, and
+ * with `inspect` days without starts open too: that is the teacher's preview.
  */
 export function BookingCalendar({
   en,
   zone,
   slots,
-  slot,
+  slot = '',
   disabled = false,
   zoneControl,
   onSlot,
+  inspect,
 }: {
   en: boolean;
   zone: string;
   /** UTC starts in ascending order. */
   slots: string[];
-  slot: string;
+  slot?: string;
   disabled?: boolean;
   zoneControl?: ReactNode;
   /** An empty string clears the choice, when another day is opened. */
-  onSlot: (slot: string) => void;
+  onSlot?: (slot: string) => void;
+  /** Dates (YYYY-MM-DD in `zone`, ascending) that open whether or not they have starts. */
+  inspect?: { dates: string[]; date: string; onDate: (date: string) => void; empty: ReactNode };
 }) {
   const [picked, pickDay] = useState('');
   const [leafed, leafTo] = useState('');
@@ -47,10 +53,25 @@ export function BookingCalendar({
   }
   const available = [...days.keys()];
   // The chosen time decides the day, so it stays chosen when the time zone moves it to another date.
-  const day = slot ? key.format(new Date(slot)) : days.has(picked) ? picked : (available[0] ?? '');
+  const day = inspect
+    ? inspect.date
+    : slot
+      ? key.format(new Date(slot))
+      : days.has(picked)
+        ? picked
+        : (available[0] ?? '');
+  const times = days.get(day) ?? [];
+  // When clocks go back one day can show the same time twice. Only the offset tells them apart.
+  const offsets = new Set(times.map((start) => zoneOffset(zone, new Date(start))));
   const today = key.format(new Date());
+  // The zone list names today's offset. Say so when this day has another one.
+  const dayOffset = offsets.size === 1 ? [...offsets][0]! : '';
+  const changed = dayOffset && dayOffset !== zoneOffset(zone, new Date());
+  const timeLabel = (start: string) =>
+    time.format(new Date(start)) +
+    (offsets.size > 1 ? ` ${zoneOffset(zone, new Date(start))}` : '');
   const first = today.slice(0, 7);
-  const last = (available.at(-1) ?? today).slice(0, 7);
+  const last = ((inspect ? inspect.dates : available).at(-1) ?? today).slice(0, 7);
   const month = leafed >= first && leafed <= last ? leafed : (day || today).slice(0, 7);
   const lead = (utc(`${month}-01`).getUTCDay() + 6) % 7;
   const length =
@@ -101,21 +122,27 @@ export function BookingCalendar({
             const date = `${next ? shiftMonth(month, 1) : month}-${String(number).padStart(2, '0')}`;
             const place = index ? undefined : { gridColumnStart: lead + 1 };
             const now = date === today ? 'date' : undefined;
-            return days.has(date) ? (
+            const starts = days.get(date)?.length ?? 0;
+            return starts || inspect?.dates.includes(date) ? (
               <button
                 type="button"
                 key={date}
                 className="bc-day"
                 style={place}
                 data-next={next || undefined}
+                data-empty={!starts || undefined}
                 disabled={disabled}
                 aria-current={now}
                 aria-pressed={date === day}
-                aria-label={fullDay.format(utc(date))}
+                aria-label={
+                  fullDay.format(utc(date)) +
+                  (starts ? '' : en ? ', no starts' : ', нет свободных часов')
+                }
                 onClick={() => {
                   pickDay(date);
                   leafTo('');
-                  if (date !== day) onSlot('');
+                  inspect?.onDate(date);
+                  if (date !== day) onSlot?.('');
                 }}
               >
                 {number}
@@ -132,20 +159,35 @@ export function BookingCalendar({
       {day && (
         // A phone keeps the times under the month. Bring them up when a day is opened.
         <div className="bc-times" key={day} ref={picked ? nearest : undefined}>
-          <h3>{fullDay.format(utc(day))}</h3>
-          <div className="bc-list">
-            {days.get(day)?.map((start) => (
-              <button
-                type="button"
-                key={start}
-                aria-pressed={start === slot}
-                disabled={disabled}
-                onClick={() => onSlot(start)}
-              >
-                {time.format(new Date(start))}
-              </button>
-            ))}
-          </div>
+          <h3>
+            {fullDay.format(utc(day))}
+            {changed && <small> {dayOffset}</small>}
+          </h3>
+          {onSlot ? (
+            <div className="bc-list">
+              {times.map((start) => (
+                <button
+                  type="button"
+                  key={start}
+                  aria-pressed={start === slot}
+                  disabled={disabled}
+                  onClick={() => onSlot(start)}
+                >
+                  {timeLabel(start)}
+                </button>
+              ))}
+            </div>
+          ) : times.length ? (
+            <ul className="bc-list">
+              {times.map((start) => (
+                <li key={start}>
+                  <time dateTime={start}>{timeLabel(start)}</time>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            inspect?.empty
+          )}
         </div>
       )}
     </div>
