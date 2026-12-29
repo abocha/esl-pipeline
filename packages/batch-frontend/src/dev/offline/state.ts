@@ -22,10 +22,23 @@ import { dateInputInTimezone } from '../../utils/scheduling-time';
  * tab or the other role always sees the same facts. Nothing here reaches a server.
  */
 /** Raise the version when `OfflineState` changes shape, so old browsers start from a fresh seed. */
-export const OFFLINE_STORAGE_KEY = 'esl-offline-sandbox:v3';
+export const OFFLINE_STORAGE_KEY = 'esl-offline-sandbox:v4';
 export const OFFLINE_WORKSPACE_ID = '0ff11e00-0000-4000-8000-000000000001';
-export const LESSON_CALENDAR_ID = 'offline-lessons';
-export const PERSONAL_CALENDAR_ID = 'offline-personal';
+const seedId = (group: number, index: number) =>
+  `0ff11e00-0000-4000-8${String(group).padStart(3, '0')}-${String(index).padStart(12, '0')}`;
+const LESSON_CALENDAR_ID = 'offline-lessons';
+const GROUP_CALENDAR_ID = 'offline-groups';
+const PERSONAL_CALENDAR_ID = 'offline-personal';
+/** The tutor's Google calendars. A connection belongs to one calendar and survives a disconnect. */
+export const googleCalendars = [
+  { id: LESSON_CALENDAR_ID, summary: 'Lessons', connectionId: seedId(6, 1) },
+  { id: GROUP_CALENDAR_ID, summary: 'Group lessons', connectionId: seedId(6, 2) },
+  // Shared with the tutor to read, so it can block learner booking but never hold lessons.
+  { id: PERSONAL_CALENDAR_ID, summary: 'Personal', connectionId: null },
+];
+export const TUTOR_GOOGLE_EMAIL = 'tutor.calendar@example.test';
+export const googleCalendarName = (id: string | null) =>
+  googleCalendars.find((calendar) => calendar.id === id)?.summary ?? null;
 
 const minute = 60_000;
 const hour = 60 * minute;
@@ -175,8 +188,11 @@ export type OfflineState = {
   /** Every share, rerun and correction. Each keeps its own page, as a published link does. */
   jobs: Record<string, OfflineJob>;
   calendar: {
+    /** The account signed in with Google. Disconnecting signs it out. */
     googleEmail: string | null;
     connectionId: string | null;
+    /** The lesson calendar in use, or the last one after a disconnect. */
+    calendarId: string | null;
     generation: number;
     lastSyncedAt: string | null;
     lastAppliedAt: string | null;
@@ -184,7 +200,13 @@ export type OfflineState = {
     operations: OfflineOperation[];
     setupKeys: Record<string, string>;
   };
-  booking: { version: string | null; conflictIds: string[]; rules: BookingRules };
+  booking: {
+    version: string | null;
+    conflictIds: string[];
+    /** The connection the extra calendars were chosen for. */
+    conflictConnectionId: string | null;
+    rules: BookingRules;
+  };
   enrollments: OfflineEnrollment[];
   requests: OfflineBookingRequest[];
   session: { enrollmentId: string; expiresAt: number } | null;
@@ -236,9 +258,6 @@ export const localDate = (instant: number, timezone: string) =>
 export const addDays = (date: string, days: number) =>
   new Date(Date.parse(`${date}T00:00:00Z`) + days * day).toISOString().slice(0, 10);
 
-const seedId = (group: number, index: number) =>
-  `0ff11e00-0000-4000-8${String(group).padStart(3, '0')}-${String(index).padStart(12, '0')}`;
-
 const transcripts = [
   'Tutor: So, how did the presentation go?\nAlex: Better than I expected. I have explained the delay first, and then the new date.\nTutor: “I explained the delay first.” It is finished, so past simple.\nAlex: Right. I explained the delay first, and then I gave the new date.',
   'Tutor: You are at the airport and your flight is cancelled. What do you say?\nAlex: Excuse me, my flight was cancelled. Could you tell me what are my options?\nTutor: Nearly. “Could you tell me what my options are?”\nAlex: Could you tell me what my options are?',
@@ -282,6 +301,7 @@ function seedState(seed: OfflineSeed): OfflineState {
     calendar: {
       googleEmail: null,
       connectionId: null,
+      calendarId: null,
       generation: 0,
       lastSyncedAt: null,
       lastAppliedAt: null,
@@ -306,6 +326,16 @@ function seedState(seed: OfflineSeed): OfflineState {
           guest: null,
           cancelled: false,
         },
+        {
+          id: 'offline-group-club',
+          calendarId: GROUP_CALENDAR_ID,
+          title: 'Speaking club (made in Google)',
+          startsAt: at(5, '16:00'),
+          durationMinutes: 60,
+          recurring: false,
+          guest: null,
+          cancelled: false,
+        },
       ],
       operations: [],
       setupKeys: {},
@@ -313,6 +343,7 @@ function seedState(seed: OfflineSeed): OfflineState {
     booking: {
       version: null,
       conflictIds: [],
+      conflictConnectionId: null,
       rules: {
         weekly: [],
         overrides: [],
@@ -535,14 +566,16 @@ function seedState(seed: OfflineSeed): OfflineState {
       ),
     ],
   };
-  state.calendar.googleEmail = 'tutor.calendar@example.test';
-  state.calendar.connectionId = seedId(6, 1);
+  state.calendar.googleEmail = TUTOR_GOOGLE_EMAIL;
+  state.calendar.connectionId = googleCalendars[0]!.connectionId;
+  state.calendar.calendarId = LESSON_CALENDAR_ID;
   state.calendar.generation = 1;
   state.calendar.lastSyncedAt = stamp;
   state.calendar.lastAppliedAt = stamp;
   state.booking = {
     version: seedId(7, 1),
     conflictIds: [PERSONAL_CALENDAR_ID],
+    conflictConnectionId: state.calendar.connectionId,
     rules: {
       ...state.booking.rules,
       weekly: [1, 2, 3, 4, 5, 6].map((weekday) => ({ weekday, start: '09:00', end: '13:00' })),

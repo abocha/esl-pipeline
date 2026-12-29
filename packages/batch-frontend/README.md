@@ -200,8 +200,9 @@ Canonical behavior and current status live in:
     left the app. **Reset…** starts again with two learners or as a new tutor.
   - Google sign-in, consent and Calendar are local pages under `/sandbox/`. Sign-in codes appear in
     the panel. An event moved or deleted in the simulated Calendar reaches the lesson within a minute.
-  - Nothing leaves the page: there is no `/api` proxy, the content policy allows only this origin
-    (and Google Fonts), and other requests, links and pop-ups are stopped and listed. An unknown
+    The account has two lesson calendars, so Business → Calendar & booking can switch between them.
+  - Nothing leaves the page: there is no `/api` proxy, the content policy allows only this origin,
+    the interface uses system fonts, and other requests, links and pop-ups are stopped and listed. An unknown
     `/api` route answers 404. The sandbox gate stays closed in production builds.
   - Homework runs from an ended lesson to the learner's worksheet. Generation always returns the
     same sample. Learning memory still uses the older fixtures, Telegram stays off, and files over

@@ -13,7 +13,9 @@ import { calendarSetupRequestSchema } from '@esl-pipeline/contracts';
 
 import { createStudentMaterialsSandbox } from '../student-materials-sandbox';
 import {
+  conflictsNeedReview,
   createSetup,
+  inLessonCalendar,
   newLesson,
   operationDto,
   queueOperation,
@@ -24,14 +26,15 @@ import {
   addDays,
   creditEvent,
   eventUrl,
-  LESSON_CALENDAR_ID,
+  googleCalendarName,
+  googleCalendars,
   lessonEnds,
   localDate,
   OFFLINE_WORKSPACE_ID,
   type OfflineLesson,
   type OfflineState,
   type OfflineStudent,
-  PERSONAL_CALENDAR_ID,
+  TUTOR_GOOGLE_EMAIL,
 } from './state';
 
 export type OfflineReply = { status: number; data?: unknown };
@@ -660,22 +663,24 @@ function calendarRoute(
     'Google Calendar is not answering. Try again in a few minutes.',
   );
   const connected = Boolean(calendar.connectionId);
+  const chosen = googleCalendars.find((item) => item.id === calendar.calendarId);
   if (reading && action === 'connection')
     return ok({
       enabled: true,
       canManage: true,
       canSchedule: true,
       unavailableReason: null,
-      connection: connected
+      // A disconnected calendar is still named, so choosing it again needs no confirmation.
+      connection: chosen
         ? {
-            id: calendar.connectionId,
+            id: chosen.connectionId,
             workspaceId: OFFLINE_WORKSPACE_ID,
-            calendarId: LESSON_CALENDAR_ID,
-            calendarName: 'Lessons',
+            calendarId: chosen.id,
+            calendarName: chosen.summary,
             calendarTimezone: state.settings.timezone,
-            googleEmail: calendar.googleEmail,
+            googleEmail: TUTOR_GOOGLE_EMAIL,
             generation: calendar.generation,
-            status: 'connected',
+            status: connected ? 'connected' : 'disconnected',
             lastSyncedAt: calendar.lastSyncedAt,
             errorCode: null,
           }
@@ -704,9 +709,9 @@ function calendarRoute(
           : waiting
             ? 'syncing'
             : 'synced',
-      connectionId: calendar.connectionId,
-      calendarName: connected ? 'Lessons' : null,
-      googleEmail: calendar.googleEmail,
+      connectionId: chosen?.connectionId ?? null,
+      calendarName: googleCalendarName(calendar.calendarId),
+      googleEmail: chosen ? TUTOR_GOOGLE_EMAIL : null,
       lastSyncedAt: calendar.lastSyncedAt,
       lastAppliedAt: calendar.lastAppliedAt,
       errorCode: null,
@@ -733,24 +738,26 @@ function calendarRoute(
       state.booking = {
         version: crypto.randomUUID(),
         conflictIds: body.conflictIds as string[],
+        conflictConnectionId: calendar.connectionId,
         rules,
       };
     }
+    const { version, conflictIds, rules } = state.booking;
     return ok({
-      ...state.booking,
+      version,
+      conflictIds,
+      rules,
       timezone: state.settings.timezone,
-      conflictSelectionNeedsReview: false,
+      conflictSelectionNeedsReview: conflictsNeedReview(state),
       connectionId: calendar.connectionId,
     });
   }
   if (method === 'post' && action === 'connect')
-    return ok({
-      authorizationUrl: `/sandbox/google-consent?returnTo=${encodeURIComponent(
-        `${window.location.pathname}${window.location.search}#teaching-calendar`,
-      )}`,
-    });
+    return ok({ authorizationUrl: '/sandbox/google-consent' });
   if (method === 'post' && action === 'disconnect') {
     calendar.connectionId = null;
+    calendar.googleEmail = null;
+    calendar.generation += 1;
     return ok({});
   }
   const setupId = /^setups\/(.+)$/.exec(action)?.[1];
@@ -761,23 +768,32 @@ function calendarRoute(
   if (state.faults.google === 'down') return down;
   if (reading && action === 'calendars' && calendar.googleEmail)
     return ok({
-      calendars: [
-        {
-          id: LESSON_CALENDAR_ID,
-          summary: 'Lessons',
+      calendars: googleCalendars
+        .filter((item) => item.connectionId)
+        .map(({ id, summary }) => ({
+          id,
+          summary,
           timeZone: state.settings.timezone,
           accessRole: 'owner',
-        },
-      ],
+        })),
     });
   if (reading && action === 'learner-booking/calendars')
     return ok({
-      calendars: [
-        { id: PERSONAL_CALENDAR_ID, summary: 'Personal', timeZone: state.settings.timezone },
-      ],
+      calendars: googleCalendars
+        .filter((item) => item.id !== calendar.calendarId)
+        .map(({ id, summary }) => ({ id, summary, timeZone: state.settings.timezone })),
     });
   if (method === 'post' && action === 'select' && calendar.googleEmail) {
-    calendar.connectionId = crypto.randomUUID();
+    const next = googleCalendars.find((item) => item.connectionId && item.id === body.calendarId);
+    if (!next) return refuse(400, 'google_calendar_not_writable', 'Choose another calendar.');
+    if (chosen && chosen !== next && body.confirmReplacement !== true)
+      return refuse(
+        409,
+        'calendar_replacement_confirmation_required',
+        'Confirm that new lessons go to another calendar.',
+      );
+    calendar.calendarId = next.id;
+    calendar.connectionId = next.connectionId;
     calendar.generation += 1;
     calendar.lastSyncedAt = new Date().toISOString();
     return ok({});
@@ -792,7 +808,7 @@ function calendarRoute(
     const events = calendar.events
       .filter(
         (event) =>
-          event.calendarId === LESSON_CALENDAR_ID && !event.cancelled && !linked.has(event.id),
+          event.calendarId === calendar.calendarId && !event.cancelled && !linked.has(event.id),
       )
       .sort((a, b) => a.startsAt.localeCompare(b.startsAt));
     const offset = Number(query.get('pageToken') ?? 0);
@@ -993,6 +1009,10 @@ export async function answerTutor(
   if (method === 'post' && cancel) {
     const lesson = state.lessons.find((item) => item.id === cancel[2]);
     if (!lesson || lesson.status !== 'scheduled') return refuse(409, 'lesson_changed', 'Changed.');
+    if (!state.calendar.connectionId)
+      return refuse(409, 'calendar_required', 'Connect Google Calendar first.');
+    // As in the backend, a lesson left in an earlier calendar is not found in the current one.
+    if (!inLessonCalendar(state, lesson)) return notFound;
     for (const item of state.calendar.operations)
       if (
         item.state === 'needs_review' &&

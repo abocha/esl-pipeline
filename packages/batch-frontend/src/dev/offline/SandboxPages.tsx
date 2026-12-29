@@ -11,10 +11,12 @@ import { signIn } from './learner-api';
 import { uploadSample } from './sample-files';
 import {
   addEffect,
+  googleCalendarName,
   loadOffline,
   localDate,
   type OfflineEvent,
   type OfflineState,
+  TUTOR_GOOGLE_EMAIL,
   withOffline,
   zonedInstant,
 } from './state';
@@ -43,10 +45,10 @@ export function SandboxPages() {
 
 function CalendarConsent() {
   const [params] = useSearchParams();
-  const back = localPath(params.get('returnTo'), '/business/schedule');
+  const back = localPath(params.get('returnTo'), '/calendar/connection-result');
   async function allow() {
     await withOffline((state) => {
-      state.calendar.googleEmail = 'tutor.calendar@example.test';
+      state.calendar.googleEmail = TUTOR_GOOGLE_EMAIL;
       addEffect(state, 'google', 'Calendar access allowed');
     });
     go(back);
@@ -55,7 +57,7 @@ function CalendarConsent() {
     <main className="offline-page">
       <small>Simulated Google</small>
       <h1>ESL Pipeline wants to use your calendar</h1>
-      <p>tutor.calendar@example.test</p>
+      <p>{TUTOR_GOOGLE_EMAIL}</p>
       <ul>
         <li>See, create and change events</li>
         <li>See the list of your calendars</li>
@@ -137,7 +139,7 @@ function GoogleCalendar() {
               <strong>{event.title}</strong>
               <span>
                 {time.format(new Date(event.startsAt))} · {event.durationMinutes} min ·{' '}
-                {event.calendarId === 'offline-lessons' ? 'Lessons' : 'Personal'}
+                {googleCalendarName(event.calendarId)}
                 {event.cancelled ? ' · Deleted' : ''}
               </span>
             </div>

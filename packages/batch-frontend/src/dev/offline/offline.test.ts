@@ -207,6 +207,47 @@ describe('offline sandbox', () => {
     expect(page(job.jobId)).toBe('Asking about a deadline');
   });
 
+  it('sends new lessons to another calendar and holds learner booking until it is reviewed', async () => {
+    const path = '/workspaces/offline/calendar';
+    const tutor = openTutor();
+    const select = (calendarId: string, confirmReplacement: boolean) =>
+      ask(tutor, 'post', `${path}/select`, { calendarId, confirmReplacement });
+    await expect(select('offline-groups', false)).rejects.toMatchObject({
+      response: { data: { error: 'calendar_replacement_confirmation_required' } },
+    });
+    await select('offline-groups', true);
+    const policy = await ask(tutor, 'get', `${path}/learner-booking`);
+    expect(policy.conflictSelectionNeedsReview).toBe(true);
+    expect((await learner('booking')).data).toMatchObject({ availability: 'unavailable' });
+
+    const { version, connectionId, conflictIds, rules } = policy;
+    await ask(tutor, 'post', `${path}/learner-booking`, {
+      version,
+      connectionId,
+      conflictIds,
+      rules,
+    });
+    const { data } = await learner('booking');
+    // Lessons of the earlier calendar stay there, so the learner cannot move them from here.
+    expect(data).toMatchObject({ availability: 'known', lessons: [] });
+    await learner('booking', { action: 'book', key: 'group', startsAt: data.slots[0] });
+    await skip(2000);
+    await ask(tutor, 'get', '/business/schedule');
+    expect(loadOffline().calendar.events.at(-1)).toMatchObject({ calendarId: 'offline-groups' });
+
+    // The same account and calendar come back without a question or another review.
+    await ask(tutor, 'post', `${path}/disconnect`);
+    await expect(select('offline-groups', false)).rejects.toBeTruthy();
+    await withOffline((state) => {
+      state.calendar.googleEmail = 'tutor.calendar@example.test';
+    });
+    await select('offline-groups', false);
+    expect(await ask(tutor, 'get', `${path}/learner-booking`)).toMatchObject({
+      connectionId,
+      conflictSelectionNeedsReview: false,
+    });
+  });
+
   it('restores an added learner and closes the portal when access is revoked', async () => {
     const student = await ask(openTutor(), 'post', '/students', { student: 'Daria' });
     const access = await ask(openTutor(), 'post', `/students/${student.id}/portal-access`, {

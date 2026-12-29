@@ -12,7 +12,6 @@ import {
   day,
   emptyHomework,
   eventUrl,
-  LESSON_CALENDAR_ID,
   localDate,
   OFFLINE_WORKSPACE_ID,
   type OfflineEvent,
@@ -168,7 +167,7 @@ function perform(state: OfflineState, operation: OfflineOperation) {
     for (const startsAt of starts) {
       const event: OfflineEvent = {
         id: crypto.randomUUID(),
-        calendarId: LESSON_CALENDAR_ID,
+        calendarId: state.calendar.calendarId!,
         title: work.request.title,
         startsAt,
         durationMinutes: slot.durationMinutes,
@@ -224,12 +223,25 @@ function perform(state: OfflineState, operation: OfflineOperation) {
   if (work.type === 'sync') syncFromGoogle(state);
 }
 
+/** Lessons stay in the calendar they were made in, and the app only works with the current one. */
+export const inLessonCalendar = (state: OfflineState, lesson: OfflineLesson) =>
+  state.calendar.events.find((item) => item.id === lesson.eventId)?.calendarId ===
+  state.calendar.calendarId;
+
+/** The extra calendars were chosen for another lesson calendar, so learner booking waits. */
+export const conflictsNeedReview = ({ booking, calendar }: OfflineState) =>
+  booking.conflictIds.length > 0 && booking.conflictConnectionId !== calendar.connectionId;
+
 /** Copies edits made in Google itself to upcoming lessons. */
 function syncFromGoogle(state: OfflineState) {
   state.calendar.lastSyncedAt = new Date().toISOString();
   for (const lesson of state.lessons) {
     const event = state.calendar.events.find((item) => item.id === lesson.eventId);
-    if (!event || lesson.status !== 'scheduled' || Date.parse(lesson.startsAt) <= Date.now())
+    if (
+      event?.calendarId !== state.calendar.calendarId ||
+      lesson.status !== 'scheduled' ||
+      Date.parse(lesson.startsAt) <= Date.now()
+    )
       continue;
     if (event.cancelled) lesson.status = 'canceled';
     lesson.startsAt = event.startsAt;
@@ -249,7 +261,13 @@ export function settleCalendar(state: OfflineState) {
   )
     syncFromGoogle(state);
   for (const operation of [...state.calendar.operations].reverse()) {
-    if (!open.includes(operation.state) || operation.dueAt > now || operation.kind === 'setup')
+    // Changes still waiting at a disconnect go on once the calendar is connected again.
+    if (
+      !connectionId ||
+      !open.includes(operation.state) ||
+      operation.dueAt > now ||
+      operation.kind === 'setup'
+    )
       continue;
     if (state.faults.google === 'down') {
       operation.state = 'retry_wait';
@@ -296,7 +314,7 @@ export function freeSlots(
     const operation = state.calendar.operations.find((item) => item.id === request.operationId);
     return request.startsAt && operation && open.includes(operation.state);
   });
-  const calendars = [LESSON_CALENDAR_ID, ...state.booking.conflictIds];
+  const calendars = [state.calendar.calendarId, ...state.booking.conflictIds];
   const busy = [
     ...state.calendar.events
       .filter(

@@ -1,5 +1,12 @@
 import type { Home } from '../../ui/studentPortalData';
-import { bookingHorizon, freeSlots, queueOperation, withinNotice } from './calendar';
+import {
+  bookingHorizon,
+  conflictsNeedReview,
+  freeSlots,
+  inLessonCalendar,
+  queueOperation,
+  withinNotice,
+} from './calendar';
 import { sampleFile } from './sample-files';
 import {
   addEffect,
@@ -77,6 +84,7 @@ function changeable(state: OfflineState, studentId: string): OfflineLesson[] {
         lesson.studentId === studentId &&
         lesson.status === 'scheduled' &&
         lesson.schedulingSource === 'calendar' &&
+        inLessonCalendar(state, lesson) &&
         Date.parse(lesson.startsAt) > Date.now() &&
         !busy.has(lesson.id),
     )
@@ -88,7 +96,7 @@ function bookingView(state: OfflineState, studentId: string, move: string | null
   const source = lessons.find((lesson) => lesson.id === move);
   if (move && !source) return refuse(404, 'lesson_unavailable');
   const { rules } = state.booking;
-  const known = state.faults.google !== 'down';
+  const known = state.faults.google !== 'down' && !conflictsNeedReview(state);
   return ok({
     slots: known ? freeSlots(state, source) : [],
     availability: known ? 'known' : 'unavailable',
@@ -144,8 +152,8 @@ function submitBooking(
   if (action !== 'book' && source?.startsAt !== body.expectedStartsAt)
     return refuse(409, 'lesson_changed');
   const late = action !== 'book' && !withinNotice(Date.parse(source!.startsAt), now, rules[action]);
-  if (state.faults.google === 'down' && action !== 'cancel' && !late)
-    return refuse(503, 'calendar_busy_unknown');
+  const unknown = state.faults.google === 'down' || conflictsNeedReview(state);
+  if (unknown && action !== 'cancel' && !late) return refuse(503, 'calendar_busy_unknown');
   if (startsAt) {
     const allowed = late
       ? Date.parse(startsAt) > now && Date.parse(startsAt) <= bookingHorizon(state)
