@@ -245,6 +245,46 @@ describe('application/generate-draft', () => {
     expect(google).not.toHaveBeenCalled();
   });
 
+  it('allows gpt-5.6-luna homework generation under the efficient budget group', async () => {
+    const config = createConfig();
+    const openAi = vi.fn().mockResolvedValue({
+      rawText: JSON.stringify(assignmentFixture()),
+      model: 'gpt-5.6-luna',
+      providerRequestId: 'resp-luna',
+      usage: { inputTokens: 10, outputTokens: 20, totalTokens: 30 },
+    });
+
+    const result = await generateDraft(
+      {
+        promptPackageId: 'prompt-luna',
+        provider: 'openai',
+        model: 'gpt-5.6-luna',
+      },
+      {
+        config,
+        promptPackages: {
+          isSourceCanonical: async () => true,
+          getById: vi.fn().mockResolvedValue(promptPackageFixture()),
+        },
+        executors: { openai: openAi },
+        now: () => new Date('2026-02-18T00:00:00.000Z'),
+      },
+    );
+
+    expect(openAi).toHaveBeenCalledTimes(1);
+    expect(openAi.mock.calls[0]?.[0].request.model).toBe('gpt-5.6-luna');
+    expect(result).toMatchObject({
+      format: 'assignment_v1',
+      provider: 'openai',
+      model: 'gpt-5.6-luna',
+      providerRequestId: 'resp-luna',
+      usage: { totalTokens: 30 },
+      quota: {
+        dailyTokenGroup: 'efficient',
+      },
+    });
+  });
+
   it('rejects unsupported assignment provider/model overrides before dispatch', async () => {
     const execute = vi.fn();
     for (const target of [
