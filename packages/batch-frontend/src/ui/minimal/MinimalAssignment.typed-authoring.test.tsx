@@ -606,7 +606,8 @@ describe('AssignmentV1 authoring and historical access', () => {
       expect(result.current.draft?.assignment).toEqual(saveSucceeds ? assignment : undefined);
       expect(result.current.draftError).toBe(saveSucceeds ? null : 'Draft save failed');
       const id = vi.mocked(api.generateDraft).mock.lastCall![0].runId;
-      expect(Object.values(sessionStorage).includes(id)).toBe(!saveSucceeds);
+      // Creating the draft alone does not link it to the assignment.
+      expect(Object.values(sessionStorage)).toContain(id);
       sessionStorage.clear();
       act(() => result.current.setDraftText(''));
       expect(result.current.assignmentValidationError).toContain('syntax error');
@@ -644,13 +645,46 @@ describe('AssignmentV1 authoring and historical access', () => {
     resumed.unmount();
   });
 
-  it('finds a regeneration after reload, when the replaced draft is no longer attached', () => {
-    vi.mocked(api.generateDraft).mockImplementationOnce(() => new Promise(() => {}));
+  it('keeps the replacement recoverable without autosaving the old draft during an outage', async () => {
+    const lost = new Error('offline');
+    lost.name = 'GenerationConnectionError';
+    vi.mocked(api.generateDraft).mockRejectedValueOnce(lost);
+    vi.mocked(api.fetchDraftGenerationStatus).mockRejectedValue(lost);
     const { result, unmount } = setup({ ...draft(), promptPackageId: 'replaced-package' });
     act(() => {
       void result.current.generateDraft();
     });
     const { runId, promptPackageId } = vi.mocked(api.generateDraft).mock.lastCall![0];
+    expect(sessionStorage.getItem(`homework-run:${promptPackageId}::`)).toBe(runId);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(14000);
+    });
+    expect(result.current.generationError?.next).toBe('check');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(6000);
+    });
+    expect(api.createDraft).not.toHaveBeenCalled();
+    expect(api.updateDraft).not.toHaveBeenCalled();
+    const replacement = draft({ ...assignment, mission: { ...assignment.mission, goal: 'New goal' } });
+    vi.mocked(api.fetchDraftGenerationStatus).mockResolvedValueOnce({
+      status: 'succeeded',
+      durationMs: 18000,
+      result: {
+        text: replacement.text,
+        format: 'assignment_v1',
+        validationContext: context,
+        provider: 'openai',
+        model: 'test-model',
+        quota: { source: 'configured', lastUpdatedAt: '2026-10-17T00:00:00Z' },
+      },
+    });
+    vi.mocked(api.createDraft).mockResolvedValueOnce(replacement);
+    await act(async () => {
+      await result.current.checkGeneration();
+    });
+    expect(api.fetchDraftGenerationStatus).toHaveBeenLastCalledWith(runId, promptPackageId);
+    expect(api.createDraft).toHaveBeenCalledWith(promptPackageId, replacement.text?.trim());
+    expect(api.generateDraft).toHaveBeenCalledTimes(1);
     expect(sessionStorage.getItem(`homework-run:${promptPackageId}::`)).toBe(runId);
     unmount();
   });

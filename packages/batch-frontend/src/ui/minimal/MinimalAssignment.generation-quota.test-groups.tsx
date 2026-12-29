@@ -35,7 +35,7 @@ export function registerGenerationDefaultsTests() {
     });
 
     it(
-      'rejoins the server run after reload, uses elapsed server time and saves without dispatching twice',
+      'rejoins after reload and survives a refused draft link without dispatching twice',
       async () => {
         const user = createMinimalUser();
         vi.mocked(api.generateDraft).mockImplementationOnce(() => new Promise(() => {}));
@@ -45,9 +45,15 @@ export function registerGenerationDefaultsTests() {
         const runId = vi.mocked(api.generateDraft).mock.calls[0]![0].runId;
         expect(location.search).toContain('sessionId=session-resumed');
         first.unmount();
+        const save = vi.mocked(api.updateAssignmentSessionRecovery).getMockImplementation()!;
+        let refuseLink = true;
+        vi.mocked(api.updateAssignmentSessionRecovery).mockImplementation(async (id, request) => {
+          if (request.patch.draftId && refuseLink) throw new Error('Draft link unavailable');
+          return save(id, request);
+        });
         vi.mocked(api.fetchDraftGenerationStatus)
           .mockResolvedValueOnce({ status: 'running', durationMs: 190000 })
-          .mockResolvedValueOnce({
+          .mockResolvedValue({
             status: 'succeeded',
             durationMs: 194000,
             result: {
@@ -58,11 +64,26 @@ export function registerGenerationDefaultsTests() {
               quota: { source: 'hybrid', lastUpdatedAt: now },
             },
           });
-        renderMinimalAssignment();
+        const second = renderMinimalAssignment();
         await screen.findByText('Taking longer than usual. Still generating');
         expect(api.fetchDraftGenerationStatus).toHaveBeenCalledWith(runId, 'pkg-1');
         expect(screen.getByRole('timer').textContent).toMatch(/^3:1[0-4]$/);
         await screen.findByText('Recovered draft', {}, { timeout: 7000 });
+        await waitFor(() =>
+          expect(api.updateAssignmentSessionRecovery).toHaveBeenCalledWith(
+            'session-resumed',
+            expect.objectContaining({ patch: expect.objectContaining({ draftId: 'draft-1' }) }),
+          ),
+        );
+        const key = 'homework-run:pkg-1::';
+        expect(sessionStorage.getItem(key)).toBe(runId);
+        second.unmount();
+        refuseLink = false;
+        vi.mocked(api.updateAssignmentSessionRecovery).mockClear();
+        vi.mocked(api.fetchDraftGenerationStatus).mockClear();
+        renderMinimalAssignment();
+        await waitFor(() => expect(sessionStorage.getItem(key)).toBeNull());
+        expect(api.fetchDraftGenerationStatus).toHaveBeenLastCalledWith(runId, 'pkg-1');
         await waitFor(() =>
           expect(api.updateAssignmentSessionRecovery).toHaveBeenCalledWith(
             'session-resumed',

@@ -1113,7 +1113,10 @@ export function useMinimalAssignmentAuthoringController({
     [writeDraftText],
   );
 
+  // A new prompt makes the previous draft dirty. Never save it as the pending answer.
+  const awaitingGeneration = state.generatingDraft || state.generationError?.next === 'check';
   const saveDraft = useCallback(async (): Promise<DraftResponse | null> => {
+    if (awaitingGeneration) return null;
     if (draftConflictTextRef.current !== null) return null;
     if (!state.promptPackage?.id) {
       dispatch({
@@ -1148,7 +1151,14 @@ export function useMinimalAssignmentAuthoringController({
       dispatch({ type: 'draft_save_failed', payload: { error: message } });
       return null;
     }
-  }, [isCurrentDraftSaved, persistDraftText, runValidation, state.draftText, state.promptPackage]);
+  }, [
+    awaitingGeneration,
+    isCurrentDraftSaved,
+    persistDraftText,
+    runValidation,
+    state.draftText,
+    state.promptPackage,
+  ]);
 
   const flushDraftAutosave = useCallback(async (): Promise<DraftResponse | null> => {
     if (draftConflictTextRef.current !== null) return null;
@@ -1448,7 +1458,8 @@ export function useMinimalAssignmentAuthoringController({
               format: generated.format,
               validationContext: generated.validationContext,
             });
-            clearRun = Boolean(saved);
+            // New drafts still need a separate assignment-session acknowledgement.
+            clearRun = Boolean(saved && draft && saved.id === draft.id);
             draftAutosaveLastSavedAtRef.current = Date.now();
           } catch (error) {
             const message =
@@ -1708,7 +1719,13 @@ export function useMinimalAssignmentAuthoringController({
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: the token restarts autosave when a pending write settles without a content change.
   useEffect(() => {
-    if (!draftValid || !state.promptPackage?.id || !state.draftText.trim() || !draftDirty) {
+    if (
+      awaitingGeneration ||
+      !draftValid ||
+      !state.promptPackage?.id ||
+      !state.draftText.trim() ||
+      !draftDirty
+    ) {
       if (draftAutosaveTimeoutRef.current) {
         clearTimeout(draftAutosaveTimeoutRef.current);
         draftAutosaveTimeoutRef.current = null;
@@ -1746,6 +1763,7 @@ export function useMinimalAssignmentAuthoringController({
       }
     };
   }, [
+    awaitingGeneration,
     draftAutosaveRescheduleToken,
     draftRecoveryConflict,
     draftValid,

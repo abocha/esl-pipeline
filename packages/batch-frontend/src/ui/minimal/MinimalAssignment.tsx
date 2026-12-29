@@ -80,6 +80,7 @@ import { PageLoading } from '../system/LoadingPlaceholder';
 import { ProductButton } from '../system/ProductButton';
 import { ProductNotice } from '../system/ProductNotice';
 import { assignmentMaterialErrors } from './AssignmentMaterialForm.validation';
+import { pendingRunKey } from './homework-progress';
 import { type LessonAlreadyActive, LessonAlreadyActiveNotice } from './LessonAlreadyActiveNotice';
 import {
   AdvancedActionsStage,
@@ -1867,10 +1868,17 @@ export const MinimalAssignment: React.FC = () => {
   useEffect(() => {
     const draftId = authoring.draft?.id ?? '';
     if (!draftId || assignmentSessionMilestoneRef.current.draftId === draftId) return;
-    assignmentSessionMilestoneRef.current.draftId = draftId;
+    const promptPackageId = authoring.draft?.promptPackageId;
+    const key = promptPackageId && pendingRunKey(promptPackageId);
+    const runId = key && sessionStorage.getItem(key);
+    if (runId && activeAssignmentSessionRef.current?.promptPackageId === promptPackageId)
+      markAssignmentUserEdit();
     if (!assignmentSessionWritesAllowed()) return;
+    // Deduplicate attempts only. Replaying a refused patch against a refreshed revision
+    // could overwrite another tab's draft. A reload reconciles the retained run instead.
+    assignmentSessionMilestoneRef.current.draftId = draftId;
     void saveAssignmentSessionProgress({
-      promptPackageId: authoring.draft?.promptPackageId,
+      promptPackageId,
       draftId,
       ...(linkedLessonId ? { lessonId: linkedLessonId } : {}),
       publishTarget: authoring.publishTarget,
@@ -1878,8 +1886,12 @@ export const MinimalAssignment: React.FC = () => {
       selectedTtsStrategy: authoring.selectedTtsStrategy,
       selectedTtsModel: authoring.selectedTtsModel || null,
       selectedPreset: authoring.selectedPreset || null,
+    }).then((saved) => {
+      if (saved?.draftId !== draftId || saved.promptPackageId !== promptPackageId) return;
+      if (key && runId && sessionStorage.getItem(key) === runId) sessionStorage.removeItem(key);
     });
   }, [
+    markAssignmentUserEdit,
     authoring.draft?.id,
     authoring.draft?.promptPackageId,
     authoring.publishTarget,
@@ -2597,6 +2609,15 @@ export const MinimalAssignment: React.FC = () => {
     if (completedReferenceMode || authoringOperationBusy) return;
     if (authoring.generationError?.next === 'check') {
       await authoring.checkGeneration();
+      return;
+    }
+    const session = activeAssignmentSessionRef.current;
+    if (
+      session?.promptPackageId &&
+      !session.draftId &&
+      sessionStorage.getItem(pendingRunKey(session.promptPackageId))
+    ) {
+      authoring.failGeneration({ code: 'generation_save_pending' });
       return;
     }
     markAssignmentUserEdit();

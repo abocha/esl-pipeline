@@ -395,7 +395,10 @@ Create has one “Generate” action. The backend selects the model. The session
 link are saved before dispatch. Refresh in the same tab resumes by the run ID in session storage,
 scoped to the package and draft version. The timer uses server elapsed time on resume, and the
 long-running message after three minutes requires current server confirmation. Recovery does
-not resubmit the generation. A successful result follows the normal typed draft save path.
+not resubmit the generation. While a replacement is running or awaiting a status check, the
+previous draft cannot autosave into the new prompt. For a new draft the tab keeps the run ID
+until the session acknowledges the draft link. Refreshing before that acknowledgement can
+recreate the draft from the saved result without another AI call.
 Failures state whether nothing was sent or the attempt may be charged, and carry the run reference shown in
 Administration → Homework. When the status cannot be read, the action becomes **Check status**,
 which rejoins the same run instead of starting another. Generate stops with a request to refresh when
