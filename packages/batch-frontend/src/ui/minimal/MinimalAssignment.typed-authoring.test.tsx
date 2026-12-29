@@ -628,7 +628,7 @@ describe('AssignmentV1 authoring and historical access', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(14000);
     });
-    expect(offline.result.current.generationError).toContain('Refresh the page');
+    expect(offline.result.current.generationError?.next).toBe('check');
     offline.unmount();
     vi.mocked(api.fetchDraftGenerationStatus).mockResolvedValueOnce({
       status: 'running',
@@ -642,6 +642,17 @@ describe('AssignmentV1 authoring and historical access', () => {
     expect(resumed.result.current.generationProgress?.confirmedAt).toBeTruthy();
     expect(api.generateDraft).toHaveBeenCalledTimes(1);
     resumed.unmount();
+  });
+
+  it('finds a regeneration after reload, when the replaced draft is no longer attached', () => {
+    vi.mocked(api.generateDraft).mockImplementationOnce(() => new Promise(() => {}));
+    const { result, unmount } = setup({ ...draft(), promptPackageId: 'replaced-package' });
+    act(() => {
+      void result.current.generateDraft();
+    });
+    const { runId, promptPackageId } = vi.mocked(api.generateDraft).mock.lastCall![0];
+    expect(sessionStorage.getItem(`homework-run:${promptPackageId}::`)).toBe(runId);
+    unmount();
   });
 
   it('reports missing validation context for an existing editable draft', () => {
@@ -672,7 +683,7 @@ describe('AssignmentV1 authoring and historical access', () => {
       fail(new Error('Generation failed'));
       await generation;
     });
-    expect(result.current.generationError).toContain('Generation failed');
+    expect(result.current.generationError?.message).toContain('Generation failed');
     expect(result.current.assignmentValidationError).toContain('syntax error');
     expect(result.current.draftText).toBe('{');
   });

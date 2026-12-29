@@ -2571,6 +2571,10 @@ export const MinimalAssignment: React.FC = () => {
   }, [authoringOperationBusy, commitTeacherNotes, transcriptWorkflowBusy]);
   const handleGenerateAssignment = useCallback(async () => {
     if (completedReferenceMode || authoringOperationBusy) return;
+    if (authoring.generationError?.next === 'check') {
+      await authoring.checkGeneration();
+      return;
+    }
     markAssignmentUserEdit();
     setPreparingHomework(true);
     try {

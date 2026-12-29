@@ -128,7 +128,9 @@ The generation response continues to expose local safety limits.
 - Provider adapters use raw HTTP with configurable `GEN_*_REQUEST_TIMEOUT_MS` (default 240000 ms).
   There is no SDK retry layer. Assignment/profile generation does not retry locally.
 - Normalized errors remain `provider_rate_limit`, `provider_timeout`, `provider_contract_error`,
-  and `budget_exceeded`; provider/model provenance, request IDs and returned usage remain available.
+  and `budget_exceeded`. Assignment generation adds `generation_output_unusable`: the provider
+  answered and spent tokens, but no usable assignment was saved. Exhausted account quota is a
+  contract error, because waiting does not clear it; provider/model provenance, request IDs and returned usage remain available.
 - Canonical lesson/homework/snapshot jobs retain the existing durable BullMQ lifecycle. Minute
   RPM/TPM limits and HTTP 429 defer the original job with its frozen target. They do not sleep a
   worker, enqueue a duplicate, or switch targets. Other failure and recovery semantics are unchanged.

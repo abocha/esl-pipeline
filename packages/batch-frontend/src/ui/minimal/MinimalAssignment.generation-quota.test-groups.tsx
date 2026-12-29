@@ -105,6 +105,37 @@ export function registerGenerationDefaultsTests() {
       INTEGRATION_TEST_TIMEOUT_MS,
     );
 
+    it(
+      'rechecks an unconfirmed run instead of paying for a second one',
+      async () => {
+        const first = await renderResumedAssignment();
+        first.unmount();
+        const key = 'homework-run:pkg-1::';
+        sessionStorage.setItem(key, 'unconfirmed-run');
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        vi.mocked(api.fetchDraftGenerationStatus).mockRejectedValue(new Error('offline'));
+        try {
+          renderMinimalAssignment();
+          await vi.waitFor(() => expect(api.fetchDraftGenerationStatus).toHaveBeenCalled());
+          await vi.advanceTimersByTimeAsync(13000);
+          fireEvent.click(await screen.findByRole('button', { name: 'Check status' }));
+          vi.mocked(api.fetchDraftGenerationStatus).mockResolvedValue({
+            status: 'failed',
+            durationMs: 1000,
+            failureCode: 'generation_output_unusable',
+          });
+          await vi.advanceTimersByTimeAsync(5000);
+          await screen.findByText(/This attempt used paid tokens/);
+          expect(screen.getByRole('button', { name: 'Generate again' })).toBeTruthy();
+          expect(api.generateDraft).not.toHaveBeenCalled();
+          expect(sessionStorage.getItem(key)).toBeNull();
+        } finally {
+          sessionStorage.removeItem(key);
+        }
+      },
+      INTEGRATION_TEST_TIMEOUT_MS,
+    );
+
     it('uses generation defaults without exposing provider, model, or quota controls', async () => {
       const user = createMinimalUser();
       await renderGenerationReadyAssignment();
@@ -358,7 +389,7 @@ export function registerGenerationThrottleTests() {
     );
 
     it(
-      'shows mapped timeout generation errors with request id',
+      'warns that a timed-out generation may still be charged',
       async () => {
         const user = createMinimalUser();
         vi.mocked(api.generateDraft).mockRejectedValueOnce(
@@ -381,7 +412,7 @@ export function registerGenerationThrottleTests() {
         });
 
         await screen.findByText(
-          /Assignment generation timed out\. Retry shortly\. Request ID: req-timeout-1/i,
+          /failed or timed out before returning an assignment\. This attempt may still be charged/,
         );
       },
       INTEGRATION_TEST_TIMEOUT_MS,

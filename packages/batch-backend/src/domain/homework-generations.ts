@@ -90,10 +90,14 @@ export function finishHomeworkRun(
   });
 }
 
-const timing = `CASE WHEN g.status='running' AND g.heartbeat_at < now() - interval '45 seconds'
+// Provider metadata is recorded only after an answer arrives, so it separates a paid, unusable
+// result from a failure where nothing came back.
+const outcome = `CASE WHEN g.status='running' AND g.heartbeat_at < now() - interval '45 seconds'
     THEN CASE WHEN g.reclaim_after < now() THEN 'interrupted' ELSE 'checking' END ELSE g.status END AS status,
   floor(1000 * extract(epoch FROM (coalesce(g.finished_at, CASE WHEN g.heartbeat_at < now() - interval '45 seconds'
-    THEN g.heartbeat_at ELSE now() END) - g.started_at)))::float8 AS "durationMs"`;
+    THEN g.heartbeat_at ELSE now() END) - g.started_at)))::float8 AS "durationMs",
+  CASE WHEN g.status='failed' AND num_nonnulls(g.actual_model, g.tokens, g.response_id) > 0
+    THEN 'generation_output_unusable' END AS "failureCode"`;
 
 export function readHomeworkRun(
   id: string,
@@ -103,7 +107,7 @@ export function readHomeworkRun(
   return withPgClient(async (client) => {
     const row = (
       await client.query(
-        `SELECT ${timing},
+        `SELECT ${outcome},
         CASE WHEN g.finished_at >= now() - interval '1 hour' THEN g.result END AS result
       FROM homework_generations g JOIN prompt_packages p ON p.id=g.prompt_package_id
       JOIN recordings r ON r.id=p.recording_id
@@ -116,6 +120,7 @@ export function readHomeworkRun(
     return {
       status: row.status,
       durationMs: row.durationMs,
+      ...(row.failureCode ? { failureCode: row.failureCode } : {}),
       ...(row.result ? { result: row.result } : {}),
     };
   });
@@ -123,7 +128,7 @@ export function readHomeworkRun(
 
 export function recentHomeworkRuns(): Promise<HomeworkGeneration[]> {
   return withPgClient(async (client) => {
-    const rows = await client.query(`SELECT g.id, g.started_at AS "startedAt", ${timing},
+    const rows = await client.query(`SELECT g.id, g.started_at AS "startedAt", ${outcome},
       g.requested_model AS "requestedModel",g.actual_model AS "actualModel", g.tokens,
       g.response_id AS "responseId",
       coalesce(nullif(p.resolved_template_version_label,''),p.resolved_template_revision_id::text,p.template_version) AS "promptVersion"

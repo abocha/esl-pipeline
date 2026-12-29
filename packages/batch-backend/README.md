@@ -338,7 +338,10 @@ A disconnected browser can read `GET /generation/drafts/:runId?promptPackageId=â
 same user, current workspace access and canonical source. The server records a heartbeat every
 10 seconds. A 45-second gap makes status uncertain until the provider timeout plus a minute has
 passed. Only then can an abandoned run be replaced. Successful results are readable for one hour.
-The next generation clears expired result bodies. Deleting the package or user cascades to its runs.
+The next generation clears expired result bodies. A failed run that recorded a returned model,
+tokens or response ID reports `failureCode: generation_output_unusable`: the provider answered and
+was paid. A failed run without them stays unclassified. Error responses omit provider and
+validator text. The first eight characters of `runId` are the tutor's support reference. Deleting the package or user cascades to its runs.
 
 Active global admins can read `GET /admin/homework` (model and last 30 runs), change the model via
 `PUT /admin/homework/model`, and read `GET /admin/homework/quota`. History projects only metadata

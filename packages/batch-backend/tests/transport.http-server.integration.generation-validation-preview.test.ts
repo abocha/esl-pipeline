@@ -181,7 +181,7 @@ describeHttpServerIntegrationSuite(
       expect(response.json()).toEqual({
         error: 'internal_error',
         code: 'provider_timeout',
-        message: 'Provider request timed out',
+        message: 'Assignment generation failed.',
         provider: 'google_ai_studio',
         model: 'gemini-3-flash-preview',
         requestId: expect.any(String),
@@ -213,7 +213,7 @@ describeHttpServerIntegrationSuite(
       expect(response.json()).toEqual({
         error: 'internal_error',
         code: 'provider_rate_limit',
-        message: 'Rate limit exceeded',
+        message: 'Assignment generation failed.',
         provider: 'openai',
         model: 'gpt-5.2',
         requestId: expect.any(String),
@@ -245,7 +245,7 @@ describeHttpServerIntegrationSuite(
       expect(response.json()).toEqual({
         error: 'internal_error',
         code: 'provider_contract_error',
-        message: 'Invalid provider payload',
+        message: 'Assignment generation failed.',
         provider: 'openrouter',
         model: 'openrouter/test-primary',
         requestId: expect.any(String),
@@ -286,6 +286,7 @@ describeHttpServerIntegrationSuite(
         validationIssues: ['practice: too_small'],
       });
       expect(JSON.stringify(entry)).not.toContain('PRIVATE LESSON TEXT');
+      expect(response.body).not.toContain('PRIVATE LESSON TEXT');
     });
 
     it('POST /generation/drafts maps budget errors to 429 with limit details', async () => {

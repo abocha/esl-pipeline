@@ -205,6 +205,65 @@ describe('application/generate-draft', () => {
     expect(google).not.toHaveBeenCalled();
   });
 
+  // Waiting cannot fix an empty account; an accepted request with a lost body may be charged.
+  it.each([
+    [429, 'insufficient_quota', 'provider_contract_error'],
+    [200, 'malformed_payload', 'provider_timeout'],
+  ])('classifies HTTP %s %s as %s', async (status, code, category) => {
+    await expect(
+      generateDraft(
+        { promptPackageId: 'prompt-4' },
+        {
+          config: createConfig(),
+          promptPackages: {
+            isSourceCanonical: async () => true,
+            getById: vi.fn().mockResolvedValue(promptPackageFixture()),
+          },
+          executors: {
+            openai: vi
+              .fn()
+              .mockRejectedValue(
+                new ProviderExecutionError({ provider: 'openai', message: 'x', status, code }),
+              ),
+          },
+        },
+      ),
+    ).rejects.toMatchObject({ category });
+  });
+
+  it('reports a paid answer as spent when our own bookkeeping fails after it', async () => {
+    await expect(
+      generateDraft(
+        { promptPackageId: 'prompt-1' },
+        {
+          config: createConfig(),
+          promptPackages: {
+            isSourceCanonical: async () => true,
+            getById: vi.fn().mockResolvedValue(promptPackageFixture()),
+          },
+          executors: {
+            openai: vi.fn().mockResolvedValue({
+              rawText: '{}',
+              providerRequestId: 'resp-1',
+              usage: { totalTokens: 36 },
+            }),
+          },
+          budget: {
+            repository: {
+              reserve: vi.fn().mockResolvedValue({ allowed: true, usage: {} }),
+              recordActual: vi.fn().mockRejectedValue(new Error('redis unavailable')),
+              getUsage: vi.fn().mockResolvedValue({}),
+            },
+          },
+        },
+      ),
+    ).rejects.toMatchObject({
+      category: 'generation_output_unusable',
+      providerRequestId: 'resp-1',
+      usage: { totalTokens: 36 },
+    });
+  });
+
   it('fails fast on provider contract error', async () => {
     const config = createConfig();
     const openAi = vi.fn().mockRejectedValue(
@@ -464,7 +523,7 @@ describe('application/generate-draft', () => {
         },
       ),
     ).rejects.toMatchObject({
-      category: 'provider_contract_error',
+      category: 'generation_output_unusable',
       providerRequestId: 'resp-1',
       usage: { totalTokens: 36 },
     });

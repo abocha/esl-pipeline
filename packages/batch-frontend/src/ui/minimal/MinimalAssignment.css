@@ -1249,6 +1249,7 @@
 }
 
 .minimal-empty-draft-action .minimal-primary,
+.minimal-empty-draft-action .minimal-secondary,
 .minimal-publication-success .minimal-primary,
 .minimal-publication-success .minimal-secondary {
   min-height: 44px;

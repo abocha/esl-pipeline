@@ -1739,7 +1739,7 @@ const parseGenerationDraftError = (error: AxiosError): GenerationDraftApiError |
     return null;
   }
 
-  const knownStatus = new Set([400, 404, 429, 500, 502, 504]);
+  const knownStatus = new Set([400, 404, 409, 429, 500, 502, 504]);
   if (!knownStatus.has(status)) {
     return null;
   }

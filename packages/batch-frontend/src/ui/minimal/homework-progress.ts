@@ -1,3 +1,5 @@
+import axios from 'axios';
+
 import {
   fetchDraftGenerationStatus,
   type GenerateDraftResponse,
@@ -5,6 +7,12 @@ import {
 } from '../../utils/api';
 
 export class StatusUnavailable extends Error {}
+
+export class GenerationRunFailed extends Error {
+  constructor(readonly code: string = 'generation_outcome_unknown') {
+    super('Generation ended without a result');
+  }
+}
 
 export interface HomeworkProgress {
   startedAt: number;
@@ -44,16 +52,19 @@ export async function trackHomework(args: {
           failures = 0;
           if (run.status === 'succeeded' && run.result) return resolve(run.result);
           if (run.status !== 'running' && run.status !== 'checking')
-            return reject(new Error('Generation stopped, or its result is no longer available.'));
+            return reject(new GenerationRunFailed(run.failureCode ?? undefined));
           const confirmedAt = Date.now();
           startedAt = confirmedAt - run.durationMs;
           update({ startedAt, confirmedAt: run.status === 'running' ? confirmedAt : null });
-        } catch {
+        } catch (error) {
           if (done || signal.aborted) return;
           update({ startedAt, confirmedAt: null });
           if (++failures >= 4)
+            // A missing run cannot be checked again; a silent server can.
             return reject(
-              new StatusUnavailable('Could not check the generation status. Refresh the page.'),
+              axios.isAxiosError(error) && error.response?.status === 404
+                ? new GenerationRunFailed()
+                : new StatusUnavailable(),
             );
         }
         timer = setTimeout(poll, 4000);

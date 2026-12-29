@@ -169,6 +169,7 @@ export async function generateDraft(
     result: ProviderStructuredRawExecutionResult;
     quotaUsage: GenerationBudgetUsage;
   };
+  let received: ProviderStructuredRawExecutionResult | undefined;
   try {
     target = resolveGenerationTarget({
       config: config.generation,
@@ -215,6 +216,7 @@ export async function generateDraft(
       },
     });
 
+    received = result;
     overrides?.onProviderResult?.(result);
     await recordGenerationBudgetUsageAfterSuccess({
       config,
@@ -233,6 +235,16 @@ export async function generateDraft(
 
     execution = { target, result, quotaUsage };
   } catch (error) {
+    // The provider already answered, so a later failure here is ours and the tokens are spent.
+    if (received)
+      throw new GenerateDraftProviderError({
+        category: 'generation_output_unusable',
+        ...target,
+        message: 'The provider response could not be processed',
+        usage: received.usage,
+        providerRequestId: received.providerRequestId,
+        finishReason: received.finishReason,
+      });
     throw mapProviderError({ provider: target.provider, model: target.model, error });
   }
 
@@ -255,7 +267,7 @@ export async function generateDraft(
     text = JSON.stringify(assignment, null, 2);
   } catch (error) {
     throw new GenerateDraftProviderError({
-      category: 'provider_contract_error',
+      category: 'generation_output_unusable',
       ...execution.target,
       message: error instanceof Error ? error.message : 'AssignmentV1 output was invalid',
       usage: execution.result.usage,
@@ -316,14 +328,21 @@ function mapProviderError(args: {
   }
 
   const details = getErrorDetails(args.error);
-  const category = classifyProviderRuntimeFailure({
-    provider: args.provider,
-    message: details.message,
-    status: details.status,
-    code: details.code,
-    name: details.name,
-    rules: GENERATION_RUNTIME_CLASSIFICATION_RULES,
-  });
+  const category =
+    // An exhausted account is also HTTP 429, but waiting does not clear it.
+    details.code === 'insufficient_quota'
+      ? 'provider_contract_error'
+      : // An accepted request whose body never arrived intact may still have been charged.
+        details.code === 'malformed_payload' && details.status === 200
+        ? 'provider_timeout'
+        : classifyProviderRuntimeFailure({
+            provider: args.provider,
+            message: details.message,
+            status: details.status,
+            code: details.code,
+            name: details.name,
+            rules: GENERATION_RUNTIME_CLASSIFICATION_RULES,
+          });
 
   return new GenerateDraftProviderError({
     category,

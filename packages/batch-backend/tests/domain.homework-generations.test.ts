@@ -88,6 +88,17 @@ it('pins the global choice per run, guards concurrent dispatch and restricts rec
     });
     expect(await startHomeworkRun(second, user, prompt, 240000)).toBe('gpt-6.1-sol');
     await finishHomeworkRun(second, null, undefined);
+    expect(await readHomeworkRun(second, user, prompt)).toEqual({
+      status: 'failed',
+      durationMs: expect.any(Number),
+    });
+    const rejected = randomUUID();
+    await startHomeworkRun(rejected, user, prompt, 240000);
+    await finishHomeworkRun(rejected, null, { usage: { totalTokens: 36 } });
+    expect(await readHomeworkRun(rejected, user, prompt)).toMatchObject({
+      status: 'failed',
+      failureCode: 'generation_output_unusable',
+    });
     await setHomeworkModel('gpt-5.6-luna');
     expect(await getHomeworkModel()).toBe('gpt-5.6-luna');
     expect(await startHomeworkRun(third, user, prompt, 240000)).toBe('gpt-5.6-luna');

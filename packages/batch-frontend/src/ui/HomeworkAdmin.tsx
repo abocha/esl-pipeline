@@ -51,7 +51,12 @@ function GenerationRow({ run, timezone }: { run: HomeworkGeneration; timezone: s
       </td>
       <td>{run.tokens === null ? '—' : number.format(run.tokens)}</td>
       <td>
-        <span className={`hw-status hw-${run.status}`}>{labels[run.status]}</span>
+        <span className={`hw-status hw-${run.status}`}>
+          {run.failureCode ? 'Ответ отклонён' : labels[run.status]}
+        </span>
+        {(run.status === 'failed' || run.status === 'interrupted') && (
+          <div className="hw-muted">{run.id.slice(0, 8)}</div>
+        )}
       </td>
       <td>
         {responseId ? (

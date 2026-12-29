@@ -124,7 +124,9 @@ export type GenerationErrorCategory =
   | 'provider_rate_limit'
   | 'provider_timeout'
   | 'provider_contract_error'
-  | 'budget_exceeded';
+  | 'budget_exceeded'
+  /** The provider answered and spent tokens, but no usable assignment came out of it. */
+  | 'generation_output_unusable';
 
 export type GenerationQuotaSource = 'configured' | 'provider' | 'hybrid';
 
@@ -183,6 +185,7 @@ export interface HomeworkGeneration {
   promptVersion: string;
   tokens: number | null;
   responseId: string | null;
+  failureCode?: 'generation_output_unusable' | null;
 }
 
 export interface HomeworkAdminOverview {
@@ -200,6 +203,7 @@ export interface OrganizationQuota {
 export interface DraftGenerationStatus {
   status: HomeworkGeneration['status'];
   durationMs: number;
+  failureCode?: HomeworkGeneration['failureCode'];
   result?: GenerateDraftResponse;
 }
 
