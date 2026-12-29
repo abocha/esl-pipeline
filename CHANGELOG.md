@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.22.0] - 2026-12-29
+
+### Changed
+
+- Automated release from PR #621: feat: unify Calm Studio lesson workflows, calendar and safe assignment recovery (https://github.com/abocha/esl-pipeline/pull/621)
+
 ## [25.21.0] - 2026-12-29
 
 ### Changed
