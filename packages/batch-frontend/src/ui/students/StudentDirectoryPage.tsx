@@ -355,7 +355,7 @@ export const StudentDirectoryPage: React.FC = () => {
             icon={<Plus />}
             onClick={() => void openCreate()}
           >
-            Add your first student
+            Add a student
           </ProductButton>
         )}
         {students.map((student) => (

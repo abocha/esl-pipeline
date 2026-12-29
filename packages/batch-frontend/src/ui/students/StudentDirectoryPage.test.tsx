@@ -105,7 +105,7 @@ describe('StudentDirectoryPage', () => {
     renderDirectory();
 
     expect(await screen.findByText('No students yet.')).toBeTruthy();
-    await userEvent.click(screen.getByRole('button', { name: 'Add your first student' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Add a student' }));
     expect(screen.getByRole('dialog', { name: 'Add student' })).toBeTruthy();
   });
 
