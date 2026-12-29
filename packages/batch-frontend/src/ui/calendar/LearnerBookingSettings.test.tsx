@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 
 import { LearnerBookingSettings } from './LearnerBookingSettings';
 
@@ -9,6 +9,8 @@ vi.mock('../../utils/api-client', () => ({
   default: api,
   buildApiProxyPath: (path: string) => '/api' + path,
 }));
+
+beforeEach(() => vi.clearAllMocks());
 
 it('distinguishes regular, closed, and custom times and persists only deliberate Calendar selections', async () => {
   const user = userEvent.setup();
@@ -53,17 +55,18 @@ it('distinguishes regular, closed, and custom times and persists only deliberate
     return { data: policy };
   });
   const view = render(<LearnerBookingSettings workspaceId="w" lessonCalendar="Lessons" />);
-  await user.click(await screen.findByText('Learner booking'));
-  expect(screen.getByText(/Applies to all learners who can book/)).toBeTruthy();
-  expect(screen.getByText('Asia/Ho_Chi_Minh')).toBeTruthy();
-  expect(screen.getByText(/Regular Tuesday:/).textContent).toContain('09:00–17:00');
-  expect(screen.getByText('Same as regular hours.')).toBeTruthy();
-  const mode = screen.getByLabelText('Hours for this date');
-  await user.selectOptions(mode, 'closed');
-  expect(screen.getByText(/For this date:/).textContent).toContain('Closed all day');
-  await user.click(screen.getByRole('button', { name: 'Choose additional calendars' }));
+  // Without a selection there is nothing to name, so Google is asked only on request.
+  const other = await screen.findByRole('button', { name: 'Choose other calendars' });
+  expect(api.get).toHaveBeenCalledTimes(1);
+  expect(screen.getByText(/Ho Chi Minh City/)).toBeTruthy();
+  expect(screen.getByText('Usually 9:00 AM – 5:00 PM')).toBeTruthy();
+  const save = () =>
+    screen.getByRole<HTMLButtonElement>('button', { name: 'Save booking settings' });
+  expect(save().disabled).toBe(true);
+  await user.selectOptions(screen.getByLabelText('Hours on this date'), 'closed');
+  await user.click(other);
   await user.click(await screen.findByRole('checkbox', { name: /Travel/ }));
-  await user.click(screen.getByRole('button', { name: 'Save booking settings' }));
+  await user.click(save());
   await screen.findByText('Booking settings saved.');
   expect(policy.conflictIds).toEqual(['read-a']);
   expect(policy.rules.overrides).toEqual([{ date: '2030-01-08', ranges: [] }]);
@@ -71,35 +74,85 @@ it('distinguishes regular, closed, and custom times and persists only deliberate
   // Read the saved payload back, not the pre-save component state.
   view.unmount();
   const reopened = render(<LearnerBookingSettings workspaceId="w" lessonCalendar="Lessons" />);
-  await user.click(await screen.findByText('Learner booking'));
-  const savedMode = screen.getByLabelText<HTMLSelectElement>('Hours for this date');
+  const savedMode = await screen.findByLabelText<HTMLSelectElement>('Hours on this date');
   expect(savedMode.value).toBe('closed');
+  expect((await screen.findByRole<HTMLInputElement>('checkbox', { name: /Travel/ })).checked).toBe(
+    true,
+  );
   await user.selectOptions(savedMode, 'custom');
-  await user.click(screen.getByRole('button', { name: 'Remove custom hours 1' }));
-  expect(screen.getByText('Add hours or choose Closed all day.')).toBeTruthy();
-  const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Save booking settings' });
-  expect(save.disabled).toBe(true);
-  const add = screen.getByRole('button', { name: 'Add custom hours' });
+  await user.click(screen.getByRole('button', { name: 'Remove 2030-01-08 hours 1' }));
+  expect(screen.getByText('Add hours, or choose Closed.')).toBeTruthy();
+  expect(save().disabled).toBe(true);
+  const add = screen.getByRole('button', { name: 'Add 2030-01-08 hours' });
   await user.click(add);
-  fireEvent.change(screen.getByLabelText('Custom end 1'), { target: { value: '12:00' } });
+  const end = screen.getByLabelText('2030-01-08 end 1');
+  fireEvent.change(end, { target: { value: '08:00' } });
+  expect(screen.getByText('Must end after it starts.')).toBeTruthy();
+  expect(save().disabled).toBe(true);
+  fireEvent.change(end, { target: { value: '12:00' } });
+  // More hours start after the ones already entered instead of overlapping them.
   await user.click(add);
-  fireEvent.change(screen.getByLabelText('Custom start 2'), { target: { value: '13:00' } });
-  await user.click(screen.getByRole('button', { name: 'Save booking settings' }));
+  await user.click(save());
   await screen.findByText('Booking settings saved.');
+  expect(policy.rules.overrides).toEqual([
+    {
+      date: '2030-01-08',
+      ranges: [
+        { start: '09:00', end: '12:00' },
+        { start: '13:00', end: '17:00' },
+      ],
+    },
+  ]);
   reopened.unmount();
 
-  const partial = render(<LearnerBookingSettings workspaceId="w" lessonCalendar="Lessons" />);
-  await user.click(await screen.findByText('Learner booking'));
-  expect(screen.getByText(/For this date:/).textContent).toContain('09:00–12:00, 13:00–17:00');
-  await user.selectOptions(screen.getByLabelText('Hours for this date'), 'regular');
-  expect(screen.getByText(/For this date:/).textContent).toContain('09:00–17:00');
-  await user.click(screen.getByRole('button', { name: 'Save booking settings' }));
+  render(<LearnerBookingSettings workspaceId="w" lessonCalendar="Lessons" />);
+  await user.click(await screen.findByRole('button', { name: 'Remove 2030-01-08' }));
+  await user.click(save());
   await waitFor(() => expect(policy.rules.overrides).toEqual([]));
   expect(policy.conflictIds).toEqual(['read-a']);
-  partial.unmount();
+  expect(screen.queryByLabelText('Hours on this date')).toBeNull();
+});
+
+it('says when learners cannot book yet and what still blocks a save', async () => {
+  const user = userEvent.setup();
+  api.get.mockResolvedValue({
+    data: {
+      rules: {
+        weekly: [{ weekday: 1, start: '10:00', end: '16:00' }],
+        overrides: [],
+        duration: 50,
+        buffer: 10,
+        limit: 8,
+        horizon: 21,
+        notice: 12,
+        move: 12,
+        cancel: 12,
+        lateCharge: true,
+        noShowCharge: true,
+      },
+      version: null,
+      connectionId: 'selected',
+      conflictIds: [],
+      timezone: 'UTC',
+      conflictSelectionNeedsReview: false,
+    },
+  });
   render(<LearnerBookingSettings workspaceId="w" lessonCalendar="Lessons" />);
-  await user.click(await screen.findByText('Learner booking'));
-  expect(screen.queryByLabelText('Hours for this date')).toBeNull();
+  expect(
+    await screen.findByText('Learners cannot book until you save these settings.'),
+  ).toBeTruthy();
+  const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Save booking settings' });
+  expect(save.disabled).toBe(false);
+  // A day being opened starts from the previous open day.
+  await user.click(screen.getByRole('button', { name: 'Add Tuesday hours' }));
+  expect(screen.getByLabelText<HTMLInputElement>('Tuesday end 1').value).toBe('16:00');
+  await user.click(screen.getByRole('button', { name: 'Add a date' }));
+  expect(document.activeElement).toBe(screen.getByLabelText('Date'));
+  expect(save.disabled).toBe(true);
+  expect(screen.getByText('Choose a date to save.')).toBeTruthy();
+  await user.click(screen.getByRole('button', { name: 'Discard changes' }));
+  expect(screen.queryByLabelText('Date')).toBeNull();
+  expect(screen.getByText('Learners cannot book until you save these settings.')).toBeTruthy();
 });
 
 it('reports edits only while the choices differ from what was loaded or saved', async () => {
@@ -143,7 +196,7 @@ it('reports edits only while the choices differ from what was loaded or saved', 
       onEditsChange={onEditsChange}
     />,
   );
-  await user.click(await screen.findByText('Learner booking'));
+  await screen.findByText('Weekly hours');
   expect(onEditsChange).toHaveBeenLastCalledWith('none');
   const start = screen.getByLabelText('Monday start 1');
   fireEvent.change(start, { target: { value: '08:00' } });

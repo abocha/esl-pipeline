@@ -123,7 +123,7 @@ export const BusinessSettingsPage: React.FC = () => {
             <div className="business-setting-label">
               <label htmlFor="business-currency">Default currency</label>
               <BusinessInfoHint id="business-currency-hint" label="default currency">
-                Selects the payments included in monthly stats. Other currencies are listed
+                Selects the payments included in monthly totals. Other currencies are listed
                 separately.
               </BusinessInfoHint>
             </div>
@@ -165,7 +165,7 @@ export const BusinessSettingsPage: React.FC = () => {
             <div className="business-setting-label">
               <label htmlFor="business-horizon">Planning horizon (days)</label>
               <BusinessInfoHint id="business-horizon-hint" label="planning horizon">
-                How far ahead Stats looks for scheduled workload and credit watch, starting today.
+                How far ahead Business looks for booked lessons and low credits, starting today.
               </BusinessInfoHint>
             </div>
             <input

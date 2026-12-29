@@ -79,6 +79,10 @@ The MVP route family is `/business/*`:
 
 `/business` redirects to `/business/schedule`.
 
+Calm Studio v2 splits these pages differently. The agenda lives only in **Your day** (`/day`), and
+Business has `/business/overview`, `/business/calendar` and `/business/settings`. The frontend
+README describes both roles.
+
 Student-level schedule and billing pages remain the place for editing a specific student's records.
 The teacher-wide pages aggregate across students and link back to those student surfaces for detail
 and correction.

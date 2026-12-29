@@ -56,12 +56,13 @@ Resend acceptance is not proof of receipt.
 
 ## 3. Calendar and Telegram
 
-- Use a separate selected **test lesson calendar**. In Schedule → Teaching calendar → Manage → Learner booking,
-  set regular hours, date-specific hours and limits. The settings apply to all eligible learners.
+- Use a separate selected **test lesson calendar**. In Business → Calendar & booking,
+  set weekly hours, days off or different hours on a date, and booking rules, then save them once:
+  learners cannot book before the first save. The settings apply to all eligible learners.
   In the student's Overview, explicitly allow that learner to book. The workspace clock defines
-  civil dates; the learner sees times in their own clock. **Use regular hours** removes the special
-  rule, **Closed all day** replaces regular hours with none, and **Custom hours for this date**
-  replaces all hours with the entered open windows. A window crossing an ambiguous DST transition is skipped.
+  civil dates; the learner sees times in their own clock. For a date,
+  **Closed** replaces the weekly hours with none and **Different hours** replaces them with the
+  entered open windows; removing the date brings the weekly hours back. A window crossing an ambiguous DST transition is skipped.
 - Add other readable calendars under the same settings only if their busy times should block slots.
   The lesson calendar is always checked and is the only place ESL writes. The connected Google
   account must be able to list events on each selected source; a free/busy-only ACL is insufficient
