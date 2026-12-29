@@ -131,6 +131,7 @@ export type OfflineRecording = {
 /** A generated homework draft: the draft response plus the edits made to it. */
 export type OfflineDraft = {
   id: string;
+  promptPackageId: string;
   text: string;
   assignment: AssignmentV1;
   validationContext: AssignmentValidationContext;

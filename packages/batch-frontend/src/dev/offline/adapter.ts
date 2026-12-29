@@ -44,7 +44,15 @@ export function createOfflineAdapter(
     const overview = /^\/students\/([^/]+)\/surfaces\/overview$/.exec(request.path)?.[1];
     if (overview) return respond(config, await readOverview(base, config, overview));
 
-    const response = await assignments(config);
+    const response = await assignments(config).catch(async (error) => {
+      // A gap in the sandbox is named in its panel instead of passing for a product error.
+      if (error.response?.data?.error === 'sandbox_endpoint_not_implemented')
+        await withOffline((state) => {
+          const gap = `Not simulated yet: ${request.method.toUpperCase()} ${request.path}`;
+          if (!state.effects.some((item) => item.summary === gap)) addEffect(state, 'blocked', gap);
+        });
+      throw error;
+    });
     if (request.path.startsWith('/drafts/') || request.path.startsWith('/generation/drafts'))
       draft = (response.data as { assignment?: AssignmentV1 }).assignment ?? draft;
     await withOffline((state) => {

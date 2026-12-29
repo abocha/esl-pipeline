@@ -137,7 +137,10 @@ describe('offline sandbox', () => {
       `/recordings/${session.recordingId}/prompt-package`,
       {},
     );
-    const draft = await ask(reloaded, 'post', '/generation/drafts', { promptPackageId: prompt.id });
+    const made = await ask(reloaded, 'post', '/generation/drafts', { promptPackageId: prompt.id });
+    const draftUrl = `/prompt-packages/${prompt.id}/draft`;
+    const draft = await ask(reloaded, 'post', draftUrl, { text: made.text });
+    expect(draft.format).toBe('assignment_v1');
     const edited = draft.text.replace(draft.assignment.metadata.title, 'Asking about a deadline');
     const saved = await ask(reloaded, 'put', `/drafts/${draft.id}`, { text: edited });
     const create = { step: 'create', draftId: draft.id, draftWorkingVersion: saved.workingVersion };

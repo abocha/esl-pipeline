@@ -238,7 +238,7 @@ export function bridgeAssignments(base: AxiosAdapter): AxiosAdapter {
       /^\/(?:recordings\/|prompt-packages\/prompt-)(recording-[^/]+)(\/[^/]+)?$/.exec(path) ?? [];
     const known = id && recordings[id];
     if (!known) return null;
-    if (path.startsWith('/prompt-packages/') || action === '/prompt-package') {
+    if ((path.startsWith('/prompt-packages/') && !action) || action === '/prompt-package') {
       const response = await ask(config, 'post', '/recordings/recording-sandbox/prompt-package');
       const own = {
         id: `prompt-${id}`,
@@ -311,6 +311,8 @@ export function bridgeAssignments(base: AxiosAdapter): AxiosAdapter {
     path: string,
     body: Record<string, unknown>,
   ) {
+    const prompt = /^\/prompt-packages\/([^/]+)\/draft$/.exec(path)?.[1];
+    if (prompt) return firstSave(config, prompt, String(body.text));
     const [, id, rest] = /^\/drafts\/([^/]+)(\/materialize)?$/.exec(path) ?? [];
     const known = id && loadOffline().drafts[id];
     if (!known) return null;
@@ -335,6 +337,20 @@ export function bridgeAssignments(base: AxiosAdapter): AxiosAdapter {
       return next;
     });
     return { data, status: 200, statusText: '', headers: {}, config };
+  }
+
+  /** The product stores a freshly generated draft with one call and edits it with others. */
+  async function firstSave(config: InternalAxiosRequestConfig, prompt: string, text: string) {
+    const data = await withOffline((state) => {
+      const next = Object.values(state.drafts)
+        .filter((item) => item.promptPackageId === prompt)
+        .at(-1);
+      if (!next) return null;
+      next.text = text;
+      next.assignment = parseAssignmentV1(text, next.validationContext);
+      return next;
+    });
+    return data && { data, status: 200, statusText: '', headers: {}, config };
   }
 
   async function job(
