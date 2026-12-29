@@ -59,14 +59,28 @@ export function StudentSignIn({ en }: { en: boolean }) {
             void submit();
           }}
         >
+          {!sent && new URLSearchParams(location.search).get('login') === 'not-enrolled' && (
+            <small>
+              {t(
+                'Через Google можно войти с Gmail или рабочим аккаунтом Google. Для другой почты получите код.',
+                'Google sign-in works for Gmail and Google work accounts. For any other address, get a code.',
+              )}
+            </small>
+          )}
           {sent ? (
             <>
               <p>
                 {t(
-                  'Если преподаватель открыл доступ для этого адреса, код придёт на почту. Введите его здесь в течение 10 минут.',
-                  'If your teacher approved this email, a code is on its way. Enter it here within 10 minutes.',
+                  `Если преподаватель открыл доступ для ${email.trim()}, код придёт на эту почту. Введите его здесь в течение 10 минут.`,
+                  `If your teacher approved ${email.trim()}, a code is on its way. Enter it here within 10 minutes.`,
                 )}
               </p>
+              <small>
+                {t(
+                  'Письма нет? Проверьте адрес и папку «Спам». Новый код можно запросить через минуту.',
+                  'No email? Check the address and your spam folder. You can request a new code after a minute.',
+                )}
+              </small>
               <label>
                 {t('Код из письма', 'Email code')}
                 <input

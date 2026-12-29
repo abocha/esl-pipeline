@@ -213,6 +213,14 @@ export function StudentPortal() {
   const dayKey = new Intl.DateTimeFormat('sv-SE', { timeZone });
   const label = (l: Lesson) => date.format(new Date(l.startsAt));
   const copy = (ru: string, english: string) => (en ? english : ru);
+  // A lesson stays scheduled until the tutor closes it, which can be days after it took place.
+  function statusOf(l: Lesson) {
+    const start = Date.parse(l.startsAt);
+    if (l.status !== 'scheduled' || start > Date.now()) return statuses[l.status];
+    return start + l.durationMinutes * 60_000 > Date.now()
+      ? copy('Идёт сейчас', 'In progress')
+      : copy('Прошёл', 'Ended');
+  }
   const statuses = {
     scheduled: copy('По расписанию', 'Scheduled'),
     completed: copy('Проведён', 'Completed'),
@@ -336,7 +344,7 @@ export function StudentPortal() {
                 <time dateTime={l.startsAt}>{label(l)}</time>
               </Link>
               <small>
-                {statuses[l.status]} · {l.durationMinutes} {copy('мин', 'min')}
+                {statusOf(l)} · {l.durationMinutes} {copy('мин', 'min')}
               </small>
             </div>
             {sheets(l)}
@@ -362,7 +370,7 @@ export function StudentPortal() {
           </Link>
           <h1>{label(l)}</h1>
           <p>
-            {statuses[l.status]} · {l.durationMinutes} {copy('мин', 'min')} · {timeZone}
+            {statusOf(l)} · {l.durationMinutes} {copy('мин', 'min')} · {timeZone}
           </p>
           {l.homework.length > 0 && (
             <section>
@@ -620,10 +628,15 @@ export function StudentPortal() {
           <h1>{copy('Мои уроки', 'My lessons')}</h1>
           {query.has('login') && (
             <p role="alert">
-              {copy(
-                'Не удалось войти. Проверьте, что преподаватель открыл доступ для этого аккаунта.',
-                'Sign-in failed. Check that your teacher approved this account.',
-              )}
+              {query.get('login') === 'failed'
+                ? copy(
+                    'Вход не завершён. Попробуйте ещё раз.',
+                    'Sign-in was not completed. Try again.',
+                  )
+                : copy(
+                    'Этот аккаунт не подошёл. Войдите с адресом, для которого преподаватель открыл доступ.',
+                    'This account did not match. Sign in with the address your teacher approved.',
+                  )}
             </p>
           )}
           <StudentSignIn en={en} />

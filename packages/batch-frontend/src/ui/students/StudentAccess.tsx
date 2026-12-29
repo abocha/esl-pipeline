@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react';
 
 import apiClient, { buildApiProxyPath } from '../../utils/api-client';
+import { copyTextToClipboard } from '../../utils/clipboard';
 import './StudentAccess.css';
+
+const portalAddress = 'https://learner.eslpipeline.com/portal';
 
 type Access = {
   enrollment: { id: string; email: string; verified: boolean; booking: boolean } | null;
@@ -18,7 +21,8 @@ export function StudentAccess({ studentId }: { studentId: string }) {
     [email, setEmail] = useState(''),
     [confirm, setConfirm] = useState(false),
     [error, fail] = useState(''),
-    [busy, working] = useState(false);
+    [busy, working] = useState(false),
+    [copied, setCopied] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
     apiClient
@@ -44,8 +48,14 @@ export function StudentAccess({ studentId }: { studentId: string }) {
       set((await apiClient.post<Access>(path, body)).data);
       setConfirm(false);
       setEmail('');
-    } catch {
-      fail('Access has not been confirmed. Refresh the page before trying again.');
+    } catch (e) {
+      fail(
+        'action' in body &&
+          body.action === 'grant' &&
+          (e as { response?: { status?: number } })?.response?.status === 409
+          ? 'Access was not opened. One address opens one learner’s portal, and this one may already be in use. Enter another address, or refresh the page to check.'
+          : 'Access has not been confirmed. Refresh the page before trying again.',
+      );
     } finally {
       working(false);
     }
@@ -86,6 +96,16 @@ export function StudentAccess({ studentId }: { studentId: string }) {
                   </button>
                 )}
               </div>
+              <p>
+                No invitation is sent. Ask your learner to open <strong>{portalAddress}</strong> and
+                sign in with this address.{' '}
+                <button
+                  type="button"
+                  onClick={() => void copyTextToClipboard(portalAddress).then(setCopied)}
+                >
+                  {copied ? 'Copied' : 'Copy link'}
+                </button>
+              </p>
               <small>Previously shared worksheet links stay available.</small>
               {access.bookingAvailable && (
                 <label>
