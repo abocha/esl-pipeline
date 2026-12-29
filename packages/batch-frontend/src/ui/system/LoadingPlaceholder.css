@@ -149,6 +149,12 @@
     padding-block: 12px 10px;
   }
 
+  :is(.loading-placeholder--lessons, .loading-placeholder--agenda)
+    .loading-placeholder__row
+    > span {
+    align-self: center;
+  }
+
   :is(.loading-placeholder--lessons, .loading-placeholder--agenda) .loading-placeholder__end {
     display: block;
     grid-area: 3 / 2;
