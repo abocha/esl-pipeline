@@ -54,6 +54,11 @@ feature, then opt in from the synthetic learner's Settings. Publishing changed h
 notify once. An unchanged republication, revoked account, or unverified address must not send.
 Resend acceptance is not proof of receipt.
 
+Notices do not survive a long pause. Nothing is queued while the portal or the matching notice
+switch is off. A notice queued earlier is dropped after 23 hours without an attempt, and a booking
+notice also once its lesson time has passed. Anything newer is still sent on resume. After a first
+attempt, email retries have their own 23-hour limit.
+
 ## 3. Calendar and Telegram
 
 - Use a separate selected **test lesson calendar**. In Business → Calendar & booking,
@@ -108,6 +113,30 @@ not callback URLs, cookies, codes, tokens, or provider responses.
 Migration 0092 adds policy and consent fences; do not switch to an old worker that would ignore
 the selected calendars. Preflight rejects duplicate learner feature keys before loading settings,
 without printing any values.
+
+## 4. Before opening access beyond the pilot
+
+Each item needs its own evidence or approval. None is implied by a merge or a passing test.
+
+1. The operator approves the [learner privacy draft](../drafts/learner-privacy/README.md), and the
+   approved page is live and opens from the learner sign-in screen.
+2. The API and every worker run the release with notice expiry **before** any notice switch is
+   turned on. An older worker still sends old notices.
+3. With notices off, count waiting rows by age. Expect old ones to expire on the first check after
+   delivery resumes, and look into any unexpected recent ones before turning a switch on:
+
+   ```sql
+   SELECT 'homework' AS queue, count(*), min(due_at) FROM homework_email_outbox WHERE status='pending'
+   UNION ALL
+   SELECT 'booking', count(*), min(due_at) FROM portal_booking_notices WHERE status='pending';
+   ```
+
+4. Find out which address Caddy sees as `remote_host` for the learner host. Sign-in allows 30
+   requests a minute and 10 in five seconds per address; codes allow 12 and 5. If a proxy makes
+   learners share one address, they share these limits. Resolve this before inviting a group.
+   Telegram status checks have a separate limit of 240 a minute, about 12 learners waiting at once.
+5. Two test learners pair Telegram from the same network while a third signs in with Google.
+6. Homework delivery, then booking notices, are turned on one at a time, each after a test send.
 
 ## Stop / roll back
 
