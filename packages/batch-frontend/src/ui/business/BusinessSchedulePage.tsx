@@ -273,7 +273,7 @@ export const BusinessSchedulePage: React.FC<BusinessSchedulePageProps> = ({
             </button>
           </>
         ) : (
-          <LoadingPlaceholder label="Loading business schedule" />
+          <LoadingPlaceholder label="Loading business schedule" kind="agenda" />
         )}
       </section>
     );

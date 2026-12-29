@@ -24,6 +24,7 @@ const portalRoute = {
       </header>
       <div className="sp-loading" />
       <div className="sp-placeholder" aria-hidden="true" />
+      <div className="sp-placeholder" aria-hidden="true" />
     </main>
   ),
 };

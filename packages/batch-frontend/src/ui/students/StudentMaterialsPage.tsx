@@ -177,7 +177,7 @@ function Materials({ studentId }: { studentId: string }) {
           </ProductButton>
         </div>
       )}
-      {!data && !error && <LoadingPlaceholder label="Loading materials" />}
+      {!data && !error && <LoadingPlaceholder label="Loading materials" kind="materials" />}
       {data?.materials.length === 0 && <p className="sm-empty">No materials yet.</p>}
       {data && data.materials.length > 0 && (
         <>

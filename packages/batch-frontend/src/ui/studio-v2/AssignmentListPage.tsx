@@ -360,7 +360,7 @@ export default function AssignmentListPage() {
           </select>
         </label>
       </div>
-      {loading && !data ? <LoadingPlaceholder label="Loading assignments" /> : null}
+      {loading && !data ? <LoadingPlaceholder label="Loading assignments" kind="work" /> : null}
       {error ? (
         <div role="alert">
           <p>Assignments unavailable.</p>

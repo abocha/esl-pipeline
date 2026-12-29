@@ -11,7 +11,7 @@ import {
 } from '../../utils/api';
 import { copyTextToClipboard } from '../../utils/clipboard';
 import { normalizeTimezone } from '../../utils/timezones';
-import { LoadingPlaceholder } from '../system/LoadingPlaceholder';
+import { BusinessOverviewLoading } from '../system/LoadingPlaceholder';
 import { ProductButton } from '../system/ProductButton';
 import { formatDate, formatDateRange, formatHours, formatMoney } from './business-format';
 import './BusinessOverviewPage.css';
@@ -133,7 +133,7 @@ export function BusinessOverviewPage() {
             </ProductButton>
           </div>
         ) : (
-          <LoadingPlaceholder label="Loading business overview" />
+          <BusinessOverviewLoading />
         )}
       </section>
     );
