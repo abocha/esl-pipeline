@@ -12,10 +12,9 @@ import { fileURLToPath } from 'node:url';
 import { startCalendarDispatcher } from '../application/calendar-dispatcher.js';
 import { startHomeworkEmailDispatcher } from '../application/homework-email-dispatcher.js';
 import { processQueueJob } from '../application/process-queue-job.js';
+import { reconcileExpiredShareAttempts } from '../application/reconcile-share-publication.js';
 import { loadBatchBackendEnv } from '../bootstrap/env.js';
 import { loadConfig } from '../config/env.js';
-import { publishJobEvent } from '../domain/job-events.js';
-import { failExpiredShareAttempts } from '../domain/job-repository.js';
 import { enableRedisJobEventBridge } from '../infrastructure/job-event-redis-bridge.js';
 import { runMigrationsIfConfigured } from '../infrastructure/migrations.js';
 import { createJobWorker } from '../infrastructure/queue-bullmq.js';
@@ -58,21 +57,38 @@ export async function startWorker(): Promise<void> {
   const emailDispatcher = startHomeworkEmailDispatcher();
   const calendarDispatcher = startCalendarDispatcher();
 
-  const failExpiredShares = async () => {
+  let sweepingShares = false;
+  const reconcileExpiredShares = async () => {
+    if (sweepingShares) return;
+    sweepingShares = true;
     try {
-      for (const job of await failExpiredShareAttempts()) {
+      const result = await reconcileExpiredShareAttempts();
+      for (const job of result.reconciled) {
+        logger.info('Expired Share attempt reconciled to succeeded', {
+          component: 'worker',
+          jobId: job.id,
+        });
+      }
+      for (const job of result.reviewRequired) {
+        logger.info('Expired Share attempt closed for manual review', {
+          component: 'worker',
+          jobId: job.id,
+        });
+      }
+      for (const job of result.failed) {
         logger.info('Expired Share attempt closed', { component: 'worker', jobId: job.id });
-        publishJobEvent({ type: 'job_state_changed', job });
       }
     } catch (error) {
       logger.error(error as Error, {
         component: 'worker',
-        message: 'Failed to close expired Share attempts',
+        message: 'Failed to reconcile expired Share attempts',
       });
+    } finally {
+      sweepingShares = false;
     }
   };
-  void failExpiredShares();
-  const shareSweep = setInterval(() => void failExpiredShares(), SHARE_SWEEP_INTERVAL_MS);
+  void reconcileExpiredShares();
+  const shareSweep = setInterval(() => void reconcileExpiredShares(), SHARE_SWEEP_INTERVAL_MS);
   shareSweep.unref();
 
   const shutdown = async (signal: string) => {

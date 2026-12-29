@@ -15,9 +15,12 @@ vi.mock('../src/application/process-queue-job.js', () => ({
   processQueueJob: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock('../src/domain/job-repository.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../src/domain/job-repository.js')>()),
-  failExpiredShareAttempts: vi.fn().mockResolvedValue([]),
+vi.mock('../src/application/reconcile-share-publication.js', () => ({
+  reconcileExpiredShareAttempts: vi.fn().mockResolvedValue({
+    reconciled: [],
+    reviewRequired: [],
+    failed: [],
+  }),
 }));
 
 vi.mock('../src/bootstrap/env.js', () => ({
@@ -60,9 +63,8 @@ vi.mock('../src/infrastructure/queue-bullmq.js', () => ({
 }));
 
 import { processQueueJob } from '../src/application/process-queue-job.js';
-import { type JobEvent, subscribeJobEvents } from '../src/domain/job-events.js';
+import { reconcileExpiredShareAttempts } from '../src/application/reconcile-share-publication.js';
 import type { JobRecord } from '../src/domain/job-model.js';
-import { failExpiredShareAttempts } from '../src/domain/job-repository.js';
 import { createJobWorker } from '../src/infrastructure/queue-bullmq.js';
 import { startWorker } from '../src/transport/worker-runner.js';
 
@@ -102,19 +104,21 @@ describe('transport/worker-runner', () => {
     }
   });
 
-  it('publishes a state event for every expired Share attempt it closes', async () => {
+  it('reconciles expired Share attempts on startup', async () => {
     const processOnSpy = vi
       .spyOn(process, 'on')
       .mockImplementation((() => process) as typeof process.on);
-    const job = { id: 'expired-share', state: 'failed' } as JobRecord;
-    vi.mocked(failExpiredShareAttempts).mockResolvedValueOnce([job]);
-    const events: JobEvent[] = [];
-    const unsubscribe = subscribeJobEvents((event) => events.push(event));
+    const reconciledJob = { id: 'reconciled-share', state: 'succeeded' } as JobRecord;
+    const failedJob = { id: 'expired-share', state: 'failed' } as JobRecord;
+    vi.mocked(reconcileExpiredShareAttempts).mockResolvedValueOnce({
+      reconciled: [reconciledJob],
+      reviewRequired: [],
+      failed: [failedJob],
+    });
     try {
       await startWorker();
-      await vi.waitFor(() => expect(events).toEqual([{ type: 'job_state_changed', job }]));
+      await vi.waitFor(() => expect(reconcileExpiredShareAttempts).toHaveBeenCalledTimes(1));
     } finally {
-      unsubscribe();
       processOnSpy.mockRestore();
     }
   });
