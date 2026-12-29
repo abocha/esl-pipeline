@@ -113,6 +113,7 @@
     "release:compute-next-version": "node scripts/release/compute-next-version.mjs",
     "release:resolve-pr-bump": "node scripts/release/resolve-release-bump-from-pr.mjs",
     "release:verify:contracts": "node scripts/release/verify-contract-version-consistency.mjs",
+    "sandbox": "pnpm --filter @esl-pipeline/batch-frontend sandbox",
     "smoke:bootstrap-account": "node scripts/smoke/product-smoke.mjs bootstrap-account",
     "smoke:invite": "node scripts/smoke/product-smoke.mjs invite",
     "smoke:prepare": "node scripts/smoke/product-smoke.mjs prepare",

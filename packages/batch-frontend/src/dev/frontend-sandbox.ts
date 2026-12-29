@@ -2,6 +2,7 @@ export const FRONTEND_SANDBOX_MODE = 'mock-auth';
 export const FRONTEND_SANDBOX_ACCESS_TOKEN = 'sandbox-access-token';
 
 export type FrontendSandboxScenario =
+  | 'offline'
   | 'calm-studio-v2'
   | 'calendar-setup'
   | 'homework-admin'
@@ -18,6 +19,7 @@ export type FrontendSandboxScenario =
   | 'materials-errors';
 
 const frontendSandboxScenarios = new Set<FrontendSandboxScenario>([
+  'offline',
   'calm-studio-v2',
   'calendar-setup',
   'homework-admin',
@@ -38,6 +40,8 @@ export interface FrontendSandboxEnv {
   DEV?: boolean;
   PROD?: boolean;
   VITE_BATCH_FRONTEND_SANDBOX?: unknown;
+  /** Scenario when the address names none, so it survives navigation, reloads and new tabs. */
+  VITE_BATCH_FRONTEND_SANDBOX_SCENARIO?: unknown;
 }
 
 function currentViteEnv(): FrontendSandboxEnv {
@@ -53,7 +57,9 @@ export function isFrontendSandboxEnabled(env: FrontendSandboxEnv = currentViteEn
 }
 
 export function readFrontendSandboxScenario(search: string): FrontendSandboxScenario {
-  const scenario = new URLSearchParams(search).get('sandboxScenario');
+  const scenario =
+    new URLSearchParams(search).get('sandboxScenario') ??
+    currentViteEnv().VITE_BATCH_FRONTEND_SANDBOX_SCENARIO;
   return scenario && frontendSandboxScenarios.has(scenario as FrontendSandboxScenario)
     ? (scenario as FrontendSandboxScenario)
     : 'default';
@@ -65,7 +71,7 @@ export function getFrontendSandboxUser() {
     id: 'sandbox-tutor',
     email: 'sandbox.tutor@example.test',
     role:
-      scenario === 'homework-admin' || scenario === 'prompt-editor'
+      scenario === 'homework-admin' || scenario === 'prompt-editor' || scenario === 'offline'
         ? ('admin' as const)
         : ('user' as const),
     isActive: true,

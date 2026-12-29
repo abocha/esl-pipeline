@@ -150,8 +150,17 @@ async function fileFormat(file: File): Promise<StudentMaterial['format'] | null>
  * first save is stored but its response and the next list request are lost, the second gets no answer
  * and is stored only after the next list request, and the third succeeds but its list refresh fails.
  */
-export function createStudentMaterialsSandbox({ failures = false } = {}) {
-  const libraries = new Map([['student-alex', alexLibrary()]]);
+export function createStudentMaterialsSandbox({
+  failures = false,
+  library: provided,
+  newId,
+}: {
+  failures?: boolean;
+  /** Use a caller-owned library for every learner instead of the built-in one. */
+  library?: SandboxLibrary;
+  newId?: () => string;
+} = {}) {
+  const libraries = new Map([['student-alex', provided ?? alexLibrary()]]);
   let failNextLoad = failures;
   let saves = 0;
   let storeLate: (() => void) | undefined;
@@ -165,7 +174,7 @@ export function createStudentMaterialsSandbox({ failures = false } = {}) {
     const route = /^\/students\/([^/]+)\/materials(?:\/([^/]+)\/lessons)?$/.exec(path);
     if (!route) return undefined;
     const studentId = decodeURIComponent(route[1]!);
-    const library = libraries.get(studentId) ?? { materials: [], lessons: [] };
+    const library = provided ?? libraries.get(studentId) ?? { materials: [], lessons: [] };
     libraries.set(studentId, library);
 
     if (method === 'get' && !route[2]) {
@@ -208,7 +217,7 @@ export function createStudentMaterialsSandbox({ failures = false } = {}) {
       const title = typeof fields.title === 'string' ? fields.title.trim() : '';
       if (!title || title.length > 160) return { status: 400 };
       if (!allLessonsFound) return { status: 404 };
-      id = uuid(3, ++added);
+      id = newId?.() ?? uuid(3, ++added);
       const material: StudentMaterial = {
         id,
         title,

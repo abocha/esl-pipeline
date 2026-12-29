@@ -1,5 +1,5 @@
 import react from '@vitejs/plugin-react';
-import type { ProxyOptions } from 'vite';
+import type { Plugin, ProxyOptions } from 'vite';
 import { defineConfig } from 'vite';
 
 // Minimal Vite config for local dev inside the monorepo.
@@ -11,7 +11,20 @@ import { defineConfig } from 'vite';
 // - BATCH_BACKEND_URL (e.g. http://localhost:8080)
 // - Or rely on the default below.
 const batchBackendUrl = process.env.BATCH_BACKEND_URL || 'http://localhost:8080';
-const proxyRoutes = ['/api'];
+const sandbox = process.env.VITE_BATCH_FRONTEND_SANDBOX === 'mock-auth';
+// The sandbox has no backend. Without the proxy, a request nobody answers cannot reach one either.
+const proxyRoutes = sandbox ? [] : ['/api'];
+
+/** Lets the browser itself refuse other origins while the page runs on fictional data. */
+function sandboxPolicy(): Plugin {
+  return {
+    name: 'sandbox-content-policy',
+    transformIndexHtml: (html) =>
+      html
+        .replace(/connect-src [^;]*;/, "connect-src 'self';\n      media-src 'self' blob:;")
+        .replace("img-src 'self' data: https:;", "img-src 'self' data: blob:;"),
+  };
+}
 
 function withCookieForwarding(): ProxyOptions {
   return {
@@ -30,7 +43,7 @@ function withCookieForwarding(): ProxyOptions {
 }
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), ...(sandbox ? [sandboxPolicy()] : [])],
   server: {
     port: 5173,
     strictPort: true,
