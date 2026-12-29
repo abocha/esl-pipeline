@@ -3,6 +3,13 @@ import type { PoolClient } from 'pg';
 
 import type { AssignmentSessionRecord } from './assignment-session-model.js';
 
+/**
+ * A lesson whose provider call was never answered. It gets no second call, not after an edit and
+ * not after a later lesson took its place, so it can never displace that lesson either.
+ */
+export const unansweredEnrichmentSql = (operation: string) =>
+  `(${operation}.state = 'uncertain' OR ${operation}.failure_code = 'unresolved_source_replaced')`;
+
 /** Called under the confirmed assignment row lock, in the source transaction. */
 export async function reconcileInitialEnrichmentIntent(
   client: PoolClient,
@@ -51,13 +58,15 @@ export async function reconcileInitialEnrichmentIntent(
      WHERE student_id = $1 AND status = 'active'`,
     [session.studentId],
   );
-  const exact = await client.query(
+  const settled = await client.query(
     `SELECT id FROM profile_initial_enrichment_operations
      WHERE student_id = $1 AND assignment_session_id = $2
-       AND transcript_id = $3 AND transcript_hash = $4`,
+       AND ((transcript_id = $3 AND transcript_hash = $4)
+         OR ${unansweredEnrichmentSql('profile_initial_enrichment_operations')})
+     LIMIT 1`,
     [session.studentId, session.id, source.transcriptId, source.transcriptHash],
   );
-  if (exact.rows[0]) return;
+  if (settled.rows[0]) return;
 
   const live = await client.query<{
     id: string;
@@ -81,9 +90,8 @@ export async function reconcileInitialEnrichmentIntent(
   if (live.rows[0]) {
     if (live.rows[0].state === 'submitting') return;
     const unresolved = live.rows[0].state === 'uncertain';
-    // An unanswered call is never repeated for its own lesson. Another confirmed lesson may take
-    // its place: a superseded operation can no longer store or publish a late answer.
-    if (unresolved && live.rows[0].assignment_session_id === session.id) return;
+    // Another confirmed lesson may take the place of an unanswered call: a superseded operation
+    // can no longer store or publish a late answer.
     await client.query(
       `UPDATE profile_initial_enrichment_operations
        SET state = 'superseded', updated_at = NOW(), failure_code = $2

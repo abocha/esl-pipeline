@@ -11,7 +11,7 @@ import { loadOffline, type OfflineState, withOffline } from './state';
  * transcript by simple rules, so they show the flow and say nothing about real model quality.
  *
  * Kept from the backend: only a learner whose profile no lesson has filled yet is analysed, once per
- * confirmed transcript; a profile typed by the tutor is only added to; a profile changed meanwhile
+ * confirmed transcript; the tutor's own text stays and empty fields are filled; a profile changed meanwhile
  * wins over the analysis; after a failure the next lesson tries again; an analysis that takes too
  * long can be left running, and it still fills the profile if it ends before the homework is shared.
  */
@@ -193,9 +193,6 @@ function addFindings(seed: FoundationalProfile | null, text: string): Foundation
   const contexts = pick(/\b(work|job|team|project|report|manager|client|meeting)s?\b/i);
   const interests = pick(/\bI (?:really )?(?:like|love|enjoy)\b/i);
   const known = seed ?? emptyProfile();
-  const empty = !Object.entries(known).some(
-    ([key, value]) => key !== 'schemaVersion' && (value?.length ?? 0) > 0,
-  );
   const add = (before: string[], found: string[]) => [
     ...before,
     ...found.filter((value) => !before.includes(value)),
@@ -205,14 +202,15 @@ function addFindings(seed: FoundationalProfile | null, text: string): Foundation
     communicationContexts: add(known.communicationContexts, contexts),
     interestsAndUsefulThemes: add(known.interestsAndUsefulThemes, interests),
   };
-  // Goals and challenges are the model's own reading, which only an empty profile takes.
-  if (empty) {
+  // Goals, challenges and notes are the model's own reading, which only an empty field takes.
+  if (!known.primaryGoals.length)
     next.primaryGoals = pick(/\bI (?:want|need|hope|would like) to\b/i);
+  if (!known.persistentChallenges.length)
     next.persistentChallenges = lines
       .filter((line) => /^(tutor|teacher)\s*:.*\b(not|past simple|correct)\b/i.test(line))
       .map((line) => line.replace(/^[^:]+:\s*/, ''))
       .slice(0, 2);
+  if (!known.teacherNotes && JSON.stringify(next) !== JSON.stringify(known))
     next.teacherNotes = `Simulated from one lesson with ${said.length} learner sentences.`;
-  }
   return JSON.stringify(next) === JSON.stringify(known) ? null : next;
 }
