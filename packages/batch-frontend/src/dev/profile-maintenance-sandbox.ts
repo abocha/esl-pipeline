@@ -77,6 +77,13 @@ export function createProfileMaintenanceSandbox(
       ...revisions.get(seed.currentRevisionId)!,
       structuredContent: profiles.get(seed.studentId)?.structuredContent,
     });
+  // Drafts made from the approved suggestion. As in the backend, a saved copy keeps the link and
+  // activation reports whether the approved wording is still in the profile.
+  const approved = {
+    id: 'candidate-sandbox-study-preference',
+    fact: 'Prefers short practical review loops.',
+  };
+  const linkedDrafts = new Set([draft.id]);
   let sequence = 0;
   const getProfile = (studentId: string) => profiles.get(studentId) ?? null;
   const listRevisions = (studentId: string) => {
@@ -148,20 +155,27 @@ export function createProfileMaintenanceSandbox(
     if (completedUndo) return { profile: current, change: completedUndo };
     if (body.expectedActiveRevisionId !== head)
       return fail(409, 'profile_revision_conflict', 'The profile has changed.');
+    // Every save is a new version, so a saved draft never reuses the number of the one it came from.
+    const versionNumber =
+      Math.max(
+        0,
+        ...[...revisions.values()]
+          .filter((item) => item.studentId === studentId)
+          .map((item) => item.versionNumber ?? 0),
+      ) + 1;
     const nextRevision = (
       structuredContent: ProfileContentResponse['structuredContent'],
       status: 'draft' | 'active',
       source: ProfileRevisionDetailResponse['source'],
       id?: string,
     ): ProfileRevisionDetailResponse => ({
-      id: id ?? `profile-revision-mock-${++sequence}`,
+      id: id && !revisions.has(id) ? id : `profile-revision-mock-${++sequence}`,
       studentId,
       contentHash: `mock-profile-hash-${sequence}`,
       source,
       status,
-      versionNumber:
-        (current ? (revisions.get(current.currentRevisionId ?? '')?.versionNumber ?? 5) : 0) + 1,
-      versionLabel: `v${(current ? (revisions.get(current.currentRevisionId ?? '')?.versionNumber ?? 5) : 0) + 1}`,
+      versionNumber,
+      versionLabel: `v${versionNumber}`,
       createdAt: new Date().toISOString(),
       activatedAt: status === 'active' ? new Date().toISOString() : null,
       deprecatedAt: null,
@@ -240,6 +254,8 @@ export function createProfileMaintenanceSandbox(
         'profile-revision-sandbox-saved-draft',
       );
       revisions.set(revision.id, revision);
+      if (linkedDrafts.has(String(body.inheritCandidateLinksFromRevisionId)))
+        linkedDrafts.add(revision.id);
       return revision;
     }
     if (
@@ -296,7 +312,17 @@ export function createProfileMaintenanceSandbox(
             'profile_revision_conflict',
             'Compare this draft with the current profile first.',
           );
-        return activate(revision);
+        const linked = linkedDrafts.has(revision.id);
+        const kept = revision.structuredContent?.studyPreferences.includes(approved.fact);
+        return {
+          ...activate(revision),
+          candidatePromotion: {
+            linkedCandidateCount: linked ? 1 : 0,
+            promotedCandidateIds: linked && kept ? [approved.id] : [],
+            omittedCandidates:
+              linked && !kept ? [{ candidateId: approved.id, reason: 'fact_not_represented' }] : [],
+          },
+        };
       }
       activate(nextRevision(revision.structuredContent, 'active', 'restore'));
       return getProfile(studentId);

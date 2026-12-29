@@ -255,6 +255,10 @@ Canonical behavior and current status live in:
       Add `&startElsewhere=1` to have another tab start the lesson just before this tab's request
       (the backend's `assignment_lesson_already_active` 409), or `&startElsewhere=shown` to have it
       start one second after this tab reads the lesson.
+    - With `VITE_CALM_STUDIO_V2=true`, open `/students/student-alex/overview?sandboxScenario=profile-review`
+      for a learner with eight long goals. Learning has a waiting draft that changes eight of nine
+      profile fields. Review, edit, save, activate and restore work in memory; a reload resets them.
+      Undo under Automatic updates makes the draft outdated. No model or backend is called.
     - With `VITE_CALM_STUDIO_V2=true`, open `/business/calendar?sandboxScenario=calendar-setup` to
       connect a fictional account, choose a calendar and save booking hours, then schedule a lesson
       from Your day or a student's Schedule. The Connect action returns to the local preview and

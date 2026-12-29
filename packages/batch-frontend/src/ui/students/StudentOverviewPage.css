@@ -703,6 +703,9 @@
   letter-spacing: -0.015em;
   line-height: 1.3;
 }
+.student-v2-overview-story > .learner-goals {
+  margin-bottom: 12px;
+}
 .student-v2-overview-story dl {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

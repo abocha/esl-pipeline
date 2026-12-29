@@ -258,6 +258,24 @@ describe('StudentOverviewPage', () => {
     expect(apiMocks.getStudentOverviewSurface).toHaveBeenCalledTimes(1);
   });
 
+  it('opens a long goal list with the first goals and keeps every other one on the page', async () => {
+    const surface = await apiMocks.getStudentOverviewSurface('student-alex');
+    const goals = Array.from({ length: 8 }, (_, index) => `Goal number ${index + 1}, in full.`);
+    apiMocks.getStudentOverviewSurface.mockResolvedValueOnce({
+      ...surface,
+      profile: {
+        ...surface.profile,
+        structuredContent: { ...surface.profile.structuredContent, primaryGoals: goals },
+      },
+    });
+    renderOverview(true);
+    const rest = (await screen.findByText('5 more goals')).closest('details');
+    expect(rest?.open).toBe(false);
+    expect(goals.map((goal) => screen.getByText(goal).closest('details') === rest)).toEqual(
+      goals.map((_, index) => index >= 3),
+    );
+  });
+
   it('renders a factual overview from structured learner profile and memory data', async () => {
     renderOverview();
 
