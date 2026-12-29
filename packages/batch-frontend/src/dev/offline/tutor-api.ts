@@ -733,6 +733,31 @@ function calendarRoute(
       issues: { items: [], hasMore: false },
     });
   }
+  if (reading && action === 'learner-requests')
+    return ok({
+      requests: state.requests
+        .map((item) => ({
+          item,
+          operation: calendar.operations.find((row) => row.id === item.operationId),
+        }))
+        .filter(
+          ({ item, operation }) =>
+            !item.resolved &&
+            (!item.operationId ||
+              (operation?.state === 'needs_review' &&
+                Date.parse((item.startsAt ?? item.originalStart)!) > Date.now())),
+        )
+        .map(({ item, operation }) => ({
+          id: item.id,
+          studentId: item.studentId,
+          studentName: studentName(state, item.studentId),
+          action: item.action,
+          originalStart: item.originalStart,
+          startsAt: item.startsAt,
+          operationId: item.operationId,
+          errorCode: operation?.errorCode ?? null,
+        })),
+    });
   if (action === 'learner-booking') {
     if (method === 'post') {
       if (

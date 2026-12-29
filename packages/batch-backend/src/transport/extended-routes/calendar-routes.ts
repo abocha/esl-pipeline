@@ -24,6 +24,7 @@ import {
   readPortalPolicy,
   savePortalPolicy,
 } from '../../application/portal-booking-settings.js';
+import { readLearnerRequests } from '../../application/portal-requests.js';
 import { CalendarError } from '../../domain/calendar-repository.js';
 import { CalendarConnectionError } from '../../domain/google-connection-repository.js';
 import { GoogleCalendarError } from '../../infrastructure/google-calendar-client.js';
@@ -91,6 +92,7 @@ export function registerCalendarSchedulingRoutes(
     200,
     true,
   );
+  route('GET', `${base}/learner-requests`, readLearnerRequests);
   route('GET', `${base}/scheduling-status`, (workspace, user) =>
     getCalendarSchedulingStatus(workspace, user),
   );
