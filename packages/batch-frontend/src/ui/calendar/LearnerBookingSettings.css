@@ -69,7 +69,8 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 8px;
+  /* Both times and the remove button share one line in a 1280px window. */
+  gap: 4px;
 }
 .booking-settings input:not([type="checkbox"]),
 .booking-settings select {
@@ -89,8 +90,7 @@
   border-color: var(--cs-error);
 }
 .booking-settings .booking-range input[type="time"] {
-  /* Both times and the remove button share one line in a 1280px window. */
-  width: 7.5rem;
+  width: 8rem;
 }
 .booking-settings .booking-icon {
   display: inline-grid;
