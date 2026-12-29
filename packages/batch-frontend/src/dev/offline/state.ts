@@ -23,7 +23,7 @@ import type { OfflineAnalysis } from './lesson-analysis';
  * tab or the other role always sees the same facts. Nothing here reaches a server.
  */
 /** Raise the version when `OfflineState` changes shape, so old browsers start from a fresh seed. */
-export const OFFLINE_STORAGE_KEY = 'esl-offline-sandbox:v5';
+export const OFFLINE_STORAGE_KEY = 'esl-offline-sandbox:v6';
 export const OFFLINE_WORKSPACE_ID = '0ff11e00-0000-4000-8000-000000000001';
 const seedId = (group: number, index: number) =>
   `0ff11e00-0000-4000-8${String(group).padStart(3, '0')}-${String(index).padStart(12, '0')}`;
@@ -75,6 +75,8 @@ export type OfflineFaults = {
   google: 'ok' | 'down' | 'refuse';
   /** The next change is stored, but its answer never arrives. */
   loseNextReply: boolean;
+  /** Something else lands in Google at the time a learner just asked for, before it is saved. */
+  takeNextSlot?: boolean;
   slow: boolean;
   /** What the pretend analysis of a new student's first lesson comes to. */
   analysis: 'ok' | 'nothing_new' | 'fail' | 'never';
@@ -116,7 +118,12 @@ type OperationWork =
   | { type: 'cancel'; lessonId: string }
   | { type: 'move'; lessonId: string; startsAt: string }
   | { type: 'sync' };
-export type OfflineOperation = CalendarOperationDto & { dueAt: number; work: OperationWork };
+export type OfflineOperation = CalendarOperationDto & {
+  dueAt: number;
+  work: OperationWork;
+  /** A write was sent to Google. As in the backend, it is never cleared, whatever came of it. */
+  attempted?: boolean;
+};
 export type BookingRules = {
   weekly: { weekday: number; start: string; end: string }[];
   overrides: { date: string; ranges: { start: string; end: string }[] }[];
@@ -151,6 +158,8 @@ export type OfflineBookingRequest = {
   durationMinutes: number;
   /** Null for a late change that waits for the tutor. */
   operationId: string | null;
+  /** The lesson a booking became. */
+  bookedLessonId?: string;
   resolved: boolean;
 };
 /** Something the real product would have done outside this browser. */

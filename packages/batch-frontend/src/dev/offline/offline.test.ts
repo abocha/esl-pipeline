@@ -90,6 +90,119 @@ describe('offline sandbox', () => {
     expect((await learner('booking')).data.slots).toContain(request.startsAt);
   });
 
+  const calendarPath = '/workspaces/offline/calendar';
+  const waiting = async () =>
+    (await ask(openTutor(), 'get', `${calendarPath}/learner-requests`)).requests;
+  const book = async (startsAt: string) => {
+    await learner('booking', { key: crypto.randomUUID(), action: 'book', startsAt });
+    await skip(2000);
+  };
+
+  it('dismisses a request that never reached Google, and never one that was sent', async () => {
+    const { slots } = (await learner('booking')).data;
+    await withOffline((state) => {
+      state.faults.takeNextSlot = true;
+    });
+    const lessons = loadOffline().lessons;
+    await book(slots[0]);
+    const [refused] = await waiting();
+    expect(refused).toMatchObject({
+      errorCode: 'slot_unavailable',
+      canDismiss: true,
+      canRetry: true,
+    });
+    await ask(openTutor(), 'post', `${calendarPath}/learner-requests/${refused.id}/dismiss`);
+    expect(await waiting()).toEqual([]);
+    expect(loadOffline().lessons).toEqual(lessons);
+    expect((await learner('booking')).data.pending).toEqual([]);
+    for (const url of [
+      `${calendarPath}/learner-requests/${refused.id}/dismiss`,
+      `${calendarPath}/operations/${refused.operationId}/retry`,
+    ])
+      await expect(ask(openTutor(), 'post', url)).rejects.toMatchObject({
+        response: { status: 409 },
+      });
+
+    await withOffline((state) => {
+      state.faults.google = 'refuse';
+    });
+    await book(slots[2]);
+    const [sent] = await waiting();
+    expect(sent).toMatchObject({ canDismiss: false, canRetry: true });
+    const dismissSent = () =>
+      ask(openTutor(), 'post', `${calendarPath}/learner-requests/${sent.id}/dismiss`);
+    await expect(dismissSent()).rejects.toMatchObject({ response: { status: 409 } });
+    // A later refusal before a write does not undo that the first one was sent.
+    await withOffline((state) => {
+      state.faults.google = 'ok';
+      state.calendar.events.push({ ...state.calendar.events[0]!, id: 'late', startsAt: slots[2] });
+    });
+    await ask(openTutor(), 'post', `${calendarPath}/operations/${sent.operationId}/retry`);
+    await skip(2000);
+    expect(await waiting()).toMatchObject([{ errorCode: 'slot_unavailable', canDismiss: false }]);
+    await expect(dismissSent()).rejects.toMatchObject({ response: { status: 409 } });
+  });
+
+  it('warns before new lessons overlap a learner booking, for exactly what was shown', async () => {
+    const { slots } = (await learner('booking')).data;
+    const startsAt: string = slots[0];
+    await learner('booking', { key: crypto.randomUUID(), action: 'book', startsAt });
+    const { timezone } = loadOffline().settings;
+    const local = new Date(startsAt).toLocaleString('sv-SE', { timeZone: timezone });
+    const slot = {
+      kind: 'one_off',
+      startDate: local.slice(0, 10),
+      localTime: local.slice(11, 16),
+      durationMinutes: 30,
+    };
+    const create = (durationMinutes: number, overlapConfirmation?: string) =>
+      ask(openTutor(), 'post', '/workspaces/offline/students/student-cora/calendar/setups', {
+        title: 'English lesson',
+        timezone,
+        slots: [{ ...slot, durationMinutes }],
+        ...(overlapConfirmation ? { overlapConfirmation } : {}),
+      });
+    const warning = async (durationMinutes: number, token?: string) => {
+      const error = await create(durationMinutes, token).catch((cause) => cause);
+      expect(error.response).toMatchObject({
+        status: 409,
+        data: {
+          error: 'learner_booking_conflict',
+          confirmationToken: expect.stringMatching(/^[a-f0-9]{64}$/),
+        },
+      });
+      return error.response.data;
+    };
+    const first = await warning(30);
+    expect(first.conflicts).toEqual([
+      {
+        slotIndex: 0,
+        slotStartsAt: startsAt,
+        slotEndsAt: new Date(Date.parse(startsAt) + 30 * 60_000).toISOString(),
+        bookingKind: 'in_flight',
+        bookingStartsAt: startsAt,
+        bookingEndsAt: new Date(Date.parse(startsAt) + 50 * 60_000).toISOString(),
+        studentName: 'Alex',
+      },
+    ]);
+    expect((await warning(30)).confirmationToken).toBe(first.confirmationToken);
+    await skip(2000);
+    // The booking went through meanwhile, then the tutor changed the length: each asks again.
+    const second = await warning(30, first.confirmationToken);
+    expect(second.conflicts[0].bookingKind).toBe('confirmed');
+    await warning(40, second.confirmationToken);
+    await expect(create(30, 'yes')).rejects.toMatchObject({ response: { status: 400 } });
+
+    const booked = () => loadOffline().lessons.filter((item) => item.startsAt === startsAt);
+    const before = booked();
+    expect(before).toHaveLength(1);
+    await create(30, second.confirmationToken);
+    await skip(2000);
+    await ask(openTutor(), 'get', '/business/schedule');
+    expect(booked()).toHaveLength(2);
+    expect(booked()[0]).toEqual(before[0]);
+  });
+
   it('keeps a late change for the tutor instead of moving the lesson', async () => {
     const { lessons } = (await learner('booking')).data;
     const reply = await learner('booking', {

@@ -208,6 +208,14 @@ export function SandboxPanel() {
             <label>
               <input
                 type="checkbox"
+                checked={Boolean(state.faults.takeNextSlot)}
+                onChange={(event) => void setFaults({ takeNextSlot: event.target.checked })}
+              />
+              Next time a learner picks is taken in Google first
+            </label>
+            <label>
+              <input
+                type="checkbox"
                 checked={state.faults.slow}
                 onChange={(event) => void setFaults({ slow: event.target.checked })}
               />
