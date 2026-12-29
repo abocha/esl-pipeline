@@ -89,7 +89,9 @@
         Telegram account identifier; we do not request a phone number. Bot notifications need a
         separate step: the learner starts our bot, and we receive the private chat identifier and
         username or first name. We show that name in the portal. When the learner confirms it, we
-        delete the name and keep the chat identifier for delivery.
+        delete the name and keep the chat identifier for delivery. An unconfirmed request stops
+        working after 10 minutes, but its name and chat identifier can remain stored until a later
+        cleanup.
       </p>
       <p>
         <strong>Notifications</strong> about published homework and about bookings, moves and
@@ -101,9 +103,12 @@
       </p>
       <p>
         <strong>Lesson booking</strong>, where a tutor enables it, stores the requested action and
-        times. A new booking adds an event titled “English lesson” to the tutor's selected Google
-        Calendar without the learner's name or email. Moving or canceling a lesson changes its
-        existing event; if that event has guests, Google can notify them.
+        times. To find free times, we read event times from the tutor's lesson calendar and any
+        other calendars the workspace selected for conflict checks. Learners see only the available
+        times, and we do not write to those other calendars. A new booking adds an event titled
+        “English lesson” to the tutor's selected Google Calendar without the learner's name or
+        email. Moving or canceling a lesson changes its existing event; if that event has guests,
+        Google can notify them.
       </p>
       <p>
         A portal session lasts up to eight hours and uses a cookie needed for sign-in. We also use a
@@ -119,8 +124,9 @@
         We request <code>openid</code>, <code>email</code>,
         <code>calendar.calendarlist.readonly</code> and <code>calendar.events</code>; Calendar
         scopes use the <code>https://www.googleapis.com/auth/</code> prefix. Google's event
-        permission covers all your calendars; ESL Pipeline uses the selected calendar. Choose a
-        dedicated lesson calendar without unrelated personal events.
+        permission covers all your calendars; ESL Pipeline uses the selected lesson calendar and, if
+        learner booking is set up, reads busy times from any other calendars selected for conflict
+        checks. Choose a dedicated lesson calendar without unrelated personal events.
       </p>
       <p>
         We read event identifiers, titles, times, time zones, recurrence, status, links, attendee
@@ -166,10 +172,12 @@
       </p>
       <p>
         Learners can turn notifications off or disconnect Telegram in Settings. Disconnecting
-        removes the stored Telegram identifiers. When a workspace ends portal access, sessions,
-        sign-in codes and notifications stop, but the approved email, linked account identifiers and
-        booking history remain stored. Archiving a student does not end portal access. Homework
-        links already shared can still open.
+        removes the Telegram identifiers from the learner's account. When a workspace ends portal
+        access, sessions, sign-in codes and notifications stop, but the approved email, linked
+        account identifiers and booking history remain stored. In both cases, past notification
+        records remain, including the hash of the email address or Telegram chat identifier.
+        Archiving a student does not end portal access. Homework links already shared can still
+        open.
       </p>
       <p>
         For access, correction or deletion requests, email

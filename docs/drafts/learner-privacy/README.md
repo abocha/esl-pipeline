@@ -21,6 +21,8 @@ a change there would be published by the next deployment.
 3. A new paragraph in "Retention and your choices" covers turning notifications off, disconnecting
    Telegram and what remains after access ends.
 4. The contact paragraph says that learners can write directly.
+5. The Google Calendar section says that booking also reads busy times from calendars selected for
+   conflict checks. The live page says only the selected calendar is used.
 
 No other live text changed. The draft notice, `noindex`, title prefix and empty date are draft-only.
 
@@ -37,6 +39,7 @@ No other live text changed. The draft notice, `noindex`, title prefix and empty 
 | Homework message, stored hash and status, expiry          | [`homework-email.ts`](../../../packages/batch-backend/src/domain/homework-email.ts)                         |
 | Booking message, stored hash and status, expiry           | [`portal-notices.ts`](../../../packages/batch-backend/src/application/portal-notices.ts)                    |
 | Booking event title, no invitation                        | [`portal-booking.ts`](../../../packages/batch-backend/src/application/portal-booking.ts)                    |
+| Calendars read for free times                             | [`portal-availability.ts`](../../../packages/batch-backend/src/application/portal-availability.ts)          |
 
 ## Decisions for the operator
 
@@ -46,7 +49,8 @@ No other live text changed. The draft notice, `noindex`, title prefix and empty 
 - **Age.** The code has no age check, and the draft makes no age claim. The current policy leaves
   guardian permission to tutors. Decide whether that is enough when learners sign in themselves.
 - **Retention after access ends.** The approved email, linked Google and Telegram identifiers and
-  booking history stay. The draft says so. A deletion promise would need new work first.
+  booking history stay, as do delivery records with a hash of the email or chat identifier. A chat
+  identifier is a short number, so its hash can be guessed. The draft says what stays. A deletion promise would need new work first.
 - **Calendar guests.** The draft says Google can notify guests when a learner moves or cancels a
   lesson. Update it if the separate decision on invited events changes that.
 - **Language.** The policy is English only. The portal opens in Russian and labels the link as English.
