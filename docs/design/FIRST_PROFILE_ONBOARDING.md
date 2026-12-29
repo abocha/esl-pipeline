@@ -136,6 +136,7 @@ only the profile changed; generating again uses the newer profile.
 
 A provider call with an unknown outcome is never repeated for its own lesson. The next confirmed
 lesson supersedes it and gets its own analysis; a late answer to the superseded call is dropped.
+Editing the unanswered lesson later neither starts a new call nor displaces the later lesson.
 
 Returning from the Student Learning page or refreshing the assignment performs an authoritative
 reload. A focus event alone is not treated as proof that profile state is absent or changed.

@@ -19,7 +19,7 @@ Follow the [SSOT](../reference/agents-ssot.md) and
 Maintain the existing student-owned `foundational_profile_v1` and revision history. Add exact,
 eligible facts to permitted list fields; never regenerate or replace the full active profile.
 Protect existing `overallLevel`, `primaryGoals`, `durableConstraints`, and `teacherNotes`; the
-existing empty-seed initial bootstrap exception is defined below. Preserve every
+first analysis of a learner may fill them only while they are empty, as defined below. Preserve every
 tutor value, including values in permitted fields. Contradictory replacement, inferred field
 rewrites, automatic deletion, and automatic reapplication after undo are outside this delivery.
 
@@ -200,13 +200,20 @@ clients cannot be proven upgraded; mandatory server rejection protects against t
 
 ## Initial enrichment publication policy
 
-Keep every existing seed field verbatim at the structured-value level, including goals,
-constraints, notes and level. Preserve nonempty protected seed values exactly. The existing first-profile bootstrap may establish empty protected fields when there is no prior learner context; do not label untracked generated bootstrap values as selectively undoable. Starting
-with that seed, add only permitted deterministic facts admitted by eligibility policy v1 from
-the operation's verified lesson evidence. A first lesson alone cannot establish recurring
-strengths. Generated full-profile prose is not permission to add unsupported or protected values.
+A field that the tutor filled follows the rules of every later lesson: its values stay verbatim,
+and only exact facts admitted by eligibility policy v1 are added beside them, with undo. Facts for
+goals, challenges and constraints become suggestions through the ordinary candidate refresh. A level
+or note that the tutor wrote is never changed.
 
-`preserveInitialProfileSeed` retains the structured seed and appends eligible original facts.
+A field that is empty, protected ones included, is filled automatically. Eligible exact facts go
+first; only a field they leave empty takes the generated value, which is not selectively undoable.
+Never fill in a value that the tutor removed, rejected or deferred. Contradicting evidence therefore
+never replaces tutor text: it stands beside it in a permitted list field or waits as a suggestion.
+
+An automatic maintenance revision that lands while the analysis runs does not end it. Any other
+profile change does.
+
+`preserveInitialProfileSeed` applies the two rules above to a structured seed.
 Preserve the original legacy seed text without rewriting it into
 new generated notes. An unstructured legacy profile remains ineligible for automatic additions
 until explicitly normalized. Any retained initial provider result is filtered through this same

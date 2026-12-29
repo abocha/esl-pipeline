@@ -7,6 +7,7 @@ import type { BatchBackendConfig } from '../config/env.js';
 import { buildLessonMemoryExecutionSqlPredicate } from '../domain/lesson-memory-repository.js';
 import { recordInitialProfileMaintenance } from '../domain/profile-maintenance-repository.js';
 import { insertProfileRevisionWithClient } from '../domain/profile-revision-repository.js';
+import { isStudentProfileCandidateRepresented } from '../domain/student-profile-candidate-model.js';
 import { withPgClient } from '../infrastructure/db.js';
 import { logger } from '../infrastructure/logger.js';
 import { createStudentMemoryQueue } from '../infrastructure/student-memory-queue.js';
@@ -140,8 +141,21 @@ async function authority(
     source_valid: boolean;
     student_valid: boolean;
     evidence_valid: boolean;
+    seed_valid: boolean;
   }>(
-    `SELECT p.profile_provenance AS provenance, pr.id AS active_revision_id, pr.content_hash,
+    `WITH RECURSIVE untouched(id, content_hash, source, base_id) AS (
+       SELECT id, content_hash, source, base_active_revision_id
+       FROM student_profile_revisions WHERE student_id = $1 AND status = 'active'
+       UNION ALL
+       SELECT base.id, base.content_hash, base.source, base.base_active_revision_id
+       FROM student_profile_revisions base JOIN untouched ON base.id = untouched.base_id
+       WHERE untouched.source = 'automatic_maintenance' AND base.student_id = $1
+     )
+     SELECT p.profile_provenance AS provenance, pr.id AS active_revision_id, pr.content_hash,
+      -- Automatic additions from the same lesson may land first. Only a tutor's edit ends this work.
+      CASE WHEN $12::uuid IS NULL THEN pr.id IS NULL ELSE EXISTS (
+        SELECT 1 FROM untouched WHERE id = $12 AND content_hash = $13
+      ) END AS seed_valid,
       EXISTS (
         SELECT 1 FROM assignment_sessions a
         JOIN assignment_source_bindings b ON b.assignment_session_id = a.id
@@ -189,6 +203,8 @@ async function authority(
       op.source_fingerprint_scheme,
       op.source_fingerprint,
       op.lesson_memory_entry_id,
+      op.seed_revision_id,
+      op.seed_revision_hash,
     ],
   );
   const row = result.rows[0];
@@ -198,8 +214,7 @@ async function authority(
         row.student_valid &&
         row.evidence_valid &&
         row.provenance === 'tutor_only' &&
-        row.active_revision_id === op.seed_revision_id &&
-        row.content_hash === op.seed_revision_hash,
+        row.seed_valid,
     ),
     activeRevisionId: row?.active_revision_id ?? null,
     activeHash: row?.content_hash ?? null,
@@ -215,6 +230,16 @@ async function supersede(client: PoolClient, op: OperationRow, code: string): Pr
   );
 }
 
+function hasContent(profile: FoundationalProfile | null): boolean {
+  return Object.entries(profile ?? {}).some(
+    ([key, value]) =>
+      key !== 'schemaVersion' &&
+      (Array.isArray(value)
+        ? value.length > 0
+        : typeof value === 'string' && value.trim().length > 0),
+  );
+}
+
 export function preserveInitialProfileSeed(
   seed: FoundationalProfile | null,
   seedContent: string | null,
@@ -222,18 +247,9 @@ export function preserveInitialProfileSeed(
   generated: FoundationalProfile,
   lessonEvidence: unknown,
 ): FoundationalProfile {
-  const hasSeed =
-    seed &&
-    Object.entries(seed).some(
-      ([key, value]) =>
-        key !== 'schemaVersion' &&
-        (Array.isArray(value)
-          ? value.length > 0
-          : typeof value === 'string' && value.trim().length > 0),
-    );
   // Preserve the established empty-seed first-profile bootstrap. Its generated values
   // are not represented as undoable deterministic additions without an evidence ledger.
-  if (!hasSeed && !(seedContent?.trim() && !seedIsStructured))
+  if (!hasContent(seed) && !(seedContent?.trim() && !seedIsStructured))
     return normalizeFoundationalProfile(generated);
   if (!seedIsStructured && seedContent?.trim())
     return normalizeFoundationalProfile({
@@ -246,19 +262,38 @@ export function preserveInitialProfileSeed(
         .join('\n\n'),
     });
   if (!seed) return normalizeFoundationalProfile(generated);
+  // A filled field follows the rules for every later lesson: exact eligible facts are added beside
+  // the tutor's text. A field that is still empty then takes the generated value.
   const result = structuredClone(seed);
-  for (const addition of deriveMaintenanceAdditions(
-    initialFactSources(lessonEvidence),
-    initialFactSources(lessonEvidence).map((s) => s.id),
-  )) {
-    if (
-      !result[addition.field].some(
-        (value) => normalizeMaintenanceFact(value) === normalizeMaintenanceFact(addition.value),
-      )
-    )
+  for (const addition of initialAdditions(lessonEvidence)) {
+    if (!includesFact(result[addition.field], addition.value))
       result[addition.field].push(addition.value);
   }
+  for (const field of LIST_FIELDS) if (!result[field].length) result[field] = [...generated[field]];
+  result.overallLevel ||= generated.overallLevel;
+  result.teacherNotes ||= generated.teacherNotes;
   return normalizeFoundationalProfile(result);
+}
+
+const LIST_FIELDS = [
+  'primaryGoals',
+  'communicationContexts',
+  'interestsAndUsefulThemes',
+  'stableStrengths',
+  'persistentChallenges',
+  'studyPreferences',
+  'durableConstraints',
+] as const;
+
+const includesFact = (values: readonly string[], fact: string): boolean =>
+  values.some((value) => normalizeMaintenanceFact(value) === normalizeMaintenanceFact(fact));
+
+function initialAdditions(lessonEvidence: unknown) {
+  const sources = initialFactSources(lessonEvidence);
+  return deriveMaintenanceAdditions(
+    sources,
+    sources.map((source) => source.id),
+  );
 }
 
 function initialFactSources(evidence: unknown): ProfileFactSource[] {
@@ -282,7 +317,8 @@ function initialFactSources(evidence: unknown): ProfileFactSource[] {
 
 async function publishReadyResult(client: PoolClient, op: OperationRow): Promise<void> {
   if (op.state !== 'result_ready' || !op.validated_result) return;
-  if (!(await authority(client, op)).valid) {
+  const { valid, activeRevisionId } = await authority(client, op);
+  if (!valid) {
     await supersede(client, op, 'authority_changed');
     return;
   }
@@ -308,15 +344,16 @@ async function publishReadyResult(client: PoolClient, op: OperationRow): Promise
     op.student_id,
     seed,
     op.validated_result,
+    op.generation_input?.lessonEvidence,
   );
   const content = renderFoundationalProfileContent(result);
   const hash = createHash('sha256').update(content, 'utf8').digest('hex');
   const changed = JSON.stringify(seed) !== JSON.stringify(result);
-  let revisionId = op.seed_revision_id;
+  let revisionId = activeRevisionId;
   if (changed) {
     const revision = await insertProfileRevisionWithClient(client, {
       studentId: op.student_id,
-      expectedActiveRevisionId: op.seed_revision_id,
+      expectedActiveRevisionId: activeRevisionId,
       content,
       structuredContent: result,
       contentHash: hash,
@@ -324,16 +361,17 @@ async function publishReadyResult(client: PoolClient, op: OperationRow): Promise
       status: 'active',
     });
     revisionId = revision.id;
-    if (seed && op.seed_revision_id)
+    if (seed && activeRevisionId)
       await recordInitialProfileMaintenance(client, {
         studentId: op.student_id,
         operationId: op.id,
-        sourceRevisionId: op.seed_revision_id,
+        sourceRevisionId: activeRevisionId,
         resultRevisionId: revisionId,
         seed,
         result,
         sources: initialFactSources(op.generation_input?.lessonEvidence),
       });
+    await supersedeRepresentedCandidates(client, op.student_id, revision.id, result);
   }
   await client.query(
     `UPDATE students SET profile_provenance = CASE WHEN $2 THEN 'evidence_enriched' ELSE profile_provenance END,
@@ -347,11 +385,43 @@ async function publishReadyResult(client: PoolClient, op: OperationRow): Promise
   );
 }
 
+/** A suggestion that the profile now states word for word needs no review, as in maintenance. */
+async function supersedeRepresentedCandidates(
+  client: PoolClient,
+  studentId: string,
+  revisionId: string,
+  profile: FoundationalProfile,
+): Promise<void> {
+  const pending = await client.query<{ id: string; target_section: string; fact: string }>(
+    `SELECT id, target_section, fact FROM student_profile_candidates
+     WHERE student_id = $1 AND status = 'pending_review' AND review_state = 'unreviewed'
+     ORDER BY id FOR UPDATE`,
+    [studentId],
+  );
+  const ids = pending.rows
+    .filter((row) =>
+      isStudentProfileCandidateRepresented(profile, {
+        targetSection: row.target_section,
+        fact: row.fact,
+      }),
+    )
+    .map((row) => row.id);
+  if (ids.length)
+    await client.query(
+      `UPDATE student_profile_candidates SET status = 'superseded',
+         dedup_decision = jsonb_build_object('decision', 'initial_enrichment', 'revisionId', $3::text)
+       WHERE student_id = $1 AND id = ANY($2::uuid[])`,
+      [studentId, ids, revisionId],
+    );
+}
+
+/** Lays the validated result over the profile as it stands now, without any refused value. */
 async function filterInitialProfilePublication(
   client: PoolClient,
   studentId: string,
   seed: FoundationalProfile | null,
   validated: FoundationalProfile,
+  lessonEvidence: unknown,
 ): Promise<FoundationalProfile> {
   const reviewed = await client.query<{
     target_section: string;
@@ -363,39 +433,58 @@ async function filterInitialProfilePublication(
     [studentId],
   );
   const denied = new Set(
-    reviewed.rows.flatMap((row) => {
-      const field = maintenanceField(row.target_section);
-      return field
-        ? [
-            maintenanceFactKey(field, row.fact),
-            maintenanceFactKey(field, row.approved_fact ?? row.fact),
-          ]
-        : [];
-    }),
+    reviewed.rows.flatMap((row) =>
+      reviewedFields(row.target_section).flatMap((field) => [
+        maintenanceFactKey(field, row.fact),
+        maintenanceFactKey(field, row.approved_fact ?? row.fact),
+      ]),
+    ),
   );
   const suppressed = await client.query<{ fact_key: string }>(
     'SELECT fact_key FROM student_profile_fact_suppressions WHERE student_id=$1 ORDER BY fact_key FOR UPDATE',
     [studentId],
   );
   for (const row of suppressed.rows) denied.add(row.fact_key);
+  // Suppressions do not cover every field, so a value that a tutor once removed is read here.
+  const earlier = await client.query<{ structured_content: FoundationalProfile }>(
+    `SELECT structured_content FROM student_profile_revisions
+     WHERE student_id=$1 AND activated_at IS NOT NULL AND status <> 'active'
+       AND jsonb_typeof(structured_content) = 'object'`,
+    [studentId],
+  );
+  const removed = (field: keyof FoundationalProfile, value: string) =>
+    earlier.rows.some((row) =>
+      includesFact([row.structured_content[field] ?? []].flat() as string[], value),
+    );
+  const additions = initialAdditions(lessonEvidence);
   const result = structuredClone(validated);
-  for (const field of [
-    'communicationContexts',
-    'interestsAndUsefulThemes',
-    'studyPreferences',
-    'stableStrengths',
-  ] as const) {
+  for (const field of LIST_FIELDS) {
     const preserved = seed?.[field] ?? [];
-    const seen = new Set(preserved.map(normalizeMaintenanceFact));
+    const offered = preserved.length
+      ? additions.filter((addition) => addition.field === field).map((addition) => addition.value)
+      : validated[field].filter((value) => !removed(field, value));
     result[field] = [...preserved];
-    for (const value of validated[field]) {
-      const normalized = normalizeMaintenanceFact(value);
-      if (seen.has(normalized) || denied.has(maintenanceFactKey(field, value))) continue;
-      result[field].push(value);
-      seen.add(normalized);
-    }
+    for (const value of offered)
+      if (
+        includesFact(validated[field], value) &&
+        !includesFact(result[field], value) &&
+        !denied.has(maintenanceFactKey(field, value))
+      )
+        result[field].push(value);
+  }
+  for (const field of ['overallLevel', 'teacherNotes'] as const) {
+    const value = validated[field];
+    result[field] = seed?.[field] || (value && removed(field, value) ? null : value);
   }
   return result;
+}
+
+function reviewedFields(targetSection: string): (typeof LIST_FIELDS)[number][] {
+  if (targetSection === 'goals_motivation') return ['primaryGoals'];
+  if (targetSection === 'persistent_challenges_constraints')
+    return ['persistentChallenges', 'durableConstraints'];
+  const field = maintenanceField(targetSection);
+  return field ? [field] : [];
 }
 
 async function prepareOrCommit(
@@ -517,6 +606,12 @@ async function prepareOrCommit(
         prompt: [
           'Create a foundational ESL learner profile from only this canonical lesson evidence.',
           'Preserve every tutor-authored seed fact. Omit unsupported claims. Return schema JSON.',
+          ...(hasContent(seedProfile)
+            ? [
+                'Your values are used only for the fields that the tutor seed leaves empty.',
+                'Never put into an empty field anything that repeats or contradicts the tutor seed.',
+              ]
+            : []),
           `Student: ${student.rows[0]?.student ?? ''}`,
           `Tutor seed: ${JSON.stringify(seedProfile)}`,
           `Original tutor-authored profile: ${seed?.rows[0]?.content ?? ''}`,

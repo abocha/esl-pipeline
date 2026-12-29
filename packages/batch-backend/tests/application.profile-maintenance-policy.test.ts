@@ -109,7 +109,7 @@ describe('deterministic profile maintenance admission', () => {
       maintenanceFactKey('studyPreferences', 'Cafe\u0301'),
     );
   });
-  it('protects an existing seed while retaining empty-seed bootstrap behavior', () => {
+  it('keeps filled fields, fills empty ones and retains empty-seed bootstrap behavior', () => {
     const seed = {
       ...createEmptyFoundationalProfile(),
       overallLevel: 'B1',
@@ -129,6 +129,12 @@ describe('deterministic profile maintenance admission', () => {
     const result = preserveInitialProfileSeed(seed, '', true, generated, evidence);
     expect(result).toEqual({
       ...seed,
+      communicationContexts: ['Works with international clients.'],
+    });
+    const partial = { ...createEmptyFoundationalProfile(), primaryGoals: ['Tutor goal'] };
+    expect(preserveInitialProfileSeed(partial, '', true, generated, evidence)).toEqual({
+      ...generated,
+      primaryGoals: ['Tutor goal'],
       communicationContexts: ['Works with international clients.'],
     });
     expect(

@@ -50,7 +50,10 @@ import {
   insertJob,
   resetFailedAssignmentCorrectionJob,
 } from './job-repository.js';
-import { reconcileInitialEnrichmentIntent } from './profile-initial-enrichment-repository.js';
+import {
+  reconcileInitialEnrichmentIntent,
+  unansweredEnrichmentSql,
+} from './profile-initial-enrichment-repository.js';
 import { setStudentActivityActor } from './student-activity-recording.js';
 import { getTranscriptByIdForUpdateForUser } from './transcript-repository.js';
 
@@ -877,7 +880,8 @@ async function confirmLockedContext(
        )
        AND NOT EXISTS (
          SELECT 1 FROM profile_initial_enrichment_operations old_op
-         WHERE old_op.student_id = p.id AND old_op.state = 'uncertain'
+         WHERE old_op.student_id = p.id AND (old_op.state = 'uncertain'
+           OR (old_op.assignment_session_id = $1 AND ${unansweredEnrichmentSql('old_op')}))
        )
      LIMIT 1`,
     [
@@ -2367,13 +2371,17 @@ export async function reconcileDeferredInitialEnrichmentIntents(): Promise<void>
            JOIN assignment_source_bindings b2 ON b2.assignment_session_id = a2.id
              AND b2.binding_role = 'confirmed'
            WHERE a2.student_id = a.student_id AND a2.confirmed_step <> 'share'
+             AND NOT EXISTS (
+               SELECT 1 FROM profile_initial_enrichment_operations unanswered
+               WHERE unanswered.assignment_session_id = a2.id
+                 AND ${unansweredEnrichmentSql('unanswered')}
+             )
            ORDER BY a2.updated_at DESC, a2.id DESC LIMIT 1
          )
          AND NOT EXISTS (
            SELECT 1 FROM profile_initial_enrichment_operations op
-           WHERE op.student_id = s.id AND (op.state IN
+           WHERE op.student_id = s.id AND op.state IN
              ('waiting_evidence', 'queued', 'submitting', 'result_ready', 'succeeded')
-             OR (op.state = 'uncertain' AND op.assignment_session_id = a.id))
          )
          AND NOT EXISTS (
            SELECT 1 FROM profile_initial_enrichment_operations op

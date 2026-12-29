@@ -3,6 +3,7 @@ import type {
   AssignmentLearnerContextDto,
 } from '@esl-pipeline/contracts';
 
+import { unansweredEnrichmentSql } from '../domain/profile-initial-enrichment-repository.js';
 import { withPgClient } from '../infrastructure/db.js';
 
 /** A healthy analysis answers sooner, so past this the tutor is offered to go on without it. */
@@ -91,7 +92,8 @@ export async function getAssignmentLearnerContext(
           ? await client.query<{
               state: AssignmentLearnerContextDto['operationState'];
             }>(
-              `SELECT state FROM profile_initial_enrichment_operations
+              `SELECT CASE WHEN ${unansweredEnrichmentSql('op')} THEN 'uncertain' ELSE state END AS state
+         FROM profile_initial_enrichment_operations op
          WHERE student_id = $1 AND assignment_session_id = $2
            AND transcript_id = $3 AND transcript_hash = $4
          ORDER BY created_at DESC LIMIT 1`,
@@ -102,10 +104,14 @@ export async function getAssignmentLearnerContext(
       const priorSubmission =
         !operationState && profileRow?.provenance === 'tutor_only'
           ? await client.query<{ state: 'submitting' | 'uncertain' }>(
-              `SELECT state FROM profile_initial_enrichment_operations
-               WHERE student_id = $1 AND state IN ('submitting', 'uncertain')
-               ORDER BY created_at DESC LIMIT 1`,
-              [row.student_id],
+              `SELECT CASE WHEN op.assignment_session_id = $2 AND ${unansweredEnrichmentSql('op')}
+                 THEN 'uncertain' ELSE state END AS state
+               FROM profile_initial_enrichment_operations op
+               WHERE student_id = $1 AND (state IN ('submitting', 'uncertain')
+                 OR (assignment_session_id = $2 AND ${unansweredEnrichmentSql('op')}))
+               ORDER BY (assignment_session_id = $2 AND ${unansweredEnrichmentSql('op')}) DESC,
+                 created_at DESC LIMIT 1`,
+              [row.student_id, assignmentSessionId],
             )
           : null;
       const priorSubmissionState = priorSubmission?.rows[0]?.state ?? null;
