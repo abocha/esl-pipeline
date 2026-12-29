@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.24.0] - 2026-12-29
+
+### Changed
+
+- Automated release from PR #627: feat: unify lesson booking calendar and teacher availability preview (https://github.com/abocha/esl-pipeline/pull/627)
+
 ## [25.23.0] - 2026-12-29
 
 ### Changed
