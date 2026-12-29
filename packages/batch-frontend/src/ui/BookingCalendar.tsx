@@ -120,7 +120,8 @@ export function BookingCalendar({
             const next = index >= length;
             const number = next ? index - length + 1 : index + 1;
             const date = `${next ? shiftMonth(month, 1) : month}-${String(number).padStart(2, '0')}`;
-            const place = index ? undefined : { gridColumnStart: lead + 1 };
+            // Closed dates in the next month are omitted. Keep later starts under their weekday.
+            const place = { gridColumnStart: ((lead + index) % 7) + 1 };
             const now = date === today ? 'date' : undefined;
             const starts = days.get(date)?.length ?? 0;
             return starts || inspect?.dates.includes(date) ? (

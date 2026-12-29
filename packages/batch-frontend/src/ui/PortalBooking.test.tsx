@@ -70,6 +70,14 @@ it('tells the learner when availability was not read, but leaves cancellation an
   expect(writes[0]).toEqual(writes[1]);
 });
 
+it('keeps Saturday in its column when the next month starts on a closed Friday', () => {
+  render(
+    <BookingCalendar en zone="UTC" slots={['2026-12-30T09:00:00Z', '2027-01-02T09:00:00Z']} />,
+  );
+  const saturday = screen.getByRole('button', { name: 'Saturday 2 January' });
+  expect(saturday.style.gridColumnStart).toBe('6');
+});
+
 it('tells apart the two equal clock times of the night the clocks go back', () => {
   render(
     <BookingCalendar
