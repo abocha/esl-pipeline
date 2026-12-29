@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="How ESL Pipeline handles teaching records, Google Calendar data, and connected services."
+    />
+    <meta name="robots" content="noindex" />
+    <title>DRAFT Privacy Policy | ESL Pipeline</title>
+    <link rel="canonical" href="https://eslpipeline.com/privacy/" />
+    <link rel="stylesheet" href="/legal.css" />
+  </head>
+  <body>
+    <header>
+      <a href="/">ESL Pipeline</a><a href="/terms/">Terms of Service</a
+      ><a href="https://app.eslpipeline.com">Open app</a>
+    </header>
+    <main>
+      <h1>Privacy Policy</h1>
+      <p class="draft">Draft for final approval. Not published and not in effect.</p>
+      <p class="meta">Effective date: [set on approval]</p>
+      <h2>About ESL Pipeline</h2>
+      <p>
+        ESL Pipeline is an independent, unregistered project operated by an individual. It provides
+        a free, invite-only teaching workspace for a small alpha of tutors in Russia and Vietnam.
+        Learners approved by their tutor's workspace can also use a
+        <a href="#learner-portal">learner portal</a>. Contact
+        <a href="mailto:hello@eslpipeline.com">hello@eslpipeline.com</a> for privacy questions or
+        requests.
+      </p>
+      <h2>Information we process and why</h2>
+      <p>
+        We process account and workspace details, authentication records, student names and contact
+        details, tutor notes, learning preferences, lesson recordings and transcripts, learner
+        profiles, homework, generated audio and handouts, and lesson and payment records. We use
+        these to provide the teaching workflow, manage access, and maintain the service. Payment
+        records document tutor-entered transactions; ESL Pipeline does not collect those payments.
+      </p>
+      <p>
+        Session and authorization cookies, browser preferences and workflow recovery storage, and
+        technical and usage logs support access, recovery and troubleshooting. The app and public
+        site do not include advertising or analytics trackers.
+      </p>
+      <h2>Student information and connected services</h2>
+      <p>
+        Tutors decide what learner information to submit. They are responsible for having authority
+        to share it, record lessons, provide relevant notices, and obtain necessary student or
+        guardian permissions. ESL Pipeline remains responsible for its own processing, access
+        controls and safeguards.
+      </p>
+      <p>
+        Connected transcription, AI generation and speech services receive relevant recordings,
+        transcripts, tutor instructions, learner context or text to be spoken. Hosting, storage and
+        backup services hold service data. Connected services have their own terms and data
+        controls; ESL Pipeline does not control individual ChatGPT users' training settings.
+      </p>
+      <p>
+        Published handout and audio links can be accessed and forwarded by people who receive them.
+        OpenAI API receives selected teaching context for AI-assisted learning features.
+        Calendar-derived lesson timing helps select and order that context. Memory rebuilds and
+        profile refreshes can also send the completed lesson start time and internal lesson
+        associations to OpenAI API. Separately authorized ChatGPT connections receive selected
+        learner context, rather than raw Calendar events or Google credentials. Review content and
+        permissions before sharing.
+      </p>
+      <h2 id="learner-portal">Learner portal</h2>
+      <p>
+        There is no open registration. A workspace owner or administrator approves an email address
+        for a particular student. The portal shows that student's lessons and schedule, published
+        homework, shared materials, available lesson transcripts, credit balance and recorded
+        payments.
+      </p>
+      <p>
+        A learner who is a minor may use the portal only with permission from a parent or guardian.
+        The tutor's workspace must confirm that permission before giving access. ESL Pipeline does
+        not check age or permission itself.
+      </p>
+      <p class="draft" data-pending="grant-declaration">
+        [Pending: publish only after the access declaration is integrated and checked.] When giving
+        access, the owner or administrator declares that the learner is an adult or that a parent or
+        guardian has given permission. We store that declaration with the access record. We do not
+        ask for a date of birth or the parent's or guardian's details.
+      </p>
+      <h3>Signing in</h3>
+      <ul>
+        <li>
+          <strong>Google:</strong> we request only <code>openid</code> and <code>email</code>, and
+          store the Google account identifier to recognize later sign-ins. The first sign-in must
+          use a Gmail or Google Workspace address matching the approved one. This gives us no access
+          to the learner's Calendar, contacts or mail, and we do not keep Google access or refresh
+          credentials from it.
+        </li>
+        <li>
+          <strong>Email code, where offered:</strong> Resend, our email delivery provider, sends a
+          code to the approved address. It works for 10 minutes in the browser that requested it. We
+          store a hash of the code and record that the address was confirmed.
+        </li>
+        <li>
+          <strong>Telegram, where offered:</strong> a learner who has confirmed their email can link
+          Telegram. We store a Telegram account identifier and do not request a phone number.
+        </li>
+      </ul>
+      <p>
+        A portal session lasts up to eight hours and uses a cookie needed for sign-in. We also use a
+        hash of the network address to limit repeated requests.
+      </p>
+      <h3>Notifications</h3>
+      <p>
+        Homework and booking notifications, where offered, are off until the learner turns them on.
+        They go to the confirmed email through Resend or, if the learner connects our bot, to
+        Telegram instead. Each message says what kind of change happened and links to the portal,
+        without names, lesson times or homework content. The provider receives the destination and
+        the message.
+      </p>
+      <p>
+        To connect the bot, the learner starts it and confirms the account in the portal. Until then
+        we hold its private chat identifier and username or first name. After confirmation we delete
+        the name and keep the chat identifier. The request expires 10 minutes after it is created.
+        If it was not confirmed, both are then deleted automatically.
+      </p>
+      <p>
+        We keep a delivery status and a hash of the destination. The status shows whether the
+        provider accepted the message, not whether it was received. Some messages may not be sent or
+        may not arrive, so the portal is the place to check homework and lesson times.
+      </p>
+      <h3>Lesson booking</h3>
+      <p>
+        Where a tutor enables booking, we store the requested action and times. To find free times,
+        we read event times from the tutor's lesson calendar and any other calendars the workspace
+        selected for conflict checks. Learners see only the available times, and we do not write to
+        those other calendars. A new booking adds an event titled “English lesson” to the lesson
+        calendar without the learner's name or email. Moving or canceling a lesson changes its
+        existing event; if that event has guests, Google can notify them.
+      </p>
+      <h2 id="google-calendar">Google Calendar</h2>
+      <p>
+        Connecting Google is separate from signing in to ESL Pipeline. We receive the Google account
+        identifier and verified email, list writable subscribed calendars and their names and time
+        zones, and let a workspace owner or administrator select a lesson calendar.
+      </p>
+      <p>
+        We request <code>openid</code>, <code>email</code>,
+        <code>calendar.calendarlist.readonly</code> and <code>calendar.events</code>; Calendar
+        scopes use the <code>https://www.googleapis.com/auth/</code> prefix. Google's event
+        permission covers all your calendars; ESL Pipeline uses the selected lesson calendar and, if
+        learner booking is set up, reads busy times from any other calendars selected for conflict
+        checks. Choose a dedicated lesson calendar without unrelated personal events.
+      </p>
+      <p>
+        We read event identifiers, titles, times, time zones, recurrence, status, links, attendee
+        emails and responses, and private association metadata. Sync can read unassociated events on
+        that calendar. Associated events become lesson records. We create events and recurring
+        series when requested; changes made in Google Calendar synchronize back. If you choose
+        invitations, Google receives the event and student's email and distributes invitations and
+        updates. Invitees and people with calendar access may see event information.
+      </p>
+      <p>
+        We store account and calendar identifiers, email, granted scopes, encrypted access and
+        refresh credentials, sync cursors, event associations, scheduling fields and operation
+        records, including event observations and invitation recipients. Refresh credentials support
+        background synchronization. Related records are available through workspace permissions and
+        separately authorized learner-context sharing.
+      </p>
+      <p>
+        <strong>Limited Use:</strong> ESL Pipeline's use and transfer of information received from
+        Google APIs will adhere to the
+        <a href="https://developers.google.com/terms/api-services-user-data-policy"
+          >Google API Services User Data Policy</a
+        >, including its Limited Use requirements. This includes Google-derived information. We use
+        it for visible scheduling, lesson history and authorized learner-context features, not
+        advertising, sale, credit decisions or training generalized AI models. Transfers and human
+        access are limited to what that policy permits.
+      </p>
+      <h2>Retention and your choices</h2>
+      <p>
+        Production recording-audio cleanup is enabled and removes eligible source audio under the
+        configured lifecycle. Audio becomes unavailable through ordinary playback after source
+        confirmation. Physical deletion timing varies; there is no universal deletion deadline.
+        Transcripts, teaching history and generated materials have separate retention and are not
+        erased by source-audio cleanup. Backups, provider-held data and shared copies may remain
+        separately.
+      </p>
+      <p>
+        <strong>Disconnect Google</strong> stops local scheduling and sync but retains stored
+        credentials and history. It does not revoke Google's permission or delete events. Revoke
+        access separately in
+        <a href="https://myaccount.google.com/connections">Google Account connections</a>.
+        Revocation does not erase records already stored in ESL Pipeline. Archiving a student is
+        also not deletion.
+      </p>
+      <p>For the learner portal, these actions differ:</p>
+      <ul>
+        <li>
+          <strong>Turning notifications off</strong> stops new ones. Past delivery records remain.
+        </li>
+        <li>
+          <strong>Disconnecting Telegram</strong> in Settings removes its identifiers from the
+          learner's account and ends other portal sessions. Past delivery records remain, including
+          the hash of the chat identifier.
+        </li>
+        <li>
+          <strong>Ending access</strong> is done by the tutor's workspace. It stops sessions,
+          sign-in codes and notifications. The tutor keeps the teaching history: lessons,
+          transcripts, homework, materials, and credit and payment records. We also keep the
+          approved email, linked Google and Telegram identifiers, booking requests and delivery
+          records. We have not set a fixed period for deleting them.
+        </li>
+        <li><strong>Archiving a student</strong> does not end portal access.</li>
+      </ul>
+      <p>
+        Homework links already shared can still open after any of these actions. Google, Resend and
+        Telegram may keep their own records, which we do not control.
+      </p>
+      <p>
+        For access, correction or deletion requests, email
+        <a href="mailto:hello@eslpipeline.com">hello@eslpipeline.com</a> with the relevant account
+        or tutor details. Learners, parents and guardians can write to us directly. Do not send
+        passwords or tokens. Requests are handled individually; no fixed deletion deadline or
+        automatic account-erasure process is promised.
+      </p>
+      <h2>Safeguards and policy changes</h2>
+      <p>
+        We use authentication, workspace access controls and encryption for stored Google
+        credentials. No system is risk-free. Material changes will be described on this page. New
+        uses of Google data require updated disclosures and any required consent before they begin.
+      </p>
+    </main>
+    <footer>
+      <a href="/">Home</a><a href="/terms/">Terms of Service</a
+      ><a href="mailto:hello@eslpipeline.com">Contact</a>
+    </footer>
+  </body>
+</html>

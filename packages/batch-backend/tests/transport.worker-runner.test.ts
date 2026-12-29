@@ -23,6 +23,11 @@ vi.mock('../src/application/reconcile-share-publication.js', () => ({
   }),
 }));
 
+vi.mock('../src/domain/portal-access.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/domain/portal-access.js')>()),
+  deleteExpiredPairings: vi.fn().mockResolvedValue(undefined),
+}));
+
 vi.mock('../src/bootstrap/env.js', () => ({
   loadBatchBackendEnv: vi.fn(),
 }));
@@ -65,6 +70,7 @@ vi.mock('../src/infrastructure/queue-bullmq.js', () => ({
 import { processQueueJob } from '../src/application/process-queue-job.js';
 import { reconcileExpiredShareAttempts } from '../src/application/reconcile-share-publication.js';
 import type { JobRecord } from '../src/domain/job-model.js';
+import { deleteExpiredPairings } from '../src/domain/portal-access.js';
 import { createJobWorker } from '../src/infrastructure/queue-bullmq.js';
 import { startWorker } from '../src/transport/worker-runner.js';
 
@@ -119,6 +125,24 @@ describe('transport/worker-runner', () => {
       await startWorker();
       await vi.waitFor(() => expect(reconcileExpiredShareAttempts).toHaveBeenCalledTimes(1));
     } finally {
+      processOnSpy.mockRestore();
+    }
+  });
+
+  it('removes expired Telegram pairings on startup and on every sweep, even after a failure', async () => {
+    const processOnSpy = vi
+      .spyOn(process, 'on')
+      .mockImplementation((() => process) as typeof process.on);
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    vi.mocked(deleteExpiredPairings).mockRejectedValueOnce(new Error('database unavailable'));
+    try {
+      await startWorker();
+      expect(deleteExpiredPairings).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(deleteExpiredPairings).toHaveBeenCalledTimes(3);
+      expect(reconcileExpiredShareAttempts).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
       processOnSpy.mockRestore();
     }
   });

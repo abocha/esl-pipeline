@@ -1118,7 +1118,11 @@ async function finalizePublishedJobEffects(
   publication: { rootId: string; sequence: string } | null,
 ): Promise<void> {
   if (publication && published?.student_id && published.assignment_artifact) {
-    if (process.env.STUDENT_HOMEWORK_EMAIL_ENABLED === 'true' && published.lesson_id) {
+    if (
+      process.env.STUDENT_PORTAL_ENABLED === 'true' &&
+      process.env.STUDENT_HOMEWORK_EMAIL_ENABLED === 'true' &&
+      published.lesson_id
+    ) {
       await enqueueHomeworkEmail(client, id, publication.rootId);
     }
     await recordHomeworkMemoryHandoff(client, {
