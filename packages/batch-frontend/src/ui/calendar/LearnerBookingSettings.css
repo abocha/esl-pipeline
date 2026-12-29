@@ -89,7 +89,8 @@
   border-color: var(--cs-error);
 }
 .booking-settings .booking-range input[type="time"] {
-  width: 8rem;
+  /* Both times and the remove button share one line in a 1280px window. */
+  width: 7.5rem;
 }
 .booking-settings .booking-icon {
   display: inline-grid;
