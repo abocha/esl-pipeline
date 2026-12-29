@@ -36,6 +36,7 @@ export function StudentAccess({
   const [access, set] = useState<Access>(),
     [email, setEmail] = useState(''),
     [confirm, setConfirm] = useState(false),
+    [accessAttested, setAccessAttested] = useState(false),
     [error, fail] = useState(''),
     [busy, working] = useState(false),
     [copied, setCopied] = useState(false);
@@ -64,11 +65,12 @@ export function StudentAccess({
       set((await apiClient.post<Access>(path, body)).data);
       setConfirm(false);
       setEmail('');
+      setAccessAttested(false);
     } catch (error) {
       const status = (error as { response?: { status?: number } }).response?.status;
       fail(
         status === 400
-          ? 'Check the sign-in email and try again.'
+          ? 'Check the sign-in email and access declaration, then try again.'
           : status === 409 && 'action' in body && body.action === 'grant'
             ? "Access was not opened. One address opens one learner's portal, and this one may already be in use. Enter another address, or refresh the page to check."
             : 'Access has not been confirmed. Refresh the page before trying again.',
@@ -168,14 +170,15 @@ export function StudentAccess({
             <form
               onSubmit={(ev) => {
                 ev.preventDefault();
-                if (confirm) void save({ action: 'grant', email });
-                else setConfirm(true);
+                if (!confirm) setConfirm(true);
+                else if (accessAttested) void save({ action: 'grant', email, accessAttested });
               }}
             >
               <label>
                 Approved sign-in email
                 <input
                   required
+                  disabled={busy}
                   autoComplete="off"
                   type="email"
                   maxLength={254}
@@ -183,14 +186,28 @@ export function StudentAccess({
                   onChange={(ev) => {
                     setEmail(ev.target.value);
                     setConfirm(false);
+                    setAccessAttested(false);
                   }}
                 />
               </label>
               {confirm && (
-                <p>
-                  This address will have access to the learner’s past lessons, transcripts,
-                  materials and payments. No invitation will be sent.
-                </p>
+                <>
+                  <p>
+                    This address will have access to the learner’s past lessons, transcripts,
+                    materials and payments. No invitation will be sent.
+                  </p>
+                  <label className="sa-attestation">
+                    <input
+                      type="checkbox"
+                      required
+                      disabled={busy}
+                      checked={accessAttested}
+                      onChange={(ev) => setAccessAttested(ev.target.checked)}
+                    />
+                    I confirm that the learner is an adult or that their parent or guardian has
+                    given permission for portal access.
+                  </label>
+                </>
               )}
               <button type="submit" disabled={busy}>
                 {confirm ? 'Confirm access' : 'Review access'}

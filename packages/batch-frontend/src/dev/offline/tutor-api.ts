@@ -939,6 +939,8 @@ function portalAccess(
   if (method === 'post') {
     const enrollment = current();
     if (body.action === 'grant') {
+      if (body.accessAttested !== true)
+        return refuse(400, 'access_attestation_required', 'Confirm the access declaration.');
       const email = String(body.email ?? '')
         .trim()
         .toLowerCase();

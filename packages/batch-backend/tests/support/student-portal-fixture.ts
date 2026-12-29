@@ -162,6 +162,7 @@ export async function seedPortalPair(directory: string) {
       );
       return {
         workspace,
+        user,
         student,
         identity,
         lesson,

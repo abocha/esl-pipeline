@@ -59,17 +59,21 @@ it('checks code ownership, browser, expiry, failures and concurrent replay; revo
   const fresh = (await issueCode(a.identity.email, browser))!;
   expect(
     await calendarTransaction((db) =>
-      manageEnrollment(db, a.student, randomUUID(), { action: 'revoke', id }),
+      manageEnrollment(db, a.student, randomUUID(), a.user, { action: 'revoke', id }),
     ),
   ).toBe(false);
   expect(
     await calendarTransaction((db) =>
-      manageEnrollment(db, a.student, a.workspace, { action: 'revoke', id }),
+      manageEnrollment(db, a.student, a.workspace, a.user, { action: 'revoke', id }),
     ),
   ).toBe(true);
   expect(
     await calendarTransaction((db) =>
-      manageEnrollment(db, a.student, a.workspace, { action: 'grant', email: a.identity.email }),
+      manageEnrollment(db, a.student, a.workspace, a.user, {
+        action: 'grant',
+        email: a.identity.email,
+        accessAttested: true,
+      }),
     ),
   ).toBe(true);
   expect(await verifyCode(browser, fresh, portalToken())).toBe(false);
@@ -309,10 +313,12 @@ it('requires verified linking, independent bot consent for the same identity, si
   }
 });
 
-it('permits a current owner/admin to issue a reviewed grant and keeps workspace settings out of the student endpoint', async () => {
+it('requires an explicit attestation from the workspace admin, persists its provenance and leaves legacy access intact until revoked', async () => {
   const [a, b] = await seed(),
     admin = randomUUID(),
-    peer = randomUUID();
+    peer = randomUUID(),
+    otherWorkspace = randomUUID(),
+    otherStudent = randomUUID();
   const q = (sql: string, values: unknown[]) => withPgClient((db) => db.query(sql, values));
   await q("INSERT INTO users(id,email,password_hash) VALUES($1,$2,'disabled'),($3,$4,'disabled')", [
     admin,
@@ -324,6 +330,11 @@ it('permits a current owner/admin to issue a reviewed grant and keeps workspace 
     "INSERT INTO workspace_memberships(workspace_id,user_id,role) VALUES($1,$2,'admin'),($1,$3,'member')",
     [a.workspace, admin, peer],
   );
+  await q("INSERT INTO workspaces (id,name) VALUES ($1,'Other workspace')", [otherWorkspace]);
+  await q("INSERT INTO students (id,workspace_id,student) VALUES ($1,$2,'Other learner')", [
+    otherStudent,
+    otherWorkspace,
+  ]);
   vi.stubEnv('STUDENT_PORTAL_ENABLED', 'true');
   vi.stubEnv('STUDENT_BOOKING_ENABLED', 'true');
   const app = Fastify();
@@ -336,27 +347,61 @@ it('permits a current owner/admin to issue a reviewed grant and keeps workspace 
     ],
     async () => a.workspace,
   );
-  const request = (user: string, action?: object, path = 'portal-access') =>
+  const request = (user: string, action?: object, path = 'portal-access', student = a.student) =>
     app.inject({
       method: action ? 'POST' : 'GET',
-      url: '/students/' + a.student + '/' + path,
+      url: '/students/' + student + '/' + path,
       headers: { authorization: user },
       payload: action,
     });
   try {
+    const grant = { action: 'grant', email: a.identity.email, accessAttested: true };
     expect((await request(peer)).statusCode).toBe(403);
     const old = (await request(admin)).json().enrollment;
+    expect(old.email).toBe(a.identity.email);
+    const attestation = async (id: string) =>
+      (
+        await q(
+          'SELECT access_attested_at,access_attested_by FROM student_portal_enrollments WHERE id=$1',
+          [id],
+        )
+      ).rows[0];
+    expect(await attestation(old.id)).toEqual({
+      access_attested_at: null,
+      access_attested_by: null,
+    });
     expect((await request(peer, { action: 'revoke', id: old.id })).statusCode).toBe(403);
     expect((await request(admin, { action: 'revoke', id: old.id })).json().enrollment).toBeNull();
-    expect((await request(admin, { action: 'grant', email: b.identity.email })).statusCode).toBe(
-      409,
-    );
-    const active = (await request(admin, { action: 'grant', email: 'Student@Example.test' })).json()
+    for (const invalidGrant of [
+      { action: 'grant', email: grant.email },
+      { ...grant, accessAttested: false },
+      { ...grant, accessAttested: 'true' },
+      { ...grant, accessAttestedBy: admin },
+    ]) {
+      expect((await request(admin, invalidGrant)).statusCode).toBe(400);
+    }
+    expect((await request(peer, grant)).statusCode).toBe(403);
+    expect((await request(admin, grant, 'portal-access', otherStudent)).statusCode).toBe(409);
+    expect((await request(admin, { ...grant, email: b.identity.email })).statusCode).toBe(409);
+    expect((await request(admin)).json().enrollment).toBeNull();
+    expect(
+      (
+        await q('SELECT id FROM student_portal_enrollments WHERE student_id = ANY($1::uuid[])', [
+          [a.student, otherStudent],
+        ])
+      ).rows,
+    ).toEqual([{ id: old.id }]);
+    const active = (await request(admin, { ...grant, email: 'Student@Example.test' })).json()
       .enrollment;
     expect(active).toMatchObject({
       email: 'student@example.test',
       verified: false,
       booking: false,
+    });
+    expect(active).not.toHaveProperty('access_attested_by');
+    expect(await attestation(active.id)).toEqual({
+      access_attested_at: expect.any(Date),
+      access_attested_by: admin,
     });
     expect((await request(admin, { action: 'revoke', id: old.id })).statusCode).toBe(409);
     const booking = await request(admin, undefined, 'portal-booking');

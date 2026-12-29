@@ -42,7 +42,26 @@ authorize opening access to real learners or sending messages. No automatic enro
 
 ## 2. Individual access and optional sign-in codes
 
-Only workspace owners and admins grant or revoke. The grant does not send an invitation.
+Only workspace owners and admins grant or revoke. For each new grant, including a re-grant,
+the owner or admin must confirm that the learner is an adult or that their parent or guardian
+has given permission for portal access. If neither condition can be confirmed, leave access
+off. The grant does not send an invitation.
+
+Migration 0097 adds nullable attestation time and actor ID to the enrollment. The API records
+both when it creates the grant, and the actor ID is cleared if that user is deleted. The
+attestation stays with the enrollment on revocation. The grant stores neither which condition
+applies nor any birth dates or guardian details. Stop old grant-serving API instances before
+migrating, then start the new API with the updated grant UI. The new API rejects old requests
+that omit the declaration. The release classifies 0097 as runtime-incompatible because old
+writers can bypass the declaration, so follow the database recovery procedure for rollback.
+
+Keep the existing pilot scope during rollout. Before widening access, an operator must review
+all active legacy grants (`revoked_at IS NULL AND access_attested_at IS NULL` in
+`student_portal_enrollments`). For each, establish that access is still approved and confirm
+eligibility with the responsible owner or admin. If verified, have them revoke and issue a fresh
+attested grant before broad opening. Otherwise revoke access. Re-granting requires the learner to
+sign in again, and booking or notification preferences on the old grant do not carry over.
+
 Use a new grant, not an in-place mailbox edit. With explicit test-send approval, enable email
 codes using a dedicated Resend key and the verified sender `notifications@eslpipeline.com`.
 The same browser needs both the short-lived private cookie and the eight-digit code. One
