@@ -3,7 +3,11 @@ import type {
   StudentLessonHomeworkStatus,
 } from '@esl-pipeline/contracts';
 
-import { ACTIVE_ASSIGNMENT_SESSION_SQL } from '../domain/assignment-session-repository.js';
+import {
+  CLEARLY_CANCELLED_SHARE_SQL,
+  POSSIBLY_PUBLIC_SHARE_SQL,
+  RESUMABLE_LESSON_ASSIGNMENT_SESSION_SQL,
+} from '../domain/assignment-session-repository.js';
 
 export interface LessonHomeworkRow {
   homework_status: StudentLessonHomeworkStatus;
@@ -17,17 +21,6 @@ export interface LessonHomeworkRow {
   homework_html_url: string | null;
   homework_updated_at: Date | null;
 }
-
-// Once publication is authorized, a Share keeps that phase or its URL token through failure,
-// cancellation and retry, so a page may exist. Jobs without a typed artifact predate these
-// checkpoints and prove nothing.
-const POSSIBLY_PUBLIC_SHARE_SQL = `((j.assignment_artifact IS NULL
-  OR j.share_phase IN ('authorized', 'review_required')
-  OR j.share_token IS NOT NULL OR j.html_url IS NOT NULL) IS TRUE)`;
-
-// A cancellation frees the lesson only when no page can exist.
-const CLEARLY_CANCELLED_SHARE_SQL = `(j.state = 'failed' AND j.error ILIKE 'cancelled%'
-  AND NOT ${POSSIBLY_PUBLIC_SHARE_SQL})`;
 
 export const LESSON_HOMEWORK_SELECT = `
   student_lessons.*,
@@ -80,12 +73,7 @@ export const LESSON_HOMEWORK_JOINS = `
     SELECT id, prompt_package_id, draft_id, updated_at
     FROM assignment_sessions
     WHERE lesson_id = student_lessons.id
-      AND ${ACTIVE_ASSIGNMENT_SESSION_SQL}
-      -- A session cannot replace its Share job, so a cancelled reservation cannot continue.
-      AND NOT EXISTS (
-        SELECT 1 FROM jobs j
-        WHERE j.id = assignment_sessions.share_job_id AND ${CLEARLY_CANCELLED_SHARE_SQL}
-      )
+      AND ${RESUMABLE_LESSON_ASSIGNMENT_SESSION_SQL}
     ORDER BY updated_at DESC, id DESC
     LIMIT 1
   ) lesson_assignment_session ON TRUE

@@ -4901,3 +4901,488 @@ describe('typed assignment material recovery and confirmation', () => {
     expect(final?.confirmed.context?.material?.mode).toBe('generated');
   });
 });
+
+describe('unfinished lesson assignment session uniqueness', () => {
+  beforeEach(resetTables);
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    for (const dir of artifactDirs.splice(0)) await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  async function insertStudentLesson(studentId: string, startsAt = '2026-05-18T10:00:00.000Z') {
+    const lessonId = randomUUID();
+    await withPgClientSessionContext({ rlsBypass: true }, async (client) => {
+      await client.query(
+        `INSERT INTO student_lessons (id, student_id, workspace_id, starts_at)
+         SELECT $1, id, workspace_id, $3::timestamptz FROM students WHERE id = $2`,
+        [lessonId, studentId, startsAt],
+      );
+    });
+    return lessonId;
+  }
+
+  async function seedLessonShareJob(params: {
+    userId: string;
+    studentId: string;
+    lessonId: string;
+    state: 'queued' | 'running' | 'succeeded' | 'failed';
+    error?: string | null;
+    sharePhase?: 'claimed' | 'executing' | 'authorized' | 'cancelled' | 'review_required' | null;
+    shareToken?: string | null;
+  }) {
+    const recordingId = randomUUID();
+    const jobId = randomUUID();
+    await withPgClientSessionContext({ rlsBypass: true }, async (client) => {
+      await client.query(
+        `INSERT INTO recordings (id, source, student_id, storage_uri, bytes, status,
+          source_identity_kind, source_fingerprint_scheme, source_fingerprint)
+         VALUES ($1::uuid, 'upload', $2, $3, 12, 'transcribed', 'audio',
+          'prepared-media-sha256-v1', replace(($1::uuid)::text, '-', '') || replace(($1::uuid)::text, '-', ''))`,
+        [recordingId, params.studentId, `local://recordings/${recordingId}.mp3`],
+      );
+      await insertNativeHistoryJob(client, jobId, params.userId, params.studentId, recordingId);
+      await client.query(
+        `UPDATE jobs
+         SET lesson_id = $2,
+             state = $3,
+             publish_target = 'html',
+             error = $4,
+             share_phase = $5::text,
+             share_attempt_id = CASE WHEN $5::text IS NULL OR $5::text = 'review_required' THEN NULL ELSE $1::uuid END,
+             share_token = $6
+         WHERE id = $1`,
+        [
+          jobId,
+          params.lessonId,
+          params.state,
+          params.error ?? null,
+          params.sharePhase ?? null,
+          params.shareToken ?? null,
+        ],
+      );
+    });
+    return jobId;
+  }
+
+  it('serializes concurrent starts with different request IDs to one unfinished lesson session while preserving same-request replay', async () => {
+    const userId = randomUUID();
+    const studentId = randomUUID();
+    await insertUserAndStudent(userId, studentId);
+    const lessonId = await insertStudentLesson(studentId);
+    const otherLessonId = await insertStudentLesson(studentId, '2026-05-19T10:00:00.000Z');
+    const repository = await import('../src/domain/assignment-session-repository.js');
+
+    const requestA = randomUUID();
+    const requestB = randomUUID();
+    const attempts = await Promise.allSettled([
+      repository.confirmStudentAssignmentSession({
+        userId,
+        requestId: requestA,
+        studentId,
+        lessonId,
+      }),
+      repository.confirmStudentAssignmentSession({
+        userId,
+        requestId: requestB,
+        studentId,
+        lessonId,
+      }),
+    ]);
+
+    const fulfilled = attempts.filter((item) => item.status === 'fulfilled');
+    const rejected = attempts.filter((item) => item.status === 'rejected');
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    const winner = fulfilled[0]!.value;
+    const winningRequestId = attempts[0]!.status === 'fulfilled' ? requestA : requestB;
+
+    expect(rejected[0]!.reason).toMatchObject({
+      name: 'AssignmentLessonSessionConflictError',
+      code: 'ASSIGNMENT_LESSON_ALREADY_ACTIVE',
+      session: { id: winner.id, lessonId },
+    });
+
+    const countResult = await withPgClientSessionContext({ rlsBypass: true }, (client) =>
+      client.query<{ count: string }>(
+        `SELECT COUNT(*) AS count FROM assignment_sessions WHERE user_id = $1 AND lesson_id = $2`,
+        [userId, lessonId],
+      ),
+    );
+    expect(Number(countResult.rows[0]?.count)).toBe(1);
+
+    // Lost-response replay with the winning requestId succeeds sequentially and concurrently.
+    const sequentialReplay = await repository.confirmStudentAssignmentSession({
+      userId,
+      requestId: winningRequestId,
+      studentId,
+      lessonId,
+    });
+    expect(sequentialReplay.id).toBe(winner.id);
+    const concurrentReplays = await Promise.all([
+      repository.confirmStudentAssignmentSession({
+        userId,
+        requestId: winningRequestId,
+        studentId,
+        lessonId,
+      }),
+      repository.confirmStudentAssignmentSession({
+        userId,
+        requestId: winningRequestId,
+        studentId,
+        lessonId,
+      }),
+    ]);
+    expect(concurrentReplays.map((s) => s.id)).toEqual([winner.id, winner.id]);
+
+    // Reusing the same requestId with different input still reports request conflict.
+    await expect(
+      repository.confirmStudentAssignmentSession({
+        userId,
+        requestId: winningRequestId,
+        studentId,
+        lessonId: otherLessonId,
+      }),
+    ).rejects.toMatchObject({
+      name: 'AssignmentSessionRequestConflictError',
+      code: 'ASSIGNMENT_SESSION_REQUEST_CONFLICT',
+      session: { id: winner.id },
+    });
+    await expect(
+      repository.confirmStudentAssignmentSession({
+        userId,
+        requestId: winningRequestId,
+        studentId,
+        lessonId: null,
+      }),
+    ).rejects.toMatchObject({
+      name: 'AssignmentSessionRequestConflictError',
+      code: 'ASSIGNMENT_SESSION_REQUEST_CONFLICT',
+      session: { id: winner.id },
+    });
+  });
+
+  it('allows intended separate starts across unlinked drafts, distinct lessons, and after completed or clearly-cancelled sessions', async () => {
+    const userId = randomUUID();
+    const studentId = randomUUID();
+    await insertUserAndStudent(userId, studentId);
+    const lesson1 = await insertStudentLesson(studentId, '2026-05-18T10:00:00.000Z');
+    const lesson2 = await insertStudentLesson(studentId, '2026-05-19T10:00:00.000Z');
+    const repository = await import('../src/domain/assignment-session-repository.js');
+
+    // Multiple unlinked sessions for the same student remain allowed.
+    const [unlinkedA, unlinkedB] = await Promise.all([
+      repository.confirmStudentAssignmentSession({
+        userId,
+        requestId: randomUUID(),
+        studentId,
+        lessonId: null,
+      }),
+      repository.confirmStudentAssignmentSession({
+        userId,
+        requestId: randomUUID(),
+        studentId,
+        lessonId: null,
+      }),
+    ]);
+    expect(unlinkedA.id).not.toBe(unlinkedB.id);
+
+    // Concurrent unfinished sessions for different lessons of the same student remain allowed.
+    const [lesson1Session, lesson2Session] = await Promise.all([
+      repository.confirmStudentAssignmentSession({
+        userId,
+        requestId: randomUUID(),
+        studentId,
+        lessonId: lesson1,
+      }),
+      repository.confirmStudentAssignmentSession({
+        userId,
+        requestId: randomUUID(),
+        studentId,
+        lessonId: lesson2,
+      }),
+    ]);
+    expect(lesson1Session.id).not.toBe(lesson2Session.id);
+
+    // A live unconfirmed Share reservation still blocks a new session for the same lesson.
+    const queuedShareJobId = await seedLessonShareJob({
+      userId,
+      studentId,
+      lessonId: lesson1,
+      state: 'queued',
+    });
+    await withPgClientSessionContext({ rlsBypass: true }, (client) =>
+      client.query(
+        `UPDATE assignment_sessions SET confirmed_step = 'create', share_job_id = $2 WHERE id = $1`,
+        [lesson1Session.id, queuedShareJobId],
+      ),
+    );
+    await expect(
+      repository.confirmStudentAssignmentSession({
+        userId,
+        requestId: randomUUID(),
+        studentId,
+        lessonId: lesson1,
+      }),
+    ).rejects.toMatchObject({
+      code: 'ASSIGNMENT_LESSON_ALREADY_ACTIVE',
+      session: { id: lesson1Session.id },
+    });
+
+    // A cancelled Share after publication authorization may be public and still blocks a new session.
+    await withPgClientSessionContext({ rlsBypass: true }, (client) =>
+      client.query(
+        `UPDATE jobs SET state = 'failed', error = 'cancelled', share_phase = 'authorized',
+            share_attempt_id = id, share_token = $2 WHERE id = $1`,
+        [queuedShareJobId, `${'a'.repeat(21)}A`],
+      ),
+    );
+    await expect(
+      repository.confirmStudentAssignmentSession({
+        userId,
+        requestId: randomUUID(),
+        studentId,
+        lessonId: lesson1,
+      }),
+    ).rejects.toMatchObject({
+      code: 'ASSIGNMENT_LESSON_ALREADY_ACTIVE',
+      session: { id: lesson1Session.id },
+    });
+
+    // Once the unconfirmed Share reservation is clearly cancelled before authorization, a new session is allowed.
+    await withPgClientSessionContext({ rlsBypass: true }, (client) =>
+      client.query(
+        `UPDATE jobs SET state = 'failed', error = 'cancelled', share_phase = 'cancelled',
+            share_token = NULL, html_url = NULL WHERE id = $1`,
+        [queuedShareJobId],
+      ),
+    );
+    const afterCancelSession = await repository.confirmStudentAssignmentSession({
+      userId,
+      requestId: randomUUID(),
+      studentId,
+      lessonId: lesson1,
+    });
+    expect(afterCancelSession.id).not.toBe(lesson1Session.id);
+
+    // Completing homework (confirmed_step = 'share') allows starting another session for the same lesson.
+    const completedShareJobId = await seedLessonShareJob({
+      userId,
+      studentId,
+      lessonId: lesson1,
+      state: 'succeeded',
+    });
+    await withPgClientSessionContext({ rlsBypass: true }, (client) =>
+      client.query(
+        `UPDATE assignment_sessions SET confirmed_step = 'share', share_job_id = $2 WHERE id = $1`,
+        [afterCancelSession.id, completedShareJobId],
+      ),
+    );
+    const secondHomeworkSession = await repository.confirmStudentAssignmentSession({
+      userId,
+      requestId: randomUUID(),
+      studentId,
+      lessonId: lesson1,
+    });
+    expect(secondHomeworkSession.id).not.toBe(afterCancelSession.id);
+  });
+
+  it('guards recovery relinking, source confirmation relinking, and transcript promotion without breaking legacy duplicates', async () => {
+    const fixture = await createMixedSourceConfirmationFixture({
+      workingVersion: 1,
+      contentHash: 'a'.repeat(64),
+      mappingWorkingVersion: 1,
+      mappingContentHash: 'a'.repeat(64),
+    });
+    const repository = await import('../src/domain/assignment-session-repository.js');
+    const lesson1 = await insertStudentLesson(fixture.studentId, '2026-05-18T10:00:00.000Z');
+    const lesson2 = await insertStudentLesson(fixture.studentId, '2026-05-19T10:00:00.000Z');
+    const lesson3 = await insertStudentLesson(fixture.studentId, '2026-05-20T10:00:00.000Z');
+
+    // Session A owns lesson1; unlinked session B cannot steal lesson1 via recovery.
+    const sessionA = await repository.confirmStudentAssignmentSession({
+      userId: fixture.userId,
+      requestId: randomUUID(),
+      studentId: fixture.studentId,
+      lessonId: lesson1,
+    });
+    const sessionB = await repository.confirmStudentAssignmentSession({
+      userId: fixture.userId,
+      requestId: randomUUID(),
+      studentId: fixture.studentId,
+      lessonId: null,
+    });
+
+    await expect(
+      repository.updateAssignmentSessionRecovery({
+        id: sessionB.id,
+        userId: fixture.userId,
+        expectedRevision: sessionB.revision,
+        patch: { lessonId: lesson1 },
+      }),
+    ).rejects.toMatchObject({
+      code: 'ASSIGNMENT_LESSON_ALREADY_ACTIVE',
+      session: { id: sessionA.id },
+    });
+    expect(
+      (await repository.getAssignmentSessionByIdForUser(sessionB.id, fixture.userId))?.lessonId,
+    ).toBeNull();
+
+    // Re-patching sessionA with its own lessonId remains allowed.
+    const repatchedA = await repository.updateAssignmentSessionRecovery({
+      id: sessionA.id,
+      userId: fixture.userId,
+      expectedRevision: sessionA.revision,
+      patch: { lessonId: lesson1, teacherNotes: 'Keep link' },
+    });
+    expect(repatchedA.lessonId).toBe(lesson1);
+    expect(repatchedA.teacherNotes).toBe('Keep link');
+
+    // Concurrent confirmStudent + recovery relink onto lesson2 serialize without deadlock.
+    const race = await Promise.allSettled([
+      repository.confirmStudentAssignmentSession({
+        userId: fixture.userId,
+        requestId: randomUUID(),
+        studentId: fixture.studentId,
+        lessonId: lesson2,
+      }),
+      repository.updateAssignmentSessionRecovery({
+        id: sessionB.id,
+        userId: fixture.userId,
+        expectedRevision: sessionB.revision,
+        patch: { lessonId: lesson2 },
+      }),
+    ]);
+    const raceFulfilled = race.filter((item) => item.status === 'fulfilled');
+    const raceRejected = race.filter((item) => item.status === 'rejected');
+    expect(raceFulfilled).toHaveLength(1);
+    expect(raceRejected).toHaveLength(1);
+    expect(raceRejected[0]!.reason).toMatchObject({
+      code: 'ASSIGNMENT_LESSON_ALREADY_ACTIVE',
+      session: { id: raceFulfilled[0]!.value.id },
+    });
+
+    // Source confirmation cannot relink the fixture session onto lesson1 while sessionA is active.
+    await expect(
+      repository.confirmAssignmentSessionStepPersistence({
+        id: fixture.sessionId,
+        userId: fixture.userId,
+        request: {
+          step: 'source',
+          expectedRevision: 2,
+          lessonId: lesson1,
+          recordingId: fixture.recordingId,
+          transcriptId: fixture.transcriptId,
+          transcriptWorkingVersion: fixture.workingVersion,
+        },
+        lessonMemory: {
+          schemaVersion: 'lesson-memory-test-v1',
+          provider: 'openai',
+          model: 'test-model',
+          requestedAt: new Date(),
+        },
+      }),
+    ).rejects.toMatchObject({
+      code: 'ASSIGNMENT_LESSON_ALREADY_ACTIVE',
+      session: { id: repatchedA.id },
+    });
+
+    // Transcript-only completion frees the lesson for a new session, and blocks promotion while that session is active.
+    const linkedFixture = await repository.updateAssignmentSessionRecovery({
+      id: fixture.sessionId,
+      userId: fixture.userId,
+      expectedRevision: 2,
+      patch: { lessonId: lesson3, homeworkIntent: 'none' },
+    });
+    const finishedTranscript = await repository.finishTranscriptAssignmentSessionPersistence({
+      id: fixture.sessionId,
+      userId: fixture.userId,
+      request: {
+        expectedRevision: linkedFixture.revision,
+        lessonId: lesson3,
+        recordingId: fixture.recordingId,
+        transcriptId: fixture.transcriptId,
+        transcriptWorkingVersion: fixture.workingVersion,
+        transcriptHash: fixture.contentHash,
+      },
+      lessonMemory: {
+        schemaVersion: 'lesson-memory-test-v1',
+        provider: 'openai',
+        model: 'test-model',
+        requestedAt: new Date(),
+      },
+    });
+    const activeOnLesson3 = await repository.confirmStudentAssignmentSession({
+      userId: fixture.userId,
+      requestId: randomUUID(),
+      studentId: fixture.studentId,
+      lessonId: lesson3,
+    });
+    await expect(
+      repository.startHomeworkAssignmentSessionPersistence({
+        id: fixture.sessionId,
+        userId: fixture.userId,
+        expectedRevision: finishedTranscript.session.revision,
+      }),
+    ).rejects.toMatchObject({
+      code: 'ASSIGNMENT_LESSON_ALREADY_ACTIVE',
+      session: { id: activeOnLesson3.id },
+    });
+
+    const lesson3ShareJobId = await seedLessonShareJob({
+      userId: fixture.userId,
+      studentId: fixture.studentId,
+      lessonId: lesson3,
+      state: 'succeeded',
+    });
+    await withPgClientSessionContext({ rlsBypass: true }, (client) =>
+      client.query(
+        `UPDATE assignment_sessions SET confirmed_step = 'share', share_job_id = $2 WHERE id = $1`,
+        [activeOnLesson3.id, lesson3ShareJobId],
+      ),
+    );
+    const promoted = await repository.startHomeworkAssignmentSessionPersistence({
+      id: fixture.sessionId,
+      userId: fixture.userId,
+      expectedRevision: finishedTranscript.session.revision,
+    });
+    expect(promoted.homeworkIntent).toBe('create');
+    expect(promoted.transcriptCompletedAt).toBeNull();
+    const replayedPromotion = await repository.startHomeworkAssignmentSessionPersistence({
+      id: fixture.sessionId,
+      userId: fixture.userId,
+      expectedRevision: finishedTranscript.session.revision,
+    });
+    expect(replayedPromotion.id).toBe(promoted.id);
+    expect(replayedPromotion.revision).toBe(promoted.revision);
+
+    // Pre-existing legacy duplicate drafts on lesson1 stay readable and editable without silent loss.
+    const legacyDuplicateId = randomUUID();
+    await withPgClientSessionContext({ rlsBypass: true }, (client) =>
+      client.query(
+        `INSERT INTO assignment_sessions (
+           id, user_id, student_id, lesson_id, revision, confirmed_step, confirmed_snapshot
+         )
+         VALUES ($1, $2, $3, $4, 1, 'student', $5::jsonb)`,
+        [
+          legacyDuplicateId,
+          fixture.userId,
+          fixture.studentId,
+          lesson1,
+          JSON.stringify({
+            student: { studentId: fixture.studentId },
+            source: null,
+            context: null,
+            create: null,
+          }),
+        ],
+      ),
+    );
+    const editedLegacy = await repository.updateAssignmentSessionRecovery({
+      id: legacyDuplicateId,
+      userId: fixture.userId,
+      expectedRevision: 1,
+      patch: { teacherNotes: 'Preserved legacy draft' },
+    });
+    expect(editedLegacy.teacherNotes).toBe('Preserved legacy draft');
+  });
+});
