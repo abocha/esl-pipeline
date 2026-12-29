@@ -211,8 +211,8 @@ export const emptyHomework: StudentLessonHomeworkDto = {
   htmlUrl: null,
   updatedAt: null,
 };
-/** How long the pretend publication takes, so its progress and Cancel sharing are visible. */
-const publicationMs = 4000;
+/** How long the pretend publication takes: long enough to read and confirm Cancel sharing. */
+const publicationMs = 15_000;
 export const worksheetUrl = (jobId: string) =>
   `${window.location.origin}/sandbox/worksheet/${encodeURIComponent(jobId)}`;
 export const eventUrl = (eventId: string) =>

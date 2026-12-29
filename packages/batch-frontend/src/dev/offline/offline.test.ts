@@ -176,7 +176,7 @@ describe('offline sandbox', () => {
     expect(repeated.job.jobId).toBe(job.jobId);
     const lessonUrl = `/students/student-alex/lessons/${lessonId}`;
     expect((await ask(openTutor(), 'get', lessonUrl)).homework.status).toBe('publishing');
-    await skip(5000);
+    await skip(16_000);
     const published = await ask(openTutor(), 'get', `/jobs/${job.jobId}`);
     expect(isValidAssignmentPublicationParent(shared, published)).toBe(true);
     expect(published).toMatchObject({ lessonId, state: 'succeeded' });
@@ -201,7 +201,7 @@ describe('offline sandbox', () => {
       confirmedCreate: finished.confirmed.create,
     });
     const correction = await ask(later, 'post', `/jobs/${job.jobId}/publish-correction`, request!);
-    await skip(5000);
+    await skip(16_000);
     const page = (jobId: string) => loadOffline().jobs[jobId]!.assignment!.metadata.title;
     expect(page(correction.job.jobId)).toBe('Moving a deadline');
     expect(page(job.jobId)).toBe('Asking about a deadline');
