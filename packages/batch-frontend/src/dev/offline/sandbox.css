@@ -1,0 +1,229 @@
+.offline-panel,
+.offline-page {
+  color: #263744;
+  font-family: system-ui, sans-serif;
+  font-size: 14px;
+  line-height: 1.45;
+  text-align: left;
+}
+.offline-panel {
+  position: fixed;
+  top: 12px;
+  /* Beside a scroll bar, inside the page margin. */
+  right: 10px;
+  bottom: 12px;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+  max-width: 100vw;
+  pointer-events: none;
+}
+.offline-panel button,
+.offline-page button,
+.offline-panel select {
+  width: auto;
+  min-height: 34px;
+  margin: 0;
+  padding: 5px 11px;
+  border: 1px solid #c9d2da;
+  border-radius: 8px;
+  color: #263744;
+  background: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+.offline-panel select {
+  appearance: auto;
+}
+.offline-panel button:hover,
+.offline-page button:hover {
+  background: #f1f5f7;
+}
+.offline-panel button[aria-pressed="true"],
+.offline-page .offline-main {
+  border-color: #6b4e00;
+  color: #4a3600;
+  background: #ffe9a8;
+}
+.offline-panel button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.offline-panel .offline-toggle {
+  /* Half-way down: clear of page buttons at the top and save bars at the bottom. */
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 48px;
+  padding: 0;
+  border-radius: 10px;
+  pointer-events: auto;
+  border-color: #d9b84a;
+  background: #fff3c9;
+  box-shadow: 0 2px 8px rgb(38 55 68 / 18%);
+}
+.offline-notice {
+  position: fixed;
+  right: 12px;
+  bottom: 12px;
+  max-width: 260px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  color: #fff;
+  background: rgb(38 55 68 / 88%);
+  font-size: 13px;
+  /* It lies over the screen, so clicks go through to whatever is under it. */
+  pointer-events: none;
+}
+.offline-sheet {
+  width: 360px;
+  max-width: calc(100% - 10px);
+  max-height: 100%;
+  overflow: auto;
+  pointer-events: auto;
+  border: 1px solid #d9b84a;
+  border-radius: 12px;
+  background: #fffdf6;
+  box-shadow: 0 8px 28px rgb(38 55 68 / 24%);
+}
+.offline-sheet header {
+  position: sticky;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 8px 8px 16px;
+  background: #fff3c9;
+}
+.offline-sheet header button {
+  display: flex;
+  align-items: center;
+  border: 0;
+  background: none;
+}
+.offline-sheet section {
+  padding: 12px 16px;
+  border-top: 1px solid #efe6c8;
+}
+.offline-panel h2 {
+  margin: 0 0 8px;
+  color: inherit;
+  font:
+    600 14px / 1.4 system-ui,
+    sans-serif;
+  letter-spacing: 0;
+}
+.offline-panel p {
+  margin: 0 0 8px;
+}
+.offline-sheet label {
+  display: flex;
+  flex-direction: row;
+  gap: 8px;
+  align-items: center;
+  margin: 0 0 6px;
+  font: inherit;
+}
+.offline-sheet input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+.offline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.offline-effects {
+  max-height: 180px;
+  margin: 0 0 8px;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+.offline-effects li {
+  padding: 4px 0;
+  overflow-wrap: anywhere;
+}
+.offline-effects small {
+  color: #6b4e00;
+  font-weight: 600;
+}
+.offline-effects span {
+  display: block;
+  color: #607080;
+}
+.offline-page {
+  max-width: 460px;
+  margin: 10vh auto 0;
+  padding: 24px;
+  border: 1px solid #d5dde3;
+  border-radius: 12px;
+  background: #fff;
+  font-size: 15px;
+}
+.offline-page-wide {
+  max-width: 760px;
+  margin-top: 32px;
+}
+.offline-page h1 {
+  margin: 4px 0 12px;
+  color: inherit;
+  font:
+    600 22px / 1.3 system-ui,
+    sans-serif;
+  letter-spacing: 0;
+}
+.offline-page p {
+  margin: 0 0 12px;
+}
+.offline-page > ul:not(.offline-events) {
+  margin: 0 0 20px;
+  padding-left: 20px;
+}
+.offline-list {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.offline-page .offline-list button {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+}
+.offline-events {
+  padding: 0;
+  list-style: none;
+}
+.offline-events li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 8px;
+  border-top: 1px solid #e0e5e9;
+}
+.offline-events li[aria-current] {
+  background: #fff3c9;
+}
+.offline-events span {
+  display: block;
+  color: #607080;
+}
+@media (max-width: 720px) {
+  .offline-panel {
+    right: 0;
+  }
+  .offline-panel,
+  .offline-notice {
+    bottom: 76px;
+  }
+}
+@media print {
+  .offline-panel {
+    display: none;
+  }
+}

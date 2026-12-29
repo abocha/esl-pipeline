@@ -8,6 +8,8 @@
     "dev": "vite",
     "lint": "pnpm exec biome lint .",
     "preview": "vite preview",
+    "sandbox": "node scripts/sandbox.mjs serve",
+    "sandbox:build": "node scripts/sandbox.mjs build",
     "test": "pnpm run test:unit",
     "test:unit": "vitest run --testTimeout=15000 --passWithNoTests --exclude \"**/*.integration.test.ts\" --exclude \"**/*.integration.test.tsx\"",
     "test:unit:prebuilt": "vitest run --testTimeout=15000 --passWithNoTests --exclude \"**/*.integration.test.ts\" --exclude \"**/*.integration.test.tsx\"",

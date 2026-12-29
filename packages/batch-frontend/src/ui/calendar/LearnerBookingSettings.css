@@ -69,7 +69,8 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 8px;
+  /* Both times and the remove button share one line in a 1280px window. */
+  gap: 4px;
 }
 .booking-settings input:not([type="checkbox"]),
 .booking-settings select {

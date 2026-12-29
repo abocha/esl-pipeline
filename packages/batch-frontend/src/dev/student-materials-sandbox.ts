@@ -168,9 +168,15 @@ async function fileFormat(file: File): Promise<StudentMaterial['format'] | null>
  */
 export function createStudentMaterialsSandbox({
   failures = false,
+  library: provided,
+  newId,
   workflowLessons,
 }: {
   failures?: boolean;
+  /** Use a caller-owned library for every learner instead of the built-in one. */
+  library?: SandboxLibrary;
+  newId?: () => string;
+  /** Link the built-in library to these lessons, read again on every request. */
   workflowLessons?: WorkflowLesson[];
 } = {}) {
   const libraries = new Map([
@@ -189,7 +195,7 @@ export function createStudentMaterialsSandbox({
     const route = /^\/students\/([^/]+)\/materials(?:\/([^/]+)\/lessons)?$/.exec(path);
     if (!route) return undefined;
     const studentId = decodeURIComponent(route[1]!);
-    const library = libraries.get(studentId) ?? { materials: [], lessons: [] };
+    const library = provided ?? libraries.get(studentId) ?? { materials: [], lessons: [] };
     libraries.set(studentId, library);
     if (workflowLessons)
       library.lessons = workflowLessons
@@ -237,7 +243,7 @@ export function createStudentMaterialsSandbox({
       const title = typeof fields.title === 'string' ? fields.title.trim() : '';
       if (!title || title.length > 160) return { status: 400 };
       if (!allLessonsFound) return { status: 404 };
-      id = uuid(3, ++added);
+      id = newId?.() ?? uuid(3, ++added);
       const material: StudentMaterial = {
         id,
         title,
