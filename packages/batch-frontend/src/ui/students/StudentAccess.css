@@ -59,6 +59,14 @@
   font-weight: 500;
   max-width: 100%;
 }
+.sa-access .sa-attestation {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+.sa-access input[type='email'] {
+  width: 26ch;
+}
 .sa-access input:not([type='checkbox']),
 .sa-access select {
   display: block;

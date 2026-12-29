@@ -29,9 +29,18 @@ it('requires a reviewed address and an explicit revoke of the current grant', as
   await user.click(screen.getByText('Review access'));
   expect(api.post).not.toHaveBeenCalled();
   await user.click(screen.getByText('Confirm access'));
+  expect(api.post).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('checkbox', { name: /I confirm that the learner/ }));
+  await user.type(screen.getByLabelText('Approved sign-in email'), 'x');
+  await user.click(screen.getByText('Review access'));
+  await user.click(screen.getByText('Confirm access'));
+  expect(api.post).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('checkbox', { name: /I confirm that the learner/ }));
+  await user.click(screen.getByText('Confirm access'));
   expect(api.post).toHaveBeenCalledWith('/api/students/a/portal-access', {
     action: 'grant',
-    email: 'anna@example.test',
+    email: 'anna@example.testx',
+    accessAttested: true,
   });
   await user.click(await screen.findByText('Revoke access'));
   expect(api.post).toHaveBeenCalledTimes(1);

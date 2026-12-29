@@ -86,9 +86,12 @@ export function registerStudentAccess(
       try {
         const result = await calendarTransaction(async (db) => {
           await assertWorkspaceCalendarRole(db, workspace, user.id, true);
-          if (change && !(await manageEnrollment(db, req.params.id, workspace, change.data)))
+          if (
+            change &&
+            !(await manageEnrollment(db, req.params.id, workspace, user.id, change.data))
+          )
             return null;
-          return manageEnrollment(db, req.params.id, workspace);
+          return manageEnrollment(db, req.params.id, workspace, user.id);
         });
         return result ? reply.send(result) : reply.code(409).send({ error: 'access_not_changed' });
       } catch (error) {

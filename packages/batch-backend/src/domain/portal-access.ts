@@ -121,6 +121,7 @@ export const enrollmentChange = z.discriminatedUnion('action', [
     .object({
       action: z.literal('grant'),
       email: z.string().trim().toLowerCase().pipe(z.email().max(254)),
+      accessAttested: z.literal(true),
     })
     .strict(),
   z.object({ action: z.literal('revoke'), id: z.uuid() }).strict(),
@@ -131,6 +132,7 @@ export async function manageEnrollment(
   db: PoolClient,
   studentId: string,
   workspaceId: string,
+  actorId: string,
   change?: z.infer<typeof enrollmentChange>,
 ) {
   if (change?.action === 'grant') {
@@ -138,10 +140,12 @@ export async function manageEnrollment(
     return (
       (
         await db.query(
-          `INSERT INTO student_portal_enrollments(student_id,workspace_id,email)
-   SELECT id,workspace_id,$3 FROM students WHERE id=$1 AND workspace_id=$2 AND archived_at IS NULL
+          `INSERT INTO student_portal_enrollments
+    (student_id,workspace_id,email,access_attested_at,access_attested_by)
+   SELECT id,workspace_id,$3,now(),$4 FROM students
+   WHERE id=$1 AND workspace_id=$2 AND archived_at IS NULL
    ON CONFLICT DO NOTHING`,
-          [studentId, workspaceId, change.email],
+          [studentId, workspaceId, change.email, actorId],
         )
       ).rowCount === 1
     );

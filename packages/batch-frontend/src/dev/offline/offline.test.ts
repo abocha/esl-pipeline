@@ -342,6 +342,7 @@ describe('offline sandbox', () => {
     const access = await ask(openTutor(), 'post', `/students/${student.id}/portal-access`, {
       action: 'grant',
       email: 'daria@example.test',
+      accessAttested: true,
     });
     await learner('logout', {});
     await learner('auth/email/request', { email: 'daria@example.test' });
@@ -364,6 +365,7 @@ describe('offline sandbox', () => {
     await ask(openTutor(), 'post', `/students/${student.id}/portal-access`, {
       action: 'grant',
       email,
+      accessAttested: true,
     });
     expect((await learner('auth/email/verify', { email, code: pending.code })).status).toBe(401);
   });
