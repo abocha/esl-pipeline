@@ -255,6 +255,10 @@ Canonical behavior and current status live in:
       Add `&startElsewhere=1` to have another tab start the lesson just before this tab's request
       (the backend's `assignment_lesson_already_active` 409), or `&startElsewhere=shown` to have it
       start one second after this tab reads the lesson.
+    - With `VITE_CALM_STUDIO_V2=true`, open `/students/student-alex/overview?sandboxScenario=profile-review`
+      for a learner with eight long goals. Learning has a waiting draft that changes eight of nine
+      profile fields. Review, edit, save, activate and restore work in memory; a reload resets them.
+      Undo under Automatic updates makes the draft outdated. No model or backend is called.
     - With `VITE_CALM_STUDIO_V2=true`, open `/business/calendar?sandboxScenario=calendar-setup` to
       connect a fictional account, choose a calendar and save booking hours, then schedule a lesson
       from Your day or a student's Schedule. The Connect action returns to the local preview and
@@ -630,8 +634,11 @@ ask for an explicit one-credit or No charge choice before the native lesson entr
 The charge editor writes planned intent for scheduled lessons and the existing recorded-charge
 correction for completed outcomes. Payments remain independent of lesson credits.
 
-Before lesson end, the v2 assignment action is Prepare homework. After end it is Complete & add
-homework; completed lessons offer Add homework. These enter the existing native assignment flow,
+The v2 assignment action is Add homework before a lesson ends and after it is completed; starting
+there leaves the lesson as it is. An ended lesson that is still scheduled offers Complete & add
+homework. Homework started before the lesson's end completes the lesson with its planned charge on
+the first progress save after that end; the source step and the workflow header say so. These enter
+the existing native assignment flow,
 where durable session linking owns automatic completion. Native requests carry the reviewed charge
 and status. If another writer changes them, the saved link remains available, no credit is consumed,
 and a fresh review is required before retry. The request ID/revision recovery path is preserved.

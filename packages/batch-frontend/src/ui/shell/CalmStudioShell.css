@@ -127,6 +127,7 @@
   margin-top: auto;
   padding: 0.8rem 0.75rem 1rem;
   border-top: 1px solid var(--cs-border);
+  text-align: center;
 }
 .calm-shell__rail-footer .legal-links {
   flex-direction: column;
@@ -135,7 +136,6 @@
   margin: 0 0 0.5rem;
   color: var(--cs-ink-muted);
   font-size: var(--cs-text-meta);
-  text-align: center;
 }
 .calm-shell__rail-footer .legal-links a {
   padding: 0.25rem 0.5rem;
@@ -150,10 +150,12 @@
 .calm-shell__rail-email {
   display: block;
   overflow: hidden;
-  padding: 0 0.65rem 0.4rem;
+  padding: 0 0 0.4rem;
   color: var(--cs-ink-muted);
   font-size: var(--cs-text-meta);
   text-overflow: ellipsis;
+  /* An address can break at a hyphen, and each line would lose its end. */
+  white-space: nowrap;
 }
 .calm-shell__logout {
   width: 100%;
@@ -329,6 +331,7 @@ html:has(.calm-shell--v2:not(.calm-shell--students)) {
     width: 44px;
     height: 44px;
     justify-content: center;
+    margin-inline: auto;
     padding: 0;
   }
 }
@@ -372,6 +375,12 @@ html:has(.calm-shell--v2:not(.calm-shell--students)) {
   .calm-shell__rail-toggle {
     width: 44px;
     height: 44px;
+  }
+  .calm-shell__rail-footer {
+    text-align: left;
+  }
+  .calm-shell__rail-email {
+    padding-inline: 0.65rem;
   }
   .calm-shell__rail-footer .legal-links {
     flex-direction: row;

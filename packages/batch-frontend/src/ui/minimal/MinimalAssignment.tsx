@@ -1032,6 +1032,31 @@ export const MinimalAssignment: React.FC = () => {
     );
   }, [jobStatus, authoring.draft, authoring.promptPackage]);
 
+  /** Shows what a save did to the lesson without reloading the schedule around it. */
+  const showLesson = useCallback((lesson: ScheduleLesson) => {
+    const replace = (items: ScheduleLesson[]) =>
+      items.map((item) => (item.id === lesson.id ? lesson : item));
+    const changed = (item: ScheduleLesson) =>
+      item.id === lesson.id && item.status !== lesson.status;
+    setExactLinkedLesson((shown) =>
+      shown?.lesson && changed(shown.lesson) ? { ...shown, lesson } : shown,
+    );
+    setScheduleSurface((surface) => {
+      if (!surface) return surface;
+      const { today, recent, upcoming } = surface.lessonWindows;
+      if (![...today, ...recent.items, ...upcoming.items].some(changed)) return surface;
+      return {
+        ...surface,
+        lessonWindows: {
+          ...surface.lessonWindows,
+          today: replace(today),
+          recent: { ...recent, items: replace(recent.items) },
+          upcoming: { ...upcoming, items: replace(upcoming.items) },
+        },
+      };
+    });
+  }, []);
+
   const saveAssignmentSessionProgress = useCallback(
     async (
       patch: UpdateAssignmentSessionRecoveryRequest['patch'],
@@ -1099,6 +1124,12 @@ export const MinimalAssignment: React.FC = () => {
           }
           if (hydrationIdRef.current !== mutationHydrationId) return null;
           if (!setActiveAssignmentSession(saved)) return null;
+          // A save after the lesson's end completes it on the server. Read back what it did.
+          if (reviewedLesson?.status === 'scheduled' && lessonHasEnded(reviewedLesson))
+            void getStudentLesson(reviewedLesson.studentId, reviewedLesson.id)
+              .then(showLesson)
+              .catch(() => {});
+          else if (reviewedLesson) showLesson(reviewedLesson);
           return saved;
         });
       assignmentSessionMutationQueueRef.current = run;
@@ -1178,6 +1209,7 @@ export const MinimalAssignment: React.FC = () => {
       requireFreshLessonChargeReview,
       resetPendingSessionRecovery,
       rejectLessonLink,
+      showLesson,
     ],
   );
 
@@ -1513,6 +1545,9 @@ export const MinimalAssignment: React.FC = () => {
         // The tutor may have left while this was saving. Do not rewrite the next page's URL.
         if (!mountedRef.current) return;
         if (!setActiveAssignmentSession(created)) return;
+        // An ended lesson is completed by this start; do not announce it for the next save.
+        if (reviewedLesson?.status === 'scheduled' && lessonHasEnded(reviewedLesson))
+          showLesson({ ...reviewedLesson, status: 'completed' });
         if (linkedLessonId) {
           // This start may have completed the lesson. Drop what was loaded before it and read again.
           setScheduleSurface(null);
@@ -1578,6 +1613,7 @@ export const MinimalAssignment: React.FC = () => {
       setActiveAssignmentSession,
       source.studentOptions,
       studioV2,
+      showLesson,
       reviewLinkedLessonCharge,
       requireFreshLessonChargeReview,
       resetPendingSessionRecovery,
@@ -3806,6 +3842,12 @@ export const MinimalAssignment: React.FC = () => {
             : selectedStudentName
         }
         lessonOnly={noHomework}
+        savesReachLesson={
+          Boolean(activeAssignmentSession) &&
+          !activeAssignmentSession?.shareJobId &&
+          !completedReferenceMode &&
+          !startingAssignment
+        }
         lesson={
           linkedLesson?.id === linkedLessonId &&
           linkedLesson?.studentId === source.selectedStudentId

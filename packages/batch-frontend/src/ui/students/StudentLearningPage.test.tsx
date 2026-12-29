@@ -621,16 +621,17 @@ describe('StudentLearningPage', () => {
     const user = userEvent.setup();
     renderLearningPage(undefined, true);
     await user.click(await screen.findByRole('button', { name: 'Review draft' }));
-    await user.click(await screen.findByRole('button', { name: 'Keep my edits' }));
-    await user.click(screen.getByRole('button', { name: 'Cancel editing' }));
+    await user.click(await screen.findByRole('button', { name: 'Keep this draft' }));
+    expect(screen.getByRole('button', { name: 'Save draft' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Activate draft' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Close dialog' }));
     expect(screen.getByRole('group', { name: 'Unsaved profile changes' })).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Discard changes' }));
     expect(screen.queryByRole('dialog')).toBeNull();
     // The draft is stale again, so it still cannot be activated without another comparison.
-    await user.click(screen.getByRole('button', { name: 'Edit draft' }));
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Activate Draft' }).disabled).toBe(
-      true,
-    );
+    await user.click(screen.getByRole('button', { name: 'Review draft' }));
+    expect(screen.getByRole('button', { name: 'Keep this draft' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Activate draft' })).toBeNull();
   });
 
   it('keeps suggestion edits when their drawer closes and warns before a reload', async () => {
@@ -960,18 +961,16 @@ describe('StudentLearningPage', () => {
     expect(within(versions).getByRole('button', { name: 'Review draft v4' })).toBeTruthy();
 
     await user.click(within(versions).getByRole('button', { name: 'Review draft v2' }));
-    const editor = await screen.findByRole('dialog', { name: 'Edit profile draft' });
-    expect(within(editor).getByRole('region', { name: 'Compare profile versions' })).toBeTruthy();
-    expect(
-      (within(editor).getByRole('button', { name: 'Activate Draft' }) as HTMLButtonElement)
-        .disabled,
-    ).toBe(true);
+    const editor = await screen.findByRole('dialog', { name: 'Review draft v2' });
+    expect(within(editor).getByText(/was not made from the current version/)).toBeTruthy();
+    expect(within(editor).getByRole('button', { name: 'Keep this draft' })).toBeTruthy();
+    expect(within(editor).queryByRole('button', { name: 'Activate draft' })).toBeNull();
 
     // The draft being viewed keeps its way back to review.
     await user.click(within(editor).getByRole('button', { name: 'Close dialog' }));
     versions = await openVersions(user);
     await user.click(within(versions).getByRole('button', { name: 'Review draft v2' }));
-    expect(screen.getByRole('dialog', { name: 'Edit profile draft' })).toBeTruthy();
+    expect(screen.getByRole('dialog', { name: 'Review draft v2' })).toBeTruthy();
     expect(apiMocks.getProfileRevision).toHaveBeenCalledTimes(1);
     expect(apiMocks.restoreProfileRevision).not.toHaveBeenCalled();
     expect(apiMocks.activateProfileRevision).not.toHaveBeenCalled();
@@ -1043,7 +1042,9 @@ describe('StudentLearningPage', () => {
     ).toBe(compares);
 
     await user.click(within(versions).getByRole('button', { name: 'Review draft v4' }));
-    const editor = screen.getByRole('dialog', { name: 'Edit profile draft' });
+    const editor = screen.getByRole('dialog', { name: 'Review draft v4' });
+    if (compares) await user.click(within(editor).getByRole('button', { name: 'Keep this draft' }));
+    await user.click(within(editor).getByRole('button', { name: 'Edit draft' }));
     expect((within(editor).getByLabelText('Teacher Notes') as HTMLTextAreaElement).value).toBe(
       'Notes draft-4',
     );
@@ -1106,10 +1107,12 @@ describe('StudentLearningPage', () => {
     renderLearningPage(undefined, true);
 
     await user.click(await screen.findByRole('button', { name: 'Review draft' }));
-    const editor = await screen.findByRole('dialog', { name: 'Edit profile draft' });
-    expect(within(editor).getByText('1 field changed')).toBeTruthy();
+    const editor = await screen.findByRole('dialog', { name: 'Review draft v2' });
+    expect(
+      within(editor).getByText('1 of 9 fields differ from v1, the current version.'),
+    ).toBeTruthy();
     expect(within(editor).getByText('Responds well to practical speaking tasks.')).toBeTruthy();
-    expect(within(editor).getByRole('button', { name: 'Activate Draft' })).toBeTruthy();
+    expect(within(editor).getByRole('button', { name: 'Activate draft' })).toBeTruthy();
     expect(apiMocks.activateProfileRevision).not.toHaveBeenCalled();
 
     await user.click(within(editor).getByRole('button', { name: 'Close dialog' }));
@@ -1117,6 +1120,87 @@ describe('StudentLearningPage', () => {
     await user.click(screen.getByRole('button', { name: 'Show current version' }));
     await waitFor(() => expect(screen.queryByText(/You are viewing/)).toBeNull());
     expect(screen.getByText(/^Current version · v1/)).toBeTruthy();
+  });
+
+  it('returns to the review after a draft is saved and activates only on a separate press', async () => {
+    const user = userEvent.setup();
+    const surface = surfaceWithDecisions();
+    const draft = {
+      ...surface.revisions.items[0],
+      content: 'draft',
+      structuredContent: { ...surface.profile.structuredContent, teacherNotes: 'Draft note.' },
+    };
+    apiMocks.getStudentLearningSurface.mockResolvedValueOnce(surface);
+    apiMocks.getProfileRevision.mockResolvedValueOnce(draft);
+    apiMocks.saveProfileDraftRevision.mockResolvedValueOnce({
+      ...draft,
+      id: 'draft-3',
+      versionLabel: 'v3',
+      structuredContent: { ...draft.structuredContent, teacherNotes: 'Draft note, edited.' },
+    });
+    renderLearningPage(undefined, true);
+
+    await user.click(await screen.findByRole('button', { name: 'Review draft' }));
+    await user.click(await screen.findByRole('button', { name: 'Edit Teacher Notes' }));
+    const notes = screen.getByLabelText('Teacher Notes');
+    expect(document.activeElement).toBe(notes);
+    expect(screen.queryByRole('button', { name: 'Activate draft' })).toBeNull();
+    await user.clear(notes);
+    await user.type(notes, 'Draft note, edited.');
+    await user.click(screen.getByRole('button', { name: 'Save draft' }));
+
+    const review = await screen.findByRole('dialog', { name: 'Review draft v3' });
+    expect(within(review).getByText('Draft note, edited.')).toBeTruthy();
+    expect(within(review).getByText('Draft v3 saved. It is not active yet.')).toBeTruthy();
+    expect(apiMocks.activateProfileRevision).not.toHaveBeenCalled();
+
+    apiMocks.activateProfileRevision.mockResolvedValueOnce({ ...draft, versionLabel: 'v3' });
+    await user.click(within(review).getByRole('button', { name: 'Activate draft' }));
+    expect(apiMocks.activateProfileRevision).toHaveBeenCalledWith('student-alex', 'draft-3', {
+      expectedActiveRevisionId: 'revision-active-1',
+    });
+    expect(await screen.findByText('Draft v3 is now the current version.')).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('compares a draft generated on top of another draft with the current version', async () => {
+    const user = userEvent.setup();
+    const surface = surfaceWithDecisions();
+    const content = surface.profile.structuredContent;
+    const first = {
+      ...surface.revisions.items[0],
+      content: 'draft',
+      structuredContent: { ...content, teacherNotes: 'Draft note.' },
+    };
+    const second = {
+      ...first,
+      id: 'draft-3',
+      versionNumber: 3,
+      versionLabel: 'v3',
+      structuredContent: { ...first.structuredContent, overallLevel: 'B2' },
+    };
+    apiMocks.getStudentLearningSurface.mockResolvedValueOnce(surface);
+    apiMocks.getProfileRevision.mockResolvedValueOnce(first);
+    apiMocks.refreshProfileDraftFromApprovedCandidates.mockResolvedValueOnce({
+      draftRevisionId: second.id,
+      draftRevision: second,
+      includedCandidateIds: ['a1'],
+      excludedCandidateIds: [],
+    });
+    apiMocks.listProfileRevisions.mockResolvedValueOnce({
+      ...surface.revisions,
+      items: [second, ...surface.revisions.items],
+    });
+    renderLearningPage(undefined, true);
+    await user.click(await screen.findByRole('button', { name: 'Review draft' }));
+    await user.click(await screen.findByRole('button', { name: 'Close dialog' }));
+    await user.click(screen.getByRole('button', { name: 'Profile suggestions' }));
+    await user.click(screen.getByRole('button', { name: 'Select a1' }));
+    await user.click(screen.getByRole('button', { name: 'Generate Draft Revision' }));
+    await user.click(screen.getByRole('button', { name: 'Close dialog' }));
+    await user.click(await screen.findByRole('button', { name: 'Review draft v3' }));
+    // The note came with the first draft. Activating the second one brings it in as well.
+    expect(screen.getByText('2 of 9 fields differ from v1, the current version.')).toBeTruthy();
   });
 
   it('can activate a waiting first draft when the student has no active version', async () => {
@@ -1136,9 +1220,9 @@ describe('StudentLearningPage', () => {
     renderLearningPage(undefined, true);
     expect(await screen.findByText('No profile yet')).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Review draft' }));
-    const activate = await screen.findByRole('button', { name: 'Activate Draft' });
+    const activate = await screen.findByRole('button', { name: 'Activate draft' });
     expect((activate as HTMLButtonElement).disabled).toBe(false);
-    expect(screen.queryByRole('region', { name: 'Compare profile versions' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Keep this draft' })).toBeNull();
   });
 
   it('loads older suggestions when the surface returns only the newest ones', async () => {

@@ -214,3 +214,68 @@ it('reports edits only while the choices differ from what was loaded or saved', 
   view.unmount();
   expect(onEditsChange).toHaveBeenLastCalledWith('none');
 });
+
+it('keeps a long calendar list short without hiding or moving what is selected', async () => {
+  const user = userEvent.setup();
+  const calendars = Array.from({ length: 13 }, (_, i) => ({
+    id: `c${i + 1}`,
+    summary: `Calendar ${i + 1}`,
+    timeZone: 'UTC',
+  }));
+  const policy = {
+    rules: {
+      weekly: [],
+      overrides: [],
+      duration: 50,
+      buffer: 0,
+      limit: 3,
+      horizon: 21,
+      notice: 12,
+      move: 12,
+      cancel: 12,
+      lateCharge: true,
+      noShowCharge: true,
+    },
+    version: 'first',
+    connectionId: 'selected',
+    conflictIds: ['c12'],
+    timezone: 'UTC',
+    conflictSelectionNeedsReview: false,
+  };
+  api.get.mockImplementation(async (path: string) => ({
+    data: path.endsWith('/calendars') ? { calendars } : policy,
+  }));
+  api.post.mockImplementation(async (_path, change) => ({
+    data: { ...policy, ...change, version: 'second' },
+  }));
+  render(<LearnerBookingSettings workspaceId="w" lessonCalendar="Lessons" />);
+  const names = () =>
+    screen.getAllByRole<HTMLInputElement>('checkbox', { name: /^Calendar/ }).map((box) => {
+      const name = box.labels?.[0]?.textContent;
+      return box.checked ? `${name} selected` : name;
+    });
+  const more = await screen.findByRole('button', { name: 'Show 12 more calendars' });
+  expect(names()).toEqual(['Calendar 12 selected']);
+
+  // From the keyboard, the first newly shown calendar is next.
+  more.focus();
+  await user.keyboard('{Enter}');
+  expect(document.activeElement).toBe(screen.getByRole('checkbox', { name: 'Calendar 1' }));
+  await user.keyboard(' ');
+  await user.click(screen.getByRole('checkbox', { name: 'Calendar 12' }));
+  expect(names().slice(0, 3)).toEqual(['Calendar 12', 'Calendar 1 selected', 'Calendar 2']);
+  for (const n of [2, 3, 4, 5, 6, 7, 8])
+    await user.click(screen.getByRole('checkbox', { name: `Calendar ${n}` }));
+  expect(screen.getByText('8 selected, the most allowed')).toBeTruthy();
+  expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Calendar 9' }).disabled).toBe(
+    true,
+  );
+  await user.click(screen.getByRole('button', { name: 'Save booking settings' }));
+  await screen.findByText('Booking settings saved.');
+  expect(api.post.mock.lastCall?.[1].conflictIds).toEqual(
+    [1, 2, 3, 4, 5, 6, 7, 8].map((n) => `c${n}`),
+  );
+
+  await user.click(screen.getByRole('button', { name: 'Show only selected' }));
+  expect(names()).toEqual([1, 2, 3, 4, 5, 6, 7, 8].map((n) => `Calendar ${n} selected`));
+});

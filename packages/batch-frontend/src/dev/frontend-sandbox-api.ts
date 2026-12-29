@@ -27,6 +27,7 @@ import {
   LESSON_WORKFLOW_RESUME_SESSION,
 } from './lesson-workflow-sandbox';
 import { createProfileMaintenanceSandbox } from './profile-maintenance-sandbox';
+import { longProfileReview } from './profile-review-fixture';
 import { createPromptEditorSandbox, sandboxPromptTemplateId } from './prompt-editor-sandbox';
 import { studentActivitySandbox } from './student-activity-sandbox';
 import { createStudentMaterialsSandbox } from './student-materials-sandbox';
@@ -1182,9 +1183,16 @@ export function createFrontendSandboxApiAdapter(
         workflowLessons: workflow?.lessons,
       })
     : null;
+  // The DEV check keeps this fixture out of production bundles.
+  const review = import.meta.env.DEV && scenario === 'profile-review' ? longProfileReview() : null;
   const profileSandbox = createProfileMaintenanceSandbox(
-    profileContent() as ProfileContentResponse,
-    profileDraftReviewRevision() as ProfileRevisionDetailResponse,
+    {
+      ...profileContent(),
+      ...(review && { structuredContent: review.active }),
+    } as ProfileContentResponse,
+    profileDraftReviewRevision(
+      review ? { structuredContent: review.draft } : {},
+    ) as ProfileRevisionDetailResponse,
     profileDraftReviewRevision({
       id: sandboxFirstProfileRevisionId,
       studentId: sandboxFirstProfileStudentId,

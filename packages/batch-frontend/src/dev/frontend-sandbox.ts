@@ -17,7 +17,8 @@ export type FrontendSandboxScenario =
   | 'step-one-learner-error'
   | 'student-availability'
   | 'step-one-slow'
-  | 'materials-errors';
+  | 'materials-errors'
+  | 'profile-review';
 
 const frontendSandboxScenarios = new Set<FrontendSandboxScenario>([
   'offline',
@@ -36,6 +37,7 @@ const frontendSandboxScenarios = new Set<FrontendSandboxScenario>([
   'student-availability',
   'step-one-slow',
   'materials-errors',
+  'profile-review',
 ]);
 
 export interface FrontendSandboxEnv {

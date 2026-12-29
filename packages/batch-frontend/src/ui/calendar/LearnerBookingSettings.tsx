@@ -1,11 +1,13 @@
-import { Plus, X } from 'lucide-react';
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { Lock, Plus, X } from 'lucide-react';
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 
 import apiClient, { buildApiProxyPath } from '../../utils/api-client';
 import { dateInputInTimezone } from '../../utils/scheduling-time';
 import { timezoneName } from '../../utils/timezones';
 import { focusOnMount } from '../system/focusOnMount';
 import { ProductButton } from '../system/ProductButton';
+import { shortCalendarList } from './calendar-status';
 import './LearnerBookingSettings.css';
 
 type Range = { start: string; end: string };
@@ -35,6 +37,7 @@ type Calendar = { id: string; summary: string; timeZone: string };
 type DateRow = { key: string; date: string; kind: 'closed' | 'custom'; ranges: Range[] };
 
 const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const maxCalendars = 8;
 const weekFromMonday = [1, 2, 3, 4, 5, 6, 0];
 const usualHours = { start: '09:00', end: '17:00' };
 const limits = [
@@ -171,6 +174,84 @@ function TimeRanges({
   );
 }
 
+/**
+ * The selected calendars stay in view and the rest open in a list of limited height. Rows keep
+ * their place while they are ticked and unticked; the order is taken again on the next opening.
+ */
+function CalendarChoices({
+  calendars,
+  selected,
+  startOpen,
+  onChange,
+}: {
+  calendars: Calendar[];
+  selected: string[];
+  startOpen: boolean;
+  onChange: (ids: string[]) => void;
+}) {
+  const long = calendars.length > shortCalendarList;
+  const [open, setOpen] = useState(startOpen);
+  const [first, setFirst] = useState(selected);
+  const list = useRef<HTMLDivElement>(null);
+  const listId = useId();
+  const leading = calendars.filter(({ id }) => first.includes(id));
+  const others = calendars.filter(({ id }) => !first.includes(id));
+  const shown = long ? (open ? [...leading, ...others] : leading) : calendars;
+  const full = selected.length >= maxCalendars;
+  const toggle = (byKeyboard: boolean) => {
+    if (open) setFirst(selected);
+    flushSync(() => setOpen(!open));
+    // The new rows come before the button, so the keyboard continues at the first of them.
+    if (!open && byKeyboard) list.current?.querySelectorAll('input')[leading.length]?.focus();
+  };
+  return (
+    <>
+      {shown.length ? (
+        <div
+          ref={list}
+          id={listId}
+          className={`calendar-list${shown.length > shortCalendarList ? ' calendar-list--long' : ''}`}
+        >
+          {shown.map(({ id, summary }) => {
+            const checked = selected.includes(id);
+            return (
+              <label className="booking-check" key={id}>
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  disabled={!checked && full}
+                  onChange={() =>
+                    onChange(checked ? selected.filter((x) => x !== id) : [...selected, id])
+                  }
+                />
+                <span>{summary}</span>
+              </label>
+            );
+          })}
+        </div>
+      ) : null}
+      {long ? (
+        <div className="calendar-list__more">
+          {open || others.length ? (
+            <button
+              type="button"
+              className="product-button product-button--quiet booking-add"
+              aria-expanded={open}
+              aria-controls={listId}
+              onClick={(event) => toggle(event.detail === 0)}
+            >
+              {open ? 'Show only selected' : `Show ${others.length} more calendars`}
+            </button>
+          ) : null}
+          <span className="booking-muted" role="status">
+            {full ? `${selected.length} selected, the most allowed` : `${selected.length} selected`}
+          </span>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
 function Section({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
   return (
     <section className="booking-section" aria-label={title}>
@@ -210,6 +291,7 @@ export function LearnerBookingSettings({
   const [choicesFailed, setChoicesFailed] = useState(false);
   const [problem, setProblem] = useState('');
   const [saved, setSaved] = useState(false);
+  const [discards, setDiscards] = useState(0);
   const accept = useCallback((next: Policy) => {
     setLoaded(next);
     setPolicy(next);
@@ -476,29 +558,21 @@ export function LearnerBookingSettings({
             title="Calendars that block booking"
             hint="Busy times there are not offered. ESL Pipeline only writes to the lesson calendar."
           >
-            <label className="booking-check">
-              <input type="checkbox" checked disabled />
+            <div className="booking-check booking-check--fixed">
+              <Lock size={18} aria-hidden="true" />
               <span>
-                {lessonCalendar} <small>Lesson calendar</small>
+                {lessonCalendar} <small>Lesson calendar, always blocks</small>
               </span>
-            </label>
-            {choices?.map((c) => (
-              <label className="booking-check" key={c.id}>
-                <input
-                  type="checkbox"
-                  checked={conflictIds.includes(c.id)}
-                  disabled={!conflictIds.includes(c.id) && conflictIds.length >= 8}
-                  onChange={(e) =>
-                    choose(
-                      e.target.checked
-                        ? [...conflictIds, c.id]
-                        : conflictIds.filter((id) => c.id !== id),
-                    )
-                  }
-                />
-                <span>{c.summary}</span>
-              </label>
-            ))}
+            </div>
+            {choices?.length ? (
+              <CalendarChoices
+                key={discards}
+                calendars={choices}
+                selected={conflictIds}
+                startOpen={reviewing || !conflictIds.length}
+                onChange={choose}
+              />
+            ) : null}
             {missing.map((id, i) => (
               <div className="booking-check" key={id}>
                 <span className="booking-problem">Unavailable calendar {i + 1}</span>
@@ -603,6 +677,7 @@ export function LearnerBookingSettings({
                 variant="quiet"
                 onClick={() => {
                   accept(loaded);
+                  setDiscards((count) => count + 1);
                   setProblem('');
                 }}
               >

@@ -1,7 +1,9 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
+
+import type { StudentLessonDto } from '@esl-pipeline/contracts';
 
 import { StudioV2Provider } from '../studio-v2/StudioV2Context';
 import { AssignmentWorkflow } from './AssignmentWorkflow';
@@ -53,6 +55,52 @@ describe('AssignmentWorkflow', () => {
     expect(onRetrySave).toHaveBeenCalledTimes(1);
     expect(onContinue).toHaveBeenCalledTimes(1);
     expect(screen.getByText('Current transcript editor')).toBeTruthy();
+  });
+  it('says that continuing completes the lesson from the moment the lesson ends', () => {
+    vi.useFakeTimers({ now: new Date('2026-12-29T10:49:00.000Z') });
+    const lesson = {
+      id: 'lesson',
+      studentId: 'student',
+      status: 'scheduled',
+      startsAt: '2026-12-29T10:00:00.000Z',
+      durationMinutes: 50,
+      plannedCharge: true,
+      consumesCredit: false,
+    } as StudentLessonDto;
+    const view = (shown: StudentLessonDto, savesReachLesson = true) => (
+      <MemoryRouter>
+        <StudioV2Provider enabled>
+          <AssignmentWorkflow
+            steps={steps}
+            activeStep="source"
+            highestAvailableStep="source"
+            saveState="saved"
+            lesson={shown}
+            savesReachLesson={savesReachLesson}
+            onStepRequest={vi.fn()}
+            onBack={vi.fn()}
+          >
+            Source
+          </AssignmentWorkflow>
+        </StudioV2Provider>
+      </MemoryRouter>
+    );
+    try {
+      const { rerender } = render(view(lesson));
+      expect(screen.queryByText(/Continuing completes/)).toBeNull();
+      act(() => vi.advanceTimersByTime(60_000));
+      expect(screen.getByText('Continuing completes this lesson · 1 lesson credit')).toBeTruthy();
+      rerender(view({ ...lesson, plannedCharge: null }));
+      expect(screen.getByText(/· Review charge first$/)).toBeTruthy();
+      rerender(view({ ...lesson, plannedCharge: false }));
+      expect(screen.getByText(/· No charge$/)).toBeTruthy();
+      rerender(view(lesson, false));
+      expect(screen.queryByText(/Continuing completes/)).toBeNull();
+      rerender(view({ ...lesson, status: 'completed' }));
+      expect(screen.queryByText(/Continuing completes/)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
   it('renders semantic progress and focused content', () => {
     render(

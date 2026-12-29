@@ -29,6 +29,7 @@ import {
   googleCalendarName,
   googleCalendars,
   lessonEnds,
+  listedCalendars,
   localDate,
   OFFLINE_WORKSPACE_ID,
   type OfflineLesson,
@@ -776,7 +777,7 @@ function calendarRoute(
   if (state.faults.google === 'down') return down;
   if (reading && action === 'calendars' && calendar.googleEmail)
     return ok({
-      calendars: googleCalendars
+      calendars: listedCalendars(state)
         .filter((item) => item.connectionId)
         .map(({ id, summary }) => ({
           id,
@@ -787,7 +788,7 @@ function calendarRoute(
     });
   if (reading && action === 'learner-booking/calendars')
     return ok({
-      calendars: googleCalendars
+      calendars: listedCalendars(state)
         .filter((item) => item.id !== calendar.calendarId)
         .map(({ id, summary }) => ({ id, summary, timeZone: state.settings.timezone })),
     });
