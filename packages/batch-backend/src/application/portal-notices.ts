@@ -32,19 +32,25 @@ export async function enqueueBookingNotice(db: PoolClient, operation: string) {
 export async function dispatchBookingNotice(key?: string) {
   if (!scheduleNoticesEnabled()) return;
   const row = await calendarTransaction(async (db) => {
+    // Until the first attempt due_at is the time of confirmation. Drop a backlog left by a pause.
+    await db.query(
+      `UPDATE portal_booking_notices SET status='suppressed'
+       WHERE status='pending' AND first_attempt_at IS NULL AND due_at<=now()-interval '23 hours'`,
+    );
     const n = (
       await db.query<{
         request_id: string;
         recipient_hash: string;
         channel: 'telegram' | 'email';
         action: 'move' | 'book' | 'cancel';
-        expired: boolean;
+        expired: boolean | null;
         email: string;
         student_id: string;
         recipient: string | null;
         enabled: boolean;
       }>(`SELECT n.request_id,n.recipient_hash,n.channel,r.action,
-    n.first_attempt_at<=now()-interval '23 hours' AS expired,e.email,e.student_id,
+    (n.first_attempt_at<=now()-interval '23 hours'
+     OR coalesce(r.starts_at,r.original_start)<=now()) AS expired,e.email,e.student_id,
     CASE WHEN n.channel='telegram' AND e.telegram_messages THEN e.telegram_chat_id::text
      WHEN n.channel='email' THEN e.verified_email END AS recipient,
     (e.revoked_at IS NULL AND e.schedule_notifications) AS enabled
