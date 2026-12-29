@@ -259,6 +259,22 @@ export function registerConfigRoutes(app: FastifyInstance, context: ExtendedRout
         }
 
         if (error instanceof GenerateDraftProviderError) {
+          const { promptPackageId, runId } = schema.parse(request.body);
+          // Omit error.message: provider text may echo request content.
+          logger.warn('Draft generation failed', {
+            event: 'generation_draft_failed',
+            route: routePath,
+            requestId: String(request.id),
+            promptPackageId,
+            runId,
+            code: error.category,
+            provider: error.provider,
+            model: error.model,
+            providerRequestId: error.providerRequestId,
+            finishReason: error.finishReason,
+            usage: error.usage,
+            validationIssues: error.validationIssues,
+          });
           return reply.code(error.statusCode).send({
             error: 'internal_error',
             code: error.category,

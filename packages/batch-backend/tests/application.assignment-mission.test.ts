@@ -95,7 +95,7 @@ describe('AssignmentV1 mission composition', () => {
   it('projects only the closed structured mission with required fields and meaningful absence', () => {
     const schema = ASSIGNMENT_RESPONSE_SCHEMA.schema as any;
     const output = schema.properties.outputTask;
-    expect(ASSIGNMENT_RESPONSE_SCHEMA.name).toBe('assignment_v1_generation_v10');
+    expect(ASSIGNMENT_RESPONSE_SCHEMA.name).toBe('assignment_v1_generation_v11');
     expect(output.additionalProperties).toBe(false);
     expect(output).not.toHaveProperty('anyOf');
     expect(output.required).toEqual([
@@ -111,7 +111,7 @@ describe('AssignmentV1 mission composition', () => {
       expect(output.properties[field]).toEqual({ type: 'array', items: { type: 'string' } });
     expect(output.properties.delivery).toEqual({ type: ['string', 'null'] });
     expect(output.properties.task).toEqual({ type: 'string' });
-    expect(output.properties.sampleResponse).toEqual({ type: 'string' });
+    expect(output.properties.sampleResponse).toEqual({ type: 'string', minLength: 1 });
   });
 
   it('rejects old mission shape even when the provider returns the new rationale fields', async () => {

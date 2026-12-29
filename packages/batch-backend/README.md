@@ -1054,7 +1054,7 @@ mode. The original immutable evidence retains its historical interpretation.
 ## Structured assignment generation
 
 Homework drafting pins the active `hw_prompt_assignment_v1.md` revision and strict
-`assignment_v1_generation_v10` response schema and matching first-line template marker in the existing
+`assignment_v1_generation_v11` response schema and matching first-line template marker in the existing
 prompt-package envelope. Runtime reads accept legacy root rationale without normalization or the
 new learner/teacher shape; post-provider fresh admission requires `learnerRationale` and required
 nullable `teacherRationale`, with no root `rationale`, plus a structured outputTask with task text,
@@ -1076,8 +1076,9 @@ Markdown repair. See [contract and rollout](../../docs/reference/ASSIGNMENT_V1.m
 Fresh generation additionally requires `metadata.instructionLanguage` (for example `en` or `ru`).
 It also requires nullable `input.studyText.deliveryDirection` for passage-level pacing and tone.
 The editor and runtime allow earlier assignments to omit it. Fresh v10 drafting also requires a short `deliveryDirection` for
-each pronunciation recording, including both sides of minimal pairs. Activate the shipped v10
-template after deployment and recreate pending older prompt packages to generate.
+each pronunciation recording, including both sides of minimal pairs. Follow the
+[v11 cutover](../../docs/reference/ASSIGNMENT_V1.md#required-sections-in-the-provider-schema-esl-174)
+before reopening generation after deployment.
 The shipped policy chooses current tutor notes, durable learner preferences in the rendered profile
 or snapshot, strong current/recent learner-level evidence, then English. Russian scaffolding can
 support instructions, explanations and glosses; English targets, practice, answers and samples stay
