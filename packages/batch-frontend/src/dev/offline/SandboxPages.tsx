@@ -1,11 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 
 import { LearnerHandout } from '@esl-pipeline/learner-handout';
 import '@esl-pipeline/learner-handout/handout.css';
 import '@esl-pipeline/learner-handout/handout-interactions.js';
 
-import { lessonHomeworkContent } from '../lesson-homework-content';
+import { publishedPage } from './assignment-bridge';
 import { studentName, tellGuest } from './calendar';
 import { signIn } from './learner-api';
 import { uploadSample } from './sample-files';
@@ -212,8 +212,17 @@ function MoveEvent({
 
 function Worksheet({ jobId }: { jobId: string }) {
   const [state] = useState(loadOffline);
-  const [audio] = useState(() => URL.createObjectURL(uploadSample('audio')));
   const job = state.jobs[jobId];
+  const page = useRef<HTMLDivElement>(null);
+  // Three notes stand in for the recorded text. The handout takes only http(s) media
+  // addresses, so the generated sound goes into its player after it has rendered.
+  useEffect(() => {
+    const player = page.current?.querySelector('audio');
+    if (!player) return;
+    const sound = URL.createObjectURL(uploadSample('audio'));
+    player.src = sound;
+    return () => URL.revokeObjectURL(sound);
+  }, []);
   if (job?.state !== 'succeeded')
     return (
       <main className="offline-page">
@@ -221,14 +230,10 @@ function Worksheet({ jobId }: { jobId: string }) {
         <p>This homework is not published in this browser.</p>
       </main>
     );
-  const lesson = state.lessons.find((item) => item.id === job.lessonId);
-  const assignment =
-    job.assignment ??
-    lessonHomeworkContent({
-      lessonTitle: lesson?.title ?? null,
-      studentName: studentName(state, job.studentId),
-      take: 1,
-    });
-  // Three notes stand in for the recorded text, so the player can be used.
-  return <LearnerHandout assignment={assignment} media={{ studyTextAudioUrl: audio }} />;
+  const assignment = publishedPage(state, job);
+  return (
+    <div ref={page}>
+      <LearnerHandout assignment={assignment} media={{ studyTextAudioUrl: '/sandbox/study.wav' }} />
+    </div>
+  );
 }

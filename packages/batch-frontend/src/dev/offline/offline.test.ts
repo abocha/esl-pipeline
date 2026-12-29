@@ -2,7 +2,10 @@ import type { AxiosAdapter, InternalAxiosRequestConfig } from 'axios';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { canShareAssignment } from '../../ui/minimal/MinimalAssignment.confirmation';
-import { isValidAssignmentPublicationParent } from '../../ui/minimal/MinimalAssignment.correction';
+import {
+  buildAssignmentCorrectionRequest,
+  isValidAssignmentPublicationParent,
+} from '../../ui/minimal/MinimalAssignment.correction';
 import { createFrontendSandboxApiAdapter } from '../frontend-sandbox-api';
 import { createOfflineAdapter } from './adapter';
 import { installSandbox } from './install';
@@ -147,7 +150,12 @@ describe('offline sandbox', () => {
     expect(draft.format).toBe('assignment_v1');
     const edited = draft.text.replace(draft.assignment.metadata.title, 'Asking about a deadline');
     const saved = await ask(reloaded, 'put', `/drafts/${draft.id}`, { text: edited });
-    const create = { step: 'create', draftId: draft.id, draftWorkingVersion: saved.workingVersion };
+    const create = {
+      step: 'create',
+      promptPackageId: prompt.id,
+      draftId: draft.id,
+      draftWorkingVersion: saved.workingVersion,
+    };
     const confirmed = await ask(reloaded, 'post', `/assignment-sessions/${id}/confirm`, create);
     // Without the artifact the product treats new homework as a read-only historical record.
     expect(confirmed.session.confirmed.create.artifact.workingVersion).toBe(2);
@@ -178,6 +186,25 @@ describe('offline sandbox', () => {
 
     const { lessons } = (await learner('home')).data;
     expect(lessons.find((item: { id: string }) => item.id === lessonId).homework).toHaveLength(1);
+
+    // A correction starts from what a fresh page reads back, not from what this one remembers.
+    const later = openTutor();
+    const finished = await ask(later, 'get', `/assignment-sessions/${id}`);
+    const kept = await ask(later, 'get', `/drafts/${published.draftId}`);
+    const text2 = kept.text.replace('Asking about a deadline', 'Moving a deadline');
+    const fixed = await ask(later, 'put', `/drafts/${kept.id}`, { text: text2 });
+    // The wizard saves to another draft unless the job names the prompt that this one came from.
+    expect(published.promptPackageId).toBe(kept.promptPackageId);
+    const request = buildAssignmentCorrectionRequest({
+      requestId: crypto.randomUUID(),
+      draft: fixed,
+      confirmedCreate: finished.confirmed.create,
+    });
+    const correction = await ask(later, 'post', `/jobs/${job.jobId}/publish-correction`, request!);
+    await skip(5000);
+    const page = (jobId: string) => loadOffline().jobs[jobId]!.assignment!.metadata.title;
+    expect(page(correction.job.jobId)).toBe('Moving a deadline');
+    expect(page(job.jobId)).toBe('Asking about a deadline');
   });
 
   it('restores an added learner and closes the portal when access is revoked', async () => {

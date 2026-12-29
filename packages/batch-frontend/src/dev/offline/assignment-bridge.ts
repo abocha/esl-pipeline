@@ -339,6 +339,16 @@ export function bridgeAssignments(base: AxiosAdapter): AxiosAdapter {
     const prompt = /^\/prompt-packages\/([^/]+)\/draft$/.exec(path)?.[1];
     if (prompt) return firstSave(config, prompt, String(body.text));
     const [, id, rest] = /^\/drafts\/([^/]+)(\/materialize)?$/.exec(path) ?? [];
+    const published = id && loadOffline().jobs[id.replace(/^published-/, '')];
+    if (published && !rest && method === 'get') {
+      // Earlier homework has no draft of its own; the tutor reads back the page the learner has.
+      const sample = await ask(config, 'get', '/drafts/draft-sandbox');
+      const assignment = publishedPage(loadOffline(), published);
+      const { studentId, lessonId, createdAt } = published;
+      const own = { id, studentId, lessonId, assignment, createdAt, updatedAt: createdAt };
+      const text = serializeAssignmentV1(assignment);
+      return { ...sample, data: { ...sample.data, ...own, text, promptPackageId: null } };
+    }
     const known = id && loadOffline().drafts[id];
     if (!known) return null;
     if (rest) {
@@ -465,18 +475,35 @@ function contentOf(job: OfflineJob) {
   };
 }
 
+/** The learner's page. The seeded history keeps no text of its own, so it follows the lesson title. */
+export function publishedPage(state: OfflineState, job: OfflineJob): AssignmentV1 {
+  const lesson = state.lessons.find((item) => item.id === job.lessonId);
+  return (
+    job.assignment ??
+    lessonHomeworkContent({
+      lessonTitle: lesson?.title ?? null,
+      studentName: studentName(state, job.studentId),
+      take: 1,
+    })
+  );
+}
+
 function jobOf(state: OfflineState, job: OfflineJob, sample: object) {
   const done = job.state === 'succeeded';
   const finishedAt = done ? new Date(job.dueAt).toISOString() : null;
+  const session = state.assignments[job.sessionId ?? '']?.session;
   return {
     ...sample,
+    recordingId: session?.recordingId ?? null,
+    transcriptId: session?.transcriptId ?? null,
+    promptPackageId: session?.confirmed.create?.promptPackageId ?? null,
+    draftId: job.draftId ?? session?.draftId ?? `published-${job.id}`,
     jobId: job.id,
     sourceJobId: job.sourceJobId,
     lessonId: job.lessonId,
     studentId: job.studentId,
     studentName: studentName(state, job.studentId),
     ...(job.sessionId ? { assignmentSessionId: job.sessionId } : {}),
-    ...(job.draftId ? { draftId: job.draftId } : {}),
     ...(job.artifact ? { assignmentArtifact: job.artifact } : {}),
     state: job.state === 'cancelled' ? 'failed' : job.state,
     error: job.state === 'cancelled' ? 'cancelled: Sharing was cancelled.' : null,
