@@ -12,7 +12,13 @@ import {
 
 import { editorFixture } from '../assignment-editor-fixture';
 import { studentName } from './calendar';
-import { loadOffline, type OfflineState, withOffline, worksheetUrl } from './state';
+import {
+  loadOffline,
+  type OfflineState,
+  publishHomework,
+  withOffline,
+  worksheetUrl,
+} from './state';
 import { completeForHomework } from './tutor-api';
 
 /**
@@ -55,7 +61,7 @@ export function bridgeAssignments(base: AxiosAdapter): AxiosAdapter {
         ? await session(config, method, id, action, body)
         : ((await recording(config, method, path)) ??
           (await draft(config, method, path, body)) ??
-          (await job(config, method, path)));
+          (await job(config, method, path, body)));
       if (!answer) throw error;
       return answer;
     }
@@ -143,6 +149,11 @@ export function bridgeAssignments(base: AxiosAdapter): AxiosAdapter {
                 job: {
                   ...share!.data.job,
                   jobId: next.shareJobId,
+                  assignmentSessionId: id,
+                  draftId: next.draftId,
+                  ...(next.confirmed.create?.artifact
+                    ? { assignmentArtifact: next.confirmed.create.artifact }
+                    : {}),
                   studentId: next.studentId,
                   studentName: studentName(loadOffline(), next.studentId),
                   lessonId: next.lessonId,
@@ -231,6 +242,11 @@ export function bridgeAssignments(base: AxiosAdapter): AxiosAdapter {
         next.assignment = parseAssignmentV1(next.text, next.validationContext);
         next.workingVersion += 1;
         next.contentHash = String(next.workingVersion).padStart(64, '0');
+        next.artifact = {
+          ...next.artifact,
+          workingVersion: next.workingVersion,
+          contentHash: next.contentHash,
+        };
         next.updatedAt = new Date().toISOString();
       }
       return next;
@@ -238,11 +254,28 @@ export function bridgeAssignments(base: AxiosAdapter): AxiosAdapter {
     return { data, status: 200, statusText: '', headers: {}, config };
   }
 
-  async function job(config: InternalAxiosRequestConfig, method: string, path: string) {
-    const [, jobId, rest = ''] = /^\/jobs\/([^/]+)(\/provenance)?$/.exec(path) ?? [];
+  async function job(
+    config: InternalAxiosRequestConfig,
+    method: string,
+    path: string,
+    body: Record<string, unknown>,
+  ) {
+    const [, jobId, rest = ''] =
+      /^\/jobs\/([^/]+)(\/provenance|\/publish-correction)?$/.exec(path) ?? [];
     const state = loadOffline();
     const lesson = jobId && state.lessons.find((item) => item.homework.jobId === jobId);
-    if (method !== 'get' || !lesson) return null;
+    if (!lesson) return null;
+    if (rest === '/publish-correction') {
+      const sample = await ask(config, 'get', '/jobs/job-sandbox');
+      const job = await withOffline((state) => {
+        const corrected = state.lessons.find((item) => item.id === lesson.id)!;
+        const assignment = state.drafts[String(body.draftId)]?.assignment ?? null;
+        publishHomework(state, lesson.id, { jobId: `job-${crypto.randomUUID()}`, assignment });
+        return { ...jobOf(state, corrected, sample.data), sourceJobId: jobId };
+      });
+      return { ...sample, data: { job } };
+    }
+    if (method !== 'get') return null;
     const response = await ask(config, 'get', `/jobs/job-sandbox${rest}`);
     return rest ? response : { ...response, data: jobOf(state, lesson, response.data) };
   }
@@ -276,8 +309,12 @@ export function bridgeAssignments(base: AxiosAdapter): AxiosAdapter {
 
 function jobOf(state: OfflineState, lesson: OfflineState['lessons'][number], sample: object) {
   const at = lesson.homework.updatedAt ?? lesson.updatedAt;
+  const session = state.assignments[lesson.homework.assignmentSessionId ?? '']?.session;
+  const create = session?.confirmed.create;
   return {
     ...sample,
+    ...(session ? { assignmentSessionId: session.id } : {}),
+    ...(create ? { draftId: create.draftId, assignmentArtifact: create.artifact } : {}),
     jobId: lesson.homework.jobId!,
     lessonId: lesson.id,
     studentId: lesson.studentId,
@@ -369,6 +406,7 @@ function confirm(
     } as AssignmentConfirmedSnapshot;
   } else {
     const { promptPackageId, draftId, draftWorkingVersion } = body;
+    const draft = loadOffline().drafts[draftId];
     Object.assign(next, { promptPackageId, draftId });
     next.confirmed = {
       ...next.confirmed,
@@ -377,7 +415,8 @@ function confirm(
         draftId,
         draftWorkingVersion,
         draftStorageUri: 'memory://sandbox/lesson-draft.json',
-        draftHash: 'b'.repeat(64),
+        draftHash: draft?.contentHash ?? 'b'.repeat(64),
+        ...(draft ? { artifact: draft.artifact } : {}),
       },
     };
   }

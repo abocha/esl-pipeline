@@ -170,7 +170,26 @@ Canonical behavior and current status live in:
   editable profile or zero-candidate summary. History retains successful sources and previous
   entries on retry failure, names unavailable sources, and separates genuine empty results from
   incomplete history and filters with no matches. These states never initiate memory repair.
-- Local UI iteration can use the Vite mock-auth sandbox without a backend:
+- `pnpm sandbox` opens one fictional tutoring business for the whole product, with no backend. The
+  tutor starts at `http://127.0.0.1:5175/day` and the learner at `/portal`.
+  - Both roles share one state in this browser's local storage, so a booking, a new material or a
+    shared worksheet shows on the other side and survives a reload. A second tab works as well.
+  - The round **Sandbox** button switches role, moves time forward, and starts problems: Google
+    Calendar does not answer or refuses changes, a reply is lost after the change was stored, or
+    the connection is slow. It also lists every email, calendar change and link that would have
+    left the app. **Reset…** starts again with two learners or as a new tutor.
+  - Google sign-in, consent and Calendar are local pages under `/sandbox/`. Sign-in codes appear in
+    the panel. An event moved or deleted in the simulated Calendar reaches the lesson within a minute.
+  - Nothing leaves the page: there is no `/api` proxy, the content policy allows only this origin
+    (and Google Fonts), and other requests, links and pop-ups are stopped and listed. An unknown
+    `/api` route answers 404. The sandbox gate stays closed in production builds.
+  - Homework runs from an ended lesson to the learner's worksheet. Generation always returns the
+    same sample. Learning memory still uses the older fixtures, Telegram stays off, and files over
+    400 KB keep only their record.
+  - `pnpm --filter @esl-pipeline/batch-frontend sandbox:build [folder]` writes a static copy.
+  - Code: `src/dev/offline`. It answers on top of `src/dev/frontend-sandbox-api.ts`. Assignment
+    requests go to that adapter first, and only the ones it does not implement are answered here.
+- Narrower UI states can use the Vite mock-auth sandbox scenarios:
   - PowerShell:
     ` $env:VITE_BATCH_FRONTEND_SANDBOX='mock-auth'; pnpm --filter @esl-pipeline/batch-frontend dev -- --host 127.0.0.1 --port 5173`
   - POSIX:

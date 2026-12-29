@@ -5,7 +5,7 @@ import type { AssignmentV1 } from '@esl-pipeline/contracts';
 
 import { bridgeAssignments } from './assignment-bridge';
 import { settleCalendar } from './calendar';
-import { addEffect, loadOffline, type OfflineState, withOffline, worksheetUrl } from './state';
+import { addEffect, loadOffline, type OfflineState, publishHomework, withOffline } from './state';
 import {
   activity,
   answerTutor,
@@ -27,7 +27,8 @@ export function createOfflineAdapter(
 ): AxiosAdapter {
   let draft: AssignmentV1 | null = null;
   let transcript: string | null = null;
-  const restored = replayJournal(base);
+  const restored = replayJournal(base, false);
+  const askPrompts = keepPrompts(prompts);
   const assignments = bridgeAssignments(base);
 
   return async (config) => {
@@ -39,7 +40,7 @@ export function createOfflineAdapter(
       return answerTutor(state, request);
     });
     if (reply) return deliver(config, request, reply);
-    if (request.path.startsWith('/templates')) return prompts(config);
+    if (request.path.startsWith('/templates')) return askPrompts(config);
 
     const overview = /^\/students\/([^/]+)\/surfaces\/overview$/.exec(request.path)?.[1];
     if (overview) return respond(config, await readOverview(base, config, overview));
@@ -129,11 +130,30 @@ function remember(state: OfflineState, config: InternalAxiosRequestConfig) {
   });
 }
 /** The older adapter forgets on reload, so roster and profile writes are applied to it again. */
-async function replayJournal(base: AxiosAdapter) {
-  for (const { method, url, data } of loadOffline().journal)
+async function replayJournal(base: AxiosAdapter, prompts: boolean) {
+  for (const { method, url, data } of loadOffline().journal.filter(
+    (item) => item.url.includes('/templates/') === prompts,
+  ))
     await base({ method, url, data, headers: {} } as InternalAxiosRequestConfig).catch((error) => {
       console.warn('Offline sandbox could not restore an earlier change', url, error);
     });
+}
+
+/** Keeps prompt edits across reloads, without the sample storage failure on the first save. */
+function keepPrompts(prompts: AxiosAdapter): AxiosAdapter {
+  let restored: Promise<void> | undefined;
+  const steady: AxiosAdapter = (config) =>
+    prompts(config).catch((error) => {
+      if (config.method !== 'put') throw error;
+      return prompts(config);
+    });
+  return async (config) => {
+    restored ??= replayJournal(steady, true);
+    await restored;
+    const response = await steady(config);
+    if (config.method !== 'get') await withOffline((state) => remember(state, config));
+    return response;
+  };
 }
 
 type Seen = { draft: AssignmentV1 | null; transcript: string | null };
@@ -181,38 +201,6 @@ function follow(
         transcript: seen.transcript,
       });
   }
-}
-
-/**
- * Puts a worksheet on a lesson for both roles: the tutor's schedule and the learner's portal.
- * An assignment flow with its own state can call this directly instead of relying on `follow`.
- */
-export function publishHomework(
-  state: OfflineState,
-  lessonId: string,
-  {
-    jobId,
-    assignment,
-    transcript,
-  }: { jobId: string | null; assignment: AssignmentV1 | null; transcript?: string | null },
-) {
-  const lesson = state.lessons.find((item) => item.id === lessonId);
-  if (!lesson) return;
-  const now = new Date().toISOString();
-  lesson.homework = {
-    ...lesson.homework,
-    status: 'published',
-    jobId,
-    htmlUrl: worksheetUrl(lesson.id),
-    updatedAt: now,
-  };
-  lesson.transcript ??= transcript ?? null;
-  lesson.updatedAt = now;
-  if (assignment) state.worksheets[lesson.id] = assignment;
-  addEffect(state, 'publish', 'Worksheet published', worksheetUrl(lesson.id));
-  const enrollment = state.enrollments.find((item) => item.studentId === lesson.studentId);
-  if (enrollment?.homework)
-    addEffect(state, 'email', `To ${enrollment.email}: new homework is ready`);
 }
 
 /** Hides seeded assignments of learners this business does not have. */

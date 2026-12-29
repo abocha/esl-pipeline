@@ -1,4 +1,5 @@
 import type {
+  AssignmentArtifactReference,
   AssignmentSessionDto,
   AssignmentV1,
   AssignmentValidationContext,
@@ -119,6 +120,7 @@ export type OfflineDraft = {
   text: string;
   assignment: AssignmentV1;
   validationContext: AssignmentValidationContext;
+  artifact: AssignmentArtifactReference;
   workingVersion: number;
   contentHash: string;
   updatedAt: string;
@@ -598,3 +600,35 @@ export function addEffect(
 }
 export const lessonEnds = (lesson: Pick<OfflineLesson, 'startsAt' | 'durationMinutes'>) =>
   Date.parse(lesson.startsAt) + lesson.durationMinutes * minute;
+
+/**
+ * Puts a worksheet on a lesson for both roles: the tutor's schedule and the learner's portal.
+ * An assignment flow with its own state can call this directly instead of relying on `follow`.
+ */
+export function publishHomework(
+  state: OfflineState,
+  lessonId: string,
+  {
+    jobId,
+    assignment,
+    transcript,
+  }: { jobId: string | null; assignment: AssignmentV1 | null; transcript?: string | null },
+) {
+  const lesson = state.lessons.find((item) => item.id === lessonId);
+  if (!lesson) return;
+  const now = new Date().toISOString();
+  lesson.homework = {
+    ...lesson.homework,
+    status: 'published',
+    jobId,
+    htmlUrl: worksheetUrl(lesson.id),
+    updatedAt: now,
+  };
+  lesson.transcript ??= transcript ?? null;
+  lesson.updatedAt = now;
+  if (assignment) state.worksheets[lesson.id] = assignment;
+  addEffect(state, 'publish', 'Worksheet published', worksheetUrl(lesson.id));
+  const enrollment = state.enrollments.find((item) => item.studentId === lesson.studentId);
+  if (enrollment?.homework)
+    addEffect(state, 'email', `To ${enrollment.email}: new homework is ready`);
+}

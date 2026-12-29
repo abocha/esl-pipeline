@@ -137,9 +137,16 @@ describe('offline sandbox', () => {
       `/recordings/${session.recordingId}/prompt-package`,
       {},
     );
-    await ask(reloaded, 'post', '/generation/drafts', { promptPackageId: prompt.id });
+    const draft = await ask(reloaded, 'post', '/generation/drafts', { promptPackageId: prompt.id });
+    const edited = draft.text.replace(draft.assignment.metadata.title, 'Asking about a deadline');
+    const saved = await ask(reloaded, 'put', `/drafts/${draft.id}`, { text: edited });
+    const create = { step: 'create', draftId: draft.id, draftWorkingVersion: saved.workingVersion };
+    const confirmed = await ask(reloaded, 'post', `/assignment-sessions/${id}/confirm`, create);
+    // Without the artifact the product treats new homework as a read-only historical record.
+    expect(confirmed.session.confirmed.create.artifact.workingVersion).toBe(2);
     const { job } = await ask(reloaded, 'post', `/assignment-sessions/${id}/share`, {});
     expect(await ask(openTutor(), 'get', `/jobs/${job.jobId}`)).toMatchObject({ lessonId });
+    expect(loadOffline().worksheets[lessonId]!.metadata.title).toBe('Asking about a deadline');
 
     const { lessons } = (await learner('home')).data;
     expect(lessons.find((item: { id: string }) => item.id === lessonId).homework).toHaveLength(1);
