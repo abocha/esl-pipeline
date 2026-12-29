@@ -156,6 +156,10 @@ export function bridgeAssignments(base: AxiosAdapter): AxiosAdapter {
     }
     const lessons = await withOffline((state) => {
       state.assignments[id] = { adopted: known.adopted || method !== 'get', session: next };
+      // The learner can read a transcript once the tutor confirms it, before any homework.
+      const lesson = state.lessons.find((item) => item.id === next.lessonId);
+      const text = state.recordings[next.confirmed.source?.recordingId ?? '']?.text;
+      if (lesson && text) lesson.transcript = text;
       markLesson(state, next);
       return state.lessons;
     });

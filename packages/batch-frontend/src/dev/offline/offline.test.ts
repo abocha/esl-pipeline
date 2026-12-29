@@ -127,6 +127,8 @@ describe('offline sandbox', () => {
     const confirm = { step: 'source', lessonId, transcriptWorkingVersion: 1, ...source };
     await ask(tutor, 'post', `/assignment-sessions/${id}/confirm`, confirm);
 
+    expect((await learner(`lessons/${lessonId}/transcript`)).data.text).toBe(text);
+
     const reloaded = openTutor();
     const session = await ask(reloaded, 'get', `/assignment-sessions/${id}`);
     expect(session).toMatchObject({ lessonId, confirmedStep: 'source' });
