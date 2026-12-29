@@ -1,6 +1,8 @@
 import type { AxiosAdapter, InternalAxiosRequestConfig } from 'axios';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { canShareAssignment } from '../../ui/minimal/MinimalAssignment.confirmation';
+import { isValidAssignmentPublicationParent } from '../../ui/minimal/MinimalAssignment.correction';
 import { createFrontendSandboxApiAdapter } from '../frontend-sandbox-api';
 import { createOfflineAdapter } from './adapter';
 import { installSandbox } from './install';
@@ -147,8 +149,21 @@ describe('offline sandbox', () => {
     const confirmed = await ask(reloaded, 'post', `/assignment-sessions/${id}/confirm`, create);
     // Without the artifact the product treats new homework as a read-only historical record.
     expect(confirmed.session.confirmed.create.artifact.workingVersion).toBe(2);
-    const { job } = await ask(reloaded, 'post', `/assignment-sessions/${id}/share`, {});
-    expect(await ask(openTutor(), 'get', `/jobs/${job.jobId}`)).toMatchObject({ lessonId });
+    // The product offers Share, and later a correction, only when its own checks agree.
+    const transcript = await ask(reloaded, 'get', `/recordings/${session.recordingId}/transcript`);
+    expect(confirmed.session.confirmed.create.draftStorageUri).toBe(saved.storageUri);
+    expect(canShareAssignment(confirmed.session, { transcript, draft: saved })).toEqual({
+      allowed: true,
+    });
+    const { job, session: shared } = await ask(
+      reloaded,
+      'post',
+      `/assignment-sessions/${id}/share`,
+      {},
+    );
+    const published = await ask(openTutor(), 'get', `/jobs/${job.jobId}`);
+    expect(isValidAssignmentPublicationParent(shared, published)).toBe(true);
+    expect(published).toMatchObject({ lessonId });
     expect(loadOffline().worksheets[lessonId]!.metadata.title).toBe('Asking about a deadline');
 
     const { lessons } = (await learner('home')).data;

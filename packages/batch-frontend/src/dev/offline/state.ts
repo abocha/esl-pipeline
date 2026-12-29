@@ -132,6 +132,7 @@ export type OfflineRecording = {
 export type OfflineDraft = {
   id: string;
   promptPackageId: string;
+  storageUri: string;
   text: string;
   assignment: AssignmentV1;
   validationContext: AssignmentValidationContext;

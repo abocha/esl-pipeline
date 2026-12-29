@@ -514,7 +514,7 @@ function confirm(
         promptPackageId,
         draftId,
         draftWorkingVersion,
-        draftStorageUri: 'memory://sandbox/lesson-draft.json',
+        draftStorageUri: draft?.storageUri ?? 'memory://sandbox/lesson-draft.json',
         draftHash: draft?.contentHash ?? 'b'.repeat(64),
         ...(draft ? { artifact: draft.artifact } : {}),
       },
