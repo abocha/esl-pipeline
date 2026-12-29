@@ -158,8 +158,8 @@ describe('lesson homework action across schedule views', () => {
     ['past scheduled', {}, ['Complete & add homework']],
     ['past unmanaged', { schedulingSource: 'unmanaged' }, ['Complete & add homework']],
     ['past, charge unset', { plannedCharge: null }, ['Complete & add homework']],
-    ['in progress', { startsAt: running }, ['Prepare homework']],
-    ['future', { startsAt: future }, ['Prepare homework']],
+    ['in progress', { startsAt: running }, ['Add homework']],
+    ['future', { startsAt: future }, ['Add homework']],
     ['no-show', { status: 'no_show' }, []],
     ['cancelled unmanaged', { status: 'canceled', schedulingSource: 'unmanaged' }, []],
     [

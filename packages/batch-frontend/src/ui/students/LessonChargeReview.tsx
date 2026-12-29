@@ -20,10 +20,12 @@ export function lessonHasEnded(lesson: Pick<StudentLessonDto, 'startsAt' | 'dura
   return new Date(lesson.startsAt).getTime() + lesson.durationMinutes * 60_000 <= Date.now();
 }
 
-/** Names the homework step by its effect: only an ended, scheduled lesson is completed by it. */
+/**
+ * Names the homework step by its effect. Before the lesson ends and after it is completed the step
+ * is the same; only an ended, scheduled lesson is also completed by it.
+ */
 export function lessonHomeworkActionLabel(status: StudentLessonDto['status'], ended: boolean) {
-  if (status !== 'scheduled') return 'Add homework';
-  return ended ? 'Complete & add homework' : 'Prepare homework';
+  return status === 'scheduled' && ended ? 'Complete & add homework' : 'Add homework';
 }
 
 /** First-use review never infers a teacher's intent from a legacy billing flag. */

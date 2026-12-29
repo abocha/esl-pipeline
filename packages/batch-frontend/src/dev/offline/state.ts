@@ -36,7 +36,28 @@ export const googleCalendars = [
   { id: GROUP_CALENDAR_ID, summary: 'Group lessons', connectionId: seedId(6, 2) },
   // Shared with the tutor to read, so it can block learner booking but never hold lessons.
   { id: PERSONAL_CALENDAR_ID, summary: 'Personal', connectionId: null },
+  // Listed only when the sandbox plays an account with many calendars.
+  ...[
+    'Family',
+    'Birthdays',
+    'Holidays in Thailand',
+    'Gym and swimming',
+    'Teacher training: autumn cohort, shared planning and observation calendar',
+    'Travel',
+    'Doctor and dentist',
+    'School term dates',
+    'Book club',
+    'Old lessons 2025',
+    'very.long.shared.calendar.address.without.spaces@group.calendar.example.test',
+  ].map((summary, index) => ({
+    id: `offline-extra-${index + 1}`,
+    summary,
+    connectionId: index % 2 ? seedId(6, index + 3) : null,
+  })),
 ];
+/** The calendars this pretend Google account shows: three unless the sandbox panel says otherwise. */
+export const listedCalendars = ({ faults }: OfflineState) =>
+  googleCalendars.slice(0, { one: 1, few: 3, many: undefined }[faults.calendars ?? 'few']);
 export const TUTOR_GOOGLE_EMAIL = 'tutor.calendar@example.test';
 export const googleCalendarName = (id: string | null) =>
   googleCalendars.find((calendar) => calendar.id === id)?.summary ?? null;
@@ -56,6 +77,8 @@ export type OfflineFaults = {
   analysis: 'ok' | 'nothing_new' | 'fail' | 'never';
   /** A file button takes a built-in sample instead of opening the computer's file window. */
   sampleFiles: boolean;
+  /** How many calendars the Google account has. */
+  calendars?: 'one' | 'few' | 'many';
 };
 export type OfflineStudent = {
   id: string;

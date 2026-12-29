@@ -484,14 +484,15 @@ export function AssignmentEntryStep({
             <header className="lesson-source-header">
               <div>
                 <h2>Add lesson source</h2>
-                {completesLesson ? (
-                  <p>
-                    Choosing a source completes the lesson ·{' '}
-                    {lesson.plannedCharge == null
-                      ? 'Review charge first'
-                      : lessonChargeLabel(lesson)}
-                  </p>
-                ) : null}
+                <p>
+                  {completesLesson
+                    ? `Choosing a source completes the lesson · ${
+                        lesson.plannedCharge == null
+                          ? 'Review charge first'
+                          : lessonChargeLabel(lesson)
+                      }`
+                    : 'Choosing a source does not change the lesson status or charge.'}
+                </p>
               </div>
             </header>
             {context.lessonInHeader ? null : (

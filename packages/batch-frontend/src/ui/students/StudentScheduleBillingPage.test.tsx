@@ -1087,7 +1087,7 @@ describe('StudentScheduleBillingPage', () => {
     const complete = panel.getByRole('button', { name: 'Complete' }) as HTMLButtonElement;
     expect(complete.disabled).toBe(true);
     expect(panel.getByText('Available once the lesson starts')).toBeTruthy();
-    fireEvent.click(panel.getByRole('button', { name: 'Prepare homework' }));
+    fireEvent.click(panel.getByRole('button', { name: 'Add homework' }));
     await waitFor(() =>
       expect(navigateMock).toHaveBeenCalledWith('/?studentId=student-alex&lessonId=lesson-1'),
     );

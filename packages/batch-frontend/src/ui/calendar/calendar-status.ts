@@ -91,3 +91,6 @@ export function calendarLessonPath(lessonId: string, studentId: string, studioV2
 
 export const calendarPermissionScope =
   'Google grants access to events across your calendars. ESL Pipeline uses only the calendar you select.';
+
+/** This many calendars are shown at once; more of them get a list of limited height. */
+export const shortCalendarList = 4;

@@ -174,6 +174,19 @@ export function SandboxPanel() {
               </select>
             </label>
             <label>
+              Calendars in the account
+              <select
+                value={state.faults.calendars ?? 'few'}
+                onChange={(event) =>
+                  void setFaults({ calendars: event.target.value as OfflineFaults['calendars'] })
+                }
+              >
+                <option value="one">1</option>
+                <option value="few">3</option>
+                <option value="many">14</option>
+              </select>
+            </label>
+            <label>
               <input
                 type="checkbox"
                 checked={state.faults.loseNextReply}

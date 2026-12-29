@@ -37,6 +37,7 @@ import {
   calendarPermissionScope,
   calendarStateLabel,
   calendarSyncRunning,
+  shortCalendarList,
 } from './calendar-status';
 import { type BookingEdits, LearnerBookingSettings } from './LearnerBookingSettings';
 import './CalendarSettingsPage.css';
@@ -224,25 +225,29 @@ export function CalendarSettingsPage() {
         <legend className={connected ? undefined : 'booking-visually-hidden'}>
           Lesson calendar
         </legend>
-        {calendars.map((calendar) => (
-          <label className="booking-check" key={calendar.id}>
-            <input
-              type="radio"
-              name="lesson-calendar"
-              value={calendar.id}
-              checked={selected === calendar.id}
-              onChange={() => setSelected(calendar.id)}
-              required
-            />
-            <span>
-              {calendar.summary}{' '}
-              <small>
-                {connected && calendar.id === current.calendarId ? 'Current · ' : ''}
-                {timezoneName(calendar.timeZone)}
-              </small>
-            </span>
-          </label>
-        ))}
+        <div
+          className={`calendar-list${calendars.length > shortCalendarList ? ' calendar-list--long' : ''}`}
+        >
+          {calendars.map((calendar) => (
+            <label className="booking-check" key={calendar.id}>
+              <input
+                type="radio"
+                name="lesson-calendar"
+                value={calendar.id}
+                checked={selected === calendar.id}
+                onChange={() => setSelected(calendar.id)}
+                required
+              />
+              <span>
+                {calendar.summary}{' '}
+                <small>
+                  {connected && calendar.id === current.calendarId ? 'Current · ' : ''}
+                  {timezoneName(calendar.timeZone)}
+                </small>
+              </span>
+            </label>
+          ))}
+        </div>
       </fieldset>
       {connected && calendars.every(({ id }) => id === current.calendarId) ? (
         <p className="booking-muted">

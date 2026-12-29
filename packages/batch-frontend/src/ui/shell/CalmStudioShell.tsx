@@ -349,7 +349,7 @@ export function CalmStudioShell({
                 Mock data
               </span>
             ) : null}
-            <span className="calm-shell__rail-email" translate="no">
+            <span className="calm-shell__rail-email" translate="no" title={user.email}>
               {user.email}
             </span>
             <button
