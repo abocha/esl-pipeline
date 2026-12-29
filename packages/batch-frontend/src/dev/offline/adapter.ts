@@ -173,10 +173,11 @@ function follow(
     const session = /^\/assignment-sessions\/([^/]+)\/share$/.exec(path)?.[1];
     const lessonId = session && state.assignmentLessons[session];
     const jobId = (response.data as { job?: { jobId?: string } }).job?.jobId ?? null;
+    const draftId = session && state.assignments[session]?.session.draftId;
     if (lessonId)
       publishHomework(state, lessonId, {
         jobId,
-        assignment: seen.draft,
+        assignment: (draftId && state.drafts[draftId]?.assignment) || seen.draft,
         transcript: seen.transcript,
       });
   }

@@ -1,11 +1,16 @@
 import type { AxiosAdapter, AxiosResponse, InternalAxiosRequestConfig } from 'axios';
 
-import type {
-  AssignmentConfirmedSnapshot,
-  AssignmentSessionDto,
-  ConfirmAssignmentSessionStepRequest,
+import {
+  type AssignmentConfirmedSnapshot,
+  type AssignmentSessionDto,
+  type AssignmentV1,
+  type ConfirmAssignmentSessionStepRequest,
+  EditableAssignmentV1Schema,
+  parseAssignmentV1,
+  serializeAssignmentV1,
 } from '@esl-pipeline/contracts';
 
+import { editorFixture } from '../assignment-editor-fixture';
 import { studentName } from './calendar';
 import { loadOffline, type OfflineState, withOffline, worksheetUrl } from './state';
 import { completeForHomework } from './tutor-api';
@@ -33,6 +38,11 @@ export function bridgeAssignments(base: AxiosAdapter): AxiosAdapter {
       if (path === '/user/jobs' && method === 'get') return jobList(config, response);
       if (path === '/user/assignment-sessions' && method === 'get') return sessionList(response);
       if (path === '/assignment-sessions/confirm-student') return start(config, response);
+      if (path === '/generation/drafts') return generate(response);
+      if (path === '/preview/html' && String(response.data.html).includes('Sandbox preview.')) {
+        const { renderPreview } = await import('./preview');
+        return { ...response, data: { html: renderPreview(body.assignment as AssignmentV1) } };
+      }
       const seen = path.startsWith('/assignment-sessions/') && readSession(response.data);
       if (seen)
         await withOffline((state) => {
@@ -43,7 +53,9 @@ export function bridgeAssignments(base: AxiosAdapter): AxiosAdapter {
       if (!isMissing(error)) throw error;
       const answer = id
         ? await session(config, method, id, action, body)
-        : ((await recording(config, method, path)) ?? (await job(config, method, path)));
+        : ((await recording(config, method, path)) ??
+          (await draft(config, method, path, body)) ??
+          (await job(config, method, path)));
       if (!answer) throw error;
       return answer;
     }
@@ -164,6 +176,66 @@ export function bridgeAssignments(base: AxiosAdapter): AxiosAdapter {
       return { ...response, data: { ...response.data, workingVersion: 2 } };
     }
     return null;
+  }
+
+  /** The older sample draft predates the visual editor, so a new draft uses the editable sample. */
+  async function generate(response: AxiosResponse) {
+    if (EditableAssignmentV1Schema.safeParse(response.data.assignment).success) return response;
+    const draft = await withOffline((state) => {
+      const session = Object.values(state.assignments)
+        .filter((item) => item.adopted && isOpen(item.session))
+        .map((item) => item.session)
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+      const studentId = session?.studentId ?? response.data.studentId;
+      const name = studentName(state, studentId);
+      const sample = editorFixture();
+      const assignment = { ...sample, metadata: { ...sample.metadata, student: name } };
+      const next = {
+        ...response.data,
+        id: `draft-${crypto.randomUUID()}`,
+        studentId,
+        lessonId: session?.lessonId ?? null,
+        assignment,
+        text: serializeAssignmentV1(assignment),
+        validationContext: {
+          studentName: name,
+          inputKind: assignment.input.kind,
+          suppliedUrls: [],
+        },
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+      state.drafts[next.id] = next;
+      return next;
+    });
+    return { ...response, data: structuredClone(draft) };
+  }
+
+  async function draft(
+    config: InternalAxiosRequestConfig,
+    method: string,
+    path: string,
+    body: Record<string, unknown>,
+  ) {
+    const [, id, rest] = /^\/drafts\/([^/]+)(\/materialize)?$/.exec(path) ?? [];
+    const known = id && loadOffline().drafts[id];
+    if (!known) return null;
+    if (rest) {
+      const response = await ask(config, 'post', '/drafts/draft-sandbox/materialize', body);
+      return { ...response, data: { ...response.data, draftId: id } };
+    }
+    const data = await withOffline((state) => {
+      const next = state.drafts[id]!;
+      if (method === 'put') {
+        next.text = String(body.text);
+        next.assignment = parseAssignmentV1(next.text, next.validationContext);
+        next.workingVersion += 1;
+        next.contentHash = String(next.workingVersion).padStart(64, '0');
+        next.updatedAt = new Date().toISOString();
+      }
+      return next;
+    });
+    return { data, status: 200, statusText: '', headers: {}, config };
   }
 
   async function job(config: InternalAxiosRequestConfig, method: string, path: string) {

@@ -1,6 +1,7 @@
 import type {
   AssignmentSessionDto,
   AssignmentV1,
+  AssignmentValidationContext,
   BusinessSettingsDto,
   CalendarOperationDto,
   CalendarSetupRequestDto,
@@ -112,6 +113,16 @@ export type OfflineEffect = {
   summary: string;
   detail?: string;
 };
+/** A generated homework draft: the draft response plus the edits made to it. */
+export type OfflineDraft = {
+  id: string;
+  text: string;
+  assignment: AssignmentV1;
+  validationContext: AssignmentValidationContext;
+  workingVersion: number;
+  contentHash: string;
+  updatedAt: string;
+};
 export type OfflineFile = { type: string; base64: string };
 export type OfflineState = {
   seed: OfflineSeed;
@@ -151,6 +162,7 @@ export type OfflineState = {
   assignmentLessons: Record<string, string>;
   /** Homework sessions as last seen. An adopted one is kept here instead of in the older adapter. */
   assignments: Record<string, { adopted: boolean; session: AssignmentSessionDto }>;
+  drafts: Record<string, OfflineDraft>;
 };
 
 export const emptyHomework: StudentLessonHomeworkDto = {
@@ -285,6 +297,7 @@ function seedState(seed: OfflineSeed): OfflineState {
     journal: [],
     assignmentLessons: {},
     assignments: {},
+    drafts: {},
   };
   if (seed === 'new') return state;
 
@@ -338,7 +351,7 @@ function seedState(seed: OfflineSeed): OfflineState {
       historicalScheduleOrigin: {},
       schedulingSource: 'calendar',
       homework: { ...emptyHomework },
-      createdAt: startsAt < stamp ? startsAt : stamp,
+      createdAt: new Date(Math.min(Date.parse(startsAt), now) - 7 * day).toISOString(),
       updatedAt: startsAt < stamp ? startsAt : stamp,
       eventId: event.id,
       transcript: null,
