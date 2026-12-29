@@ -45,7 +45,7 @@ export function StudentWorkspace() {
       return true;
 
     if (editsRef.current?.busy) {
-      setActionNotice('Wait for the current Learning action to finish before leaving.');
+      setActionNotice('Wait for the current action to finish before leaving.');
       return false;
     }
 
@@ -109,7 +109,10 @@ export function StudentWorkspace() {
         }}
       >
         <h2 id="student-unsaved-title">Keep your changes?</h2>
-        <p>You have unsaved Learning edits. Save them before moving on, or discard them.</p>
+        <p>
+          {editsRef.current?.question ??
+            'You have unsaved Learning edits. Save them before moving on, or discard them.'}
+        </p>
         {saveError && <p role="alert">{saveError}</p>}
         <div className="dialog-actions">
           <button type="button" disabled={saving} onClick={() => decide(false)}>

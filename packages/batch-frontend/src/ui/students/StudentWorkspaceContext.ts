@@ -2,6 +2,8 @@ import { createContext, useContext, useLayoutEffect } from 'react';
 export interface StudentEdits {
   dirty: boolean;
   busy?: boolean;
+  /** Asked before leaving; Learning edits are described when it is absent. */
+  question?: string;
   save?: () => Promise<boolean>;
   discard: () => void;
 }

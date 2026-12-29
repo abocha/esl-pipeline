@@ -1,21 +1,12 @@
-import { ChevronRight, Search } from 'lucide-react';
+import { ChevronRight, Plus, Search } from 'lucide-react';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useMatch, useNavigate, useSearchParams } from 'react-router-dom';
 
-import {
-  createStudentProfile,
-  listStudents,
-  restoreStudentProfile,
-  type StudentProfile,
-} from '../../utils/api';
+import { listStudents, restoreStudentProfile, type StudentProfile } from '../../utils/api';
 import { useStudioV2 } from '../studio-v2/StudioV2Context';
 import { LoadingPlaceholder } from '../system/LoadingPlaceholder';
-import { CreateStudentDialog } from './CreateStudentDialog';
-import {
-  buildCreateStudentPayload,
-  type CreateStudentFormState,
-  INITIAL_CREATE_STUDENT_FORM,
-} from './StudentProfileUi.logic';
+import { ProductButton } from '../system/ProductButton';
+import { CreateStudentDialog, type NewStudentDestination } from './CreateStudentDialog';
 import { useStudentDirectoryRefresh } from './StudentWorkspaceContext';
 import { getStudentInitials } from './studentIdentity';
 
@@ -95,24 +86,12 @@ export const StudentDirectoryPage: React.FC = () => {
 
   const [createOpen, setCreateOpen] = useState(false);
 
-  const [createBusy, setCreateBusy] = useState(false);
-
-  const [createError, setCreateError] = useState<string | null>(null);
-
   const [createSuccess, setCreateSuccess] = useState<string | null>(null);
 
-  const [createStudentForm, setCreateStudentForm] = useState<CreateStudentFormState>(
-    INITIAL_CREATE_STUDENT_FORM,
-  );
+  /** A student just added or found by name, whose row may be outside the visible list. */
+  const revealId = useRef<string | null>(null);
 
   const latestStudentsRequestRef = useRef(0);
-  const mountedRef = useRef(true);
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
 
   const currentPage =
     studentPage?.status === studentStatus &&
@@ -138,16 +117,6 @@ export const StudentDirectoryPage: React.FC = () => {
 
     navigate(`/students?${next}`);
   };
-
-  const updateCreateStudentForm = useCallback<
-    React.Dispatch<React.SetStateAction<CreateStudentFormState>>
-  >((update) => {
-    setCreateStudentForm(update);
-
-    setCreateError(null);
-
-    setCreateSuccess(null);
-  }, []);
 
   const loadStudents = useCallback(async () => {
     const requestId = latestStudentsRequestRef.current + 1;
@@ -217,48 +186,47 @@ export const StudentDirectoryPage: React.FC = () => {
     };
   }, [loadStudents]);
 
-  const handleCreateStudent = useCallback(
-    async (destination: 'learning' | 'billing') => {
-      const built = buildCreateStudentPayload(createStudentForm);
+  const openCreate = async () => {
+    if (!(await confirmLeave())) return;
+    setCreateSuccess(null);
+    setCreateOpen(true);
+  };
 
-      if (!built.payload) {
-        setCreateError(built.validationError ?? 'Unable to create student.');
+  // "Add a student" elsewhere in the app opens the form here directly.
+  const addRequested = params.has('add');
+  useEffect(() => {
+    if (!addRequested) return;
+    const next = new URLSearchParams(paramsRef.current);
+    next.delete('add');
+    setParamsRef.current(next, { replace: true });
+    setCreateOpen(true);
+  }, [addRequested]);
 
-        setCreateSuccess(null);
-
-        return;
-      }
-
-      setCreateBusy(true);
-
-      setCreateError(null);
-
-      setCreateSuccess(null);
-
-      try {
-        const created = await createStudentProfile(built.payload);
-
-        if (!mountedRef.current) return;
-        setCreateSuccess(`Created ${created.student}.`);
-
-        setCreateStudentForm(INITIAL_CREATE_STUDENT_FORM);
-
-        setCreateOpen(false);
-
-        navigate(`/students/${encodeURIComponent(created.id)}/${destination}`);
-
-        // The directory stays mounted beside the new student, so it must learn about them too.
-        void refreshCurrentPageRef.current();
-      } catch (error) {
-        const message = error instanceof Error ? error.message : 'Unable to create student.';
-
-        setCreateError(message);
-      } finally {
-        setCreateBusy(false);
-      }
-    },
-    [createStudentForm, navigate],
-  );
+  const openStudent = (
+    student: StudentProfile,
+    destination: NewStudentDestination,
+    added: boolean,
+  ) => {
+    setCreateOpen(false);
+    if (added) setCreateSuccess(`Added ${student.student}.`);
+    // Shown at once; the reload below replaces the page with the server's own.
+    setStudentPage((page) =>
+      page?.status === 'active' &&
+      !page.search &&
+      page.total === page.items.length &&
+      page.items.every(({ id }) => id !== student.id)
+        ? {
+            ...page,
+            items: [...page.items, student].sort((a, b) => a.student.localeCompare(b.student)),
+            total: page.total + 1,
+          }
+        : page,
+    );
+    revealId.current = student.id;
+    navigate(`/students/${encodeURIComponent(student.id)}/${destination}`);
+    // The directory stays mounted beside the new student, so it must learn about them too.
+    void refreshCurrentPageRef.current();
+  };
 
   const handleRestoreStudent = useCallback(async (student: StudentProfile) => {
     setBusyStudentId(student.id);
@@ -278,10 +246,13 @@ export const StudentDirectoryPage: React.FC = () => {
     }
   }, []);
 
+  const noStudents =
+    currentPage?.total === 0 && !studentsError && studentStatus === 'active' && !search;
+
   const emptyMessage = search
     ? `No students match “${search}”. Try another name or clear the search.`
     : studentStatus === 'active'
-      ? 'No students yet. Create the first learner to begin.'
+      ? 'No students yet.'
       : 'No archived students.';
 
   return (
@@ -296,29 +267,31 @@ export const StudentDirectoryPage: React.FC = () => {
             <span className="student-v2-roster-count"> {currentPage.total}</span>
           )}
         </h1>
-        <CreateStudentDialog
-          isOpen={createOpen}
-          isBusy={createBusy}
-          error={createError}
-          success={createSuccess}
-          createStudentForm={createStudentForm}
-          onToggleOpen={async () => {
-            if (!(await confirmLeave())) return;
-            setCreateStudentForm(INITIAL_CREATE_STUDENT_FORM);
-            setCreateOpen(true);
-            setCreateError(null);
-            setCreateSuccess(null);
-          }}
-          onCancel={() => {
-            if (!createBusy) {
-              setCreateOpen(false);
-              setCreateError(null);
-            }
-          }}
-          onSubmit={(destination) => void handleCreateStudent(destination)}
-          setCreateStudentForm={updateCreateStudentForm}
-        />
+        <ProductButton
+          type="button"
+          variant="secondary"
+          className="roster-add"
+          aria-label="Add student"
+          icon={<Plus />}
+          onClick={() => void openCreate()}
+        >
+          Add
+        </ProductButton>
+        {createSuccess && (
+          <span role="status" className="student-workspace-sr-only">
+            {createSuccess}
+          </span>
+        )}
       </header>
+      {createOpen && (
+        <CreateStudentDialog
+          onClose={(recheck) => {
+            setCreateOpen(false);
+            if (recheck) void loadStudents();
+          }}
+          onReady={openStudent}
+        />
+      )}
       <label className="roster-search">
         <Search size={19} aria-hidden="true" />
         <input
@@ -375,10 +348,25 @@ export const StudentDirectoryPage: React.FC = () => {
             {emptyMessage}
           </p>
         )}
+        {noStudents && (
+          <ProductButton
+            type="button"
+            className="roster-first"
+            icon={<Plus />}
+            onClick={() => void openCreate()}
+          >
+            Add your first student
+          </ProductButton>
+        )}
         {students.map((student) => (
           <div
             className={`roster-row${selectedId === student.id ? ' selected' : ''}`}
             key={student.id}
+            ref={(row) => {
+              if (!row || revealId.current !== student.id) return;
+              revealId.current = null;
+              row.scrollIntoView?.({ block: 'nearest' });
+            }}
           >
             {student.archivedAt ? (
               <div className="roster-archived">

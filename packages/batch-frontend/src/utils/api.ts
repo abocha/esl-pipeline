@@ -159,8 +159,7 @@ export type PronunciationChunkTtsProviderId = ContractPronunciationChunkTtsProvi
 export type AssignmentValidationResponse = ContractAssignmentValidationResponse;
 export type GenerateDraftRequest = ContractGenerateDraftRequest;
 export type RecordingSourceAcquisitionResult =
-  | RecordingListItem
-  | { outcome: 'existing_assignment_resumed'; session: AssignmentSession };
+  RecordingListItem | { outcome: 'existing_assignment_resumed'; session: AssignmentSession };
 
 export class AssignmentSessionConflictApiError extends Error {
   constructor(public readonly latestSession: AssignmentSession) {
@@ -833,17 +832,10 @@ export interface StudentMemorySnapshotListResponse {
 }
 
 export type StudentProfileCandidateStatus =
-  | 'pending_review'
-  | 'approved'
-  | 'rejected'
-  | 'promoted'
-  | 'superseded';
+  'pending_review' | 'approved' | 'rejected' | 'promoted' | 'superseded';
 
 export type StudentProfileCandidateReviewState =
-  | 'unreviewed'
-  | 'deferred'
-  | 'approved'
-  | 'rejected';
+  'unreviewed' | 'deferred' | 'approved' | 'rejected';
 
 export interface StudentProfileCandidateEvidence extends FactEvidence {
   sourceKind?: string | null;
@@ -2195,9 +2187,14 @@ export async function createStudentProfile(payload: StudentProfileInput): Promis
   } catch (error: unknown) {
     const axiosError = toAxiosError(error);
     if (axiosError && isAuthError(axiosError)) {
-      throw new Error('Authentication required. Please login to create students.');
+      throw new Error('Authentication required. Please login to create students.', {
+        cause: error,
+      });
     }
-    throw new Error(axiosError ? handleApiError(axiosError) : formatUnknownError(error));
+    // The caller tells a refused name from an answer that never came.
+    throw new Error(axiosError ? handleApiError(axiosError) : formatUnknownError(error), {
+      cause: error,
+    });
   }
 }
 

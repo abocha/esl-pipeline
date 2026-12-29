@@ -156,7 +156,7 @@ export function useScheduleStudent(active: boolean): {
             ))}
           </ul>
         )}
-        {students?.length === 0 ? <Link to="/students">Add a student</Link> : null}
+        {students?.length === 0 ? <Link to="/students?add=1">Add a student</Link> : null}
         {students?.length && !matches?.length ? <p>No students match.</p> : null}
       </section>
     ),
