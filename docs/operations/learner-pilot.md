@@ -153,7 +153,9 @@ request a single-use Start link. Starting the bot records the responding private
 chat as a pending destination, without enabling notifications. The same signed-in browser
 session must confirm the displayed account before it receives learner content. The bot
 only returns a generic prompt to finish in the portal. A new link replaces the old one;
-links expire after ten minutes. Disconnecting invalidates pending links.
+links expire after ten minutes. Disconnecting invalidates pending links. The batch worker removes
+expired links within about 30 seconds, including the name and chat identifier of an account that
+was never confirmed. While no worker runs, they stay until it restarts or another cleanup runs.
 
 Deploy the code and verify the closed learner pilot before configuring inbound Telegram.
 Set both `STUDENT_TELEGRAM_BOT_USERNAME` (verified against Bot API getMe by the operator)

@@ -116,6 +116,18 @@ export async function createSession(db: PoolClient, id: string, token: string) {
   );
 }
 
+// An expired link can no longer be claimed, read or confirmed. Remove the name and chat it holds.
+// A row in use by a portal request is left for the next sweep.
+export async function deleteExpiredPairings() {
+  await calendarTransaction((db) =>
+    db.query(
+      `DELETE FROM student_portal_telegram_pairings WHERE enrollment_id IN
+       (SELECT enrollment_id FROM student_portal_telegram_pairings WHERE expires_at<=now()
+        FOR UPDATE SKIP LOCKED)`,
+    ),
+  );
+}
+
 export const enrollmentChange = z.discriminatedUnion('action', [
   z
     .object({

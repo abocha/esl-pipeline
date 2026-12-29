@@ -7,6 +7,7 @@ import cookie from '@fastify/cookie';
 import Fastify from 'fastify';
 import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { deleteExpiredPairings } from '../src/domain/portal-access.js';
 import { portalStore, portalToken } from '../src/domain/student-portal-store.js';
 import { closePgPool, withPgClient } from '../src/infrastructure/db.js';
 import { closeRedisClient, createRedisClient } from '../src/infrastructure/redis.js';
@@ -79,13 +80,12 @@ const visitor =
     });
 const pass = (ms: number) => vi.setSystemTime(Date.now() + ms);
 
-it('lets two learners on one address wait for the bot while a third signs in', async () => {
+async function seedLearners(peer: string) {
   const directory = await mkdtemp(join(tmpdir(), 'pairing-'));
   const pair = await seedPortalPair(directory).finally(() =>
     rm(directory, { recursive: true, force: true }),
   );
-  const peer = address();
-  const learners = await Promise.all(
+  return Promise.all(
     pair.map(async ({ identity, student }) => {
       const token = portalToken();
       await portalStore.startSession(identity, token);
@@ -95,9 +95,43 @@ it('lets two learners on one address wait for the bot while a third signs in', a
           randomUUID(),
         ]),
       );
-      return { request: visitor(peer, token), chat: randomInt(1, 2 ** 40), proof: '' };
+      return { student, request: visitor(peer, token), chat: randomInt(1, 2 ** 40), proof: '' };
     }),
   );
+}
+type Learner = Awaited<ReturnType<typeof seedLearners>>[number];
+async function issueLink(learner: Learner) {
+  const issued = await learner.request('POST', pairing);
+  expect(issued.statusCode).toBe(200);
+  learner.proof = new URL(issued.json().url).searchParams.get('start')!;
+}
+async function startBot({ chat, proof }: Learner) {
+  const started = await app.inject({
+    method: 'POST',
+    url: '/student/telegram/webhook',
+    headers: { host, 'x-telegram-bot-api-secret-token': secret },
+    payload: {
+      message: {
+        text: '/start ' + proof,
+        from: { id: chat, first_name: 'Fixture', is_bot: false },
+        chat: { id: chat, type: 'private' },
+      },
+    },
+  });
+  expect(started.statusCode).toBe(204);
+}
+async function confirmBot({ request }: Learner) {
+  const candidate = (await request('GET', pairing)).json();
+  expect(candidate.state).toBe('confirm');
+  expect(
+    (await request('POST', pairing + '/confirm', { pairing: candidate.pairing })).statusCode,
+  ).toBe(204);
+  expect((await request('GET', 'account')).json().messages).toBe(true);
+}
+
+it('lets two learners on one address wait for the bot while a third signs in', async () => {
+  const peer = address();
+  const learners = await seedLearners(peer);
   const guest = visitor(peer);
   for (const learner of learners) {
     // Opening the page, signing in and reaching Settings all count before pairing begins.
@@ -105,9 +139,7 @@ it('lets two learners on one address wait for the bot while a third signs in', a
       expect((await guest('GET', path)).statusCode).toBeLessThan(400);
     expect((await learner.request('GET', 'home')).statusCode).toBe(200);
     expect((await learner.request('GET', 'account')).statusCode).toBe(200);
-    const issued = await learner.request('POST', pairing);
-    expect(issued.statusCode).toBe(200);
-    learner.proof = new URL(issued.json().url).searchParams.get('start')!;
+    await issueLink(learner);
   }
 
   // Two minutes at the portal's three-second interval, 40 checks a minute from this address.
@@ -123,26 +155,9 @@ it('lets two learners on one address wait for the bot while a third signs in', a
   }
   expect(signIns).toEqual([302, 302, 302, 302]);
 
-  for (const { request, chat, proof } of learners) {
-    const started = await app.inject({
-      method: 'POST',
-      url: '/student/telegram/webhook',
-      headers: { host, 'x-telegram-bot-api-secret-token': secret },
-      payload: {
-        message: {
-          text: '/start ' + proof,
-          from: { id: chat, first_name: 'Fixture', is_bot: false },
-          chat: { id: chat, type: 'private' },
-        },
-      },
-    });
-    expect(started.statusCode).toBe(204);
-    const candidate = (await request('GET', pairing)).json();
-    expect(candidate.state).toBe('confirm');
-    expect(
-      (await request('POST', pairing + '/confirm', { pairing: candidate.pairing })).statusCode,
-    ).toBe(204);
-    expect((await request('GET', 'account')).json().messages).toBe(true);
+  for (const learner of learners) {
+    await startBot(learner);
+    await confirmBot(learner);
   }
 });
 
@@ -184,4 +199,72 @@ it('keeps sign-in, link issue, confirmation and code limits, and bounds the stat
   expect(await allowed(pairing, { method: 'GET', tries: 100 }, shared)).toBe(80);
   expect(await allowed('auth/google', { method: 'GET', tries: 20 }, shared)).toBe(10);
   expect((await shared('GET', 'home')).statusCode).toBe(401);
+});
+
+it('tells a limited visitor in whole seconds when the next request will be accepted', async () => {
+  const guest = visitor(address());
+  const signIn = () => guest('GET', 'auth/google');
+  const limited = async () => {
+    const response = await signIn();
+    expect(response.statusCode).toBe(429);
+    return response.headers['retry-after'];
+  };
+  for (let i = 0; i < 10; i++) expect((await signIn()).statusCode).toBe(302);
+  expect(await limited()).toBe('5');
+  pass(1500);
+  expect(await limited()).toBe('4');
+  pass(4000);
+  expect((await signIn()).statusCode).toBe(302);
+
+  // The minute limit: 30 requests over 29 seconds leave 31 until the first one expires.
+  const steady = visitor(address());
+  for (let i = 0; i < 30; i++) {
+    if (i) pass(1000);
+    expect((await steady('GET', 'auth/google')).statusCode).toBe(302);
+  }
+  const blocked = await steady('GET', 'auth/google');
+  expect([blocked.statusCode, blocked.headers['retry-after']]).toEqual([429, '31']);
+  pass(30000);
+  expect((await steady('GET', 'auth/google')).statusCode).toBe(429);
+  pass(1000);
+  expect((await steady('GET', 'auth/google')).statusCode).toBe(302);
+});
+
+it('removes an unconfirmed Telegram account after its link expires and keeps live and confirmed ones', async () => {
+  const [abandoned, waiting] = await seedLearners(address());
+  const [confirmed] = await seedLearners(address());
+  if (!abandoned || !waiting || !confirmed) throw new Error('Fixture learners were not seeded');
+  for (const learner of [abandoned, waiting, confirmed]) {
+    await issueLink(learner);
+    await startBot(learner);
+  }
+  await confirmBot(confirmed);
+  const stored = async ({ student }: Learner) =>
+    (
+      await withPgClient((db) =>
+        db.query(
+          `SELECT p.chat_id AS pending,e.telegram_chat_id AS confirmed
+           FROM student_portal_enrollments e LEFT JOIN student_portal_telegram_pairings p
+             ON p.enrollment_id=e.id WHERE e.student_id=$1`,
+          [student],
+        ),
+      )
+    ).rows[0];
+  await withPgClient((db) =>
+    db.query(
+      `UPDATE student_portal_telegram_pairings p SET expires_at=now()
+       FROM student_portal_enrollments e WHERE e.id=p.enrollment_id AND e.student_id=$1`,
+      [abandoned.student],
+    ),
+  );
+  expect((await stored(abandoned)).pending).toBe(String(abandoned.chat));
+  await deleteExpiredPairings();
+  expect(await stored(abandoned)).toEqual({ pending: null, confirmed: null });
+  expect((await stored(waiting)).pending).toBe(String(waiting.chat));
+  expect(await stored(confirmed)).toEqual({ pending: null, confirmed: String(confirmed.chat) });
+
+  await confirmBot(waiting);
+  await issueLink(abandoned);
+  await startBot(abandoned);
+  await confirmBot(abandoned);
 });

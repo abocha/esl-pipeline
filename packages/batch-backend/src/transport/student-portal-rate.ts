@@ -38,9 +38,10 @@ export function portalLimits(): preHandlerHookHandler {
     if (redis.status !== 'ready') return reply.code(503).send({ error: 'temporarily_unavailable' });
     const bucket = portalBucket(request.routeOptions.url ?? '', request.method);
     const result = await buckets[bucket].checkRateLimit(portalTokenHash(peer));
+    // The limiter reports milliseconds; the header is in whole seconds.
     if (!result.allowed)
       return reply
-        .header('Retry-After', result.retryAfter ?? 60)
+        .header('Retry-After', Math.ceil((result.retryAfter ?? 60000) / 1000))
         .code(429)
         .send({ error: 'rate_limited' });
   };

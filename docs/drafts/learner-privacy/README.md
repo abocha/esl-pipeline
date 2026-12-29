@@ -36,6 +36,7 @@ No other live text changed. The draft notice, `noindex`, title prefix and empty 
 | Email code through Resend; session length; settings       | [`student-account-routes.ts`](../../../packages/batch-backend/src/transport/student-account-routes.ts)      |
 | Telegram sign-in scope                                    | [`student-telegram.ts`](../../../packages/batch-backend/src/infrastructure/student-telegram.ts)             |
 | Bot chat identifier; name deleted on confirmation         | [`student-telegram-pairing.ts`](../../../packages/batch-backend/src/transport/student-telegram-pairing.ts)  |
+| Unconfirmed name and chat identifier deleted after expiry | [`worker-runner.ts`](../../../packages/batch-backend/src/transport/worker-runner.ts)                        |
 | Homework message, stored hash and status, expiry          | [`homework-email.ts`](../../../packages/batch-backend/src/domain/homework-email.ts)                         |
 | Booking message, stored hash and status, expiry           | [`portal-notices.ts`](../../../packages/batch-backend/src/application/portal-notices.ts)                    |
 | Booking event title, no invitation                        | [`portal-booking.ts`](../../../packages/batch-backend/src/application/portal-booking.ts)                    |
