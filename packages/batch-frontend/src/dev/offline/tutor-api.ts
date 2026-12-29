@@ -733,6 +733,7 @@ function calendarRoute(
       issues: { items: [], hasMore: false },
     });
   }
+  if (state.faults.bookingDisabled && action.startsWith('learner-booking')) return notFound;
   if (action === 'learner-booking') {
     if (method === 'post') {
       if (
@@ -928,6 +929,9 @@ function portalAccess(
     } else if (body.action === 'revoke') {
       state.enrollments = state.enrollments.filter((item) => item !== enrollment);
       if (state.session?.enrollmentId === enrollment.id) state.session = null;
+      if (state.signInCode?.email === enrollment.email) state.signInCode = null;
+    } else if (state.faults.bookingDisabled) {
+      return refuse(409, 'access_not_changed', 'Access not changed.');
     } else enrollment.booking = body.enabled === true;
   }
   const enrollment = current();
@@ -940,7 +944,7 @@ function portalAccess(
           booking: enrollment.booking,
         }
       : null,
-    bookingAvailable: true,
+    bookingAvailable: !state.faults.bookingDisabled,
   });
 }
 
@@ -1070,7 +1074,8 @@ export async function answerTutor(
     return ok(studentDto(student));
   }
   if (rest === '/portal-access') return portalAccess(state, studentId, request);
-  if (rest === '/portal-booking') return bookingReviews(state, studentId, request);
+  if (rest === '/portal-booking')
+    return state.faults.bookingDisabled ? notFound : bookingReviews(state, studentId, request);
   if (/^\/materials(\/|$)/.test(rest)) return materials(state, studentId, request);
   if (reading && rest === '/activity') return ok(activity(state, studentId, query));
   if (reading && rest === '/surfaces/schedule-billing')

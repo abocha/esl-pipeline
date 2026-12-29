@@ -1,6 +1,6 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 
 import { StudentAccess } from './StudentAccess';
 
@@ -9,6 +9,8 @@ vi.mock('../../utils/api-client', () => ({
   default: api,
   buildApiProxyPath: (s: string) => '/api' + s,
 }));
+beforeEach(() => vi.resetAllMocks());
+
 it('requires a reviewed address and an explicit revoke of the current grant', async () => {
   const user = userEvent.setup();
   const empty = { data: { enrollment: null, bookingAvailable: false } };
@@ -39,4 +41,28 @@ it('requires a reviewed address and an explicit revoke of the current grant', as
     id: 'enrollment',
   });
   await screen.findByText('No access');
+});
+
+it('checks workspace setup only after explicit booking permission without saving rules', async () => {
+  const user = userEvent.setup();
+  const enrollment = { id: 'grant', email: 'anna@example.test', verified: true, booking: false };
+  const policy = '/api/workspaces/w/calendar/learner-booking';
+  api.get.mockImplementation(async (path: string) => {
+    if (path === policy) return { data: { connectionId: null } };
+    if (path.endsWith('/portal-booking')) return { data: { reviews: [], timezone: 'UTC' } };
+    return { data: { enrollment, bookingAvailable: true } };
+  });
+  api.post.mockResolvedValue({
+    data: { enrollment: { ...enrollment, booking: true }, bookingAvailable: true },
+  });
+  render(<StudentAccess studentId="a" workspaceId="w" />);
+  await user.click(await screen.findByText(/Learner portal/));
+  expect(api.get).not.toHaveBeenCalledWith(policy, expect.anything());
+  await user.click(screen.getByRole('checkbox'));
+  await waitFor(() => expect(api.get).toHaveBeenCalledWith(policy, expect.anything()));
+  expect(api.post).toHaveBeenCalledExactlyOnceWith('/api/students/a/portal-access', {
+    action: 'booking',
+    id: 'grant',
+    enabled: true,
+  });
 });

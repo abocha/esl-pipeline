@@ -314,6 +314,29 @@ describe('offline sandbox', () => {
     });
   });
 
+  it('keeps portal access separate from workspace and student booking eligibility', async () => {
+    const tutor = openTutor();
+    const student = '/students/student-alex';
+    const access = student + '/portal-access';
+    const { enrollment } = await ask(tutor, 'get', access);
+    await withOffline((state) => {
+      state.faults.bookingDisabled = true;
+    });
+    expect((await ask(tutor, 'get', access)).bookingAvailable).toBe(false);
+    await expect(
+      ask(tutor, 'post', access, { action: 'booking', id: enrollment.id, enabled: false }),
+    ).rejects.toMatchObject({ response: { status: 409 } });
+    expect((await learner('booking')).status).toBe(404);
+    expect((await learner('home')).status).toBe(200);
+    await withOffline((state) => {
+      state.faults.bookingDisabled = false;
+    });
+    await ask(tutor, 'post', student + '/archive', {});
+    expect((await learner('booking')).status).toBe(404);
+    await ask(tutor, 'post', student + '/restore', {});
+    expect((await learner('booking')).status).toBe(200);
+  });
+
   it('restores an added learner and closes the portal when access is revoked', async () => {
     const student = await ask(openTutor(), 'post', '/students', { student: 'Daria' });
     const access = await ask(openTutor(), 'post', `/students/${student.id}/portal-access`, {
@@ -330,11 +353,19 @@ describe('offline sandbox', () => {
     // A new adapter is what a page reload gives the tutor app.
     const surface = await ask(openTutor(), 'get', `/students/${student.id}/surfaces/overview`);
     expect(surface.scheduleBilling.studentId).toBe(student.id);
+    const email = 'daria@example.test';
+    await learner('auth/email/request', { email });
+    const pending = loadOffline().signInCode!;
     await ask(openTutor(), 'post', `/students/${student.id}/portal-access`, {
       action: 'revoke',
       id: access.enrollment.id,
     });
     expect((await learner('home')).status).toBe(401);
+    await ask(openTutor(), 'post', `/students/${student.id}/portal-access`, {
+      action: 'grant',
+      email,
+    });
+    expect((await learner('auth/email/verify', { email, code: pending.code })).status).toBe(401);
   });
 
   it('sends nothing to another site or to an unknown backend route', async () => {

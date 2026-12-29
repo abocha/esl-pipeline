@@ -387,7 +387,7 @@ export const StudentOverviewPage: React.FC = () => {
   const { student, studentId, studentLoading, studentError } = useStudentAreaContext();
   const [overviewData, setOverviewData] = useState<OverviewData>(EMPTY_OVERVIEW_DATA);
   const workspaceTimezone = useWorkspaceTimezone();
-  const { reconcileTimezone } = useWorkspaceSettings();
+  const { reconcileTimezone, settings } = useWorkspaceSettings();
   const formatDateTime = (value?: string | null) =>
     formatTutorTime(value, workspaceTimezone, {
       month: 'short',
@@ -515,6 +515,14 @@ export const StudentOverviewPage: React.FC = () => {
     { month: 'short', day: 'numeric' },
   );
 
+  const portalAccess = (
+    <StudentAccess
+      key={studentId}
+      studentId={studentId}
+      workspaceId={settings?.workspaceId}
+      archived={Boolean(student?.archivedAt)}
+    />
+  );
   if (studioV2) {
     const memoryUnavailable = getMemoryUnavailableNotice(renderedOverviewData.memory);
     const nextLesson = scheduleBilling?.nextLesson;
@@ -534,7 +542,7 @@ export const StudentOverviewPage: React.FC = () => {
           </Link>
         </header>
         {(studentError || overviewError) && <p role="alert">{studentError ?? overviewError}</p>}
-        <StudentAccess studentId={studentId} key={studentId} />
+        {portalAccess}
         <div className="student-v2-overview-composition">
           <section className="student-v2-overview-story" aria-label="Learner profile">
             <h3>What we are working toward</h3>
@@ -677,7 +685,7 @@ export const StudentOverviewPage: React.FC = () => {
           </p>
         ) : null}
 
-        <StudentAccess studentId={studentId} key={studentId} />
+        {portalAccess}
         <div className="student-overview-control-row">
           <article
             className="student-overview-status-panel"

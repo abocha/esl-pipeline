@@ -1,5 +1,14 @@
 import type { CalendarSchedulingStatusDto } from '@esl-pipeline/contracts';
 
+import type { Policy } from './LearnerBookingSettings';
+
+export function hasBookingHours(rules: Policy['rules'], today: string) {
+  return (
+    rules.weekly.length > 0 ||
+    rules.overrides.some((row) => row.date >= today && row.ranges.length > 0)
+  );
+}
+
 export const calendarErrorMessage = (error: unknown) =>
   error instanceof Error ? error.message : 'Calendar action failed. Try again.';
 
@@ -90,7 +99,7 @@ export function calendarLessonPath(lessonId: string, studentId: string, studioV2
 }
 
 export const calendarPermissionScope =
-  'Google grants access to events across your calendars. ESL Pipeline uses only the calendar you select.';
+  'Google grants access to events across your calendars. ESL Pipeline writes only to the lesson calendar. Other calendars you select block busy times.';
 
 /** This many calendars are shown at once; more of them get a list of limited height. */
 export const shortCalendarList = 4;

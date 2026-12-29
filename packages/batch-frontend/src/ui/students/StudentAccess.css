@@ -20,7 +20,18 @@
   margin-left: 0.7rem;
   font-size: 0.9rem;
 }
+.sa-access .sa-address {
+  user-select: all;
+}
+.sa-access small a {
+  display: inline-block;
+}
+.sa-access .sa-address,
+.sa-access .sa-row strong {
+  overflow-wrap: anywhere;
+}
 .sa-access .sa-row {
+  min-width: 0;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -45,7 +56,7 @@
   font-weight: 500;
   max-width: 100%;
 }
-.sa-access input:not([type="checkbox"]),
+.sa-access input:not([type='checkbox']),
 .sa-access select {
   display: block;
   font: inherit;
@@ -66,7 +77,7 @@
   border-radius: 0.55rem;
   background: transparent;
 }
-.sa-access button[type="submit"] {
+.sa-access button[type='submit'] {
   color: white;
   background: #185953;
   border-color: #185953;

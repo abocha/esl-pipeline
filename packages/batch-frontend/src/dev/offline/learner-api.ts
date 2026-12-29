@@ -276,7 +276,13 @@ export function answerLearner(
   const { studentId } = enrollment;
   if (reading && path === '/home') return ok(home(state, studentId));
   if (path === '/booking') {
-    if (!enrollment.booking || !state.booking.version || !state.calendar.connectionId)
+    if (
+      state.faults.bookingDisabled ||
+      !enrollment.booking ||
+      !state.booking.version ||
+      !state.calendar.connectionId ||
+      !state.students.some((student) => student.id === studentId && !student.archivedAt)
+    )
       return refuse(404, 'not_available');
     return reading
       ? bookingView(state, studentId, query.get('move'))

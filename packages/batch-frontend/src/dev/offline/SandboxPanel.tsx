@@ -85,7 +85,10 @@ export function SandboxPanel() {
     });
   const openPortal = async (enrollmentId: string) => {
     await withOffline((next) => {
-      signIn(next, next.enrollments.find((item) => item.id === enrollmentId)!);
+      signIn(
+        next,
+        next.enrollments.find((item) => item.id === enrollmentId)!,
+      );
     });
     window.location.assign('/portal');
   };
@@ -185,6 +188,14 @@ export function SandboxPanel() {
                 <option value="few">3</option>
                 <option value="many">14</option>
               </select>
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={state.faults.bookingDisabled ?? false}
+                onChange={(event) => void setFaults({ bookingDisabled: event.target.checked })}
+              />
+              Disable learner booking (reload to see changes)
             </label>
             <label>
               <input

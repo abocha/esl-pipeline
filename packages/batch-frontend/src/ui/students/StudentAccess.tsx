@@ -1,6 +1,11 @@
 import { useEffect, useState } from 'react';
 
+import { isFrontendSandboxEnabled } from '../../dev/frontend-sandbox';
 import apiClient, { buildApiProxyPath } from '../../utils/api-client';
+import { dateInputInTimezone } from '../../utils/scheduling-time';
+import { hasBookingHours } from '../calendar/calendar-status';
+import type { Policy } from '../calendar/LearnerBookingSettings';
+import { useStudioV2 } from '../studio-v2/StudioV2Context';
 import './StudentAccess.css';
 
 type Access = {
@@ -12,7 +17,20 @@ type Reviews = {
   timezone: string;
   reviews: { id: string; action: string; startsAt: string | null; originalStart: string }[];
 };
-export function StudentAccess({ studentId }: { studentId: string }) {
+export function StudentAccess({
+  studentId,
+  workspaceId,
+  archived,
+}: {
+  studentId: string;
+  workspaceId?: string;
+  archived?: boolean;
+}) {
+  const studio = useStudioV2();
+  const [open, setOpen] = useState(false);
+  const portal = isFrontendSandboxEnabled()
+    ? new URL('/portal', window.location.origin).href
+    : 'https://learner.eslpipeline.com/portal';
   const path = buildApiProxyPath('/students/' + encodeURIComponent(studentId) + '/portal-access');
   const [access, set] = useState<Access>(),
     [email, setEmail] = useState(''),
@@ -44,8 +62,15 @@ export function StudentAccess({ studentId }: { studentId: string }) {
       set((await apiClient.post<Access>(path, body)).data);
       setConfirm(false);
       setEmail('');
-    } catch {
-      fail('Access has not been confirmed. Refresh the page before trying again.');
+    } catch (error) {
+      const status = (error as { response?: { status?: number } }).response?.status;
+      fail(
+        status === 400
+          ? 'Check the sign-in email and try again.'
+          : status === 409 && !access?.enrollment
+            ? 'Access unchanged. Check the approved address and refresh to see current access.'
+            : 'Access has not been confirmed. Refresh the page before trying again.',
+      );
     } finally {
       working(false);
     }
@@ -54,11 +79,14 @@ export function StudentAccess({ studentId }: { studentId: string }) {
   const e = access.enrollment;
   return (
     <div className="sa-access">
-      <details>
+      <details onToggle={(event) => setOpen(event.currentTarget.open)}>
         <summary>
           Learner portal{' '}
           <span>
             {e ? (e.verified ? 'Active · verified' : 'Active · not yet verified') : 'No access'}
+            {e &&
+              access.bookingAvailable &&
+              (e.booking ? ' · Booking permission on' : ' · Booking permission off')}
           </span>
         </summary>
         <div className="sa-body">
@@ -86,19 +114,42 @@ export function StudentAccess({ studentId }: { studentId: string }) {
                   </button>
                 )}
               </div>
-              <small>Previously shared worksheet links stay available.</small>
-              {access.bookingAvailable && (
-                <label>
-                  <input
-                    type="checkbox"
-                    disabled={busy}
-                    checked={e.booking}
-                    onChange={(ev) =>
-                      void save({ action: 'booking', id: e.id, enabled: ev.target.checked })
-                    }
-                  />{' '}
-                  Allow this learner to book and change lessons
-                </label>
+              {confirm ? (
+                <small>Previously shared worksheet links stay available.</small>
+              ) : (
+                <small>
+                  Share <span className="sa-address">{portal}</span> with the learner. Ask them to
+                  sign in with the email above. No invitation is sent.
+                </small>
+              )}
+              {confirm ? null : access.bookingAvailable ? (
+                <>
+                  <label>
+                    <input
+                      type="checkbox"
+                      disabled={busy}
+                      checked={e.booking}
+                      onChange={(ev) =>
+                        void save({ action: 'booking', id: e.id, enabled: ev.target.checked })
+                      }
+                    />{' '}
+                    Allow this learner to book and change lessons
+                  </label>
+                  <small>
+                    {archived ? (
+                      'Restore this student before they can book.'
+                    ) : open && e.booking && workspaceId ? (
+                      <BookingSetup key={workspaceId} workspaceId={workspaceId} />
+                    ) : (
+                      'Booking requires a connected lesson calendar and saved hours.'
+                    )}{' '}
+                    <a href={studio ? '/business/calendar' : '/business/schedule'}>
+                      {studio ? 'Calendar & booking' : 'My Schedule'}
+                    </a>
+                  </small>
+                </>
+              ) : (
+                <small>Learner booking is unavailable for this workspace.</small>
               )}
             </>
           ) : (
@@ -146,6 +197,34 @@ export function StudentAccess({ studentId }: { studentId: string }) {
   );
 }
 
+function BookingSetup({ workspaceId }: { workspaceId: string }) {
+  const [message, setMessage] = useState('Checking booking settings…');
+  useEffect(() => {
+    const controller = new AbortController();
+    const path = buildApiProxyPath(
+      `/workspaces/${encodeURIComponent(workspaceId)}/calendar/learner-booking`,
+    );
+    apiClient
+      .get<Policy>(path, { signal: controller.signal })
+      .then(({ data }) => {
+        if (controller.signal.aborted) return;
+        if (!data.connectionId) setMessage('Connect Google and select a lesson calendar.');
+        else if (data.conflictSelectionNeedsReview && data.conflictIds.length)
+          setMessage('Review the calendars that block booking and save again.');
+        else if (!data.version)
+          setMessage('Add weekly hours or open a specific date and save booking settings.');
+        else if (!hasBookingHours(data.rules, dateInputInTimezone(new Date(), data.timezone)))
+          setMessage('No open hours. Add weekly hours or open a specific date.');
+        else setMessage('Lesson calendar connected and hours saved.');
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setMessage('Could not check booking settings.');
+      });
+    return () => controller.abort();
+  }, [workspaceId]);
+  return <span role="status">{message}</span>;
+}
+
 function BookingReviews({ path }: { path: string }) {
   const [data, set] = useState<Reviews>();
   const [error, fail] = useState('');
@@ -186,17 +265,19 @@ function BookingReviews({ path }: { path: string }) {
         <section className="sa-review" key={item.id}>
           <strong>
             Late {item.action === 'move' ? 'move request' : 'cancellation request'} ·{' '}
-            {fmt.format(new Date(item.originalStart))}
+            {fmt.format(new Date(item.originalStart))} ({data.timezone})
           </strong>
           <p>
             {item.startsAt
-              ? 'Requested time: ' + fmt.format(new Date(item.startsAt))
+              ? 'Requested time: ' + fmt.format(new Date(item.startsAt)) + '.'
               : data.lateCharge
                 ? 'Recommendation: charge one lesson.'
                 : 'Recommendation: waive the charge.'}{' '}
-            Nothing has been moved or charged.
+            The request hasn’t changed the lesson or balance.
           </p>
-          <small>Agree the change and update Schedule or Billing separately.</small>
+          <small>
+            Update Schedule or Billing separately. Marking this handled only clears the request.
+          </small>
           <button type="button" disabled={saving} onClick={() => void handled(item.id)}>
             Mark handled
           </button>

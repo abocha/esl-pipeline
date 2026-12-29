@@ -82,6 +82,7 @@ export type OfflineFaults = {
   sampleFiles: boolean;
   /** How many calendars the Google account has. */
   calendars?: 'one' | 'few' | 'many';
+  bookingDisabled?: boolean;
 };
 export type OfflineStudent = {
   id: string;
