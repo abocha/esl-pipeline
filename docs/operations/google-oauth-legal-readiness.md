@@ -23,8 +23,8 @@ Google branding publication, audience publication or scope verification. The aut
 handoff includes commit, push, PR and merge after required CI passes; deployment and Google Cloud
 mutations remain outside this task.
 
-A [learner portal revision](../drafts/learner-privacy/README.md) of the Privacy Policy awaits operator
-approval. It is not published, and the approval above does not cover it.
+[Learner portal revisions](../drafts/learner-privacy/README.md) of both pages await final operator
+approval. They are not published, and the approval above does not cover them.
 
 ## Public URLs and hosting
 

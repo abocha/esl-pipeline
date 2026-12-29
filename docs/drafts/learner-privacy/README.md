@@ -1,66 +1,101 @@
-# Learner privacy disclosure for approval
+# Learner Privacy Policy and Terms drafts
 
 ## Meta
 
-- Audience: the operator approving public legal text.
+- Audience: the operator giving final approval, and whoever publishes the text.
 - Authority Level: non-authoritative draft.
-- Last Verified Against: 2026-12-29 code on v25.22.1 plus the learner launch safeguards.
+- Last Verified Against: 2026-12-29 code at `a1ab1375`.
 - Owner: founder-maintainer.
 - Review Cadence: once, before learner access opens beyond the pilot.
 - Status: `draft`.
 
-[The draft page](index.html) is the live [Privacy Policy](../../../deploy/landing/privacy/index.html)
-with learner text added. It is kept here because `deploy/landing` is mounted into the public site:
-a change there would be published by the next deployment.
+[Privacy Policy draft](privacy.html) and [Terms draft](terms.html) are the live
+[policy](../../../deploy/landing/privacy/index.html) and
+[terms](../../../deploy/landing/terms/index.html) with learner text added. They stay here because
+`deploy/landing` is mounted into the public site, so a change there goes live with the next deployment.
 
-## What changed
+On 2026-12-29 the operator approved the **direction**: a free, invite-only alpha for participating
+teachers; approved learners only; minors only with confirmed parent or guardian permission; teaching
+history stays with the tutor after access ends; identifiers and retention are disclosed. This is not
+approval of the final text, its publication or wider activation. It is not a legal review.
 
-1. One sentence in "About ESL Pipeline" says that approved learners can use the portal.
-2. A new "Learner portal" section covers access, Google, email codes, Telegram, notifications,
-   booking and sessions.
-3. A new paragraph in "Retention and your choices" covers turning notifications off, disconnecting
-   Telegram and what remains after access ends.
-4. The contact paragraph says that learners can write directly.
-5. The Google Calendar section says that booking also reads busy times from calendars selected for
-   conflict checks. The live page says only the selected calendar is used.
+## Changes from the live pages
 
-No other live text changed. The draft notice, `noindex`, title prefix and empty date are draft-only.
+**Privacy Policy**
+
+- About: approved learners can use the portal.
+- New "Learner portal" section: access, minors, sign-in, notifications and booking.
+- Google Calendar: booking also reads busy times from calendars selected for conflict checks. The
+  live page says only the selected calendar is used.
+- Retention: what remains after turning notifications off, disconnecting Telegram, ending access and
+  archiving.
+- Contact: learners, parents and guardians can write directly.
+
+**Terms**
+
+- Alpha service: approved learners can use the portal.
+- New "Learner access" section: what a workspace must check first, minors, ending access, pending
+  bookings and notifications.
+
+Nothing else changed, including the Russia and Vietnam wording. The draft notice, `noindex`, title
+prefix and empty date exist only in the drafts.
+
+## Pending: the access declaration
+
+Each page has one block marked `data-pending="grant-declaration"`. It describes a declaration that is
+still being built and **does not exist in `a1ab1375`**. On the exact integrated commit, check that:
+
+1. Owners and administrators cannot give access without an explicit declaration that the learner is
+   an adult or has a parent's or guardian's permission. The server must refuse it, not just the form.
+2. Giving access again after it ended needs a new declaration.
+3. The declaration is stored with the access record, and nothing asks for a date of birth or a
+   guardian's details.
+4. Access given before this change has a decided outcome: a new declaration or ended access.
+
+Then match the wording to the result and remove the marker. If any check fails, do not publish the
+block. The surrounding rule that a workspace must confirm permission does not depend on this feature.
+
+## Points to read closely before final approval
+
+- **Rules worded here, not in the approved direction:** access must end if a guardian withdraws
+  permission; lesson agreements are between the learner and the tutor.
+- **What stays after access ends:** the approved email, linked Google and Telegram identifiers, booking
+  requests and delivery records. No deletion period is set. Delivery records hold a hash of the email
+  or chat identifier; a chat identifier is a short number, so its hash can be guessed.
+- **Terms are not shown to learners.** The sign-in screen links only the Privacy Policy, and nobody
+  accepts either page. The drafts do not claim otherwise.
+- **Calendar guests:** the policy says Google can notify guests when a learner moves or cancels a
+  lesson. Change it if the separate decision on invited events changes that.
+- **Language:** both pages are in English. The portal opens in Russian and labels the policy link as English.
 
 ## Where each statement comes from
 
-| Statement                                                 | Source                                                                                                      |
-| --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| Access by approval; ending access; what remains stored    | [`portal-access.ts`](../../../packages/batch-backend/src/domain/portal-access.ts)                           |
-| Data shown in the portal; first Google sign-in            | [`student-portal-store.ts`](../../../packages/batch-backend/src/domain/student-portal-store.ts)             |
-| Google scopes; Gmail or Workspace address; no kept tokens | [`student-google-sign-in.ts`](../../../packages/batch-backend/src/infrastructure/student-google-sign-in.ts) |
-| Email code through Resend; session length; settings       | [`student-account-routes.ts`](../../../packages/batch-backend/src/transport/student-account-routes.ts)      |
-| Telegram sign-in scope                                    | [`student-telegram.ts`](../../../packages/batch-backend/src/infrastructure/student-telegram.ts)             |
-| Bot chat identifier; name deleted on confirmation         | [`student-telegram-pairing.ts`](../../../packages/batch-backend/src/transport/student-telegram-pairing.ts)  |
-| Unconfirmed name and chat identifier deleted after expiry | [`worker-runner.ts`](../../../packages/batch-backend/src/transport/worker-runner.ts)                        |
-| Homework message, stored hash and status, expiry          | [`homework-email.ts`](../../../packages/batch-backend/src/domain/homework-email.ts)                         |
-| Booking message, stored hash and status, expiry           | [`portal-notices.ts`](../../../packages/batch-backend/src/application/portal-notices.ts)                    |
-| Booking event title, no invitation                        | [`portal-booking.ts`](../../../packages/batch-backend/src/application/portal-booking.ts)                    |
-| Calendars read for free times                             | [`portal-availability.ts`](../../../packages/batch-backend/src/application/portal-availability.ts)          |
+| Statement                                                  | Source                                                                                                      |
+| ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Access by approval; ending access; what remains; code hash | [`portal-access.ts`](../../../packages/batch-backend/src/domain/portal-access.ts)                           |
+| Data shown in the portal; first Google sign-in             | [`student-portal-store.ts`](../../../packages/batch-backend/src/domain/student-portal-store.ts)             |
+| Google scopes; Gmail or Workspace address; no kept tokens  | [`student-google-sign-in.ts`](../../../packages/batch-backend/src/infrastructure/student-google-sign-in.ts) |
+| Email code through Resend; session length; settings        | [`student-account-routes.ts`](../../../packages/batch-backend/src/transport/student-account-routes.ts)      |
+| Telegram linking and disconnecting                         | [`student-telegram-routes.ts`](../../../packages/batch-backend/src/transport/student-telegram-routes.ts)    |
+| Bot chat identifier; name deleted on confirmation          | [`student-telegram-pairing.ts`](../../../packages/batch-backend/src/transport/student-telegram-pairing.ts)  |
+| Unconfirmed name and chat identifier deleted after expiry  | [`worker-runner.ts`](../../../packages/batch-backend/src/transport/worker-runner.ts)                        |
+| Homework message, stored hash and status                   | [`homework-email.ts`](../../../packages/batch-backend/src/domain/homework-email.ts)                         |
+| Booking message, stored hash and status                    | [`portal-notices.ts`](../../../packages/batch-backend/src/application/portal-notices.ts)                    |
+| Booking event title, no invitation                         | [`portal-booking.ts`](../../../packages/batch-backend/src/application/portal-booking.ts)                    |
+| Calendars read for free times                              | [`portal-availability.ts`](../../../packages/batch-backend/src/application/portal-availability.ts)          |
 
-## Decisions for the operator
+## Publication checklist
 
-- **Audience.** The live policy and [Terms](../../../deploy/landing/terms/index.html) describe a free,
-  invite-only alpha for tutors in Russia and Vietnam. The draft keeps that. Confirm it still holds
-  when the portal opens, or supply new wording for both pages. The Terms do not mention learners.
-- **Age.** The code has no age check, and the draft makes no age claim. The current policy leaves
-  guardian permission to tutors. Decide whether that is enough when learners sign in themselves.
-- **Retention after access ends.** The approved email, linked Google and Telegram identifiers and
-  booking history stay, as do delivery records with a hash of the email or chat identifier. A chat
-  identifier is a short number, so its hash can be guessed. The draft says what stays. A deletion promise would need new work first.
-- **Calendar guests.** The draft says Google can notify guests when a learner moves or cancels a
-  lesson. Update it if the separate decision on invited events changes that.
-- **Language.** The policy is English only. The portal opens in Russian and labels the link as English.
-
-## Publishing after approval
-
-1. Copy `index.html` over the live page. Set the date and remove the draft notice, `noindex` and
-   title prefix.
-2. Apply any Terms change in the same release, then record the approval in
-   [legal readiness](../../operations/google-oauth-legal-readiness.md).
-3. Deploy with separate authorization. Open the page signed out and follow the link from learner sign-in.
-4. Delete this folder.
+1. [ ] The declaration checks above pass on the exact commit to be released, and both blocks are settled.
+2. [ ] The sources in the table have not changed since `a1ab1375`, or the text matches the change.
+3. [ ] The operator approves the exact final text of both pages.
+4. [ ] Copy `privacy.html` and `terms.html` over `deploy/landing/privacy/index.html` and
+       `deploy/landing/terms/index.html`. Set the same effective date in both.
+5. [ ] Remove all draft-only text. This must find nothing:
+       `grep -nE 'DRAFT|noindex|class="draft"|data-pending|\[Pending|\[set on' deploy/landing/{privacy,terms}/index.html`
+6. [ ] Record the approval and date in [legal readiness](../../operations/google-oauth-legal-readiness.md)
+       and delete this folder in the same change.
+7. [ ] Pass hosted CI, then deploy with separate authorization.
+8. [ ] Signed out, open both public pages and the policy link on the learner sign-in screen.
+9. [ ] Only then continue with the [rollout gates](../../operations/learner-pilot.md#4-before-opening-access-beyond-the-pilot).
+       Publishing the pages does not authorize opening access.

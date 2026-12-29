@@ -118,8 +118,9 @@ without printing any values.
 
 Each item needs its own evidence or approval. None is implied by a merge or a passing test.
 
-1. The operator approves the [learner privacy draft](../drafts/learner-privacy/README.md), and the
-   approved page is live and opens from the learner sign-in screen.
+1. The [publication checklist](../drafts/learner-privacy/README.md#publication-checklist) for the
+   Privacy Policy and Terms is complete, including the check of the adult-or-guardian-permission
+   declaration on the released commit. The live policy opens from the learner sign-in screen.
 2. The API and every worker run the release with notice expiry **before** any notice switch is
    turned on. An older worker still sends old notices.
 3. With notices off, count waiting rows by age. Expect old ones to expire on the first check after

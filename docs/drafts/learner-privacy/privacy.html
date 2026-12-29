@@ -19,7 +19,7 @@
     </header>
     <main>
       <h1>Privacy Policy</h1>
-      <p class="draft">Draft for operator approval. Not published and not in effect.</p>
+      <p class="draft">Draft for final approval. Not published and not in effect.</p>
       <p class="meta">Effective date: [set on approval]</p>
       <h2>About ESL Pipeline</h2>
       <p>
@@ -68,50 +68,71 @@
       <h2 id="learner-portal">Learner portal</h2>
       <p>
         There is no open registration. A workspace owner or administrator approves an email address
-        for a particular student. A student record or Calendar invitation alone does not give
-        access. The portal shows that student's lessons and schedule, published homework, shared
-        materials, available lesson transcripts, credit balance and recorded payments.
+        for a particular student. The portal shows that student's lessons and schedule, published
+        homework, shared materials, available lesson transcripts, credit balance and recorded
+        payments.
       </p>
       <p>
-        <strong>Google sign-in</strong> requests only <code>openid</code> and <code>email</code>. We
-        receive the Google account identifier and email address, and store the identifier to
-        recognize later sign-ins. The first sign-in must use a Gmail or Google Workspace address
-        matching the approved one. This does not give ESL Pipeline access to the learner's Google
-        Calendar, contacts or mail, and we do not keep Google access or refresh credentials from it.
+        A learner who is a minor may use the portal only with permission from a parent or guardian.
+        The tutor's workspace must confirm that permission before giving access. ESL Pipeline does
+        not check age or permission itself.
       </p>
-      <p>
-        <strong>Email codes</strong>, where offered, are sent to the approved address by Resend, our
-        email delivery provider. A code works for 10 minutes in the browser that requested it. We
-        store a hash of the code, not the code itself, and record that the address was confirmed.
+      <p class="draft" data-pending="grant-declaration">
+        [Pending: publish only after the access declaration is integrated and checked.] When giving
+        access, the owner or administrator declares that the learner is an adult or that a parent or
+        guardian has given permission. We store that declaration with the access record. We do not
+        ask for a date of birth or the parent's or guardian's details.
       </p>
-      <p>
-        <strong>Telegram</strong>, where offered, is optional. Linking it for sign-in gives us a
-        Telegram account identifier; we do not request a phone number. Bot notifications need a
-        separate step: the learner starts our bot, and we receive the private chat identifier and
-        username or first name. We show that name in the portal. When the learner confirms it, we
-        delete the name and keep the chat identifier for delivery. An unconfirmed request stops
-        working after 10 minutes, and its name and chat identifier are then deleted automatically.
-      </p>
-      <p>
-        <strong>Notifications</strong> about published homework and about bookings, moves and
-        cancellations made in the portal are off until the learner turns them on in Settings. They
-        go to the confirmed email through Resend or, if connected, to Telegram instead. They say
-        what kind of change happened and link to the portal, without names, lesson times or homework
-        content. Resend and Telegram receive the destination and message. We keep the delivery
-        status and a hash of the destination. Notifications that wait too long are not sent.
-      </p>
-      <p>
-        <strong>Lesson booking</strong>, where a tutor enables it, stores the requested action and
-        times. To find free times, we read event times from the tutor's lesson calendar and any
-        other calendars the workspace selected for conflict checks. Learners see only the available
-        times, and we do not write to those other calendars. A new booking adds an event titled
-        “English lesson” to the tutor's selected Google Calendar without the learner's name or
-        email. Moving or canceling a lesson changes its existing event; if that event has guests,
-        Google can notify them.
-      </p>
+      <h3>Signing in</h3>
+      <ul>
+        <li>
+          <strong>Google:</strong> we request only <code>openid</code> and <code>email</code>, and
+          store the Google account identifier to recognize later sign-ins. The first sign-in must
+          use a Gmail or Google Workspace address matching the approved one. This gives us no access
+          to the learner's Calendar, contacts or mail, and we do not keep Google access or refresh
+          credentials from it.
+        </li>
+        <li>
+          <strong>Email code, where offered:</strong> Resend, our email delivery provider, sends a
+          code to the approved address. It works for 10 minutes in the browser that requested it. We
+          store a hash of the code and record that the address was confirmed.
+        </li>
+        <li>
+          <strong>Telegram, where offered:</strong> a learner who has confirmed their email can link
+          Telegram. We store a Telegram account identifier and do not request a phone number.
+        </li>
+      </ul>
       <p>
         A portal session lasts up to eight hours and uses a cookie needed for sign-in. We also use a
         hash of the network address to limit repeated requests.
+      </p>
+      <h3>Notifications</h3>
+      <p>
+        Homework and booking notifications, where offered, are off until the learner turns them on.
+        They go to the confirmed email through Resend or, if the learner connects our bot, to
+        Telegram instead. Each message says what kind of change happened and links to the portal,
+        without names, lesson times or homework content. The provider receives the destination and
+        the message.
+      </p>
+      <p>
+        To connect the bot, the learner starts it and confirms the account in the portal. Until then
+        we hold its private chat identifier and username or first name. After confirmation we delete
+        the name and keep the chat identifier. The request expires 10 minutes after it is created.
+        If it was not confirmed, both are then deleted automatically.
+      </p>
+      <p>
+        We keep a delivery status and a hash of the destination. The status shows whether the
+        provider accepted the message, not whether it was received. Some messages may not be sent or
+        may not arrive, so the portal is the place to check homework and lesson times.
+      </p>
+      <h3>Lesson booking</h3>
+      <p>
+        Where a tutor enables booking, we store the requested action and times. To find free times,
+        we read event times from the tutor's lesson calendar and any other calendars the workspace
+        selected for conflict checks. Learners see only the available times, and we do not write to
+        those other calendars. A new booking adds an event titled “English lesson” to the lesson
+        calendar without the learner's name or email. Moving or canceling a lesson changes its
+        existing event; if that event has guests, Google can notify them.
       </p>
       <h2 id="google-calendar">Google Calendar</h2>
       <p>
@@ -169,21 +190,35 @@
         Revocation does not erase records already stored in ESL Pipeline. Archiving a student is
         also not deletion.
       </p>
+      <p>For the learner portal, these actions differ:</p>
+      <ul>
+        <li>
+          <strong>Turning notifications off</strong> stops new ones. Past delivery records remain.
+        </li>
+        <li>
+          <strong>Disconnecting Telegram</strong> in Settings removes its identifiers from the
+          learner's account and ends other portal sessions. Past delivery records remain, including
+          the hash of the chat identifier.
+        </li>
+        <li>
+          <strong>Ending access</strong> is done by the tutor's workspace. It stops sessions,
+          sign-in codes and notifications. The tutor keeps the teaching history: lessons,
+          transcripts, homework, materials, and credit and payment records. We also keep the
+          approved email, linked Google and Telegram identifiers, booking requests and delivery
+          records. We have not set a fixed period for deleting them.
+        </li>
+        <li><strong>Archiving a student</strong> does not end portal access.</li>
+      </ul>
       <p>
-        Learners can turn notifications off or disconnect Telegram in Settings. Disconnecting
-        removes the Telegram identifiers from the learner's account. When a workspace ends portal
-        access, sessions, sign-in codes and notifications stop, but the approved email, linked
-        account identifiers and booking history remain stored. In both cases, past notification
-        records remain, including the hash of the email address or Telegram chat identifier.
-        Archiving a student does not end portal access. Homework links already shared can still
-        open.
+        Homework links already shared can still open after any of these actions. Google, Resend and
+        Telegram may keep their own records, which we do not control.
       </p>
       <p>
         For access, correction or deletion requests, email
         <a href="mailto:hello@eslpipeline.com">hello@eslpipeline.com</a> with the relevant account
-        or tutor details. Learners can write to us directly. Do not send passwords or tokens.
-        Requests are handled individually; no fixed deletion deadline or automatic account-erasure
-        process is promised.
+        or tutor details. Learners, parents and guardians can write to us directly. Do not send
+        passwords or tokens. Requests are handled individually; no fixed deletion deadline or
+        automatic account-erasure process is promised.
       </p>
       <h2>Safeguards and policy changes</h2>
       <p>
