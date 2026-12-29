@@ -111,6 +111,9 @@ export function StudentSignIn({ en }: { en: boolean }) {
           {error && <p role="alert">{error}</p>}
         </form>
       )}
+      <a href="https://eslpipeline.com/privacy/" target="_blank" rel="noopener noreferrer">
+        {t('Политика конфиденциальности (на английском)', 'Privacy Policy')}
+      </a>
     </div>
   );
 }
