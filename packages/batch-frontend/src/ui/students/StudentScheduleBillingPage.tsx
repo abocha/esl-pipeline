@@ -32,6 +32,7 @@ import { dateTimeInputInTimezone } from '../../utils/scheduling-time';
 import { normalizeTimezone, timezoneName } from '../../utils/timezones';
 import { formatPlainDate, formatTutorTime } from '../../utils/tutor-time';
 import { CalendarSchedulingPanel } from '../calendar/CalendarSchedulingPanel';
+import { LearnerRequests } from '../calendar/LearnerRequests';
 import {
   isUpcomingScheduledLesson,
   useCalendarLessonCancellation,
@@ -1039,6 +1040,13 @@ const StudentScheduleBillingContent: React.FC<{ split?: boolean }> = ({ split = 
           </div>
         )}
         {split ? calendarPanel : null}
+        {surface.workspaceId && !billing ? (
+          <LearnerRequests
+            workspaceId={surface.workspaceId}
+            timezone={scheduleTimezone}
+            studentId={studentId}
+          />
+        ) : null}
         {linkedLessonError && <p role="alert">The linked lesson could not be opened.</p>}
         {hiddenLessons.length > 0 && (
           <button

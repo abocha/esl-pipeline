@@ -89,7 +89,7 @@ export function calendarAttention(status: CalendarSchedulingStatusDto | null) {
       status?.errorCode && (status.errorCode !== 'lesson_attention_required' || !open.length)
         ? attentionCopy(status.errorCode)
         : status?.state === 'needs_attention' && !open.length && !cancellations.length
-          ? 'A calendar operation needs review. Check the submitted setup for recovery options.'
+          ? 'A change did not reach Google Calendar. Check learner requests in Your day, or the lesson setup you submitted.'
           : null,
   };
 }

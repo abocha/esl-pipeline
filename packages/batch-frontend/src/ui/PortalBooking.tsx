@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRevalidator } from 'react-router-dom';
 
 import { portalRequest } from './portalRequest';
@@ -15,7 +15,13 @@ type View = {
   cancel: number;
   lateCharge: boolean;
   noShowCharge: boolean;
-  pending: { id: string; state: string; originalStart: string | null; startsAt: string | null }[];
+  pending: {
+    id: string;
+    action?: BookingRequest['action'];
+    state: string;
+    originalStart: string | null;
+    startsAt: string | null;
+  }[];
 };
 export function PortalBooking({
   zone,
@@ -62,7 +68,10 @@ export function PortalBooking({
     attempt?.status === 'changed' ||
     attempt?.status === 'expired' ||
     attempt?.status === 'unknown' ||
-    (!!attempt && !attempt.lessonId && attempt.status !== 'dismissed');
+    (!!attempt &&
+      !attempt.lessonId &&
+      attempt.status !== 'dismissed' &&
+      attempt.status !== 'delayed');
   // An unanswered request stays until its check resolves. After a rejected
   // check, Refresh acknowledges the unknown result and unlocks Schedule.
   const clearReceipt = () => {
@@ -120,6 +129,14 @@ export function PortalBooking({
       });
     return () => c.abort();
   }, [query]);
+  // The answer to a request changes the lessons and times below. Read them again.
+  const settled =
+    attempt?.status === 'confirmed' || attempt?.status === 'delayed' ? attempt.status : undefined;
+  const settledBefore = useRef(settled);
+  useEffect(() => {
+    if (settled && settled !== settledBefore.current) setQuery({ move: '' });
+    settledBefore.current = settled;
+  }, [settled]);
   const refresh = () => {
     clearReceipt();
     select('');
@@ -167,6 +184,61 @@ export function PortalBooking({
       flight.current = false;
     }
   }
+  // A phone keeps the menu over the page's end. Bring the next step above it.
+  const intoView = useCallback((node: HTMLElement | null) => {
+    node?.scrollIntoView?.({ block: 'nearest' });
+  }, []);
+  const same = (a?: string | null, b?: string | null) =>
+    Boolean(a && b) && Date.parse(a!) === Date.parse(b!);
+  const isAttempt = (p: View['pending'][number]) =>
+    attempt?.request.startsAt
+      ? same(p.startsAt, attempt.request.startsAt)
+      : same(p.originalStart, attempt?.request.expectedStartsAt);
+  // Say each request once. The receipt speaks for it until the server knows more.
+  const receipt =
+    attempt &&
+    (['review', 'received', 'confirmed'].includes(attempt.status) ||
+      (attempt.status === 'delayed' && !data?.pending.some(isAttempt)))
+      ? attempt.request
+      : undefined;
+  // A time that has passed needs no answer any more.
+  const pending = (data?.pending ?? []).filter(
+    (p) =>
+      Date.parse(p.startsAt ?? p.originalStart ?? '') > Date.now() && !(receipt && isAttempt(p)),
+  );
+  function pendingText({ action, state, startsAt, originalStart }: View['pending'][number]) {
+    const at = label((startsAt ?? originalStart)!);
+    const change =
+      action === 'cancel' || !startsAt
+        ? t(`Отмена урока ${at}`, `Cancellation of ${at}`)
+        : action === 'move' || originalStart
+          ? t(`Перенос на ${at}`, `Move to ${at}`)
+          : t(`Запись на ${at}`, `Booking for ${at}`);
+    if (state === 'review')
+      return t(
+        `${change}: ждёт решения преподавателя. Урок пока остаётся в расписании.`,
+        `${change}: waiting for your teacher. The lesson stays scheduled for now.`,
+      );
+    if (state !== 'needs_review')
+      return t(`${change}: проверяем в календаре.`, `${change}: checking the calendar.`);
+    return startsAt && !originalStart
+      ? t(
+          `${change}: не подтверждена. Выберите другое время или напишите преподавателю.`,
+          `${change}: not confirmed. Choose another time or message your teacher.`,
+        )
+      : t(
+          `${change}: нет подтверждения. Напишите преподавателю.`,
+          `${change}: not confirmed. Message your teacher.`,
+        );
+  }
+  // Lessons kept outside the connected calendar, or already being changed, have no buttons here.
+  const fixed = booking.lessons.filter(
+    (l) =>
+      l.status === 'scheduled' &&
+      Date.parse(l.startsAt) > Date.now() &&
+      !data?.lessons.some((own) => own.id === l.id) &&
+      !data?.pending.some((p) => same(p.originalStart, l.startsAt)),
+  );
   const slots = data?.slots?.filter((s) => s !== source?.startsAt) ?? [];
   const days = [...new Set(slots.map(dateLabel))];
   const shown = days.includes(day) ? day : days[0];
@@ -179,20 +251,37 @@ export function PortalBooking({
           {t('Обновить', 'Refresh')}
         </button>
       </div>
-      {attempt?.status === 'review' && (
+      {receipt && (
         <p role="status">
-          {t(
-            'Запрос передан преподавателю. До согласования урок остаётся в расписании.',
-            'Request sent for review. The original lesson stays scheduled.',
-          )}
-        </p>
-      )}
-      {attempt?.status === 'received' && (
-        <p role="status">
-          {t(
-            'Запрос принят. Обновите расписание через несколько секунд для проверки.',
-            'Request received. Refresh the schedule in a few seconds to check.',
-          )}
+          {attempt?.status === 'review'
+            ? t(
+                'Запрос передан преподавателю. До согласования урок остаётся в расписании. Если урок скоро, напишите преподавателю.',
+                'Request sent for review. The original lesson stays scheduled. If it starts soon, message your teacher too.',
+              )
+            : attempt?.status === 'confirmed'
+              ? receipt.action === 'cancel'
+                ? t(
+                    `Урок отменён: ${label(receipt.expectedStartsAt!)}.`,
+                    `Lesson cancelled: ${label(receipt.expectedStartsAt!)}.`,
+                  )
+                : receipt.action === 'move'
+                  ? t(
+                      `Урок перенесён на ${label(receipt.startsAt!)}.`,
+                      `Lesson moved to ${label(receipt.startsAt!)}.`,
+                    )
+                  : t(
+                      `Вы записаны на ${label(receipt.startsAt!)}.`,
+                      `You are booked for ${label(receipt.startsAt!)}.`,
+                    )
+              : attempt?.status === 'delayed'
+                ? t(
+                    'Запрос принят, но календарь его ещё не подтвердил. Обновите расписание чуть позже.',
+                    'Request received, but the calendar has not confirmed it yet. Refresh the schedule a little later.',
+                  )
+                : t(
+                    'Запрос принят. Подтверждаем в календаре, обычно это несколько секунд.',
+                    'Request received. Confirming in the calendar, usually within a few seconds.',
+                  )}
         </p>
       )}
       {sending && <p role="status">{t('Отправляем запрос…', 'Sending request…')}</p>}
@@ -266,21 +355,20 @@ export function PortalBooking({
                 )}
               </p>
             )}
-            {data.pending.map((p) => (
-              <p key={p.id} role="status">
-                {p.state === 'review'
-                  ? t('Согласование с преподавателем', 'Awaiting teacher')
-                  : p.state === 'needs_review'
-                    ? t('Нужна проверка преподавателя', 'Teacher review needed')
-                    : t('Проверяем изменение', 'Change pending')}{' '}
-                · {label((p.startsAt ?? p.originalStart)!)}
+            {pending.map((p) => (
+              <p
+                key={p.id}
+                role="status"
+                className={p.state === 'needs_review' ? 'sp-unconfirmed' : undefined}
+              >
+                {pendingText(p)}
               </p>
             ))}
             {data.lessons.length > 0 && (
               <div>
                 <h3>{t('Изменить урок', 'Change a lesson')}</h3>
                 {data.lessons.map((l) => (
-                  <div className="sp-choice" key={l.id}>
+                  <div className="sp-choice sp-change" key={l.id}>
                     <strong>{label(l.startsAt)}</strong>
                     <button
                       disabled={busyAction || data.availability === 'unavailable'}
@@ -312,6 +400,19 @@ export function PortalBooking({
                 ))}
               </div>
             )}
+            {fixed.length > 0 && (
+              <small>
+                {data.lessons.length > 0
+                  ? t(
+                      'Остальные уроки переносит и отменяет преподаватель.',
+                      'Your teacher moves and cancels the other lessons.',
+                    )
+                  : t(
+                      'Уроки из расписания переносит и отменяет преподаватель.',
+                      'Your teacher moves and cancels the lessons on your schedule.',
+                    )}
+              </small>
+            )}
             {source && (
               <div className="sp-choice">
                 <strong>
@@ -322,6 +423,29 @@ export function PortalBooking({
                   {t('Назад', 'Back')}
                 </button>
               </div>
+            )}
+            <small>
+              {t('Бесплатная отмена не позднее чем за', 'Free cancellation at least')} {data.cancel}{' '}
+              {t('ч, перенос за', 'h ahead, reschedule at least')} {data.move} {t('ч.', 'h ahead.')}{' '}
+              {t(
+                'Позже изменения нужно согласовать. Списаний без решения преподавателя нет.',
+                'Later changes need agreement. There is no automatic charge.',
+              )}
+            </small>
+            {(data.lateCharge || data.noShowCharge) && (
+              <small>
+                {t(
+                  'Преподаватель может списать один урок за ',
+                  'Your teacher may charge one lesson for ',
+                )}
+                {[
+                  data.lateCharge && t('позднюю отмену', 'late cancellation'),
+                  data.noShowCharge && t('неявку', 'a no-show'),
+                ]
+                  .filter(Boolean)
+                  .join(t(' или ', ' or '))}
+                .
+              </small>
             )}
             {!selected && (
               <>
@@ -347,7 +471,7 @@ export function PortalBooking({
                         </button>
                       ))}
                     </div>
-                    <div className="sp-choice">
+                    <div className="sp-choice sp-times" ref={move ? intoView : undefined}>
                       {slots
                         .filter((s) => dateLabel(s) === shown)
                         .map((s) => (
@@ -371,31 +495,16 @@ export function PortalBooking({
                 ) : null}
               </>
             )}
-            <small>
-              {t('Бесплатная отмена не позднее чем за', 'Free cancellation at least')} {data.cancel}{' '}
-              {t('ч, перенос за', 'h ahead, reschedule at least')} {data.move} {t('ч.', 'h ahead.')}{' '}
-              {t(
-                'Позже изменения нужно согласовать. Списаний без решения преподавателя нет.',
-                'Later changes need agreement. There is no automatic charge.',
-              )}
-            </small>
-            {(data.lateCharge || data.noShowCharge) && (
+            {!uncertain && (slot || selected) && late && (
               <small>
                 {t(
-                  'Преподаватель может списать один урок за ',
-                  'Your teacher may charge one lesson for ',
+                  `До урока меньше ${cutoff} ч, поэтому решает преподаватель. Отдельного уведомления он не получит, так что напишите ему тоже.`,
+                  `The lesson starts in less than ${cutoff} h, so your teacher decides. They get no separate notification, so message them too.`,
                 )}
-                {[
-                  data.lateCharge && t('позднюю отмену', 'late cancellation'),
-                  data.noShowCharge && t('неявку', 'a no-show'),
-                ]
-                  .filter(Boolean)
-                  .join(t(' или ', ' or '))}
-                .
               </small>
             )}
             {!uncertain && (slot || selected) && (
-              <div className="sp-choice">
+              <div className="sp-choice sp-confirm" ref={intoView} key={slot || selected?.id}>
                 {slot && <strong>{label(slot)}</strong>}
                 <button
                   className="sp-action"

@@ -7,6 +7,7 @@ import cookie from '@fastify/cookie';
 import Fastify from 'fastify';
 import { afterAll, afterEach, expect, it, vi } from 'vitest';
 
+import { readLearnerRequests } from '../src/application/portal-requests.js';
 import { calendarTransaction } from '../src/domain/calendar-repository.js';
 import { issueCode, manageEnrollment, verifyCode } from '../src/domain/portal-access.js';
 import { portalStore, portalToken, portalTokenHash } from '../src/domain/student-portal-store.js';
@@ -515,4 +516,47 @@ it('pairs notifications through a private bot Start and explicit confirmation in
   } finally {
     await app.close();
   }
+});
+
+it('lists unsettled learner requests for the managing tutor of that workspace only', async () => {
+  vi.stubEnv('STUDENT_PORTAL_ENABLED', 'true');
+  vi.stubEnv('STUDENT_BOOKING_ENABLED', 'true');
+  const [a] = await seed();
+  const [foreign] = await seed();
+  const sql = (q: string, values: unknown[]) => withPgClient((db) => db.query(q, values));
+  const member = async (workspace: string, role: string) => {
+    const id = randomUUID();
+    await sql("INSERT INTO users(id,email,password_hash) VALUES($1,$2,'x')", [id, id + '@x.test']);
+    await sql('INSERT INTO workspace_memberships(workspace_id,user_id,role) VALUES($1,$2,$3)', [
+      workspace,
+      id,
+      role,
+    ]);
+    return id;
+  };
+  const owner = await member(a.workspace, 'owner');
+  const helper = await member(a.workspace, 'member');
+  for (const learner of [a, foreign])
+    await sql(
+      `INSERT INTO portal_booking_requests(enrollment_id,request_key,payload_hash,action,lesson_id,original_start,duration_minutes,resolved_at)
+       SELECT e.id,gen_random_uuid(),'x','cancel',$2,now()+interval '3 hours',50,done
+       FROM student_portal_enrollments e, unnest(ARRAY[NULL,now()]) done WHERE e.student_id=$1`,
+      [learner.student, learner.upcoming],
+    );
+  const { requests } = await readLearnerRequests(a.workspace, owner);
+  expect(requests).toEqual([
+    expect.objectContaining({
+      studentId: a.student,
+      studentName: 'Anna',
+      action: 'cancel',
+      operationId: null,
+    }),
+  ]);
+  expect(JSON.stringify(requests)).not.toContain(a.identity.email);
+  await expect(readLearnerRequests(a.workspace, helper)).rejects.toMatchObject({ status: 403 });
+  await expect(readLearnerRequests(foreign.workspace, owner)).rejects.toMatchObject({
+    status: 403,
+  });
+  vi.stubEnv('STUDENT_BOOKING_ENABLED', 'false');
+  expect(await readLearnerRequests(a.workspace, owner)).toEqual({ requests: [] });
 });

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 
 import { isFrontendSandboxEnabled } from '../../dev/frontend-sandbox';
 import apiClient, { buildApiProxyPath } from '../../utils/api-client';
+import { copyTextToClipboard } from '../../utils/clipboard';
 import { dateInputInTimezone } from '../../utils/scheduling-time';
 import { hasBookingHours } from '../calendar/calendar-status';
 import type { Policy } from '../calendar/LearnerBookingSettings';
@@ -36,7 +37,8 @@ export function StudentAccess({
     [email, setEmail] = useState(''),
     [confirm, setConfirm] = useState(false),
     [error, fail] = useState(''),
-    [busy, working] = useState(false);
+    [busy, working] = useState(false),
+    [copied, setCopied] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
     apiClient
@@ -67,8 +69,8 @@ export function StudentAccess({
       fail(
         status === 400
           ? 'Check the sign-in email and try again.'
-          : status === 409 && !access?.enrollment
-            ? 'Access unchanged. Check the approved address and refresh to see current access.'
+          : status === 409 && 'action' in body && body.action === 'grant'
+            ? "Access was not opened. One address opens one learner's portal, and this one may already be in use. Enter another address, or refresh the page to check."
             : 'Access has not been confirmed. Refresh the page before trying again.',
       );
     } finally {
@@ -117,10 +119,20 @@ export function StudentAccess({
               {confirm ? (
                 <small>Previously shared worksheet links stay available.</small>
               ) : (
-                <small>
-                  Share <span className="sa-address">{portal}</span> with the learner. Ask them to
-                  sign in with the email above. No invitation is sent.
-                </small>
+                <>
+                  <small>
+                    No invitation is sent. Ask the learner to sign in with the email above at:
+                  </small>
+                  <div className="sa-row">
+                    <strong className="sa-address">{portal}</strong>
+                    <button
+                      type="button"
+                      onClick={() => void copyTextToClipboard(portal).then(setCopied)}
+                    >
+                      {copied ? 'Copied' : 'Copy link'}
+                    </button>
+                  </div>
+                </>
               )}
               {confirm ? null : access.bookingAvailable ? (
                 <>

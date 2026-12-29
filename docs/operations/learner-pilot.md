@@ -83,7 +83,8 @@ Resend acceptance is not proof of receipt.
   during review. A retry checks the provider first and can insert again if the event is missing.
 - Default self-service cutoff is 12 hours, inclusive. Inside the cutoff, an unchanged lesson and a
   pending teacher request are saved. The teacher arranges the change, uses Schedule/Billing to
-  make any separate decision, then marks the request handled. Neither a late request nor a
+  make any separate decision, then marks the request handled. The teacher gets no message: open
+  requests, and bookings the calendar refused, are listed under Learner requests in Your day. Neither a late request nor a
   recommendation deducts a credit. The booking flow never writes the billing ledger.
 - Configure a **separate** learner bot in [BotFather](https://core.telegram.org/bots/telegram-login)
   for `https://learner.eslpipeline.com` and `https://learner.eslpipeline.com/api/student/auth/telegram/callback`.

@@ -16,6 +16,7 @@ import {
 import { dateTimeInputInTimezone } from '../../utils/scheduling-time';
 import { normalizeTimezone, timezoneName } from '../../utils/timezones';
 import { CalendarSchedulingPanel } from '../calendar/CalendarSchedulingPanel';
+import { LearnerRequests } from '../calendar/LearnerRequests';
 import {
   isUpcomingScheduledLesson,
   useCalendarLessonCancellation,
@@ -398,6 +399,7 @@ export const BusinessSchedulePage: React.FC<BusinessSchedulePageProps> = ({
           onClose={() => setOpenTarget(null)}
         />
       ) : null}
+      <LearnerRequests workspaceId={surface.workspaceId} timezone={timezone} />
       <div className="business-agenda-heading">
         <div className="business-schedule-title">
           <h2>Schedule</h2>
