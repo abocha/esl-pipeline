@@ -15,6 +15,7 @@ import {
   confirmStudentAssignmentSessionForUser,
   getAssignmentSessionForUser,
   listAssignmentSessionsForUserDto,
+  toAssignmentSessionDto,
   updateAssignmentSessionRecoveryForUser,
 } from '../../application/assignment-sessions.js';
 import { confirmAssignmentSessionStep } from '../../application/confirm-assignment-session-step.js';
@@ -37,6 +38,7 @@ import { shareAssignmentSession } from '../../application/share-assignment-sessi
 import { SubmitJobRequest, submitJob, ValidationError } from '../../application/submit-job.js';
 import { WorkspaceContextError } from '../../application/workspace-context.js';
 import type { BatchBackendConfig } from '../../config/env.js';
+import type { AssignmentSessionRecord } from '../../domain/assignment-session-model.js';
 import { postgresUuidSchema } from '../../domain/postgres-uuid.js';
 import {
   isValidTtsProvider,
@@ -71,9 +73,11 @@ function getErrorCode(error: unknown): string | null {
 }
 
 function getConflictSession(error: unknown): AssignmentSessionDto | null {
-  return error && typeof error === 'object' && 'session' in error
-    ? (error.session as AssignmentSessionDto)
-    : null;
+  if (!error || typeof error !== 'object' || !('session' in error) || !error.session) return null;
+  const candidate = error.session as AssignmentSessionDto | AssignmentSessionRecord;
+  return candidate.createdAt instanceof Date
+    ? toAssignmentSessionDto(candidate as AssignmentSessionRecord)
+    : (candidate as AssignmentSessionDto);
 }
 
 export function registerAuthUserRoutes(app: FastifyInstance, context: ExtendedRoutesContext): void {
@@ -931,6 +935,7 @@ export function registerAuthUserRoutes(app: FastifyInstance, context: ExtendedRo
           .string()
           .regex(/^[0-9a-f]{64}$/)
           .nullable(),
+        continueWithoutAnalysis: z.literal(true).optional(),
       })
       .strict(),
     z
@@ -1060,6 +1065,12 @@ export function registerAuthUserRoutes(app: FastifyInstance, context: ExtendedRo
         if (getErrorCode(error) === 'ASSIGNMENT_SESSION_REQUEST_CONFLICT') {
           return reply.code(409).send({
             code: 'assignment_session_request_conflict',
+            session: getConflictSession(error),
+          });
+        }
+        if (getErrorCode(error) === 'ASSIGNMENT_LESSON_ALREADY_ACTIVE') {
+          return reply.code(409).send({
+            code: 'assignment_lesson_already_active',
             session: getConflictSession(error),
           });
         }
@@ -1265,6 +1276,11 @@ export function registerAuthUserRoutes(app: FastifyInstance, context: ExtendedRo
               code: 'assignment_source_already_owned',
               session: getConflictSession(error),
             });
+          if (code === 'ASSIGNMENT_LESSON_ALREADY_ACTIVE')
+            return reply.code(409).send({
+              code: 'assignment_lesson_already_active',
+              session: getConflictSession(error),
+            });
           if (isArtifactWorkingConflict(error))
             return reply.code(409).send({
               code: 'artifact_working_conflict',
@@ -1319,6 +1335,12 @@ export function registerAuthUserRoutes(app: FastifyInstance, context: ExtendedRo
         if (code === 'ASSIGNMENT_SOURCE_ALREADY_OWNED') {
           return reply.code(409).send({
             code: 'assignment_source_already_owned',
+            session: getConflictSession(error),
+          });
+        }
+        if (code === 'ASSIGNMENT_LESSON_ALREADY_ACTIVE') {
+          return reply.code(409).send({
+            code: 'assignment_lesson_already_active',
             session: getConflictSession(error),
           });
         }
@@ -1603,6 +1625,12 @@ export function registerAuthUserRoutes(app: FastifyInstance, context: ExtendedRo
         if (errorCode === 'ASSIGNMENT_SOURCE_ALREADY_OWNED') {
           return reply.code(409).send({
             code: 'assignment_source_already_owned',
+            session: getConflictSession(error),
+          });
+        }
+        if (errorCode === 'ASSIGNMENT_LESSON_ALREADY_ACTIVE') {
+          return reply.code(409).send({
+            code: 'assignment_lesson_already_active',
             session: getConflictSession(error),
           });
         }

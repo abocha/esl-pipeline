@@ -19,6 +19,10 @@
   --cs-text-support: 0.875rem;
   --cs-text-meta: 0.75rem;
   --cs-control-primary: 44px;
+  /* Page measures. A page centres one of these in the space beside the navigation. */
+  --cs-page: 1120px; /* lists and records: a row and its action stay within one glance */
+  --cs-workspace: 1440px; /* one task with regions side by side */
+  --cs-reading: 72ch; /* learner text, the same measure as the student page */
   --cs-control-compact: 40px;
   --cs-focus: 0 0 0 3px rgb(33 79 128 / 22%);
   --cs-motion-fast: 160ms cubic-bezier(0.22, 1, 0.36, 1);

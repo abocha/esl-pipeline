@@ -51,8 +51,11 @@ export function AssignmentMaterialForm({
     [],
   );
   const errors = assignmentMaterialErrors(material);
+  // Text pasted before any link has no earlier source, so it takes the first link entered.
+  const textHasSource = assignmentSourceIdentity(material.sourceTextUrl) !== null;
   const stale = Boolean(
     material.sourceText.trim() &&
+      (textHasSource || attempted) &&
       assignmentSourceIdentity(material.sourceTextUrl) !==
         assignmentSourceIdentity(material.sourceUrl),
   );
@@ -155,7 +158,11 @@ export function AssignmentMaterialForm({
               readOnly={readOnly}
               aria-describedby="assignment-material-helper assignment-material-url-error"
               aria-invalid={Boolean((attempted || urlTouched) && errors.sourceUrl)}
-              onBlur={() => setUrlTouched(true)}
+              onBlur={() => {
+                setUrlTouched(true);
+                if (!readOnly && !textHasSource && !errors.sourceUrl)
+                  onChange({ ...material, sourceTextUrl: material.sourceUrl });
+              }}
               onChange={(event) => onChange({ ...material, sourceUrl: event.target.value })}
             />
             {youtubeVideoId(material.sourceUrl) ? (

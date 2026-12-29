@@ -263,10 +263,6 @@ body {
   line-height: var(--leading-normal);
   color: var(--text-primary);
   background-color: var(--bg-page);
-  background-image:
-    radial-gradient(circle at 8% 6%, rgba(20, 63, 115, 0.08), transparent 42%),
-    radial-gradient(circle at 90% 12%, rgba(224, 78, 57, 0.06), transparent 45%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.45), rgba(255, 255, 255, 0));
   min-height: 100vh;
 }
 

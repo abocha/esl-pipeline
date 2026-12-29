@@ -1,10 +1,9 @@
-import { AudioLines, FileText, RotateCcw } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { FileText, RotateCcw } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 
 import { ProductButton } from '../../system/ProductButton';
 import type { LessonSourceStepProps } from '../assignment-step-props';
-
-type LessonSourceMode = 'audio' | 'transcript';
+import { LessonSourceChoice, type LessonSourceMode } from './LessonSourceChoice';
 
 export function LessonSourceStep({
   children,
@@ -16,18 +15,32 @@ export function LessonSourceStep({
   manualSource = false,
   lessonSummary,
   preparedSourceKey,
+  start,
   onCreateManualTranscript,
 }: LessonSourceStepProps) {
   const [mode, setMode] = useState<LessonSourceMode>('audio');
   const [text, setText] = useState('');
   const [changingSource, setChangingSource] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (start) setMode(start.mode);
+  }, [start]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: focus follows a start, not a later toggle.
+  useEffect(() => {
+    if (!start || start.mode !== mode) return;
+    root.current
+      ?.querySelector<HTMLElement>(
+        mode === 'transcript' ? 'textarea' : '.assignment-source-choice [aria-pressed="true"]',
+      )
+      ?.focus({ preventScroll: true });
+  }, [start, mode === start?.mode]);
   useEffect(() => {
     if (sourcePrepared && preparedSourceKey !== undefined) setChangingSource(false);
   }, [preparedSourceKey, sourcePrepared]);
   const showChooser = !uploading && (!sourcePrepared || changingSource);
 
   return (
-    <div className="assignment-step assignment-step--source">
+    <div ref={root} className="assignment-step assignment-step--source">
       <header className="lesson-source-header">
         <div>
           <h2>
@@ -49,37 +62,7 @@ export function LessonSourceStep({
           </button>
         ) : null}
       </header>
-      {showChooser ? (
-        <fieldset className="assignment-source-choice">
-          <legend>Choose the lesson source</legend>
-          <div className="assignment-source-choice__options">
-            <button
-              type="button"
-              className={mode === 'audio' ? 'is-selected' : ''}
-              aria-pressed={mode === 'audio'}
-              onClick={() => setMode('audio')}
-            >
-              <AudioLines aria-hidden="true" />
-              <span className="assignment-source-choice__copy">
-                <strong>Upload lesson recording</strong>
-                <small>Audio or video recording</small>
-              </span>
-            </button>
-            <button
-              type="button"
-              className={mode === 'transcript' ? 'is-selected' : ''}
-              aria-pressed={mode === 'transcript'}
-              onClick={() => setMode('transcript')}
-            >
-              <FileText aria-hidden="true" />
-              <span className="assignment-source-choice__copy">
-                <strong>Use an existing transcript</strong>
-                <small>Paste text you already have</small>
-              </span>
-            </button>
-          </div>
-        </fieldset>
-      ) : null}
+      {showChooser ? <LessonSourceChoice mode={mode} onChoose={setMode} /> : null}
 
       {showChooser && mode === 'audio' ? (
         <div className="assignment-source-pane">{children}</div>

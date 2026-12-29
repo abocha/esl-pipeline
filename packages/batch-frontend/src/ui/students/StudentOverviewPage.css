@@ -61,6 +61,10 @@
   border: 0;
 }
 
+.student-overview-frame .student-area-empty-state > button {
+  justify-self: center;
+}
+
 .student-overview-skeleton {
   display: block;
   min-width: 0;
@@ -675,7 +679,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(205px, 0.42fr);
   align-items: start;
-  gap: 20px 28px;
+  gap: 26px 28px;
 }
 .student-v2-overview-composition h3,
 .student-v2-overview-work h3,
@@ -780,7 +784,26 @@
 }
 .student-v2-overview-work,
 .student-v2-overview-activity {
-  margin-top: 26px;
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+/* A wide pane keeps the learner and the work on the left, status and history on the right. */
+@container student-overview (min-width: 1000px) {
+  .student-v2-overview-composition {
+    grid-template-columns: minmax(0, 1fr) 380px;
+    grid-template-rows: auto auto 1fr;
+    gap: 28px 40px;
+  }
+  /* The overlapping spans let each column keep its own rhythm. */
+  .student-v2-overview-practical {
+    grid-area: 1 / 2 / span 2;
+  }
+  .student-v2-overview-work {
+    grid-area: 2 / 1 / span 2;
+  }
+  .student-v2-overview-activity {
+    grid-area: 3 / 2;
+  }
 }
 .student-v2-overview-work > header,
 .student-v2-overview-activity > header {
@@ -796,6 +819,16 @@
   border: 1px solid var(--cs-border);
   border-radius: var(--cs-radius-surface);
   background: var(--cs-surface);
+}
+.student-overview-page.student-v2 .student-v2-overview-next-lesson {
+  color: var(--cs-ink);
+  text-decoration: none;
+}
+.student-v2-overview-next-lesson:hover {
+  background: var(--cs-control-hover-surface);
+}
+.student-v2-overview-next-lesson > svg:last-child {
+  margin-left: auto;
 }
 .student-v2-overview-next-lesson > svg {
   flex: none;

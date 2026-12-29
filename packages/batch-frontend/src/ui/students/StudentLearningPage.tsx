@@ -1351,7 +1351,8 @@ export const StudentLearningPage: React.FC = () => {
         { expectedActiveRevisionId: bufferActiveRevisionId },
       );
       if (!isCurrentPageLoadRequest(page)) return false;
-      await reloadCurrentLearningSurface();
+      // The level is shown beside the student's name as well.
+      await Promise.all([reloadCurrentLearningSurface(), refreshStudent()]);
       if (!isCurrentPageLoadRequest(page)) return false;
       setProfileSuccess('Learner profile saved.');
       if (studioV2) setEditing(false);
@@ -2137,6 +2138,13 @@ export const StudentLearningPage: React.FC = () => {
           )}
       </header>
 
+      {studioV2 && (
+        <LearningLessonContext
+          key={`${studentId}:${recentLessons[0]?.id ?? 'none'}`}
+          studentId={studentId}
+          latestLesson={recentLessons[0] ?? null}
+        />
+      )}
       {memoryOverviewError ? (
         <p className="workspace-error" aria-live="polite">
           {memoryOverviewError}
@@ -2612,13 +2620,6 @@ export const StudentLearningPage: React.FC = () => {
           onReviewApproved={() => openSuggestions(PROFILE_CANDIDATE_APPROVED_FILTER)}
           onViewAll={() => openSuggestions(PROFILE_CANDIDATE_ALL_FILTER)}
           onRetrySuggestions={() => void retryCandidates()}
-        />
-      )}
-      {studioV2 && (
-        <LearningLessonContext
-          key={`${studentId}:${recentLessons[0]?.id ?? 'none'}`}
-          studentId={studentId}
-          latestLesson={recentLessons[0] ?? null}
         />
       )}
       {(!studioV2 ||

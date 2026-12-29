@@ -8,12 +8,17 @@ import type { AuthMode } from './auth/AuthDialog';
 import { LegalLinks } from './LegalLinks';
 import { CalmStudioShell } from './shell/CalmStudioShell';
 import { StudioV2Provider, useStudioV2 } from './studio-v2/StudioV2Context';
-import { LoadingPlaceholder, PageLoading } from './system/LoadingPlaceholder';
+import {
+  BusinessOverviewLoading,
+  LoadingPlaceholder,
+  PageLoading,
+} from './system/LoadingPlaceholder';
 import './AppShell.css';
 
 const CalmStudioV2 = import.meta.env.DEV
   ? lazy(() => import('../dev/calm-studio-v2/CalmStudioV2'))
   : null;
+const SimulatedHandout = import.meta.env.DEV ? lazy(() => import('../dev/SimulatedHandout')) : null;
 
 const AssignmentListPage = lazy(() => import('./studio-v2/AssignmentListPage'));
 const DayPage = lazy(() => import('./studio-v2/DayPage'));
@@ -111,6 +116,16 @@ const BusinessStatsPage = lazy(async () => {
   return { default: module.BusinessStatsPage };
 });
 
+const BusinessOverviewPage = lazy(async () => {
+  const module = await import('./business/BusinessOverviewPage');
+  return { default: module.BusinessOverviewPage };
+});
+
+const CalendarSettingsPage = lazy(async () => {
+  const module = await import('./calendar/CalendarSettingsPage');
+  return { default: module.CalendarSettingsPage };
+});
+
 const BusinessSettingsPage = lazy(async () => {
   const module = await import('./business/BusinessSettingsPage');
   return { default: module.BusinessSettingsPage };
@@ -153,6 +168,15 @@ export const App: React.FC = () => {
     return (
       <Suspense fallback={<PageLoading label="Loading design sandbox" />}>
         <CalmStudioV2 />
+      </Suspense>
+    );
+  }
+  const handoutId =
+    SimulatedHandout && new URLSearchParams(window.location.search).get('sandboxHandout');
+  if (SimulatedHandout && handoutId && isFrontendSandboxEnabled()) {
+    return (
+      <Suspense fallback={<PageLoading label="Opening simulated handout" />}>
+        <SimulatedHandout id={handoutId} />
       </Suspense>
     );
   }
@@ -290,7 +314,7 @@ const AuthenticatedApp: React.FC<AuthenticatedAppProps> = ({ user, onLogout, log
     <Routes>
       <Route
         path="/calendar/connection-result"
-        element={<Navigate to="/business/schedule" replace />}
+        element={<Navigate to={v2 ? '/business/calendar' : '/business/schedule'} replace />}
       />
       <Route
         element={
@@ -338,23 +362,49 @@ const AuthenticatedApp: React.FC<AuthenticatedAppProps> = ({ user, onLogout, log
             </Suspense>
           }
         >
-          <Route index element={<Navigate to="schedule" replace />} />
-          <Route
-            path="schedule"
-            element={
-              <Suspense fallback={<RouteLoadingFallback />}>
-                <BusinessSchedulePage />
-              </Suspense>
-            }
-          />
-          <Route
-            path="stats"
-            element={
-              <Suspense fallback={<RouteLoadingFallback />}>
-                <BusinessStatsPage />
-              </Suspense>
-            }
-          />
+          {v2 ? (
+            <>
+              <Route index element={<Navigate to="overview" replace />} />
+              <Route path="schedule" element={<Navigate to="/day" replace />} />
+              <Route path="stats" element={<Navigate to="/business/overview" replace />} />
+              <Route
+                path="overview"
+                element={
+                  <Suspense fallback={<BusinessOverviewLoading />}>
+                    <BusinessOverviewPage />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="calendar"
+                element={
+                  <Suspense fallback={<RouteLoadingFallback />}>
+                    <CalendarSettingsPage />
+                  </Suspense>
+                }
+              />
+            </>
+          ) : (
+            <>
+              <Route index element={<Navigate to="schedule" replace />} />
+              <Route
+                path="schedule"
+                element={
+                  <Suspense fallback={<RouteLoadingFallback />}>
+                    <BusinessSchedulePage />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="stats"
+                element={
+                  <Suspense fallback={<RouteLoadingFallback />}>
+                    <BusinessStatsPage />
+                  </Suspense>
+                }
+              />
+            </>
+          )}
           <Route
             path="settings"
             element={

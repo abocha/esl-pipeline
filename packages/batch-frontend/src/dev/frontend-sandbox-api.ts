@@ -3,6 +3,7 @@ import { AxiosError } from 'axios';
 
 import {
   type AssignmentConfirmedSnapshot,
+  type CalendarIssueDto,
   type CalendarSetupDto,
   type ConfirmAssignmentSessionStepRequest,
   calendarSetupRequestSchema,
@@ -20,6 +21,11 @@ import { editorFixture } from './assignment-editor-fixture';
 import assignmentFixture from './assignment-fixture.json';
 import { createBusinessSandbox } from './business-sandbox';
 import type { FrontendSandboxScenario } from './frontend-sandbox';
+import { createLessonHomeworkSandbox } from './lesson-homework-sandbox';
+import {
+  createLessonWorkflowSandbox,
+  LESSON_WORKFLOW_RESUME_SESSION,
+} from './lesson-workflow-sandbox';
 import { createProfileMaintenanceSandbox } from './profile-maintenance-sandbox';
 import { createPromptEditorSandbox, sandboxPromptTemplateId } from './prompt-editor-sandbox';
 import { studentActivitySandbox } from './student-activity-sandbox';
@@ -35,7 +41,8 @@ let sandboxFirstProfileLessonMemoryHealthPolls = 0;
 
 function responseFor(config: InternalAxiosRequestConfig, data: unknown): AxiosResponse {
   return {
-    data,
+    // Like a real response, this cannot change under the page when the fixtures do.
+    data: structuredClone(data),
     status: 200,
     statusText: 'OK',
     headers: {},
@@ -1166,10 +1173,14 @@ export function createFrontendSandboxApiAdapter(
   const scenario = options.scenario ?? 'default';
   sandboxFirstProfileLessonMemoryConfirmed = false;
   sandboxFirstProfileLessonMemoryHealthPolls = 0;
-  const businessSandbox = createBusinessSandbox();
+  const workflow = scenario === 'lesson-workflow' ? createLessonWorkflowSandbox() : null;
+  const businessSandbox = createBusinessSandbox(workflow?.lessons);
   // The DEV check keeps the fixture out of production bundles.
   const materialsSandbox = import.meta.env.DEV
-    ? createStudentMaterialsSandbox({ failures: scenario === 'materials-errors' })
+    ? createStudentMaterialsSandbox({
+        failures: scenario === 'materials-errors',
+        workflowLessons: workflow?.lessons,
+      })
     : null;
   const profileSandbox = createProfileMaintenanceSandbox(
     profileContent() as ProfileContentResponse,
@@ -1196,7 +1207,7 @@ export function createFrontendSandboxApiAdapter(
     string,
     { defaultDurationMinutes: number; schedulingNotes: string | null; updatedAt: string }
   >();
-  const calendarPreview = scenario === 'calendar-setup';
+  const calendarPreview = scenario === 'calendar-setup' || Boolean(workflow);
   const billingPayments: StudentPaymentRecordDto[] = [];
   const billingCredits: StudentCreditEventDto[] = [];
   const demoPayment: StudentPaymentRecordDto = {
@@ -1257,6 +1268,13 @@ export function createFrontendSandboxApiAdapter(
     }
     return {
       ...surface,
+      ...(workflow
+        ? {
+            nextLesson: workflow.nextLesson(studentId),
+            lessons: [],
+            lessonWindows: workflow.windows(studentId),
+          }
+        : {}),
       studentId,
       lessonPlan: { ...surface.lessonPlan, studentId, ...lessonPlanEdits.get(studentId) },
       creditEvents,
@@ -1275,7 +1293,15 @@ export function createFrontendSandboxApiAdapter(
     id: 'e3232f44-2f52-4bac-ab09-866e111d1ba6',
     googleEmail: 'calendar-demo@example.test',
   };
-  const demoCalendar = { id: 'demo-lessons', summary: 'Demo lessons', accessRole: 'owner' };
+  const demoCalendars = [
+    { id: 'demo-lessons', summary: 'Demo lessons', accessRole: 'owner' },
+    { id: 'demo-groups', summary: 'Group lessons', accessRole: 'writer' },
+  ];
+  let demoCalendar = demoCalendars[0]!;
+  const demoBusyCalendars = [
+    { id: 'demo-personal', summary: 'Personal', timeZone: 'Asia/Bangkok' },
+    { id: 'demo-family', summary: 'Family', timeZone: 'Asia/Bangkok' },
+  ];
   let demoCalendarEvents = calendarPreview
     ? [
         {
@@ -1295,10 +1321,101 @@ export function createFrontendSandboxApiAdapter(
       ]
     : [];
   let calendarAuthorized =
-    calendarPreview &&
-    new URLSearchParams(window.location.search).get('calendarPreview') === 'authorized';
-  let calendarSelected = false;
-  let demoLastSyncedAt: string | null = null;
+    Boolean(workflow) ||
+    (calendarPreview &&
+      new URLSearchParams(window.location.search).get('calendarPreview') === 'authorized');
+  let calendarSelected = Boolean(workflow);
+  /** `&loseStart=1` saves the first lesson start but loses its reply and both client replays. */
+  let lostStartReplies =
+    workflow && new URLSearchParams(window.location.search).get('loseStart') === '1' ? 3 : 0;
+  /**
+   * Starts one lesson "in another tab": `&startElsewhere=1` just before this tab's request, and
+   * `&startElsewhere=shown` one second after this tab reads the lesson.
+   */
+  let startElsewhere = workflow
+    ? new URLSearchParams(window.location.search).get('startElsewhere')
+    : null;
+  const startRequests = new Map<string, string>();
+  const newLessonSession = (studentId: unknown, lessonId: unknown) => {
+    const id = `session-lesson-${String(lessonId ?? 'none').slice(-4)}`;
+    const now = new Date().toISOString();
+    return assignmentSession({
+      id: workflow!.sessions.has(id) ? `${id}-${workflow!.sessions.size}` : id,
+      studentId,
+      lessonId: lessonId ?? null,
+      recordingId: null,
+      transcriptId: null,
+      revision: 1,
+      confirmedStep: 'student',
+      createdAt: now,
+      updatedAt: now,
+      confirmed: { student: { studentId }, source: null, context: null, create: null },
+    });
+  };
+  /** Like the backend, a lesson has one unfinished assignment; a second one gets its session. */
+  const rejectSecondLessonSession = (
+    config: InternalAxiosRequestConfig,
+    studentId: unknown,
+    lessonId: unknown,
+    currentSessionId?: unknown,
+  ) => {
+    const lesson = workflow!.find(String(lessonId));
+    if (!lesson) return;
+    if (startElsewhere === '1') {
+      startElsewhere = null;
+      workflow!.startHomework(lesson.id, newLessonSession(studentId, lesson.id));
+    }
+    const active = workflow!.sessions.get(String(lesson.homework.assignmentSessionId));
+    if (!active || active.id === currentSessionId || active.confirmedStep === 'share') return;
+    throw new AxiosError(
+      'Request failed with status code 409',
+      AxiosError.ERR_BAD_REQUEST,
+      config,
+      {},
+      {
+        ...responseFor(config, {
+          code: 'assignment_lesson_already_active',
+          session: structuredClone(active),
+        }),
+        status: 409,
+      },
+    );
+  };
+  /** `&calendarIssues=1` adds one open and one past difference between Google and the lessons. */
+  let demoCalendarIssues: CalendarIssueDto[] =
+    calendarPreview && new URLSearchParams(window.location.search).get('calendarIssues') === '1'
+      ? [
+          {
+            id: 'demo-issue-open',
+            studentId: 'student-cora',
+            studentName: 'Cora Preview',
+            kind: 'lesson',
+            startsAt: new Date(Date.now() + 86_400_000).toISOString(),
+            errorCode: 'invitation_declined',
+            eventUrl: 'https://calendar.google.com/',
+          },
+          {
+            id: 'demo-issue-past',
+            studentId: 'student-alex',
+            studentName: 'Alex',
+            kind: 'lesson',
+            startsAt: new Date(Date.now() - 604_800_000).toISOString(),
+            errorCode: 'protected_lesson_changed',
+            eventUrl: null,
+            historical: true,
+            reviewVersion: '1',
+            details: { durationMinutes: 40 },
+            lesson: {
+              status: 'completed',
+              consumesCredit: true,
+              durationMinutes: 50,
+              timezone: 'Asia/Bangkok',
+              title: 'Phone calls',
+            },
+          },
+        ]
+      : [];
+  let demoLastSyncedAt: string | null = workflow ? new Date().toISOString() : null;
   let demoBooking = {
     version: null as string | null,
     conflictIds: [] as string[],
@@ -1329,6 +1446,26 @@ export function createFrontendSandboxApiAdapter(
   >();
 
   const createdSessions = new Map<string, Record<string, unknown>>();
+  const homework =
+    import.meta.env.DEV && workflow ? createLessonHomeworkSandbox({ workflow, jobStatus }) : null;
+  const deliveredLesson = workflow?.lessons.find((item) => item.homework.status === 'published');
+  if (homework && deliveredLesson) {
+    const deliveredAt = Date.parse(deliveredLesson.startsAt) + 2 * 3_600_000;
+    const session = assignmentSession({
+      id: 'session-delivered',
+      lessonId: deliveredLesson.id,
+      updatedAt: new Date(deliveredAt).toISOString(),
+    });
+    session.confirmed.source.lessonId = deliveredLesson.id as never;
+    session.confirmed.context = {
+      teacherNotes: null,
+      material: session.material,
+      profileRevisionId: null,
+      profileRevisionHash: null,
+    } as never;
+    homework.seedPublished(session, deliveredAt);
+  }
+  const workflowEmails = new Map<string, unknown>();
 
   let manualTranscriptText = '';
   let manualTranscriptStudentId = 'student-alex';
@@ -1367,6 +1504,17 @@ export function createFrontendSandboxApiAdapter(
   return async (config: InternalAxiosRequestConfig): Promise<AxiosResponse> => {
     const method = (config.method ?? 'get').toLowerCase();
     const path = normalizePath(config.url);
+    if (homework) {
+      const { searchParams } = new URL(config.url ?? '/', 'http://sandbox.local');
+      const result = await homework.handle(
+        method,
+        path,
+        readRequestBody(config.data),
+        { ...Object.fromEntries(searchParams), ...config.params },
+        config.data,
+      );
+      if (result) return responseFor(config, result);
+    }
     if (promptEditor && method === 'get' && path === '/templates/control-plane') {
       initialPromptCatalogDelay ??= delaySandboxResponse();
       await initialPromptCatalogDelay;
@@ -1508,6 +1656,15 @@ export function createFrontendSandboxApiAdapter(
     }
 
     const studentRoute = path.match(/^\/students\/([^/]+)(.*)$/);
+    if (workflow && studentRoute?.[2] === '') {
+      const id = studentRoute[1]!;
+      const student =
+        createdStudents.get(id)?.student ??
+        (id === sandboxFirstProfileStudentId ? firstProfileStudentProfile() : studentProfile());
+      if (method === 'put') workflowEmails.set(id, readRequestBody(config.data).email ?? null);
+      if (method === 'put' || method === 'get')
+        return responseFor(config, { ...student, email: workflowEmails.get(id) ?? null });
+    }
 
     const createdStudent = studentRoute && createdStudents.get(studentRoute[1]!);
 
@@ -1526,6 +1683,10 @@ export function createFrontendSandboxApiAdapter(
             contentHash: `hash-${profile.currentRevisionId}`,
 
             source: 'create',
+
+            createdAt: profile.updatedAt,
+
+            activatedAt: profile.updatedAt,
 
             versionNumber: 1,
 
@@ -1584,12 +1745,14 @@ export function createFrontendSandboxApiAdapter(
         });
 
       if (studentRoute[2] === '/memory') return responseFor(config, memory);
+
+      if (studentRoute[2] === '/memory/health') return responseFor(config, null);
     }
 
     if (method === 'post' && path === '/assignment-sessions/confirm-student') {
       const body = readRequestBody(config.data);
 
-      if (typeof body.studentId === 'string' && createdStudents.has(body.studentId)) {
+      if (!workflow && typeof body.studentId === 'string' && createdStudents.has(body.studentId)) {
         const session = assignmentSession({
           id: `session-local-${createdSessions.size + 1}`,
 
@@ -1622,7 +1785,28 @@ export function createFrontendSandboxApiAdapter(
 
     const sessionRoute = path.match(/^\/assignment-sessions\/([^/]+)(.*)$/);
 
-    const createdSession = sessionRoute && createdSessions.get(sessionRoute[1]!);
+    if (workflow) {
+      if (!workflow.sessions.has(LESSON_WORKFLOW_RESUME_SESSION)) {
+        const lesson = workflow.lessons.find(
+          (item) => item.homework.assignmentSessionId === LESSON_WORKFLOW_RESUME_SESSION,
+        )!;
+        const saved = assignmentSession({
+          id: LESSON_WORKFLOW_RESUME_SESSION,
+          studentId: sandboxFirstProfileStudentId,
+          lessonId: lesson.id,
+          recordingId: sandboxFirstProfileRecordingId,
+          transcriptId: sandboxFirstProfileTranscriptId,
+          updatedAt: lesson.updatedAt,
+        });
+        saved.confirmed.source.lessonId = lesson.id as never;
+        // Matches the saved transcript, so the assignment resumes after its confirmed source.
+        saved.confirmed.source.transcriptHash = 'e'.repeat(64);
+        workflow.sessions.set(LESSON_WORKFLOW_RESUME_SESSION, saved);
+      }
+    }
+    const createdSession =
+      sessionRoute &&
+      (createdSessions.get(sessionRoute[1]!) ?? workflow?.sessions.get(sessionRoute[1]!));
 
     if (sessionRoute && method === 'post' && sessionRoute[2] === '/material-transcript') {
       const body = readRequestBody(config.data);
@@ -1665,8 +1849,12 @@ export function createFrontendSandboxApiAdapter(
         return responseFor(config, structuredClone(createdSession));
 
       if (method === 'patch' && suffix === '/recovery') {
+        const lessonId = (body.patch as { lessonId?: unknown }).lessonId;
+        if (workflow && lessonId && lessonId !== createdSession.lessonId)
+          rejectSecondLessonSession(config, createdSession.studentId, lessonId, createdSession.id);
         Object.assign(createdSession, body.patch, {
           revision: Number(createdSession.revision) + 1,
+          updatedAt: new Date().toISOString(),
         });
 
         return responseFor(config, structuredClone(createdSession));
@@ -1704,7 +1892,7 @@ export function createFrontendSandboxApiAdapter(
 
               transcriptStorageUri: 'memory://sandbox/manual-transcript.txt',
 
-              transcriptHash: 'd'.repeat(64),
+              transcriptHash: homework?.transcriptHash(body.recordingId) ?? 'd'.repeat(64),
             },
 
             context: null,
@@ -1751,7 +1939,7 @@ export function createFrontendSandboxApiAdapter(
       }
 
       if (method === 'get' && suffix === '/learner-context') {
-        const profile = createdStudents.get(String(createdSession.studentId))!.profile;
+        const profile = profileSandbox.getProfile(String(createdSession.studentId));
 
         return responseFor(config, {
           assignmentSessionId: createdSession.id,
@@ -1763,7 +1951,7 @@ export function createFrontendSandboxApiAdapter(
 
             transcriptId: createdSession.transcriptId,
 
-            transcriptHash: 'd'.repeat(64),
+            transcriptHash: homework?.transcriptHash(createdSession.recordingId) ?? 'd'.repeat(64),
           },
 
           eligibility: 'unknown_provenance',
@@ -1889,6 +2077,52 @@ export function createFrontendSandboxApiAdapter(
         return responseFor(config, editorDraft);
       }
     }
+    if (workflow) {
+      const lessonRoute =
+        /\/students\/([^/]+)\/(calendar\/)?lessons\/([0-9a-f-]{36})(\/cancel)?$/.exec(path);
+      if (lessonRoute) {
+        const [, studentId, , lessonId, cancel] = lessonRoute;
+        if (method === 'post' && cancel) return responseFor(config, workflow.cancel(lessonId!));
+        if (method === 'patch') {
+          workflow.update(lessonId!, readRequestBody(config.data));
+          return responseFor(config, getScheduleBillingSurface(studentId));
+        }
+        const lesson = workflow.find(lessonId!);
+        if (method === 'get' && lesson && startElsewhere === 'shown') {
+          startElsewhere = null;
+          setTimeout(
+            () => workflow.startHomework(lesson.id, newLessonSession(studentId, lesson.id)),
+            1_000,
+          );
+        }
+        if (method === 'get' && lesson) return responseFor(config, { ...lesson });
+      }
+      if (method === 'post' && path === '/assignment-sessions/confirm-student') {
+        const { studentId, lessonId, requestId } = readRequestBody(config.data);
+        // Like the backend, only the same request may replay its own start.
+        const replayed = workflow.sessions.get(startRequests.get(String(requestId)) ?? '');
+        if (!replayed) rejectSecondLessonSession(config, studentId, lessonId);
+        const session = replayed ?? newLessonSession(studentId, lessonId);
+        startRequests.set(String(requestId), String(session.id));
+        workflow.startHomework(String(lessonId), session);
+        if (lostStartReplies > 0) {
+          lostStartReplies -= 1;
+          throw scenarioErrorFor(config, 'Synthetic lost response: the start was saved.');
+        }
+        return responseFor(config, session);
+      }
+      if (method === 'get' && path === '/user/assignment-sessions') {
+        const { scope, limit = 20 } = (config.params ?? {}) as { scope?: string; limit?: number };
+        const sessions = [...workflow.sessions.values()]
+          .filter((session) => (session.confirmedStep === 'share') === (scope === 'history'))
+          .sort((left, right) => String(right.updatedAt).localeCompare(String(left.updatedAt)));
+        return responseFor(config, {
+          sessions: sessions.slice(0, limit),
+          total: sessions.length,
+          limit,
+        });
+      }
+    }
     const calendarRoute = /^\/workspaces\/([^/]+)\/calendar\/(.+)$/.exec(path);
     const calendarAction = calendarRoute?.[2];
     if (calendarPreview) {
@@ -1901,10 +2135,17 @@ export function createFrontendSandboxApiAdapter(
       }
       if (method === 'get' && calendarAction === 'calendars' && calendarAuthorized)
         return responseFor(config, {
-          calendars: [{ ...demoCalendar, timeZone: getSandboxTimezone() }],
+          calendars: demoCalendars.map((calendar) => ({
+            ...calendar,
+            timeZone: getSandboxTimezone(),
+          })),
         });
       if (method === 'post' && calendarAction === 'select' && calendarAuthorized) {
-        calendarSelected = readRequestBody(config.data).calendarId === demoCalendar.id;
+        const { calendarId } = readRequestBody(config.data);
+        const chosen = demoCalendars.find((calendar) => calendar.id === calendarId);
+        if (!chosen) throw notFoundFor(config);
+        demoCalendar = chosen;
+        calendarSelected = true;
         demoLastSyncedAt = null;
         return responseFor(config, {});
       }
@@ -1936,6 +2177,15 @@ export function createFrontendSandboxApiAdapter(
           connectionId: '08503855-81a2-479d-81fd-2f90e58a63ab',
         });
       }
+      if (method === 'get' && calendarAction === 'learner-booking/calendars' && calendarSelected) {
+        await new Promise((resolve) => setTimeout(resolve, 650));
+        return responseFor(config, { calendars: demoBusyCalendars });
+      }
+      const keptIssue = /^lesson-issues\/([^/]+)\/keep-record$/.exec(calendarAction ?? '')?.[1];
+      if (method === 'post' && keptIssue) {
+        demoCalendarIssues = demoCalendarIssues.filter((issue) => issue.id !== keptIssue);
+        return responseFor(config, {});
+      }
       if (method === 'get' && calendarAction === 'unlinked-events' && calendarSelected)
         return responseFor(config, { events: demoCalendarEvents, nextPageToken: null });
       if (method === 'post' && calendarAction === 'bindings' && calendarSelected) {
@@ -1951,6 +2201,12 @@ export function createFrontendSandboxApiAdapter(
       ) {
         const request = calendarSetupRequestSchema.parse(readRequestBody(config.data));
         const id = crypto.randomUUID();
+        const setupStudentId = path.split('/')[4]!;
+        workflow?.schedule(
+          setupStudentId,
+          request,
+          createdStudents.get(setupStudentId)?.student.student,
+        );
         localStorage.setItem(`calendar-demo-setup:${id}`, String(request.slots.length));
         return responseFor(config, demoCalendarSetup(id, request.slots.length));
       }
@@ -1986,13 +2242,19 @@ export function createFrontendSandboxApiAdapter(
       });
     if (method === 'get' && calendarAction === 'scheduling-status')
       return responseFor(config, {
-        state: calendarSelected ? 'synced' : 'disconnected',
+        state: !calendarSelected
+          ? 'disconnected'
+          : demoCalendarIssues.some((issue) => !issue.historical)
+            ? 'needs_attention'
+            : 'synced',
         connectionId: calendarConnectionId,
         calendarName: calendarSelected ? demoCalendar.summary : null,
         googleEmail: calendarAuthorized ? demoCalendarGrant.googleEmail : null,
         lastSyncedAt: demoLastSyncedAt,
         errorCode: null,
         operations: [],
+        issues: { items: calendarSelected ? demoCalendarIssues : [], hasMore: false },
+        ...workflow?.calendarOperations(),
       });
     const businessData = businessSandbox(
       method,
@@ -2144,6 +2406,16 @@ export function createFrontendSandboxApiAdapter(
       });
     }
 
+    if (method === 'get' && path === `/students/${sandboxFirstProfileStudentId}/surfaces/overview`)
+      return responseFor(config, {
+        profile: profileSandbox.getProfile(sandboxFirstProfileStudentId),
+        revisions: profileSandbox.listRevisions(sandboxFirstProfileStudentId),
+        memory: firstProfileMemoryOverview(),
+        pendingCandidates: emptyCandidateList(),
+        recentTimeline: { items: [], total: 0, limit: 10, offset: 0, order: 'desc' },
+        scheduleBilling: getScheduleBillingSurface(sandboxFirstProfileStudentId),
+      });
+
     if (method === 'get' && path === '/students/student-alex/memory')
       return responseFor(config, memoryOverview());
     if (method === 'get' && path === '/students/student-alex/memory/health')
@@ -2176,6 +2448,14 @@ export function createFrontendSandboxApiAdapter(
         candidates: emptyCandidateList(),
       });
     }
+
+    // Learning asks for the list again after a profile is saved, for students added here too.
+    const candidatesOf = /^\/students\/([^/]+)\/profile-candidates$/.exec(path)?.[1];
+    if (method === 'get' && candidatesOf)
+      return responseFor(
+        config,
+        candidatesOf === 'student-alex' ? profileCandidateList() : emptyCandidateList(),
+      );
 
     if (method === 'get' && path === `/students/${sandboxFirstProfileStudentId}/memory/health`) {
       return responseFor(config, firstProfileMemoryHealth());
@@ -2857,7 +3137,10 @@ export function createFrontendSandboxApiAdapter(
     const scheduleStudentId = studentRoute?.[1];
     if (
       (readScheduleBilling || saveLessonPlan || addPackage || recordPayment || adjustCredits) &&
-      (scheduleStudentId === 'student-alex' || scheduleStudentId === sandboxFirstProfileStudentId)
+      scheduleStudentId &&
+      (scheduleStudentId === 'student-alex' ||
+        scheduleStudentId === sandboxFirstProfileStudentId ||
+        (workflow && createdStudents.has(scheduleStudentId)))
     ) {
       if (saveLessonPlan) {
         const body = readRequestBody(config.data);

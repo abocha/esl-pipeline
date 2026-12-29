@@ -17,6 +17,7 @@ import {
   buildRecentAssignmentLineages,
   formatResumeTimeLabel,
 } from '../minimal/MinimalAssignment.resume-presentation';
+import '../lessons/Lessons.css';
 import { LoadingPlaceholder } from '../system/LoadingPlaceholder';
 import { ProductButton } from '../system/ProductButton';
 
@@ -285,11 +286,13 @@ export default function AssignmentListPage() {
           : `/?jobId=${encodeURIComponent(item.id)}`
       }
     >
-      {isTranscript(item) ? (
-        <TextQuote size={21} aria-hidden="true" />
-      ) : (
-        <BookOpen size={21} aria-hidden="true" />
-      )}
+      <span className="lesson-tile lesson-tile--work">
+        {isTranscript(item) ? (
+          <TextQuote size={20} aria-hidden="true" />
+        ) : (
+          <BookOpen size={20} aria-hidden="true" />
+        )}
+      </span>
       <span className="studio-assignment-list__identity">
         <strong>{item.learnerName}</strong>
         {item.activityLabel ? <span>{item.activityLabel}</span> : null}
@@ -357,7 +360,7 @@ export default function AssignmentListPage() {
           </select>
         </label>
       </div>
-      {loading && !data ? <LoadingPlaceholder label="Loading assignments" /> : null}
+      {loading && !data ? <LoadingPlaceholder label="Loading assignments" kind="work" /> : null}
       {error ? (
         <div role="alert">
           <p>Assignments unavailable.</p>

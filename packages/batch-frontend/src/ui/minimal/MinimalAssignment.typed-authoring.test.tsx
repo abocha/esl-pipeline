@@ -628,7 +628,7 @@ describe('AssignmentV1 authoring and historical access', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(14000);
     });
-    expect(offline.result.current.generationError).toContain('Обновите страницу');
+    expect(offline.result.current.generationError).toContain('Refresh the page');
     offline.unmount();
     vi.mocked(api.fetchDraftGenerationStatus).mockResolvedValueOnce({
       status: 'running',

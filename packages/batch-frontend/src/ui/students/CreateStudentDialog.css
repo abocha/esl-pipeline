@@ -1,0 +1,136 @@
+.add-student {
+  min-width: 0;
+}
+.add-student__fields {
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+  margin: 0;
+  padding: 20px 22px;
+  border: 0;
+}
+.add-student__identity {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 10rem;
+  gap: 14px;
+}
+.add-student label {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  min-width: 0;
+  color: var(--cs-ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+.add-student .add-student__fields :is(input, textarea) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  margin: 0;
+  padding: 9px 11px;
+  border: 1px solid var(--cs-border);
+  border-radius: 5px;
+  background: var(--cs-surface);
+  box-shadow: none;
+  color: var(--cs-ink);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 400;
+}
+.add-student .add-student__fields textarea {
+  display: block;
+  line-height: 1.5;
+  resize: vertical;
+}
+.add-student .add-student__fields :is(input, textarea):focus-visible {
+  outline: 2px solid var(--cs-action);
+  outline-offset: 1px;
+}
+.add-student .add-student__fields input[aria-invalid="true"] {
+  border-color: var(--cs-error);
+}
+.add-student__name-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin-top: -8px;
+}
+.add-student__name-error p,
+.add-student__error {
+  margin: 0;
+  color: var(--cs-error);
+  font-size: 14px;
+}
+.add-student__name-error p {
+  flex: 1 1 14rem;
+}
+.add-student__more {
+  border-block: 1px solid var(--cs-border);
+}
+.add-student__more > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 48px;
+  color: var(--cs-action);
+  font-size: 15px;
+  font-weight: 600;
+  list-style: none;
+  cursor: pointer;
+}
+.add-student__more > summary::-webkit-details-marker {
+  display: none;
+}
+.add-student__more[open] > summary svg {
+  transform: rotate(90deg);
+}
+.add-student__notes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 14px;
+  padding: 6px 0 20px;
+}
+.add-student__notes > label:last-child {
+  grid-column: 1 / -1;
+}
+.add-student__hint {
+  margin: 0;
+  color: var(--cs-ink-muted);
+  font-size: 14px;
+}
+/* The open list needs the room, and by then the tutor has chosen to fill it in. */
+.add-student__more[open] + .add-student__hint {
+  display: none;
+}
+.add-student__footer {
+  position: sticky;
+  bottom: 0;
+  display: grid;
+  gap: 12px;
+  padding: 14px 22px;
+  border-top: 1px solid var(--cs-border);
+  background: var(--cs-surface);
+}
+.add-student__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+}
+/* Wide enough for both labels, so the buttons beside it stay put. */
+.add-student .add-student__submit {
+  min-width: 132px;
+}
+@media (max-width: 520px) {
+  .add-student__fields,
+  .add-student__footer {
+    padding-inline: 16px;
+  }
+  .add-student__identity,
+  .add-student__notes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

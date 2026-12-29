@@ -2,6 +2,7 @@ import axios, { AxiosError, AxiosInstance, AxiosResponse, InternalAxiosRequestCo
 
 import { isFrontendSandboxEnabled, readFrontendSandboxScenario } from '../dev/frontend-sandbox';
 import { createFrontendSandboxApiAdapter } from '../dev/frontend-sandbox-api';
+import { createOfflineAdapter } from '../dev/offline/adapter';
 
 type MaybeString = string | undefined | null;
 type AuthRefreshHandler = () => Promise<{ accessToken?: MaybeString }>;
@@ -93,14 +94,20 @@ const frontendSandboxScenario = frontendSandboxEnabled
   ? readFrontendSandboxScenario(globalThis.location?.search ?? '')
   : 'default';
 
+function sandboxAdapter() {
+  const base = createFrontendSandboxApiAdapter({ scenario: frontendSandboxScenario });
+  // The DEV check keeps the offline business out of production bundles.
+  return import.meta.env.DEV && frontendSandboxScenario === 'offline'
+    ? createOfflineAdapter(base, createFrontendSandboxApiAdapter({ scenario: 'prompt-editor' }))
+    : base;
+}
+
 // Create axios instance with default config
 const apiClient: AxiosInstance = axios.create({
   baseURL: backendBaseUrl || undefined,
   timeout: 240_000, // 240 seconds — matches backend GEN_*_REQUEST_TIMEOUT_MS
   withCredentials: true,
-  adapter: frontendSandboxEnabled
-    ? createFrontendSandboxApiAdapter({ scenario: frontendSandboxScenario })
-    : undefined,
+  adapter: frontendSandboxEnabled ? sandboxAdapter() : undefined,
   headers: {
     'Content-Type': 'application/json',
   },

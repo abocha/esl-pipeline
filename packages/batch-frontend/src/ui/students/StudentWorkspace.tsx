@@ -27,25 +27,29 @@ export function StudentWorkspace() {
 
   const [saveError, setSaveError] = useState<string | null>(null);
 
-  const editsRef = useRef<StudentEdits | null>(null);
+  const editsRef = useRef(new Map<object, StudentEdits>());
+
+  const dirtyEdits = () => [...editsRef.current.values()].find((edits) => edits.dirty);
 
   const decisionRef = useRef<((allowed: boolean) => void) | null>(null);
 
   const refresh = useCallback(() => setVersion((value) => value + 1), []);
 
-  const registerEdits = useCallback((edits: StudentEdits | null) => {
-    editsRef.current = edits;
+  const registerEdits = useCallback((owner: object, edits: StudentEdits | null) => {
+    if (edits) editsRef.current.set(owner, edits);
+    else editsRef.current.delete(owner);
   }, []);
 
   const confirmLeave = useCallback(async (nextPathname?: string) => {
+    const unfinished = [...editsRef.current.values()];
     if (
       nextPathname === pathnameRef.current ||
-      (!editsRef.current?.dirty && !editsRef.current?.busy)
+      !unfinished.some((edits) => edits.dirty || edits.busy)
     )
       return true;
 
-    if (editsRef.current?.busy) {
-      setActionNotice('Wait for the current Learning action to finish before leaving.');
+    if (unfinished.some((edits) => edits.busy)) {
+      setActionNotice('Wait for the current action to finish before leaving.');
       return false;
     }
 
@@ -109,7 +113,10 @@ export function StudentWorkspace() {
         }}
       >
         <h2 id="student-unsaved-title">Keep your changes?</h2>
-        <p>You have unsaved Learning edits. Save them before moving on, or discard them.</p>
+        <p>
+          {dirtyEdits()?.question ??
+            'You have unsaved Learning edits. Save them before moving on, or discard them.'}
+        </p>
         {saveError && <p role="alert">{saveError}</p>}
         <div className="dialog-actions">
           <button type="button" disabled={saving} onClick={() => decide(false)}>
@@ -119,13 +126,13 @@ export function StudentWorkspace() {
             type="button"
             disabled={saving}
             onClick={() => {
-              editsRef.current?.discard();
+              dirtyEdits()?.discard();
               decide(true);
             }}
           >
             Discard
           </button>
-          {editsRef.current?.save && (
+          {dirtyEdits()?.save && (
             <button
               type="button"
               className="workspace-primary-btn"
@@ -135,7 +142,7 @@ export function StudentWorkspace() {
                 setSaveError(null);
 
                 try {
-                  if (await editsRef.current?.save?.()) decide(true);
+                  if (await dirtyEdits()?.save?.()) decide(true);
                   else
                     setSaveError(
                       'Unable to save. Your edits are still open. Cancel to review them, or try again.',

@@ -3,7 +3,9 @@ import {
   AudioLines,
   BarChart3,
   BookOpenText,
+  Check,
   ChevronRight,
+  Circle,
   FileText,
   Heart,
   LoaderCircle,
@@ -34,8 +36,11 @@ import type {
   StudentOption,
 } from '../../utils/api';
 import { getRecordingProductLabel } from '../../utils/recording-state';
+import { HomeworkDelivery, HomeworkNextSteps } from '../assignments/HomeworkDelivery';
 import { DropZone } from '../shared/DropZone';
 import { UploadProgress } from '../shared/UploadProgress';
+import { useStudioV2 } from '../studio-v2/StudioV2Context';
+import { LoadingPlaceholder } from '../system/LoadingPlaceholder';
 import { ProductButton } from '../system/ProductButton';
 import { AssignmentEditor } from './AssignmentEditor';
 import { AssignmentMaterialForm } from './AssignmentMaterialForm';
@@ -193,6 +198,7 @@ interface ContextStageSectionProps {
   materialFetchEpoch?: number;
 
   onRetryContext?: () => void;
+  onContinueWithoutAnalysis?: () => void;
 
   teacherNotes: string;
   onTeacherNotesChange: (value: string) => void;
@@ -363,6 +369,9 @@ interface ReviewStageSectionProps {
   onCheckPublication?: () => void;
   onExitCorrection?: () => void;
   onPublishCorrection?: () => void;
+  studentName?: string | null;
+  /** The lesson this homework belongs to, when it has one. */
+  lessonPath?: string;
 }
 
 function formatWorkflowStageStatusLabel(status: WorkflowStageStatus): string {
@@ -834,8 +843,12 @@ export function SourceStageSection({
               }
             >
               <DropZone
-                title={replacingAudio ? 'Drop replacement audio' : 'Drop audio file'}
-                hint="Single supported recording file"
+                title={
+                  replacingAudio
+                    ? 'Drop replacement audio or click to choose'
+                    : 'Drop audio file or click to choose'
+                }
+                hint="One audio or video file"
                 accept={recordingFileAccept}
                 multiple={false}
                 disabled={readOnly || uploading || !selectedStudentId}
@@ -1107,6 +1120,100 @@ function LearnerContextSection({ section }: { section: ProfileDossierSection }) 
   );
 }
 
+/** Where the analysis of the confirmed lesson stands, in the stages the backend reports. */
+function LessonAnalysisStatus({
+  context,
+  hasProfile,
+  onContinueWithoutAnalysis,
+}: {
+  context: NonNullable<ContextStageSectionProps['learnerContext']>;
+  hasProfile: boolean;
+  onContinueWithoutAnalysis?: () => void;
+}) {
+  const { state, operationState } = context;
+
+  if (state === 'preparing') {
+    const chosenNotToWait = Boolean(context.pinned);
+    const lessonRead = operationState !== null && operationState !== 'waiting_evidence';
+    const queued = operationState === 'queued';
+    const stages = [
+      { label: 'Reading the lesson', status: lessonRead ? 'done' : 'active' },
+      {
+        label: queued ? 'Waiting to update the learner profile' : 'Updating the learner profile',
+        status: lessonRead && !queued ? 'active' : 'next',
+      },
+    ];
+    return (
+      <div className="assignment-learner-status" role="status">
+        <strong>Preparing learner context from this lesson…</strong>
+        <ul>
+          {stages.map(({ label, status }) => (
+            <li key={label} data-state={status}>
+              {status === 'done' ? (
+                <Check role="img" aria-label="Done" />
+              ) : status === 'active' ? (
+                <LoaderCircle className="lesson-source-spinner" aria-hidden="true" />
+              ) : (
+                <Circle aria-hidden="true" />
+              )}
+              <span>{label}</span>
+            </li>
+          ))}
+        </ul>
+        {chosenNotToWait ? (
+          <p>
+            You continued without waiting. The profile is still updated if the analysis finishes
+            before you share the assignment.
+          </p>
+        ) : context.analysisOverdue ? (
+          <>
+            <p>
+              This is taking longer than usual. You can continue{' '}
+              {hasProfile ? 'with the profile below' : 'without a learner profile'}. The profile is
+              still updated if the analysis finishes before you share the assignment.
+            </p>
+            {onContinueWithoutAnalysis ? (
+              <button
+                type="button"
+                className="minimal-secondary"
+                onClick={onContinueWithoutAnalysis}
+              >
+                Continue without waiting
+              </button>
+            ) : null}
+          </>
+        ) : (
+          <p>You can write lesson guidance meanwhile. The work continues if you leave this page.</p>
+        )}
+      </div>
+    );
+  }
+
+  const message =
+    state === 'completed'
+      ? context.eligibility === 'eligible'
+        ? 'This lesson had nothing new for the learner profile.'
+        : 'Learner context updated from this lesson.'
+      : state === 'failed'
+        ? `Learner context could not be prepared from this lesson. You can continue ${
+            hasProfile ? 'with the profile below' : 'without it, or fill it in yourself in Learning'
+          }.`
+        : operationState === 'superseded'
+          ? 'The learner profile changed while this lesson was being read, so the lesson was not added to it.'
+          : null;
+  if (!message) return null;
+  return (
+    <p className="assignment-learner-status" data-tone={state} role="status">
+      {state === 'completed' ? (
+        <Check aria-hidden="true" />
+      ) : state === 'failed' ? (
+        <TriangleAlert aria-hidden="true" />
+      ) : null}
+      <span>{message}</span>
+    </p>
+  );
+}
+
 export function ContextStageSection({
   stage,
   sectionRef,
@@ -1127,6 +1234,7 @@ export function ContextStageSection({
   materialAttempted = false,
   materialFetchEpoch = 0,
   onRetryContext,
+  onContinueWithoutAnalysis,
   readOnly = false,
 }: ContextStageSectionProps) {
   const isInRouterContext = useInRouterContext();
@@ -1137,6 +1245,9 @@ export function ContextStageSection({
       )
     : [];
 
+  const primary = sections.filter((section) =>
+    ['goals', 'challenges', 'interests'].includes(section.id),
+  );
   const additional = sections.filter((section) =>
     [
       'communication-contexts',
@@ -1230,27 +1341,18 @@ export function ContextStageSection({
             <p role="status" className="minimal-muted">
               Loading learner context…
             </p>
-          ) : !profilePreview && learnerContext.state !== 'preparing' ? (
+          ) : !profilePreview &&
+            learnerContext.state !== 'preparing' &&
+            learnerContext.state !== 'failed' ? (
             <p className="minimal-muted">No structured Learning page context is available yet.</p>
           ) : null}
 
-          {learnerContext?.state === 'preparing' ? (
-            <p className="minimal-muted" role="status">
-              Preparing learner context from this lesson…
-            </p>
-          ) : null}
-
-          {learnerContext?.state === 'completed' ? (
-            <p className="minimal-success" role="status">
-              Learner context updated from this lesson.
-            </p>
-          ) : null}
-
-          {learnerContext?.state === 'failed' ? (
-            <p className="minimal-error" role="status">
-              Learner context could not be prepared from this lesson. You can continue with the
-              available context.
-            </p>
+          {learnerContext ? (
+            <LessonAnalysisStatus
+              context={learnerContext}
+              hasProfile={Boolean(profilePreview)}
+              onContinueWithoutAnalysis={readOnly ? undefined : onContinueWithoutAnalysis}
+            />
           ) : null}
 
           {!profileRevisionError &&
@@ -1264,12 +1366,16 @@ export function ContextStageSection({
               aria-label="Learner profile details"
               tabIndex={0}
             >
-              {sections
-                .filter((section) => ['goals', 'challenges', 'interests'].includes(section.id))
-                .map(renderSection)}
-              {additional.length ? (
-                <details className="minimal-details">
-                  <summary>More learner context</summary>
+              {primary.map(renderSection)}
+              {/* A short profile without the main sections has nothing to fold under. */}
+              {!primary.length ? (
+                additional.map(renderSection)
+              ) : additional.length ? (
+                <details className="assignment-learner-more">
+                  <summary>
+                    <ChevronRight aria-hidden="true" />
+                    More learner context
+                  </summary>
                   {additional.map(renderSection)}
                 </details>
               ) : null}
@@ -1328,6 +1434,7 @@ export function AssignmentStageSection({
 }: AssignmentStageSectionProps) {
   const assignmentBusy = promptLoading || generatingDraft;
   const hasDraft = draftText.trim().length > 0;
+  const studioV2 = useStudioV2();
   const canGenerateAssignment =
     transcriptReady &&
     promptOptionsReady &&
@@ -1352,7 +1459,7 @@ export function AssignmentStageSection({
         }}
         disabled={!canGenerateAssignment}
       >
-        {assignmentBusy ? 'Генерация идёт…' : 'Сгенерировать'}
+        {assignmentBusy ? 'Generating…' : studioV2 ? 'Generate again' : 'Generate'}
       </button>
     ) : null;
   return (
@@ -1411,7 +1518,7 @@ export function AssignmentStageSection({
                 disabled={!canGenerateAssignment}
                 aria-busy={assignmentBusy || undefined}
               >
-                {assignmentBusy ? 'Генерация идёт…' : 'Сгенерировать'}
+                {assignmentBusy ? 'Generating…' : 'Generate'}
               </button>
             </div>
           ) : null}
@@ -1465,11 +1572,13 @@ export function AssignmentStageSection({
                       ? 'Conflict · local edits not saved'
                       : savingDraft
                         ? 'Saving…'
-                        : draftDirty
-                          ? draftError
-                            ? 'Changes not saved · retry available'
-                            : 'Changes not saved yet'
-                          : 'All changes saved'
+                        : studioV2 && assignmentBusy
+                          ? ''
+                          : draftDirty
+                            ? draftError
+                              ? 'Changes not saved · retry available'
+                              : 'Changes not saved yet'
+                            : 'All changes saved'
                 }
               />
               {draftDirty && draftError && !draftConflict && onRetrySave && (
@@ -1552,7 +1661,10 @@ export function ReviewStageSection({
   onExitCorrection,
   onPublishCorrection,
   onCopyPublishedUrl,
+  studentName,
+  lessonPath,
 }: ReviewStageSectionProps) {
+  const studioV2 = useStudioV2();
   const jobState = currentJobStatus?.state ?? null;
   const hasPublishedArtifact = jobState === 'succeeded' && Boolean(publishUrl?.trim());
   const isPublishing = jobState === 'queued' || jobState === 'running';
@@ -1569,83 +1681,173 @@ export function ReviewStageSection({
           ? 'Preview before you share'
           : 'Assignment preview';
 
-  return (
-    <StageSection
-      stage={stage}
-      sectionRef={sectionRef}
-      headingRef={headingRef}
-      actions={
+  const actions = (
+    <>
+      {completedReferenceMode && !correctionMode && correctionAvailable ? (
+        <button
+          type="button"
+          className="minimal-secondary"
+          onClick={onEnterCorrection}
+          disabled={!onEnterCorrection}
+        >
+          Correct published assignment
+        </button>
+      ) : null}
+      {onCheckPublication ? (
+        <button type="button" className="minimal-primary" onClick={onCheckPublication}>
+          Check publication status
+        </button>
+      ) : null}
+      {completedReferenceMode && !correctionMode && publicationRecoveryAvailable ? (
+        <button
+          type="button"
+          className="minimal-primary"
+          onClick={onRetryPublication}
+          disabled={!onRetryPublication || publishing}
+        >
+          {publishing ? 'Retrying publication...' : 'Retry publication'}
+        </button>
+      ) : null}
+      {correctionMode ? (
         <>
-          {completedReferenceMode && !correctionMode && correctionAvailable ? (
-            <button
-              type="button"
-              className="minimal-secondary"
-              onClick={onEnterCorrection}
-              disabled={!onEnterCorrection}
-            >
-              Correct published assignment
-            </button>
-          ) : null}
-          {onCheckPublication ? (
-            <button type="button" className="minimal-primary" onClick={onCheckPublication}>
-              Check publication status
-            </button>
-          ) : null}
-          {completedReferenceMode && !correctionMode && publicationRecoveryAvailable ? (
-            <button
-              type="button"
-              className="minimal-primary"
-              onClick={onRetryPublication}
-              disabled={!onRetryPublication || publishing}
-            >
-              {publishing ? 'Retrying publication...' : 'Retry publication'}
-            </button>
-          ) : null}
-          {correctionMode ? (
-            <>
-              <button
-                type="button"
-                className="minimal-primary"
-                onClick={onPublishCorrection}
-                disabled={!correctionCanPublish}
-              >
-                {correctionPublishing
-                  ? 'Publishing corrected version...'
-                  : 'Publish corrected version'}
-              </button>
-              <button type="button" className="minimal-secondary" onClick={onExitCorrection}>
-                Exit correction mode
-              </button>
-            </>
-          ) : null}
-          {shareAvailable && !completedReferenceMode && !jobReady ? (
-            <button
-              type="button"
-              className={`${previewReadyForCurrentDraft ? 'minimal-primary' : 'minimal-secondary'}${
-                stage.status === 'current' && previewReadyForCurrentDraft
-                  ? ' minimal-guided-button'
-                  : ''
-              }`}
-              onClick={onPublish}
-              disabled={!canPublishWithPreview || publishing}
-            >
-              {publishing ? 'Sharing...' : 'Share assignment'}
-            </button>
-          ) : null}
-          {isPublishing ? (
-            <ProductButton
-              type="button"
-              variant="secondary"
-              onClick={onCancelJob}
-              disabled={!cancelEnabled}
-              busy={actionBusy === 'cancel'}
-            >
-              {actionBusy === 'cancel' ? 'Cancelling...' : 'Cancel'}
-            </ProductButton>
-          ) : null}
+          <button
+            type="button"
+            className="minimal-primary"
+            onClick={onPublishCorrection}
+            disabled={!correctionCanPublish}
+          >
+            {correctionPublishing ? 'Publishing corrected version...' : 'Publish corrected version'}
+          </button>
+          <button type="button" className="minimal-secondary" onClick={onExitCorrection}>
+            Exit correction mode
+          </button>
         </>
-      }
-    >
+      ) : null}
+      {shareAvailable && !completedReferenceMode && !jobReady ? (
+        <button
+          type="button"
+          className={`${previewReadyForCurrentDraft ? 'minimal-primary' : 'minimal-secondary'}${
+            stage.status === 'current' && previewReadyForCurrentDraft
+              ? ' minimal-guided-button'
+              : ''
+          }`}
+          onClick={onPublish}
+          disabled={!canPublishWithPreview || publishing}
+        >
+          {publishing ? 'Sharing...' : 'Share assignment'}
+        </button>
+      ) : null}
+      {isPublishing && !studioV2 ? (
+        <ProductButton
+          type="button"
+          variant="secondary"
+          onClick={onCancelJob}
+          disabled={!cancelEnabled}
+          busy={actionBusy === 'cancel'}
+        >
+          {actionBusy === 'cancel' ? 'Cancelling...' : 'Cancel'}
+        </ProductButton>
+      ) : null}
+    </>
+  );
+
+  if (studioV2 && !historicalReadOnly) {
+    const student = studentName?.trim() || 'your student';
+    const sending = isPublishing || (publishing && !jobReady);
+    return (
+      <StageSection stage={stage} sectionRef={sectionRef} headingRef={headingRef} actions={actions}>
+        <div className="assignment-review">
+          {[previewError, publishError, correctionError, jobFailureReason]
+            .filter(Boolean)
+            .map((message) => (
+              <p key={message} className="minimal-error" role="alert">
+                {message}
+              </p>
+            ))}
+          {jobFailureReason ? (
+            <HomeworkNextSteps lessonPath={lessonPath} />
+          ) : jobActionFeedback ? (
+            <p className="minimal-success" role="status">
+              {jobActionFeedback}
+            </p>
+          ) : null}
+          {publicationNeedsAttention ? (
+            <p className="minimal-error" role="alert">
+              Publication completed but the shared handout link is unavailable. Contact support.
+            </p>
+          ) : null}
+          {sending ? (
+            <HomeworkDelivery
+              title={`Preparing homework for ${student}…`}
+              note={
+                isPublishing
+                  ? 'You can leave this page. The lesson will show the homework when it is ready.'
+                  : undefined
+              }
+              lessonPath={lessonPath}
+              onCancel={isPublishing ? onCancelJob : undefined}
+              cancelEnabled={cancelEnabled}
+              cancelling={actionBusy === 'cancel'}
+              cancelWarning={
+                currentJobStatus?.sourceJobId
+                  ? 'Cancel this update? The previous version stays available.'
+                  : `Cancel sharing? This assignment cannot be shared again.${lessonPath ? ' New homework for the lesson will need a different recording or transcript.' : ''}`
+              }
+            />
+          ) : hasPublishedArtifact ? (
+            <HomeworkDelivery
+              url={publishUrl}
+              outdated={correctionMode || savedUnpublishedChanges}
+              title={
+                correctionMode
+                  ? 'The published version is still available.'
+                  : savedUnpublishedChanges
+                    ? 'Unpublished changes saved'
+                    : `Homework is ready for ${student}`
+              }
+              note={
+                correctionMode
+                  ? undefined
+                  : savedUnpublishedChanges
+                    ? 'The link still opens the previous version.'
+                    : `Share this link with ${student}.`
+              }
+              studentName={studentName}
+              lessonPath={lessonPath}
+            />
+          ) : null}
+          <div className="assignment-review__page-heading">
+            <h3>
+              {correctionMode || (hasPublishedArtifact && savedUnpublishedChanges)
+                ? 'Corrected student page'
+                : 'Student page'}
+            </h3>
+            <button
+              ref={previewButtonRef}
+              type="button"
+              className="product-button product-button--quiet"
+              onClick={onPreviewDraft}
+              disabled={previewing || !draftHasContent}
+            >
+              {previewing ? 'Refreshing…' : 'Refresh'}
+            </button>
+          </div>
+          {previewHtml ? (
+            <iframe
+              className="minimal-preview-frame"
+              srcDoc={previewHtml}
+              title="Student page preview"
+            />
+          ) : previewing ? (
+            <LoadingPlaceholder label="Preparing the student page" kind="lines" count={6} />
+          ) : null}
+        </div>
+      </StageSection>
+    );
+  }
+
+  return (
+    <StageSection stage={stage} sectionRef={sectionRef} headingRef={headingRef} actions={actions}>
       {historicalReadOnly ? (
         <p>
           Read-only historical record. Original sources and already-produced outputs remain
@@ -1749,6 +1951,7 @@ export function ReviewStageSection({
 }
 
 function GenerationTimer({ progress }: { progress?: HomeworkProgress | null }) {
+  const studioV2 = useStudioV2();
   const [now, setNow] = React.useState(Date.now);
   const [initial] = React.useState(Date.now);
   React.useEffect(() => {
@@ -1758,9 +1961,9 @@ function GenerationTimer({ progress }: { progress?: HomeworkProgress | null }) {
   const seconds = Math.max(0, Math.floor((now - (progress?.startedAt ?? initial)) / 1000));
   const confirmed = progress?.confirmedAt && now - progress.confirmedAt < 15000;
   return (
-    <p className="minimal-muted">
+    <p className="minimal-muted assignment-generation-progress">
       <strong>
-        Генерация идёт ·{' '}
+        Generating ·{' '}
         <span role="timer">
           {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}
         </span>
@@ -1768,11 +1971,12 @@ function GenerationTimer({ progress }: { progress?: HomeworkProgress | null }) {
       {' · '}
       <span role="status">
         {seconds < 180
-          ? 'Обычно занимает 1–3 минуты'
+          ? 'Usually takes 1–3 minutes'
           : confirmed
-            ? 'Дольше обычного. Генерация продолжается'
-            : 'Проверяем статус генерации…'}
+            ? 'Taking longer than usual. Still generating'
+            : 'Checking the generation status…'}
       </span>
+      {studioV2 && progress ? ' · You can leave this page and come back' : null}
     </p>
   );
 }

@@ -2,6 +2,8 @@ import { CalendarDays, ChevronDown, RefreshCw } from 'lucide-react';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
+import type { StudentLessonDto } from '@esl-pipeline/contracts';
+
 import { useWorkspaceSettings, useWorkspaceTimezone } from '../../context/WorkspaceTimezoneContext';
 import {
   type BusinessScheduleSurface,
@@ -11,18 +13,25 @@ import {
   undoLatestHiddenStudentReminder,
   updateStudentLesson,
 } from '../../utils/api';
+import { dateTimeInputInTimezone } from '../../utils/scheduling-time';
 import { normalizeTimezone, timezoneName } from '../../utils/timezones';
 import { CalendarSchedulingPanel } from '../calendar/CalendarSchedulingPanel';
 import {
   isUpcomingScheduledLesson,
   useCalendarLessonCancellation,
 } from '../calendar/useCalendarLessonCancellation';
+import { LessonPanel } from '../lessons/LessonPanel';
+import { LessonRow } from '../lessons/LessonRow';
+import { LessonSummary } from '../lessons/LessonSummary';
+import { useScheduleStudent } from '../lessons/ScheduleStudentField';
+import { usePublishingLessons, withPublishedHomework } from '../lessons/usePublishingLessons';
 import {
   lessonChargeLabel,
   lessonHasEnded,
   useLessonChargeReview,
 } from '../students/LessonChargeReview';
 import { LessonHomeworkAction } from '../students/LessonHomeworkAction';
+import { useStudioV2 } from '../studio-v2/StudioV2Context';
 import { LoadingPlaceholder } from '../system/LoadingPlaceholder';
 import { BusinessInfoHint } from './BusinessInfoHint';
 import { formatDate, formatDateTime, formatMoney } from './business-format';
@@ -36,7 +45,24 @@ function formatReminderLessonDetail(
   const date = summary.startsAt ? formatDateTime(summary.startsAt, timezone) : 'Not scheduled yet';
   return topic ? `${date} · ${topic}` : date;
 }
-export const BusinessSchedulePage: React.FC = () => {
+interface BusinessSchedulePageProps {
+  /** Set by a page that owns the Schedule lesson button. */
+  scheduling?: boolean;
+  onSchedulingClose?: () => void;
+}
+export const BusinessSchedulePage: React.FC<BusinessSchedulePageProps> = ({
+  scheduling = false,
+  onSchedulingClose,
+}) => {
+  const studioV2 = useStudioV2();
+  const scheduleStudent = useScheduleStudent(scheduling);
+  const [openTarget, setOpenTarget] = useState<{
+    id: string;
+    studentId: string;
+    studentName: string;
+  } | null>(null);
+  // A follow-up can point to a lesson outside the agenda's date range.
+  const [distantLesson, setDistantLesson] = useState<StudentLessonDto | null>(null);
   const calendarCancellation = useCalendarLessonCancellation();
   const { requestChargeReview, chargeReview } = useLessonChargeReview();
   const tutorTimezone = useWorkspaceTimezone();
@@ -106,8 +132,20 @@ export const BusinessSchedulePage: React.FC = () => {
       latestLoadRequestRef.current += 1;
     };
   }, [load]);
+  usePublishingLessons(
+    [...(surface?.lessons ?? []), ...(distantLesson ? [distantLesson] : [])],
+    (updated) => {
+      setSurface(
+        (current) =>
+          current && { ...current, lessons: withPublishedHomework(current.lessons, updated) },
+      );
+      setDistantLesson(
+        (current) => current && (withPublishedHomework([current], updated)[0] ?? current),
+      );
+    },
+  );
   const runLessonStatus = async (
-    lesson: NonNullable<BusinessScheduleSurface['lessons'][number]>,
+    lesson: StudentLessonDto,
     status: 'completed' | 'no_show',
     skipHomeworkFollowup = false,
   ) => {
@@ -184,6 +222,38 @@ export const BusinessSchedulePage: React.FC = () => {
       setSavingLessonId(null);
     }
   };
+  useEffect(() => {
+    setDistantLesson(null);
+    if (!openTarget || !surface || surface.lessons.some((item) => item.id === openTarget.id))
+      return;
+    let current = true;
+    getStudentLesson(openTarget.studentId, openTarget.id).then(
+      (lesson) => current && setDistantLesson(lesson),
+      () => {
+        if (!current) return;
+        setError('Could not open this lesson. Try again.');
+        setOpenTarget(null);
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [openTarget, surface]);
+  const saveLesson = async (
+    lesson: StudentLessonDto,
+    update: Parameters<typeof updateStudentLesson>[2],
+  ) => {
+    setSavingLessonId(lesson.id);
+    try {
+      await updateStudentLesson(lesson.studentId, lesson.id, update);
+      await load();
+      return null;
+    } catch (failure: unknown) {
+      return failure instanceof Error ? failure.message : 'Unable to update lesson.';
+    } finally {
+      setSavingLessonId(null);
+    }
+  };
   if (
     (loading && !surface) ||
     (surface && tutorTimezone && normalizeTimezone(surface.settings.timezone) !== tutorTimezone)
@@ -203,7 +273,7 @@ export const BusinessSchedulePage: React.FC = () => {
             </button>
           </>
         ) : (
-          <LoadingPlaceholder label="Loading business schedule" />
+          <LoadingPlaceholder label="Loading business schedule" kind="agenda" />
         )}
       </section>
     );
@@ -244,17 +314,90 @@ export const BusinessSchedulePage: React.FC = () => {
   const followups = surface.reminders.filter((item) => item.type === 'lesson_followup');
   const otherReminders = surface.reminders.filter((item) => item.type !== 'lesson_followup');
   const visibleFollowups = showOlderFollowups ? followups : followups.slice(0, 4);
+  const openLesson = openTarget
+    ? (surface.lessons.find((item) => item.id === openTarget.id) ?? distantLesson)
+    : null;
+  const schedulePath = (studentId: string) => `/students/${encodeURIComponent(studentId)}/schedule`;
   const retainedPeriodNotice = `Showing lessons for ${surface.from} – ${surface.to}.`;
   return (
     <section ref={surfaceRef} className="business-dashboard-surface" aria-busy={loading}>
-      {chargeReview}
+      {openLesson ? null : chargeReview}
       {calendarCancellation.dialog}
       <CalendarSchedulingPanel
         workspaceId={surface.workspaceId}
         timezone={timezone}
         onLedgerRefresh={load}
         onCalendarStatus={calendarCancellation.onCalendarStatus}
+        {...(scheduling && studioV2
+          ? {
+              scheduling: {
+                studentField: scheduleStudent.field,
+                onClose: () => onSchedulingClose?.(),
+              },
+              studentId: scheduleStudent.student?.id,
+              studentName: scheduleStudent.student?.name,
+              email: scheduleStudent.student?.email,
+              defaultDurationMinutes: scheduleStudent.student?.defaultDurationMinutes,
+              renderScheduled: (slot, close) => {
+                const created = surface.lessons.find(
+                  (item) =>
+                    item.studentId === scheduleStudent.student?.id &&
+                    dateTimeInputInTimezone(item.startsAt, timezone) ===
+                      `${slot.startDate}T${slot.localTime}`,
+                );
+                return created ? (
+                  <button
+                    type="button"
+                    className="product-button product-button--primary"
+                    onClick={() => {
+                      close();
+                      setOpenTarget(created);
+                    }}
+                  >
+                    Open lesson
+                  </button>
+                ) : (
+                  // The lesson can sit outside the agenda's date range.
+                  <Link
+                    className="product-button product-button--secondary"
+                    to={schedulePath(scheduleStudent.student!.id)}
+                    onClick={close}
+                  >
+                    Student schedule
+                  </Link>
+                );
+              },
+            }
+          : {})}
       />
+      {openLesson ? (
+        <LessonPanel
+          key={openLesson.id}
+          lesson={openLesson}
+          studentName={openTarget?.studentName ?? ''}
+          timezone={timezone}
+          busy={savingLessonId !== null}
+          error={error}
+          chargeReview={chargeReview}
+          cancellation={calendarCancellation}
+          scheduleLink={schedulePath(openLesson.studentId)}
+          homeworkAction={
+            <LessonHomeworkAction
+              lesson={openLesson}
+              disabled={savingLessonId !== null}
+              run={runHomework}
+              reviewCharge={requestChargeReview}
+              className="product-button product-button--primary"
+            />
+          }
+          onComplete={(withoutHomework) =>
+            void runLessonStatus(openLesson, 'completed', withoutHomework)
+          }
+          onNoShow={() => void runLessonStatus(openLesson, 'no_show')}
+          onSave={(update) => saveLesson(openLesson, update)}
+          onClose={() => setOpenTarget(null)}
+        />
+      ) : null}
       <div className="business-agenda-heading">
         <div className="business-schedule-title">
           <h2>Schedule</h2>
@@ -353,164 +496,188 @@ export const BusinessSchedulePage: React.FC = () => {
                   }).format(new Date(lessons[0]!.startsAt))}
             </h3>
             <div>
-              {lessons.map((lesson) => (
-                <article
-                  key={lesson.id}
-                  className="business-lesson-row"
-                  aria-label={`${lesson.studentName}, ${formatDateTime(lesson.startsAt, timezone)}`}
-                >
-                  <time dateTime={lesson.startsAt}>
-                    {new Intl.DateTimeFormat('en-US', {
-                      hour: 'numeric',
-                      minute: '2-digit',
-                      timeZone: timezone,
-                    }).format(new Date(lesson.startsAt))}
-                  </time>
-                  <div className="business-lesson-identity">
-                    <Link to={lesson.studentScheduleBillingPath}>{lesson.studentName}</Link>
-                    <span>
-                      {lesson.durationMinutes} min · {lesson.status.replaceAll('_', ' ')}
-                      {lesson.homework.status === 'not_planned' ? ' · No homework planned' : ''}
-                    </span>
-                    {calendarCancellation.statusIndicator(lesson.id)}
-                  </div>
-                  <div className="business-lesson-actions">
+              {lessons.map((lesson) =>
+                studioV2 ? (
+                  <LessonRow
+                    key={lesson.id}
+                    lesson={lesson}
+                    timezone={timezone}
+                    studentName={lesson.studentName}
+                    timeOnly
+                    detail={calendarCancellation.statusIndicator(lesson.id)}
+                    onOpen={() => setOpenTarget(lesson)}
+                  >
                     <LessonHomeworkAction
                       lesson={lesson}
                       disabled={savingLessonId !== null}
                       run={runHomework}
                       reviewCharge={requestChargeReview}
+                      className="product-button product-button--secondary"
                     />
-                    <div
-                      className="business-status-actions"
-                      onBlur={(event) => {
-                        if (
-                          event.relatedTarget &&
-                          !event.currentTarget.contains(event.relatedTarget)
-                        ) {
-                          setOpenLessonActionsId(null);
-                        }
-                      }}
-                    >
-                      <button
-                        type="button"
-                        aria-expanded={openLessonActionsId === lesson.id}
-                        aria-controls={`business-actions-${lesson.id}`}
-                        aria-label={`Lesson actions for ${lesson.studentName}`}
-                        onClick={(event) => {
-                          event.preventDefault();
-                          setOpenLessonActionsId((current) =>
-                            current === lesson.id ? null : lesson.id,
-                          );
+                  </LessonRow>
+                ) : (
+                  <article
+                    key={lesson.id}
+                    className="business-lesson-row"
+                    aria-label={`${lesson.studentName}, ${formatDateTime(lesson.startsAt, timezone)}`}
+                  >
+                    <time dateTime={lesson.startsAt}>
+                      {new Intl.DateTimeFormat('en-US', {
+                        hour: 'numeric',
+                        minute: '2-digit',
+                        timeZone: timezone,
+                      }).format(new Date(lesson.startsAt))}
+                    </time>
+                    <div className="business-lesson-identity">
+                      <Link to={lesson.studentScheduleBillingPath}>{lesson.studentName}</Link>
+                      <span>
+                        {lesson.durationMinutes} min · {lesson.status.replaceAll('_', ' ')}
+                        {lesson.homework.status === 'not_planned' ? ' · No homework planned' : ''}
+                      </span>
+                      {calendarCancellation.statusIndicator(lesson.id)}
+                    </div>
+                    <div className="business-lesson-actions">
+                      <LessonHomeworkAction
+                        lesson={lesson}
+                        disabled={savingLessonId !== null}
+                        run={runHomework}
+                        reviewCharge={requestChargeReview}
+                      />
+                      <div
+                        className="business-status-actions"
+                        onBlur={(event) => {
+                          if (
+                            event.relatedTarget &&
+                            !event.currentTarget.contains(event.relatedTarget)
+                          ) {
+                            setOpenLessonActionsId(null);
+                          }
                         }}
                       >
-                        Actions
-                        <ChevronDown size={14} aria-hidden="true" />
-                      </button>
-                      {openLessonActionsId === lesson.id ? (
-                        <div id={`business-actions-${lesson.id}`}>
-                          {lesson.status === 'scheduled' ? (
-                            <>
-                              <div className="business-complete-action">
+                        <button
+                          type="button"
+                          aria-expanded={openLessonActionsId === lesson.id}
+                          aria-controls={`business-actions-${lesson.id}`}
+                          aria-label={`Lesson actions for ${lesson.studentName}`}
+                          onClick={(event) => {
+                            event.preventDefault();
+                            setOpenLessonActionsId((current) =>
+                              current === lesson.id ? null : lesson.id,
+                            );
+                          }}
+                        >
+                          Actions
+                          <ChevronDown size={14} aria-hidden="true" />
+                        </button>
+                        {openLessonActionsId === lesson.id ? (
+                          <div id={`business-actions-${lesson.id}`}>
+                            {lesson.status === 'scheduled' ? (
+                              <>
+                                <div className="business-complete-action">
+                                  <button
+                                    type="button"
+                                    disabled={
+                                      savingLessonId !== null ||
+                                      new Date(lesson.startsAt).getTime() > Date.now()
+                                    }
+                                    title={
+                                      new Date(lesson.startsAt).getTime() > Date.now()
+                                        ? 'Available once the lesson starts'
+                                        : lesson.plannedCharge == null
+                                          ? 'Review lesson charge'
+                                          : lessonChargeLabel(lesson)
+                                    }
+                                    aria-describedby={`business-complete-hint-${lesson.id}`}
+                                    onClick={() => void runLessonStatus(lesson, 'completed')}
+                                  >
+                                    Complete
+                                  </button>
+                                  <BusinessInfoHint
+                                    id={`business-complete-hint-${lesson.id}`}
+                                    label="completing a lesson"
+                                  >
+                                    {lesson.plannedCharge == null
+                                      ? 'Review lesson charge before completing.'
+                                      : lessonChargeLabel(lesson)}
+                                  </BusinessInfoHint>
+                                </div>
+                                {lessonHasEnded(lesson) ? (
+                                  <button
+                                    type="button"
+                                    disabled={savingLessonId !== null}
+                                    onClick={() => void runLessonStatus(lesson, 'completed', true)}
+                                  >
+                                    Complete without homework
+                                  </button>
+                                ) : null}
                                 <button
                                   type="button"
                                   disabled={
                                     savingLessonId !== null ||
                                     new Date(lesson.startsAt).getTime() > Date.now()
                                   }
-                                  title={
-                                    new Date(lesson.startsAt).getTime() > Date.now()
-                                      ? 'Available once the lesson starts'
-                                      : lesson.plannedCharge == null
-                                        ? 'Review lesson charge'
-                                        : lessonChargeLabel(lesson)
-                                  }
-                                  aria-describedby={`business-complete-hint-${lesson.id}`}
-                                  onClick={() => void runLessonStatus(lesson, 'completed')}
+                                  title="No charge"
+                                  onClick={() => void runLessonStatus(lesson, 'no_show')}
                                 >
-                                  Complete
+                                  No-show
                                 </button>
-                                <BusinessInfoHint
-                                  id={`business-complete-hint-${lesson.id}`}
-                                  label="completing a lesson"
-                                >
-                                  {lesson.plannedCharge == null
-                                    ? 'Review lesson charge before completing.'
-                                    : lessonChargeLabel(lesson)}
-                                </BusinessInfoHint>
-                              </div>
-                              {lessonHasEnded(lesson) ? (
+                              </>
+                            ) : null}
+                            {lesson.calendarEventUrl ? (
+                              <a href={lesson.calendarEventUrl} target="_blank" rel="noreferrer">
+                                {isUpcomingScheduledLesson(lesson)
+                                  ? 'Reschedule in Google'
+                                  : 'Open in Google'}
+                              </a>
+                            ) : (
+                              lesson.schedulingSource !== 'calendar' && (
+                                <small>Historical / unmanaged</small>
+                              )
+                            )}
+                            {isUpcomingScheduledLesson(lesson) &&
+                              lesson.schedulingSource === 'calendar' &&
+                              calendarCancellation.canCancel && (
                                 <button
                                   type="button"
-                                  disabled={savingLessonId !== null}
-                                  onClick={() => void runLessonStatus(lesson, 'completed', true)}
+                                  disabled={
+                                    calendarCancellation.operationState(lesson.id) === 'pending'
+                                  }
+                                  onClick={() => {
+                                    surfaceRef.current
+                                      ?.querySelector<HTMLElement>(
+                                        '.business-status-actions > button[aria-expanded="true"]',
+                                      )
+                                      ?.focus();
+                                    setOpenLessonActionsId(null);
+                                    calendarCancellation.open({
+                                      workspaceId: surface.workspaceId,
+                                      studentId: lesson.studentId,
+                                      id: lesson.id,
+                                      startsAt: lesson.startsAt,
+                                      displayTime: formatDateTime(lesson.startsAt, timezone),
+                                    });
+                                  }}
                                 >
-                                  Complete without homework
+                                  Cancel lesson
                                 </button>
-                              ) : null}
-                              <button
-                                type="button"
-                                disabled={
-                                  savingLessonId !== null ||
-                                  new Date(lesson.startsAt).getTime() > Date.now()
-                                }
-                                title="No charge"
-                                onClick={() => void runLessonStatus(lesson, 'no_show')}
-                              >
-                                No-show
-                              </button>
-                            </>
-                          ) : null}
-                          {lesson.calendarEventUrl ? (
-                            <a href={lesson.calendarEventUrl} target="_blank" rel="noreferrer">
-                              {isUpcomingScheduledLesson(lesson)
-                                ? 'Reschedule in Google'
-                                : 'Open in Google'}
-                            </a>
-                          ) : (
-                            lesson.schedulingSource !== 'calendar' && (
-                              <small>Historical / unmanaged</small>
-                            )
-                          )}
-                          {isUpcomingScheduledLesson(lesson) &&
-                            lesson.schedulingSource === 'calendar' &&
-                            calendarCancellation.canCancel && (
-                              <button
-                                type="button"
-                                disabled={
-                                  calendarCancellation.operationState(lesson.id) === 'pending'
-                                }
-                                onClick={() => {
-                                  surfaceRef.current
-                                    ?.querySelector<HTMLElement>(
-                                      '.business-status-actions > button[aria-expanded="true"]',
-                                    )
-                                    ?.focus();
-                                  setOpenLessonActionsId(null);
-                                  calendarCancellation.open({
-                                    workspaceId: surface.workspaceId,
-                                    studentId: lesson.studentId,
-                                    id: lesson.id,
-                                    startsAt: lesson.startsAt,
-                                    displayTime: formatDateTime(lesson.startsAt, timezone),
-                                  });
-                                }}
-                              >
-                                Cancel lesson
-                              </button>
-                            )}
-                        </div>
-                      ) : null}
+                              )}
+                          </div>
+                        ) : null}
+                      </div>
                     </div>
-                  </div>
-                </article>
-              ))}
+                  </article>
+                ),
+              )}
             </div>
           </section>
         ))}
         {!days.size ? <p className="business-muted">No lessons in this range.</p> : null}
       </section>
-      <section className="business-followups" aria-labelledby="business-followups-title">
+      <section
+        className="business-followups"
+        hidden={studioV2 && !followups.length && !surface.latestHiddenReminder}
+        aria-labelledby="business-followups-title"
+      >
         <header className="business-section-heading">
           <h2 id="business-followups-title">Unfinished lesson follow-up</h2>
           <span>{followups.length}</span>
@@ -518,13 +685,39 @@ export const BusinessSchedulePage: React.FC = () => {
         {visibleFollowups.map((reminder) => (
           <article
             key={`${reminder.studentId}-${reminder.lessonId}`}
-            className="business-followup-row"
+            className={studioV2 ? 'lesson-row' : 'business-followup-row'}
           >
-            <div>
-              <Link to={reminder.studentScheduleBillingPath}>{reminder.studentName}</Link>
-              <span>{formatReminderLessonDetail(reminder.lessonSummary, timezone)}</span>
-            </div>
-            <div className="business-actions">
+            {studioV2 && reminder.lessonSummary?.startsAt ? (
+              <button
+                type="button"
+                className="lesson-row__open"
+                aria-label={`Open lesson: ${reminder.studentName}, ${formatReminderLessonDetail(reminder.lessonSummary, timezone)}`}
+                onClick={() =>
+                  setOpenTarget({
+                    id: reminder.lessonSummary!.lessonId,
+                    studentId: reminder.studentId,
+                    studentName: reminder.studentName,
+                  })
+                }
+              >
+                <LessonSummary
+                  lesson={{
+                    startsAt: reminder.lessonSummary.startsAt,
+                    durationMinutes: reminder.lessonSummary.durationMinutes ?? 0,
+                    title: reminder.lessonSummary.title,
+                    status: reminder.lessonStatus ?? undefined,
+                  }}
+                  timezone={timezone}
+                  studentName={reminder.studentName}
+                />
+              </button>
+            ) : (
+              <div>
+                <Link to={reminder.studentScheduleBillingPath}>{reminder.studentName}</Link>
+                <span>{formatReminderLessonDetail(reminder.lessonSummary, timezone)}</span>
+              </div>
+            )}
+            <div className={studioV2 ? 'lesson-row__next' : 'business-actions'}>
               {reminder.actionIntent === 'complete_lesson_and_start_assignment' &&
               reminder.lessonId ? (
                 <>
@@ -547,10 +740,11 @@ export const BusinessSchedulePage: React.FC = () => {
                     disabled={savingLessonId !== null}
                     run={runHomework}
                     reviewCharge={requestChargeReview}
+                    className={studioV2 ? 'product-button product-button--secondary' : undefined}
                   />
                   <button
                     type="button"
-                    className="business-quiet"
+                    className={studioV2 ? 'product-button product-button--quiet' : 'business-quiet'}
                     disabled={savingLessonId !== null}
                     onClick={() => void runHideReminder(reminder)}
                   >
@@ -591,58 +785,64 @@ export const BusinessSchedulePage: React.FC = () => {
           </div>
         ) : null}
       </section>
-      <details className="business-disclosure">
-        <summary>
-          Credits &amp; bookings <span>{otherReminders.length}</span>
-        </summary>
-        <p className="business-muted">
-          Review balances and future bookings. Low credits do not necessarily mean a payment is due.
-        </p>
-        {otherReminders.map((reminder) => (
-          <div key={`${reminder.studentId}-${reminder.type}`} className="business-followup-row">
-            <div>
-              <Link to={reminder.studentScheduleBillingPath}>{reminder.studentName}</Link>
-              <span>
-                {reminder.type === 'no_next_lesson'
-                  ? 'No next lesson booked'
-                  : `${reminder.remainingCredits} lesson credits remaining`}
-              </span>
-            </div>
-            <details className="business-message">
-              <summary>Message draft</summary>
-              <textarea
-                aria-label={`Reminder copy for ${reminder.studentName}`}
-                id={`business-reminder-${reminder.studentId}-${reminder.type}`}
-                name="reminderCopy"
-                readOnly
-                value={reminder.copyText}
-              />
-            </details>
-          </div>
-        ))}
-        {!otherReminders.length ? (
-          <p className="business-muted">No booking or credit suggestions.</p>
-        ) : null}
-      </details>
-      <details className="business-disclosure">
-        <summary>
-          Recent payments <span>{surface.recentPayments.length}</span>
-        </summary>
-        {surface.recentPayments.map((payment, index) => (
-          <Link
-            key={`${payment.studentId}-${payment.receivedAt}-${index}`}
-            className="business-payment-row"
-            to={payment.studentScheduleBillingPath}
-          >
-            <strong>{payment.studentName}</strong>
-            <span>{formatDate(payment.receivedAt)}</span>
-            <b>{formatMoney(payment.amountMinor, payment.currency)}</b>
-          </Link>
-        ))}
-        {!surface.recentPayments.length ? (
-          <p className="business-muted">No recent payments.</p>
-        ) : null}
-      </details>
+      {/* In v2 these belong to Business → Overview. */}
+      {studioV2 ? null : (
+        <>
+          <details className="business-disclosure">
+            <summary>
+              Credits &amp; bookings <span>{otherReminders.length}</span>
+            </summary>
+            <p className="business-muted">
+              Review balances and future bookings. Low credits do not necessarily mean a payment is
+              due.
+            </p>
+            {otherReminders.map((reminder) => (
+              <div key={`${reminder.studentId}-${reminder.type}`} className="business-followup-row">
+                <div>
+                  <Link to={reminder.studentScheduleBillingPath}>{reminder.studentName}</Link>
+                  <span>
+                    {reminder.type === 'no_next_lesson'
+                      ? 'No next lesson booked'
+                      : `${reminder.remainingCredits} lesson credits remaining`}
+                  </span>
+                </div>
+                <details className="business-message">
+                  <summary>Message draft</summary>
+                  <textarea
+                    aria-label={`Reminder copy for ${reminder.studentName}`}
+                    id={`business-reminder-${reminder.studentId}-${reminder.type}`}
+                    name="reminderCopy"
+                    readOnly
+                    value={reminder.copyText}
+                  />
+                </details>
+              </div>
+            ))}
+            {!otherReminders.length ? (
+              <p className="business-muted">No booking or credit suggestions.</p>
+            ) : null}
+          </details>
+          <details className="business-disclosure">
+            <summary>
+              Recent payments <span>{surface.recentPayments.length}</span>
+            </summary>
+            {surface.recentPayments.map((payment, index) => (
+              <Link
+                key={`${payment.studentId}-${payment.receivedAt}-${index}`}
+                className="business-payment-row"
+                to={payment.studentScheduleBillingPath}
+              >
+                <strong>{payment.studentName}</strong>
+                <span>{formatDate(payment.receivedAt)}</span>
+                <b>{formatMoney(payment.amountMinor, payment.currency)}</b>
+              </Link>
+            ))}
+            {!surface.recentPayments.length ? (
+              <p className="business-muted">No recent payments.</p>
+            ) : null}
+          </details>
+        </>
+      )}
     </section>
   );
 };

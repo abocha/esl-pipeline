@@ -92,7 +92,7 @@ export function useCalendarLessonCancellation() {
         <div className="calendar-actions">
           <button
             type="button"
-            className="calendar-button"
+            className="product-button product-button--secondary"
             disabled={saving}
             onClick={() => setTarget(null)}
           >
@@ -100,7 +100,7 @@ export function useCalendarLessonCancellation() {
           </button>
           <button
             type="button"
-            className="calendar-button calendar-button-danger"
+            className="product-button product-button--danger"
             disabled={saving}
             onClick={() => void confirm(target)}
           >

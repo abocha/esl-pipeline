@@ -37,6 +37,7 @@ import {
   withTtsCacheActivitySharedLock,
 } from '../infrastructure/tts-cache-maintenance-coordinator.js';
 import { assignmentContext, readAssignmentArtifact } from './assignment-artifact.js';
+import { buildShareAttemptManifestMdPath } from './reconcile-share-publication.js';
 import { requestHomeworkMemoryGeneration } from './request-homework-memory-generation.js';
 
 function resolveInheritedVoiceIdForProviderChange(args: {
@@ -273,13 +274,15 @@ export async function processQueueJob(payload: QueueJobPayload): Promise<void> {
         ? resolveCorrectionManifestMd(jobId, payload.correction?.manifestMd)
         : await resolveManifestMdPath(
             running.assignmentArtifact
-              ? path.resolve(
-                  process.env.FILESYSTEM_UPLOAD_DIR || './uploads',
-                  'assignments',
-                  // Manifest writes are not fenced. A stale child may only write its own file;
+              ? shareAttempt
+                ? // Manifest writes are not fenced. A stale child may only write its own file;
                   // the fenced success update decides which one the job points to.
-                  `${sanitizeForFs(jobId)}${shareAttempt ? `.${shareAttempt}` : ''}.md`,
-                )
+                  buildShareAttemptManifestMdPath(jobId, shareAttempt)
+                : path.resolve(
+                    process.env.FILESYSTEM_UPLOAD_DIR || './uploads',
+                    'assignments',
+                    `${sanitizeForFs(jobId)}.md`,
+                  )
               : running.md,
             markdownInput.mdPath,
           );

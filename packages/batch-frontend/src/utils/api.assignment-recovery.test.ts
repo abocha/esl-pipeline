@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   ArtifactWorkingConflictApiError,
+  AssignmentLessonAlreadyActiveApiError,
   AssignmentLessonConflictApiError,
   AssignmentSpeakerRoleMappingRequiredApiError,
   attachAssignmentSource,
@@ -92,6 +93,51 @@ describe('assignment recovery API', () => {
       expect(call).toHaveBeenCalledTimes(1);
     },
   );
+
+  it.each([
+    [
+      'start',
+      () =>
+        confirmStudentAssignmentSession({
+          requestId: 'request-1',
+          studentId: 'student-1',
+          lessonId: 'lesson-1',
+        }),
+    ],
+    [
+      'recovery',
+      () =>
+        updateAssignmentSessionRecovery('session-2', {
+          expectedRevision: 1,
+          patch: { lessonId: 'lesson-1' },
+        }),
+    ],
+    [
+      'source confirmation',
+      () =>
+        confirmAssignmentSessionStep('session-2', {
+          step: 'source',
+          expectedRevision: 1,
+          lessonId: 'lesson-1',
+          recordingId: 'recording-1',
+          transcriptId: 'transcript-1',
+          transcriptWorkingVersion: 1,
+        }),
+    ],
+    ['homework start', () => startHomeworkAssignmentSession('session-2', { expectedRevision: 1 })],
+  ] as const)("returns the lesson's active assignment from %s without a retry", async (_, run) => {
+    const session = { id: 'session-1', lessonId: 'lesson-1', revision: 4 };
+    const error = makeAxiosError(409, { code: 'assignment_lesson_already_active', session });
+    vi.mocked(apiClient.post).mockReset().mockRejectedValue(error);
+    vi.mocked(apiClient.patch).mockReset().mockRejectedValue(error);
+    const failure = await run().catch((reason: unknown) => reason);
+    expect(failure).toBeInstanceOf(AssignmentLessonAlreadyActiveApiError);
+    expect(failure).toMatchObject({ activeSession: session });
+    expect(
+      vi.mocked(apiClient.post).mock.calls.length + vi.mocked(apiClient.patch).mock.calls.length,
+    ).toBe(1);
+    vi.mocked(apiClient.patch).mockReset();
+  });
 
   it('posts explicit material retrieval once and never uses recovery retries', async () => {
     vi.mocked(apiClient.post).mockResolvedValueOnce({

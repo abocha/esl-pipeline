@@ -1,6 +1,7 @@
 import type { StudentMaterial } from '../ui/studentPortalData';
 
 type SandboxLesson = { id: string; startsAt: string; status: string };
+type WorkflowLesson = SandboxLesson & { studentId: string; title: string | null };
 type SandboxLibrary = { materials: StudentMaterial[]; lessons: SandboxLesson[] };
 export type StudentMaterialsSandboxResult = { status: number; data?: unknown };
 
@@ -105,6 +106,21 @@ function alexLibrary(): SandboxLibrary {
   };
 }
 
+/** The same fictional items, linked to the lessons of the walkthrough week by lesson title. */
+function workflowLibrary(lessons: WorkflowLesson[]): SandboxLibrary {
+  const { materials } = alexLibrary();
+  const links: Record<string, string[]> = {
+    'Hotel check-in role cards': ['Travel plans'],
+    'Airport announcements: listening practice': ['Travel plans'],
+    'BBC Learning English: 6 Minute English': ['Travel plans', 'Workplace updates'],
+  };
+  for (const material of materials)
+    material.lessonIds = lessons
+      .filter(({ title }) => title && links[material.title]?.includes(title))
+      .map(({ id }) => id);
+  return { materials, lessons: [] };
+}
+
 function record(value: unknown): Record<string, unknown> {
   try {
     const parsed: unknown = typeof value === 'string' ? JSON.parse(value) : value;
@@ -150,8 +166,22 @@ async function fileFormat(file: File): Promise<StudentMaterial['format'] | null>
  * first save is stored but its response and the next list request are lost, the second gets no answer
  * and is stored only after the next list request, and the third succeeds but its list refresh fails.
  */
-export function createStudentMaterialsSandbox({ failures = false } = {}) {
-  const libraries = new Map([['student-alex', alexLibrary()]]);
+export function createStudentMaterialsSandbox({
+  failures = false,
+  library: provided,
+  newId,
+  workflowLessons,
+}: {
+  failures?: boolean;
+  /** Use a caller-owned library for every learner instead of the built-in one. */
+  library?: SandboxLibrary;
+  newId?: () => string;
+  /** Link the built-in library to these lessons, read again on every request. */
+  workflowLessons?: WorkflowLesson[];
+} = {}) {
+  const libraries = new Map([
+    ['student-alex', workflowLessons ? workflowLibrary(workflowLessons) : alexLibrary()],
+  ]);
   let failNextLoad = failures;
   let saves = 0;
   let storeLate: (() => void) | undefined;
@@ -165,8 +195,13 @@ export function createStudentMaterialsSandbox({ failures = false } = {}) {
     const route = /^\/students\/([^/]+)\/materials(?:\/([^/]+)\/lessons)?$/.exec(path);
     if (!route) return undefined;
     const studentId = decodeURIComponent(route[1]!);
-    const library = libraries.get(studentId) ?? { materials: [], lessons: [] };
+    const library = provided ?? libraries.get(studentId) ?? { materials: [], lessons: [] };
     libraries.set(studentId, library);
+    if (workflowLessons)
+      library.lessons = workflowLessons
+        .filter((lesson) => lesson.studentId === studentId)
+        .map(({ id, startsAt, status }) => ({ id, startsAt, status }))
+        .reverse();
 
     if (method === 'get' && !route[2]) {
       if (failNextLoad) {
@@ -208,7 +243,7 @@ export function createStudentMaterialsSandbox({ failures = false } = {}) {
       const title = typeof fields.title === 'string' ? fields.title.trim() : '';
       if (!title || title.length > 160) return { status: 400 };
       if (!allLessonsFound) return { status: 404 };
-      id = uuid(3, ++added);
+      id = newId?.() ?? uuid(3, ++added);
       const material: StudentMaterial = {
         id,
         title,

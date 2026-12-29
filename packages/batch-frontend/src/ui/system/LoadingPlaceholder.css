@@ -23,10 +23,10 @@
 }
 
 .loading-placeholder__row > span,
+.loading-placeholder__tile,
+.loading-placeholder__end,
 .page-loading__action,
-.page-loading__toolbar > span,
-.page-loading__summary > span,
-.page-loading__glance > span {
+:where(.page-loading span:empty) {
   display: block;
   inline-size: min(54%, 15rem);
   block-size: 12px;
@@ -34,14 +34,132 @@
   background: var(--loading-shape);
 }
 
-.loading-placeholder__row > span + span,
-.page-loading__summary > span + span {
+.loading-placeholder__row > span + span {
   inline-size: min(32%, 9rem);
   block-size: 9px;
 }
 
-.page-loading__toolbar > span {
-  block-size: 30px;
+/* Rows shaped like the list they stand for: a tile, two lines of text and an end control. */
+.loading-placeholder__row--record {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-rows: 1fr 1fr;
+  align-content: stretch;
+  column-gap: 16px;
+  box-sizing: border-box;
+  min-block-size: 0;
+  block-size: var(--row, 81px);
+  padding: 14px 0 14px 4px;
+}
+
+.loading-placeholder__row--record > span {
+  grid-column: 2;
+  align-self: end;
+}
+
+.loading-placeholder__row--record > span + span {
+  align-self: start;
+}
+
+.loading-placeholder__tile {
+  grid-area: 1 / 1 / span 2;
+  align-self: center;
+  inline-size: var(--tile, 104px);
+  block-size: var(--tile-height, 52px);
+  border-radius: 6px;
+}
+
+.loading-placeholder__end {
+  grid-area: 1 / 3 / span 2;
+  align-self: center;
+  inline-size: var(--end, 160px);
+  block-size: var(--end-height, 42px);
+}
+
+/* The day's name stands left of its lessons. */
+.loading-placeholder--agenda {
+  padding-inline-start: 167px;
+}
+
+.loading-placeholder--work {
+  --tile: 52px;
+  --end: 130px;
+  --end-height: 12px;
+}
+
+.loading-placeholder--materials {
+  --row: 71px;
+  --tile: 43px;
+  --tile-height: 43px;
+  --end: 130px;
+  --end-height: 12px;
+}
+
+.loading-placeholder--materials .loading-placeholder__shapes {
+  padding-inline: 19px;
+  border: 1px solid var(--cs-border, #d6dde4);
+  border-radius: 9px;
+}
+
+.loading-placeholder--materials .loading-placeholder__row {
+  padding-inline-start: 0;
+}
+
+.loading-placeholder--materials .loading-placeholder__row:last-child {
+  border-block-end: 0;
+}
+
+.loading-placeholder--entries {
+  --row: 62px;
+  --end: 150px;
+  --end-height: 10px;
+}
+
+.loading-placeholder--entries .loading-placeholder__row {
+  column-gap: 0;
+  padding: 8px 0;
+}
+
+.loading-placeholder--entries .loading-placeholder__tile {
+  display: none;
+}
+
+@media (max-width: 800px) {
+  .loading-placeholder--agenda {
+    padding-inline-start: 0;
+  }
+}
+
+@media (max-width: 600px) {
+  .loading-placeholder__end {
+    display: none;
+  }
+}
+
+/* On phones a lesson's button moves under its text. */
+@media (max-width: 520px) {
+  :is(.loading-placeholder--lessons, .loading-placeholder--agenda) {
+    --row: 129px;
+    --tile: 88px;
+    --end: 193px;
+  }
+
+  :is(.loading-placeholder--lessons, .loading-placeholder--agenda) .loading-placeholder__row {
+    grid-template-rows: 26px 26px 1fr;
+    gap: 0 12px;
+    padding-block: 12px 10px;
+  }
+
+  :is(.loading-placeholder--lessons, .loading-placeholder--agenda)
+    .loading-placeholder__row
+    > span {
+    align-self: center;
+  }
+
+  :is(.loading-placeholder--lessons, .loading-placeholder--agenda) .loading-placeholder__end {
+    display: block;
+    grid-area: 3 / 2;
+    align-self: end;
+  }
 }
 
 .loading-placeholder--lines .loading-placeholder__row {
@@ -127,13 +245,13 @@
 .page-loading--day,
 .page-loading--business,
 .page-loading--assignments {
-  max-inline-size: 1120px;
+  max-inline-size: var(--cs-page, 1120px);
   margin-inline: auto;
 }
 
 .page-loading__heading {
   display: flex;
-  min-block-size: 46px;
+  min-block-size: 47px;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -147,18 +265,35 @@
   letter-spacing: -0.03em;
 }
 
+:is(.page-loading--schedule, .page-loading--billing) .page-loading__heading h2 {
+  color: inherit;
+  font-weight: 600;
+}
+
+/* These pages open on a plain title, without a full-height button beside it. */
+:is(.page-loading--schedule, .page-loading--learning, .page-loading--history)
+  .page-loading__heading {
+  min-block-size: 38px;
+}
+
 .page-loading--history .page-loading__heading h2 {
   font-size: 1.4rem;
 }
 
-.page-loading__action {
-  inline-size: min(32%, 10rem);
-  block-size: 40px;
+.page-loading__heading > .page-loading__action {
+  inline-size: min(40%, 11.75rem);
+  block-size: 47px;
 }
 
-.page-loading--history .page-loading__action {
+:is(.page-loading--history, .page-loading--schedule)
+  .page-loading__heading
+  > .page-loading__action {
   inline-size: 38px;
   block-size: 36px;
+}
+
+.page-loading--learning .page-loading__action {
+  display: none;
 }
 
 .page-loading__toolbar {
@@ -167,44 +302,371 @@
   margin-block-end: 16px;
 }
 
+.page-loading__toolbar > span {
+  block-size: 38px;
+}
+
 .page-loading--history .page-loading__toolbar {
   flex-direction: column;
 }
 
-.page-loading--overview .page-loading__body {
+.page-loading--learning .page-loading__toolbar {
+  gap: 22px;
+  margin-block: -12px 26px;
+  padding-block: 5px;
+}
+
+.page-loading--learning .page-loading__toolbar > span {
+  inline-size: 7.25rem;
+  block-size: 14px;
+}
+
+.page-loading__filters {
   display: grid;
+  grid-template-columns: minmax(0, 1.6fr) repeat(3, minmax(0, 1fr));
+  gap: 0.6rem;
+  margin-block-end: 1rem;
+}
+
+.page-loading__filters > span {
+  display: block;
+  box-sizing: border-box;
+  inline-size: auto;
+  block-size: 2.6rem;
+  border: 1px solid var(--cs-border, #d6dde4);
+  border-radius: 5px;
+  background: none;
+}
+
+.page-loading--materials .page-loading__heading {
+  margin-block-end: 20px;
+}
+
+.page-loading__body {
+  display: grid;
+  gap: 24px;
+}
+
+.page-loading__section {
+  min-inline-size: 0;
+}
+
+.page-loading__section-heading {
+  display: flex;
+  min-block-size: 31px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.page-loading__section-heading > span {
+  inline-size: 8.75rem;
+  block-size: 18px;
+}
+
+.page-loading__section-heading > span + span {
+  inline-size: 6.5rem;
+  block-size: 12px;
+}
+
+.page-loading__section > .loading-placeholder--lines .loading-placeholder__row {
+  min-block-size: 57px;
+  border-block-end: 1px solid var(--cs-border, #d6dde4);
+}
+
+.page-loading__section > .loading-placeholder--lines .loading-placeholder__row > span + span {
+  display: none;
+}
+
+/* Learning: the lines and links that stand above each column's card. */
+.page-loading__leads {
+  display: grid;
+  margin-block: 13px 8px;
+}
+
+.page-loading__leads > span {
+  margin-block: 24px 23px;
+}
+
+.page-loading__leads > span:first-child {
+  inline-size: 8rem;
+}
+
+.page-loading__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 28px;
+  margin-block: 54px 28px;
+}
+
+.page-loading__links > span {
+  inline-size: 9.25rem;
+}
+
+.page-loading__card,
+.page-loading__glance,
+.page-loading__credit {
+  box-sizing: border-box;
+  border: 1px solid var(--cs-border, #d6dde4);
+  border-radius: 8px;
+}
+
+.page-loading__card {
+  display: grid;
+  align-content: center;
+  gap: 14px;
+  min-block-size: 94px;
+  margin-block: 12px;
+  padding: 16px;
+}
+
+/* Billing: the balance card, then the entries under their own heading and filter. */
+.page-loading__credit > span {
+  inline-size: 9.5rem;
+  block-size: 10px;
+  margin: 6px 24px 20px;
+}
+
+.page-loading__credit-balance,
+.page-loading__credit-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.page-loading__credit-balance {
+  gap: 12px 16px;
+  padding: 22px 24px 10px;
+}
+
+.page-loading__credit-balance > span {
+  inline-size: 30px;
+  block-size: 44px;
+}
+
+.page-loading__credit-balance > span:nth-child(2) {
+  inline-size: 8.25rem;
+  block-size: 16px;
+}
+
+.page-loading__credit-balance > span:last-child {
+  inline-size: 143px;
+  block-size: 48px;
+  margin-inline-start: auto;
+}
+
+.page-loading__credit-links {
+  justify-content: space-between;
+  gap: 4px 20px;
+  padding: 5px 24px;
+  border-block-start: 1px solid var(--cs-border, #d6dde4);
+}
+
+.page-loading__credit-links > span {
+  inline-size: 118px;
+  block-size: 14px;
+  margin-block: 15px;
+}
+
+.page-loading__credit-links > span:last-child {
+  inline-size: 198px;
+}
+
+.page-loading--billing .page-loading__section-heading {
+  min-block-size: 47px;
+  padding-block-end: 44px;
+  border-block-end: 1px solid var(--cs-border, #d6dde4);
+}
+
+.page-loading--billing .page-loading__section-heading > span + span {
+  inline-size: 218px;
+  block-size: 46px;
+}
+
+/* Schedule: the calendar line, then today and what comes next before recent lessons. */
+.page-loading__calendar {
+  display: flex;
+  min-block-size: 37px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.page-loading--schedule .page-loading__section-heading {
+  min-block-size: 25px;
+  margin-block-end: 4px;
+}
+
+.page-loading--day .page-loading__section-heading > span + span {
+  inline-size: 19.5rem;
+  block-size: 36px;
+}
+
+.page-loading--day .page-loading__section-heading {
+  min-block-size: 40px;
+  margin-block-end: 24px;
+}
+
+/* Overview: the learner's story beside the glance card, then work and activity. */
+.page-loading--overview .page-loading__body {
   grid-template-columns: minmax(0, 1fr) minmax(205px, 0.42fr);
-  gap: 20px 28px;
+  gap: 26px 28px;
   align-items: start;
 }
 
-.page-loading__summary,
-.page-loading__glance {
+.page-loading__story {
+  display: grid;
+  gap: 14px;
+  padding-block-start: 4px;
+}
+
+.page-loading__story > span:nth-child(2) {
+  inline-size: min(80%, 22rem);
+  block-size: 24px;
+}
+
+.page-loading__focus {
   display: grid;
   align-content: center;
-  gap: 12px;
-  padding: 16px;
-  border: 1px solid var(--cs-border, #d6dde4);
-  border-radius: 8px;
-  margin-block-end: 16px;
+  gap: 14px;
+  min-block-size: 127px;
+  box-sizing: border-box;
+  margin-block-start: 10px;
+  padding: 12px 16px;
+  border-inline-start: 3px solid var(--loading-shape);
 }
 
-.page-loading--overview .page-loading__summary,
-.page-loading--billing .page-loading__summary {
-  min-block-size: 144px;
-}
-
-.page-loading--schedule .page-loading__summary {
-  min-block-size: 64px;
+.page-loading__pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  min-block-size: 56px;
+  align-items: center;
 }
 
 .page-loading__glance {
-  min-block-size: 170px;
+  display: grid;
+  align-content: space-between;
+  min-block-size: 306px;
+  padding: 22px 16px;
+}
+
+:is(.page-loading__work, .page-loading__activity) {
+  grid-column: 1 / -1;
+}
+
+:is(.page-loading__work, .page-loading__activity) .page-loading__section-heading {
+  padding-block-end: 8px;
+  border-block-end: 1px solid var(--cs-border, #d6dde4);
+}
+
+.page-loading__work .page-loading__card {
+  min-block-size: 102px;
+}
+
+.page-loading__month {
+  display: flex;
+  align-items: center;
+  min-block-size: 36px;
+}
+
+.page-loading__month > span {
+  inline-size: 194px;
+  block-size: 36px;
+}
+
+.page-loading__facts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 2rem;
+  margin-block: 1rem;
+  padding-block: 1.5rem;
+  border-block: 1px solid var(--cs-border, #d6dde4);
+}
+
+.page-loading__facts > .loading-placeholder__row {
+  min-block-size: 86px;
+  border: 0;
+  gap: 16px;
+}
+
+.page-loading__facts > .loading-placeholder__row > span:last-child {
+  inline-size: min(80%, 9rem);
+  block-size: 26px;
+}
+
+.page-loading__lists {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 2rem 3.5rem;
+  margin-block-start: 2.1rem;
+}
+
+@container (min-width: 1000px) {
+  .page-loading--billing .page-loading__body {
+    grid-template-columns: 380px minmax(0, 1fr);
+    gap: 24px 40px;
+    align-items: start;
+  }
+
+  .page-loading__credit-balance > span:last-child {
+    margin-inline-start: 0;
+  }
+
+  .page-loading--schedule .page-loading__body {
+    grid-template: auto auto 1fr / repeat(2, minmax(0, 1fr));
+    gap: 24px 40px;
+  }
+
+  .page-loading__calendar {
+    grid-column: 1 / -1;
+  }
+
+  .page-loading__recent {
+    grid-area: 2 / 2 / span 2;
+  }
+
+  .page-loading--learning .page-loading__toolbar {
+    display: none;
+  }
+
+  .page-loading--learning .page-loading__body {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 36px;
+  }
+
+  .page-loading--learning .page-loading__section + .page-loading__section {
+    padding-inline-start: 36px;
+    border-inline-start: 1px solid var(--cs-border, #d6dde4);
+  }
+
+  .page-loading--overview .page-loading__body {
+    grid-template-columns: minmax(0, 1fr) 380px;
+    grid-template-rows: auto auto 1fr;
+    gap: 28px 40px;
+  }
+
+  .page-loading__glance {
+    grid-area: 1 / 2 / span 2;
+  }
+
+  .page-loading__work {
+    grid-area: 2 / 1 / span 2;
+  }
+
+  .page-loading__activity {
+    grid-area: 3 / 2;
+  }
 }
 
 @container (max-width: 600px) {
-  .page-loading--overview .page-loading__body {
+  .page-loading--overview .page-loading__body,
+  .page-loading__lists {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .page-loading__facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 

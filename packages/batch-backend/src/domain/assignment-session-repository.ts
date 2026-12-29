@@ -50,11 +50,33 @@ import {
   insertJob,
   resetFailedAssignmentCorrectionJob,
 } from './job-repository.js';
-import { reconcileInitialEnrichmentIntent } from './profile-initial-enrichment-repository.js';
+import {
+  reconcileInitialEnrichmentIntent,
+  unansweredEnrichmentSql,
+} from './profile-initial-enrichment-repository.js';
 import { setStudentActivityActor } from './student-activity-recording.js';
 import { getTranscriptByIdForUpdateForUser } from './transcript-repository.js';
 
 export const ACTIVE_ASSIGNMENT_SESSION_SQL = `confirmed_step <> 'share' AND transcript_completed_at IS NULL`;
+
+// Once publication is authorized, a Share keeps that phase or its URL token through failure,
+// cancellation and retry, so a page may exist. Jobs without a typed artifact predate these
+// checkpoints and prove nothing.
+export const POSSIBLY_PUBLIC_SHARE_SQL = `((j.assignment_artifact IS NULL
+  OR j.share_phase IN ('authorized', 'review_required')
+  OR j.share_token IS NOT NULL OR j.html_url IS NOT NULL) IS TRUE)`;
+
+// A cancellation frees the lesson only when no page can exist.
+export const CLEARLY_CANCELLED_SHARE_SQL = `(j.state = 'failed' AND j.error ILIKE 'cancelled%'
+  AND NOT ${POSSIBLY_PUBLIC_SHARE_SQL})`;
+
+// A session cannot replace its Share job, so a clearly-cancelled unconfirmed reservation
+// cannot continue and does not occupy the lesson's active unfinished slot.
+export const RESUMABLE_LESSON_ASSIGNMENT_SESSION_SQL = `${ACTIVE_ASSIGNMENT_SESSION_SQL}
+  AND NOT EXISTS (
+    SELECT 1 FROM jobs j
+    WHERE j.id = assignment_sessions.share_job_id AND ${CLEARLY_CANCELLED_SHARE_SQL}
+  )`;
 
 interface AssignmentSessionRow {
   homework_intent: 'create' | 'none';
@@ -286,6 +308,15 @@ export class AssignmentSessionRequestConflictError extends Error {
   }
 }
 
+export class AssignmentLessonSessionConflictError extends Error {
+  readonly code = 'ASSIGNMENT_LESSON_ALREADY_ACTIVE';
+
+  constructor(readonly session: AssignmentSessionRecord) {
+    super('An unfinished assignment session already exists for this lesson.');
+    this.name = 'AssignmentLessonSessionConflictError';
+  }
+}
+
 export class AssignmentCorrectionError extends Error {
   constructor(
     readonly code:
@@ -335,6 +366,9 @@ export async function confirmAssignmentSessionStepPersistence(
   return withPgClient(async (client) => {
     await client.query('BEGIN');
     try {
+      if (params.request.step === 'source' && params.request.lessonId) {
+        await lockLessonRow(client, params.request.lessonId);
+      }
       const locked = await client.query<AssignmentSessionRow>(
         `SELECT ${RETURNING_COLUMNS} FROM assignment_sessions
          WHERE id = $1 AND user_id = $2 FOR UPDATE`,
@@ -467,42 +501,72 @@ export async function startHomeworkAssignmentSessionPersistence(params: {
   expectedRevision: number;
 }): Promise<AssignmentSessionRecord> {
   return withPgClient(async (client) => {
-    await client.query('BEGIN');
-    try {
-      await setStudentActivityActor(client, params.userId);
-      const locked = await client.query<AssignmentSessionRow>(
-        `SELECT ${RETURNING_COLUMNS} FROM assignment_sessions WHERE id = $1 AND user_id = $2 FOR UPDATE`,
-        [params.id, params.userId],
-      );
-      if (!locked.rows[0])
-        throw new AssignmentSessionRepositoryError('ASSIGNMENT_SESSION_NOT_FOUND');
-      const current = mapRow(locked.rows[0]);
-      await requireExecutableSession(client, current);
-      if (
-        current.homeworkIntent === 'create' &&
-        current.homeworkStartedFromRevision === params.expectedRevision &&
-        current.revision === params.expectedRevision + 1
-      ) {
+    let prelockedLessonId: string | null | undefined;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      await client.query('BEGIN');
+      try {
+        await setStudentActivityActor(client, params.userId);
+        if (prelockedLessonId === undefined) {
+          const peek = await client.query<{ lesson_id: string | null }>(
+            `SELECT lesson_id FROM assignment_sessions WHERE id = $1 AND user_id = $2`,
+            [params.id, params.userId],
+          );
+          prelockedLessonId = peek.rows[0]?.lesson_id ?? null;
+        }
+        if (prelockedLessonId) {
+          await lockLessonRow(client, prelockedLessonId);
+        }
+        const locked = await client.query<AssignmentSessionRow>(
+          `SELECT ${RETURNING_COLUMNS} FROM assignment_sessions WHERE id = $1 AND user_id = $2 FOR UPDATE`,
+          [params.id, params.userId],
+        );
+        if (!locked.rows[0])
+          throw new AssignmentSessionRepositoryError('ASSIGNMENT_SESSION_NOT_FOUND');
+        const current = mapRow(locked.rows[0]);
+        await requireExecutableSession(client, current);
+        if (
+          current.homeworkIntent === 'create' &&
+          current.homeworkStartedFromRevision === params.expectedRevision &&
+          current.revision === params.expectedRevision + 1
+        ) {
+          await client.query('COMMIT');
+          return current;
+        }
+        assertExpectedRevision(current, params.expectedRevision);
+        if (current.homeworkIntent !== 'none' || !current.transcriptCompletedAt) {
+          throw new AssignmentSessionRepositoryError('ASSIGNMENT_HOMEWORK_INTENT_CONFLICT');
+        }
+        if (current.lessonId && current.lessonId !== prelockedLessonId) {
+          await client.query('ROLLBACK');
+          prelockedLessonId = current.lessonId;
+          continue;
+        }
+        if (current.lessonId) {
+          const active = await findActiveLessonSession(
+            client,
+            params.userId,
+            current.lessonId,
+            current.id,
+          );
+          if (active) {
+            throw new AssignmentLessonSessionConflictError(active);
+          }
+        }
+        await assertConfirmedSourceIsCurrent(client, current, params.userId);
+        const updated = await client.query<AssignmentSessionRow>(
+          `UPDATE assignment_sessions SET homework_intent = 'create', transcript_completed_at = NULL,
+             homework_started_from_revision = $2, revision = revision + 1, updated_at = NOW()
+           WHERE id = $1 RETURNING ${RETURNING_COLUMNS}`,
+          [current.id, params.expectedRevision],
+        );
         await client.query('COMMIT');
-        return current;
+        return mapRow(updated.rows[0]!);
+      } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
       }
-      assertExpectedRevision(current, params.expectedRevision);
-      if (current.homeworkIntent !== 'none' || !current.transcriptCompletedAt) {
-        throw new AssignmentSessionRepositoryError('ASSIGNMENT_HOMEWORK_INTENT_CONFLICT');
-      }
-      await assertConfirmedSourceIsCurrent(client, current, params.userId);
-      const updated = await client.query<AssignmentSessionRow>(
-        `UPDATE assignment_sessions SET homework_intent = 'create', transcript_completed_at = NULL,
-           homework_started_from_revision = $2, revision = revision + 1, updated_at = NOW()
-         WHERE id = $1 RETURNING ${RETURNING_COLUMNS}`,
-        [current.id, params.expectedRevision],
-      );
-      await client.query('COMMIT');
-      return mapRow(updated.rows[0]!);
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
     }
+    throw new AssignmentSessionRepositoryError('ASSIGNMENT_SESSION_NOT_FOUND');
   });
 }
 
@@ -650,6 +714,17 @@ async function confirmLockedSource(
     );
     if (!lesson.rows[0]) {
       throw new AssignmentSessionConfirmationError('ASSIGNMENT_STEP_LINEAGE_INVALID');
+    }
+    if (current.lessonId !== request.lessonId) {
+      const active = await findActiveLessonSession(
+        client,
+        params.userId,
+        request.lessonId,
+        current.id,
+      );
+      if (active) {
+        throw new AssignmentLessonSessionConflictError(active);
+      }
     }
   }
 
@@ -805,7 +880,8 @@ async function confirmLockedContext(
        )
        AND NOT EXISTS (
          SELECT 1 FROM profile_initial_enrichment_operations old_op
-         WHERE old_op.student_id = p.id AND old_op.state = 'uncertain'
+         WHERE old_op.student_id = p.id AND (old_op.state = 'uncertain'
+           OR (old_op.assignment_session_id = $1 AND ${unansweredEnrichmentSql('old_op')}))
        )
      LIMIT 1`,
     [
@@ -816,7 +892,9 @@ async function confirmLockedContext(
       current.confirmed.source.transcriptHash,
     ],
   );
-  if (pendingOnboarding.rows[0]) {
+  // Going on without the analysis leaves it running. It is the tutor's choice for this lesson, so
+  // a later change to an already confirmed Context does not ask again.
+  if (pendingOnboarding.rows[0] && !request.continueWithoutAnalysis && !previousContext) {
     throw new AssignmentSessionConfirmationError('ASSIGNMENT_STEP_PROFILE_PREPARING');
   }
   const active = await client.query<{
@@ -1289,18 +1367,32 @@ export async function confirmStudentAssignmentSession(
   params: ConfirmStudentAssignmentSessionParams,
 ): Promise<AssignmentSessionRecord> {
   return withPgClient(async (client) => {
-    const existing = await findByCreationRequest(client, params.userId, params.requestId);
-    if (existing) return assertStudentReplay(existing, params);
-
-    const id = randomUUID();
-    const confirmed: AssignmentConfirmedSnapshot = {
-      student: { studentId: params.studentId },
-      source: null,
-      context: null,
-      create: null,
-    };
-
+    await client.query('BEGIN');
     try {
+      if (params.lessonId) {
+        await lockLessonRow(client, params.lessonId);
+      }
+      const existing = await findByCreationRequest(client, params.userId, params.requestId);
+      if (existing) {
+        const replayed = assertStudentReplay(existing, params);
+        await client.query('COMMIT');
+        return replayed;
+      }
+      if (params.lessonId) {
+        const active = await findActiveLessonSession(client, params.userId, params.lessonId);
+        if (active) {
+          throw new AssignmentLessonSessionConflictError(active);
+        }
+      }
+
+      const id = randomUUID();
+      const confirmed: AssignmentConfirmedSnapshot = {
+        student: { studentId: params.studentId },
+        source: null,
+        context: null,
+        create: null,
+      };
+
       const result = await client.query(
         `
         INSERT INTO assignment_sessions (
@@ -1319,13 +1411,16 @@ export async function confirmStudentAssignmentSession(
           params.requestId,
         ],
       );
+      await client.query('COMMIT');
       logger.info('Student assignment session confirmed', { assignmentSessionId: id });
       return mapRow(result.rows[0]);
     } catch (error) {
-      if (!isUniqueViolation(error)) throw error;
-      const raced = await findByCreationRequest(client, params.userId, params.requestId);
-      if (!raced) throw error;
-      return assertStudentReplay(raced, params);
+      await client.query('ROLLBACK');
+      if (isUniqueViolation(error)) {
+        const raced = await findByCreationRequest(client, params.userId, params.requestId);
+        if (raced) return assertStudentReplay(raced, params);
+      }
+      throw error;
     }
   });
 }
@@ -1613,6 +1708,9 @@ export async function updateAssignmentSessionRecovery(
   return withPgClient(async (client) => {
     await client.query('BEGIN');
     try {
+      if (typeof params.patch.lessonId === 'string') {
+        await lockLessonRow(client, params.patch.lessonId);
+      }
       const locked = await client.query<AssignmentSessionRow>(
         `SELECT ${RETURNING_COLUMNS} FROM assignment_sessions WHERE id = $1 AND user_id = $2 FOR UPDATE`,
         [params.id, params.userId],
@@ -1637,6 +1735,20 @@ export async function updateAssignmentSessionRecovery(
       }
       await assertRecoverySourceLineage(client, current, params.patch, params.userId);
       await assertRecoveryPromptDraftLineage(client, current, params.patch, params.userId);
+      if (
+        typeof params.patch.lessonId === 'string' &&
+        current.lessonId !== params.patch.lessonId
+      ) {
+        const active = await findActiveLessonSession(
+          client,
+          params.userId,
+          params.patch.lessonId,
+          current.id,
+        );
+        if (active) {
+          throw new AssignmentLessonSessionConflictError(active);
+        }
+      }
       const assignments: string[] = [];
       const values: unknown[] = [params.id, params.userId, params.expectedRevision];
       for (const [field, value] of entries) {
@@ -2259,12 +2371,17 @@ export async function reconcileDeferredInitialEnrichmentIntents(): Promise<void>
            JOIN assignment_source_bindings b2 ON b2.assignment_session_id = a2.id
              AND b2.binding_role = 'confirmed'
            WHERE a2.student_id = a.student_id AND a2.confirmed_step <> 'share'
+             AND NOT EXISTS (
+               SELECT 1 FROM profile_initial_enrichment_operations unanswered
+               WHERE unanswered.assignment_session_id = a2.id
+                 AND ${unansweredEnrichmentSql('unanswered')}
+             )
            ORDER BY a2.updated_at DESC, a2.id DESC LIMIT 1
          )
          AND NOT EXISTS (
            SELECT 1 FROM profile_initial_enrichment_operations op
            WHERE op.student_id = s.id AND op.state IN
-             ('waiting_evidence', 'queued', 'submitting', 'result_ready', 'uncertain', 'succeeded')
+             ('waiting_evidence', 'queued', 'submitting', 'result_ready', 'succeeded')
          )
          AND NOT EXISTS (
            SELECT 1 FROM profile_initial_enrichment_operations op
@@ -2543,6 +2660,33 @@ export async function countAssignmentSessionsForUser(
     return result.rows[0]?.count ?? '0';
   });
   return Number.parseInt(count, 10);
+}
+
+// FOR NO KEY UPDATE serializes competing lesson-session writers (and FOR UPDATE lesson
+// writers) while remaining compatible with FOR KEY SHARE FK/trigger checks from background
+// writers that lock students before referencing student_lessons.
+async function lockLessonRow(client: PoolClient, lessonId: string): Promise<void> {
+  await client.query('SELECT id FROM student_lessons WHERE id = $1 FOR NO KEY UPDATE', [lessonId]);
+}
+
+async function findActiveLessonSession(
+  client: PoolClient,
+  userId: string,
+  lessonId: string,
+  excludeSessionId?: string,
+): Promise<AssignmentSessionRecord | null> {
+  const result = await client.query<AssignmentSessionRow>(
+    `SELECT ${RETURNING_COLUMNS}
+     FROM assignment_sessions
+     WHERE user_id = $1
+       AND lesson_id = $2
+       ${excludeSessionId ? 'AND id <> $3' : ''}
+       AND ${RESUMABLE_LESSON_ASSIGNMENT_SESSION_SQL}
+     ORDER BY updated_at DESC, id DESC
+     LIMIT 1`,
+    excludeSessionId ? [userId, lessonId, excludeSessionId] : [userId, lessonId],
+  );
+  return result.rows[0] ? mapRow(result.rows[0]) : null;
 }
 
 async function findByCreationRequest(

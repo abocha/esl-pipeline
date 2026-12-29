@@ -1,6 +1,6 @@
 import { isAxiosError } from 'axios';
-import { CalendarDays, Check, Link2, RefreshCw, Settings2 } from 'lucide-react';
-import { type MouseEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { CalendarDays, Check, Link2, Plus, RefreshCw } from 'lucide-react';
+import { type MouseEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import type {
@@ -38,12 +38,27 @@ import {
 import { dateInputInTimezone } from '../../utils/scheduling-time';
 import { normalizeTimezone, timezoneName } from '../../utils/timezones';
 import { formatTutorTime } from '../../utils/tutor-time';
+import { LessonScheduleForm, PlannedLesson } from '../lessons/LessonScheduleForm';
+import { DAYS, firstOccurrence } from '../lessons/lesson-facts';
 import { useStudioV2 } from '../studio-v2/StudioV2Context';
 import { StudioV2Dialog } from '../studio-v2/StudioV2Dialog';
 import { DiscardChangesPrompt } from '../system/DiscardChangesPrompt';
 import { LoadingPlaceholder } from '../system/LoadingPlaceholder';
+import { CalendarIssueList } from './CalendarIssueList';
+import { CalendarPrivacyNotice } from './CalendarPrivacyNotice';
+import {
+  attentionCopy,
+  calendarAttention,
+  calendarErrorMessage,
+  calendarLessonPath,
+  calendarStateLabel,
+  calendarSyncRunning,
+} from './calendar-status';
 import { type BookingEdits, LearnerBookingSettings } from './LearnerBookingSettings';
 import './CalendarSchedulingPanel.css';
+
+/** Connection and booking rules belong to the workspace, so they have one page of their own. */
+const CALENDAR_SETTINGS_PATH = '/business/calendar';
 
 interface SavedSetup {
   key: string;
@@ -61,52 +76,18 @@ interface Props {
   presentationActive?: boolean;
   routeHash?: string;
   onCalendarStatus?: (status: CalendarSchedulingStatusDto, canSchedule: boolean) => void;
+  /** Opens Schedule lesson from a page with no student in context; the field supplies one. */
+  scheduling?: { studentField: ReactNode; onClose: () => void } | null;
+  /** The next step offered for a lesson that has just reached the schedule. */
+  renderScheduled?: (slot: CalendarSlotDto, close: () => void) => ReactNode;
 }
-const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-const message = (error: unknown) =>
-  error instanceof Error ? error.message : 'Calendar action failed. Try again.';
-
-const attentionCopy = (code: string) => {
-  switch (code) {
-    case 'lesson_attention_required':
-      return 'The teaching calendar has lesson issues. Details are unavailable.';
-    case 'association_required':
-      return 'ESL Pipeline could not match the Google event to the lesson.';
-    case 'association_provenance_conflict':
-    case 'identity_conflict':
-      return 'The Google event conflicts with an existing lesson link.';
-    case 'unsupported_event':
-      return 'ESL Pipeline could not use this event’s start or end time. Check that it is a timed event in Google Calendar.';
-    case 'provider_event_missing':
-      return 'ESL Pipeline could not find the linked event in Google Calendar.';
-    case 'protected_lesson_changed':
-      return 'Sync found a difference and kept the existing record to protect teaching history.';
-    case 'protected_lesson_deleted':
-      return 'The Google event was canceled or removed. Sync kept the existing lesson record.';
-    case 'protected_series_changed':
-      return 'Google Calendar changed the series. Sync kept lessons with protected records.';
-    case 'invitation_declined':
-      return 'The lesson invitation was declined in Google Calendar.';
-    case 'lesson_cancellation_changed':
-    case 'stale_version':
-      return 'The Google event changed before it could be canceled. Check the latest lesson time and try again.';
-    case 'lesson_cancellation_review':
-      return 'Google canceled the event. Review the ESL lesson record.';
-    case 'event_write_forbidden':
-      return 'Google did not allow ESL to cancel this event. Check the event in Google Calendar.';
-    case 'sync_stale':
-      return 'Calendar sync is behind. Use Sync now to request an update.';
-  }
-  if (
-    [
-      'google_reauthorization_required',
-      'calendar_reconnect_required',
-      'permission_changed',
-      'membership_lost',
-    ].includes(code)
-  )
-    return 'Calendar access has changed. Reconnect Google or ask a workspace owner to review the connection.';
-  return 'This Calendar change needs review. Your teaching history and billing remain available.';
+const lessonOutcomes = {
+  pending: 'Queued for Google Calendar',
+  running: 'Adding to Google Calendar…',
+  retry_wait: 'Google Calendar will be retried',
+  succeeded: 'Added to Google Calendar',
+  needs_review: 'Needs review',
+  superseded: 'Replaced',
 };
 const outcomeLabels = {
   pending: 'Queued',
@@ -118,6 +99,10 @@ const outcomeLabels = {
 };
 
 /** Calendar failures have their own state: they never replace the teaching ledger. */
+// Only a fully created request may be forgotten without asking; anything else is recoverable.
+const allCreated = ({ operations }: CalendarSetupDto) =>
+  operations.some((op) => op.kind !== 'setup') &&
+  operations.every((op) => op.state === 'succeeded');
 export function CalendarSchedulingPanel({
   workspaceId,
   timezone,
@@ -129,7 +114,10 @@ export function CalendarSchedulingPanel({
   presentationActive = true,
   routeHash,
   onCalendarStatus,
+  scheduling,
+  renderScheduled,
 }: Props) {
+  const studioV2 = useStudioV2();
   const workspace = useWorkspaceSettings();
   const storageKey = `calendar-setup:${workspaceId}:${studentId ?? 'workspace'}`;
   const [connection, setConnection] = useState<CalendarConnectionStatusDto | null>(null);
@@ -143,19 +131,50 @@ export function CalendarSchedulingPanel({
   const [recipient, setRecipient] = useState(email ?? '');
   const [savedRecipient, setSavedRecipient] = useState(email ?? '');
   const [sendInvitation, setSendInvitation] = useState(Boolean(email));
-  const [title, setTitle] = useState(`English lesson${studentName ? ` — ${studentName}` : ''}`);
-  const [slots, setSlots] = useState<CalendarSlotDto[]>([
-    {
-      kind: 'weekly',
-      weekday: 1,
-      localTime: '11:00',
-      startDate: dateInputInTimezone(new Date(), timezone),
-      durationMinutes: defaultDurationMinutes,
-    },
+  const [titleDraft, setTitle] = useState<string | null>(null);
+  const title = titleDraft ?? `English lesson${studentName ? ` — ${studentName}` : ''}`;
+  const newLessonSlot = (): CalendarSlotDto => ({
+    kind: 'one_off',
+    // Only the tutor knows the time; a guess could be booked by accident.
+    localTime: '',
+    startDate: dateInputInTimezone(new Date(Date.now() + 86_400_000), timezone),
+    durationMinutes: defaultDurationMinutes,
+  });
+  const [slots, setSlots] = useState<CalendarSlotDto[]>(() => [
+    studioV2
+      ? newLessonSlot()
+      : {
+          kind: 'weekly',
+          weekday: 1,
+          localTime: '11:00',
+          startDate: dateInputInTimezone(new Date(), timezone),
+          durationMinutes: defaultDurationMinutes,
+        },
   ]);
+  // Choosing another student brings that student's default, but keeps an edited duration.
+  const appliedDuration = useRef(defaultDurationMinutes);
+  useEffect(() => {
+    const previous = appliedDuration.current;
+    appliedDuration.current = defaultDurationMinutes;
+    if (previous === defaultDurationMinutes) return;
+    setSlots((current) =>
+      current.map((slot) =>
+        slot.durationMinutes === previous
+          ? { ...slot, durationMinutes: defaultDurationMinutes }
+          : slot,
+      ),
+    );
+  }, [defaultDurationMinutes]);
   const draftTimezone = useRef(normalizeTimezone(timezone));
   const [saved, setSaved] = useState<SavedSetup | null>(null);
   const [setup, setSetup] = useState<CalendarSetupDto | null>(null);
+  // The request this panel submitted or already showed unfinished; its result is worth reading.
+  const followedSetup = useRef<string | undefined>(undefined);
+  const forgetSetup = useCallback(() => {
+    localStorage.removeItem(storageKey);
+    setSaved(null);
+    setSetup(null);
+  }, [storageKey]);
   const [review, setReview] = useState<CalendarOperationReviewDto | null>(null);
   const [unlinked, setUnlinked] = useState<CalendarUnlinkedEventDto[]>([]);
   const [unlinkedNextPageToken, setUnlinkedNextPageToken] = useState<string | null>(null);
@@ -171,11 +190,14 @@ export function CalendarSchedulingPanel({
   ledgerRefresh.current = onLedgerRefresh;
   const succeeded = useRef('');
   const ledgerVersion = useRef<string | undefined>(undefined);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Another student never inherits a typed address.
   useEffect(() => {
     setRecipient(email ?? '');
     setSavedRecipient(email ?? '');
     setSendInvitation(Boolean(email));
-  }, [email]);
+  }, [email, studentId]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: A typed title names one student's lesson.
+  useEffect(() => setTitle(null), [studentId]);
   useEffect(() => {
     setSetup(null);
     succeeded.current = '';
@@ -213,7 +235,12 @@ export function CalendarSchedulingPanel({
     }
     if (saved?.setupId) {
       const next = await getCalendarSetup(workspaceId, saved.setupId);
-      setSetup(next);
+      const finishedEarlier =
+        studioV2 && allCreated(next) && followedSetup.current !== saved.setupId;
+      if (!finishedEarlier) {
+        followedSetup.current = saved.setupId;
+        setSetup(next);
+      }
       const fingerprint = next.operations
         .filter((op) => op.state === 'succeeded')
         .map((op) => op.id)
@@ -223,15 +250,17 @@ export function CalendarSchedulingPanel({
         succeeded.current = fingerprint;
         await ledgerRefresh.current();
       }
+      // Its lessons are already in the schedule; do not greet the next request with it.
+      if (finishedEarlier) forgetSetup();
     }
-  }, [workspaceId, saved?.setupId, onCalendarStatus]);
+  }, [workspaceId, saved?.setupId, onCalendarStatus, studioV2, forgetSetup]);
   useEffect(() => {
     let active = true;
     const poll = async () => {
       try {
         await refresh();
       } catch (cause) {
-        if (active) setError(message(cause));
+        if (active) setError(calendarErrorMessage(cause));
       }
     };
     void poll();
@@ -250,11 +279,22 @@ export function CalendarSchedulingPanel({
       await action();
       await refresh();
     } catch (cause) {
-      setError(message(cause));
+      setError(calendarErrorMessage(cause));
     } finally {
       setBusy(false);
     }
   };
+  const storeEmail = async () => {
+    const updated = await updateStudentProfile(studentId!, { email: recipient.trim() || null });
+    setSavedRecipient(updated.email ?? '');
+    setRecipient(updated.email ?? '');
+    return updated;
+  };
+  const saveEmail = () =>
+    void run(async () => {
+      const updated = await storeEmail();
+      setSendInvitation(Boolean(updated.email));
+    });
   const syncNow = async () => {
     setRequestingSync(true);
     await run(() => requestCalendarSync(workspaceId));
@@ -280,6 +320,7 @@ export function CalendarSchedulingPanel({
       const result = await createCalendarSetup(workspaceId, studentId!, intent.request, intent.key);
       const persisted = { ...intent, setupId: result.id };
       localStorage.setItem(storageKey, JSON.stringify(persisted));
+      followedSetup.current = result.id;
       setSaved(persisted);
       setSetup(result);
     } catch (cause) {
@@ -307,15 +348,24 @@ export function CalendarSchedulingPanel({
   };
   const updateSlot = (index: number, patch: Partial<CalendarSlotDto>) =>
     setSlots((current) => current.map((slot, i) => (i === index ? { ...slot, ...patch } : slot)));
-  const studioV2 = useStudioV2();
   const [expanded, setExpanded] = useState(
     () => presentationActive && (routeHash ?? window.location.hash) === '#teaching-calendar',
   );
-  const [drawerView, setDrawerView] = useState<'schedule' | 'link' | 'settings'>('schedule');
-  const manageRef = useRef<HTMLButtonElement>(null);
+  const [drawerView, setDrawerView] = useState<'schedule' | 'link'>('schedule');
   const drawerTrigger = useRef<HTMLButtonElement>(null);
+  const scheduleAnother = () => {
+    // A kept time would make a duplicate lesson one click away.
+    setSlots([newLessonSlot()]);
+    setTitle(null);
+    forgetSetup();
+  };
   const closeDrawer = () => {
-    const trigger = drawerTrigger.current ?? manageRef.current;
+    if (studioV2 && setup && allCreated(setup)) scheduleAnother();
+    if (scheduling) {
+      scheduling.onClose();
+      return;
+    }
+    const trigger = drawerTrigger.current;
     drawerTrigger.current = null;
     setExpanded(false);
     window.setTimeout(() => trigger?.focus(), 0);
@@ -324,29 +374,21 @@ export function CalendarSchedulingPanel({
   const [pendingLeave, setPendingLeave] = useState<(() => void) | null>(null);
   const [bookingDiscards, setBookingDiscards] = useState(0);
   const leaveConfirmed = useRef(false);
-  const drawerBusy = busy || bookingEdits === 'saving';
   const reportBookingEdits = (edits: BookingEdits) => {
     setBookingEdits(edits);
     if (edits !== 'unsaved') setPendingLeave(null);
   };
-  // Scheduling drafts live in this panel and survive; booking settings unmount with their view.
-  const leaveSettings = (leave: () => void) => {
-    if (drawerBusy) return;
-    if (bookingEdits === 'unsaved') setPendingLeave(() => leave);
-    else leave();
-  };
+  // Only the legacy layout keeps booking settings in this panel; see CalendarSettingsPage.
   const openLesson = (event: MouseEvent<HTMLAnchorElement>) => {
-    if (bookingEdits === 'none' || leaveConfirmed.current) {
-      setExpanded(false);
-      return;
-    }
+    if (bookingEdits === 'none' || leaveConfirmed.current) return;
     event.preventDefault();
     const link = event.currentTarget;
-    leaveSettings(() => {
-      leaveConfirmed.current = true;
-      link.click();
-      leaveConfirmed.current = false;
-    });
+    if (bookingEdits === 'unsaved' && !busy)
+      setPendingLeave(() => () => {
+        leaveConfirmed.current = true;
+        link.click();
+        leaveConfirmed.current = false;
+      });
   };
   useEffect(() => {
     const openFromHash = () => {
@@ -361,6 +403,10 @@ export function CalendarSchedulingPanel({
     window.addEventListener('hashchange', openFromHash);
     return () => window.removeEventListener('hashchange', openFromHash);
   }, [studioV2, presentationActive, routeHash]);
+  const schedulingOpen = Boolean(scheduling);
+  useEffect(() => {
+    if (schedulingOpen) setDrawerView('schedule');
+  }, [schedulingOpen]);
   const needsAttention =
     error || status?.state === 'needs_attention' || status?.state === 'reconnect_required';
   useEffect(() => {
@@ -369,20 +415,19 @@ export function CalendarSchedulingPanel({
       setExpanded(false);
     }
   }, [presentationActive]);
+  const restoringSetup = Boolean(
+    studioV2 && !error && !setup && saved?.setupId && followedSetup.current !== saved.setupId,
+  );
   const unavailable = studioV2 && connection?.enabled === false;
   const connected = !unavailable && connection?.connection?.status === 'connected';
   const canConnect = connection?.enabled && connection.canManage;
-  const choosingCalendar = studioV2 && !connected && canConnect && Boolean(connection?.grant);
   const canSchedule = connected && connection?.canSchedule;
   const canLink = connected && connection?.canManage;
-  const hasScheduleView = Boolean(studentId && (canSchedule || saved));
-  const activeView =
-    studentId && canLink && drawerView === 'link'
-      ? 'link'
-      : hasScheduleView && drawerView !== 'settings'
-        ? 'schedule'
-        : 'settings';
-  const showSettings = !studioV2 || choosingCalendar || (connected && activeView === 'settings');
+  const hasScheduleView = Boolean(
+    (studentId && (canSchedule || saved)) || (scheduling && canSchedule),
+  );
+  const linking = Boolean(studentId && canLink && drawerView === 'link');
+  const lessonView = studioV2 && hasScheduleView && !linking;
   const loadUnlinkedEvents = () =>
     run(async () => {
       const page = await getCalendarUnlinkedEvents(workspaceId);
@@ -390,285 +435,141 @@ export function CalendarSchedulingPanel({
       setUnlinkedNextPageToken(page.nextPageToken);
       setUnlinkedLoaded(true);
     });
-  const calendarChoiceRef = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    if (studioV2 && presentationActive && expanded && !busy && calendars.length)
-      calendarChoiceRef.current?.focus();
-  }, [studioV2, presentationActive, expanded, busy, calendars.length]);
   const loadCalendars = () =>
     run(async () => {
       const result = await getLessonCalendars(workspaceId);
       setCalendars(result.calendars);
-      if (studioV2) {
-        const [onlyCalendar] = result.calendars;
-        setSelectedCalendar(
-          !connection?.connection && result.calendars.length === 1 ? (onlyCalendar?.id ?? '') : '',
-        );
-        setConfirmReplacement(false);
-      }
-      if (studioV2 && !result.calendars.length)
-        throw new Error('No writable calendars found for this Google account.');
     });
   const connect = () =>
     run(async () => {
       const result = await beginCalendarConnect(workspaceId);
       window.location.assign(result.authorizationUrl);
     });
-  const syncInProgress =
-    requestingSync ||
-    (status?.state === 'syncing' &&
-      status.operations.some(
-        ({ kind, state }) =>
-          kind === 'sync' && (state === 'pending' || state === 'running' || state === 'retry_wait'),
-      ));
-  const minutesSinceSync = Math.floor(
-    (Date.now() - Date.parse(status?.lastSyncedAt ?? '')) / 60_000,
-  );
-  const syncAge =
-    minutesSinceSync === 0
-      ? 'just now'
-      : minutesSinceSync > 0 && minutesSinceSync < 60
-        ? `${minutesSinceSync}m ago`
-        : null;
+  const syncInProgress = requestingSync || calendarSyncRunning(status);
   const statusPending = !status && !error && !unavailable;
   const stateLabel = unavailable
     ? 'Unavailable'
     : status
-      ? {
-          disconnected: 'Disconnected',
-          reconnect_required: 'Reconnect required',
-          syncing: 'Syncing',
-          synced: syncAge ? `Up to date · ${syncAge}` : 'Up to date',
-          needs_attention: 'Needs attention',
-        }[status.state]
+      ? calendarStateLabel(status)
       : error
         ? 'Needs attention'
         : 'Checking connection…';
-  const ConnectionSettings = studioV2 ? 'section' : 'details';
   const CalendarAssociation = studioV2 ? 'section' : 'details';
   const calendarName = connection?.connection?.calendarName;
-  const issues = status?.issues;
-  const openIssues = issues?.items.filter((issue) => !issue.historical) ?? [];
-  const pastIssues = issues?.items.filter((issue) => issue.historical) ?? [];
-  const cancellationIssues =
-    status?.operations.filter((op) => op.kind === 'cancel_lesson' && op.state === 'needs_review') ??
-    [];
-  const lessonUrl = (id: string, learnerId: string) =>
-    `/students/${encodeURIComponent(learnerId)}/${studioV2 ? 'schedule' : 'schedule-billing'}#lesson-${encodeURIComponent(id)}`;
-  const renderIssues = (items: CalendarIssueDto[]) => (
-    <ul className="calendar-issue-list">
-      {items.map((issue) => (
-        <li key={`${issue.kind}:${issue.id}`}>
-          <strong>{issue.studentName}</strong>
-          {' · '}
-          {issue.startsAt
-            ? formatTutorTime(issue.startsAt, timezone)
-            : issue.kind === 'series'
-              ? 'Recurring series'
-              : 'Linked event'}
-          <p>{attentionCopy(issue.errorCode)}</p>
-          {issue.lesson && (
-            <p>
-              ESL lesson is {issue.lesson.status.replaceAll('_', ' ')} ·{' '}
-              {issue.lesson.consumesCredit ? 'Credit used' : 'No credit used'}
-            </p>
-          )}
-          {issue.details && issue.lesson && (
-            <dl className="calendar-issue-differences">
-              {issue.details.startsAt && issue.startsAt && (
-                <>
-                  <dt>Time</dt>
-                  <dd>
-                    ESL {formatTutorTime(issue.startsAt, timezone)} · Google{' '}
-                    {formatTutorTime(issue.details.startsAt, timezone)}
-                  </dd>
-                </>
-              )}
-              {issue.details.durationMinutes !== undefined && (
-                <>
-                  <dt>Duration</dt>
-                  <dd>
-                    ESL {issue.lesson.durationMinutes} min · Google {issue.details.durationMinutes}{' '}
-                    min
-                  </dd>
-                </>
-              )}
-              {issue.details.timezone && (
-                <>
-                  <dt>Time zone</dt>
-                  <dd>
-                    ESL {issue.lesson.timezone} · Google {issue.details.timezone}
-                  </dd>
-                </>
-              )}
-              {issue.details.title !== undefined && (
-                <>
-                  <dt>Title</dt>
-                  <dd>
-                    ESL {issue.lesson.title ?? 'Untitled'} · Google{' '}
-                    {issue.details.title ?? 'Untitled'}
-                  </dd>
-                </>
-              )}
-            </dl>
-          )}
-          <div className="calendar-actions">
-            {issue.kind === 'lesson' && issue.studentId && (
-              <Link to={lessonUrl(issue.id, issue.studentId)} onClick={openLesson}>
-                Open lesson
-              </Link>
-            )}
-            {issue.eventUrl && (
-              <a href={issue.eventUrl} target="_blank" rel="noreferrer">
-                Open in Google
-              </a>
-            )}
-            {issue.reviewVersion && connection?.canSchedule && (
-              <button
-                className="calendar-button"
-                type="button"
-                disabled={busy}
-                onClick={() => {
-                  const version = issue.reviewVersion!;
-                  void run(() => keepCalendarLessonRecord(workspaceId, issue.id, version));
-                }}
-              >
-                Keep ESL record
-              </button>
-            )}
-          </div>
-        </li>
-      ))}
-    </ul>
+  const attention = calendarAttention(status);
+  const issueList = (items: CalendarIssueDto[]) => (
+    <CalendarIssueList
+      items={items}
+      timezone={timezone}
+      studioV2={studioV2}
+      busy={busy}
+      canKeep={Boolean(connection?.canSchedule)}
+      onKeep={(id, version) => void run(() => keepCalendarLessonRecord(workspaceId, id, version))}
+      onOpenLesson={openLesson}
+    />
   );
-  const statusNotice =
-    status?.errorCode && (status.errorCode !== 'lesson_attention_required' || !openIssues.length)
-      ? attentionCopy(status.errorCode)
-      : status?.state === 'needs_attention' && !openIssues.length && !cancellationIssues.length
-        ? 'A calendar operation needs review. Check the submitted setup for recovery options.'
-        : null;
-  const privacyNotice = (
-    <p className="calendar-notice calendar-privacy-notice">
-      Connecting shares your Google account identity and writable calendar list with ESL Pipeline.
-      The selected calendar's event details are stored to sync lessons; invitations share event
-      details with recipients when you choose to send them. Access can continue in the background.
-      OpenAI API processes selected teaching context; memory rebuilds and profile refreshes can also
-      send Calendar-derived lesson start times and internal lesson associations. Separately
-      authorized ChatGPT connections receive selected learner context. Disconnecting stops sync but
-      keeps stored data and Google authorization. Read the{' '}
-      <a
-        href="https://eslpipeline.com/privacy/#google-calendar"
-        target="_blank"
-        rel="noopener noreferrer"
-      >
-        Privacy Policy (opens in a new tab)
-      </a>{' '}
-      for details and how to revoke access or request deletion.
-    </p>
+  const operationActions = (op: CalendarSetupDto['operations'][number]) => (
+    <>
+      {op.eventUrl ? (
+        <a href={op.eventUrl} target="_blank" rel="noreferrer">
+          Open in Google
+        </a>
+      ) : null}
+      {['needs_review', 'retry_wait'].includes(op.state) ? (
+        <button
+          className="calendar-button"
+          type="button"
+          disabled={busy}
+          onClick={() => void run(() => retryCalendarOperation(workspaceId, op.id))}
+        >
+          Retry row {(op.slotIndex ?? 0) + 1}
+        </button>
+      ) : null}
+      {connection?.canManage && ['needs_review', 'retry_wait'].includes(op.state) ? (
+        <button
+          className="calendar-button"
+          type="button"
+          disabled={busy}
+          onClick={() =>
+            void run(async () => setReview(await reviewCalendarOperation(workspaceId, op.id)))
+          }
+        >
+          Review row {(op.slotIndex ?? 0) + 1} for adoption
+        </button>
+      ) : null}
+    </>
   );
-  const permissionScope = (
-    <p className="calendar-help">
-      Google grants access to events across your calendars. ESL Pipeline uses only the calendar you
-      select.
-    </p>
-  );
-  const privacyDetails = (
-    <details className="calendar-v2-disclosure">
-      <summary>Calendar access and privacy</summary>
-      {privacyNotice}
-    </details>
-  );
+  const calendarActions =
+    studioV2 && canLink && studentId ? (
+      <div className="calendar-v2-actions" role="group" aria-label="Calendar actions">
+        {linking ? (
+          <button type="button" disabled={busy} onClick={() => setDrawerView('schedule')}>
+            <CalendarDays size={16} aria-hidden="true" /> Schedule lesson
+          </button>
+        ) : (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              setDrawerView('link');
+              if (!unlinkedLoaded) void loadUnlinkedEvents();
+            }}
+          >
+            <Link2 size={16} aria-hidden="true" /> Link existing event
+          </button>
+        )}
+      </div>
+    ) : null;
   const panel = (
     <section className="calendar-scheduling-panel" aria-label="Google Calendar scheduling">
-      <header className="calendar-header">
-        <div className="calendar-heading">
-          <span className="calendar-icon">
-            <CalendarDays size={21} aria-hidden="true" />
-          </span>
-          <div>
-            <div className="calendar-title-line">
-              <h2>Google Calendar</h2>
-              {studioV2 && statusPending ? (
-                <LoadingPlaceholder label="Checking calendar connection" kind="inline" count={1} />
-              ) : (
-                <span className="calendar-status" data-state={status?.state} role="status">
-                  {status?.state === 'synced' && <Check size={12} aria-hidden="true" />}
-                  {stateLabel}
-                </span>
-              )}
+      {lessonView || linking ? null : (
+        <header className="calendar-header">
+          <div className="calendar-heading">
+            <span className="calendar-icon">
+              <CalendarDays size={21} aria-hidden="true" />
+            </span>
+            <div>
+              <div className="calendar-title-line">
+                <h2>Google Calendar</h2>
+                {studioV2 && statusPending ? (
+                  <LoadingPlaceholder
+                    label="Checking calendar connection"
+                    kind="inline"
+                    count={1}
+                  />
+                ) : (
+                  <span className="calendar-status" data-state={status?.state} role="status">
+                    {status?.state === 'synced' && <Check size={12} aria-hidden="true" />}
+                    {stateLabel}
+                  </span>
+                )}
+              </div>
+              {calendarName || !studioV2 || canConnect ? (
+                <p className="calendar-subtitle">
+                  {calendarName ?? 'Connect a calendar to schedule lessons'}
+                </p>
+              ) : null}
             </div>
-            {calendarName || choosingCalendar || !studioV2 ? (
-              <p className="calendar-subtitle">
-                {choosingCalendar
-                  ? connection?.grant?.googleEmail
-                  : (calendarName ?? 'Connect a calendar to schedule lessons')}
-              </p>
-            ) : null}
           </div>
-        </div>
-        <div className="calendar-header-actions">
-          {connected ? null : choosingCalendar ? (
-            calendars.length === 0 ? (
+          <div className="calendar-header-actions">
+            {connected || !canConnect ? null : studioV2 ? (
+              <Link className="product-button product-button--primary" to={CALENDAR_SETTINGS_PATH}>
+                Set up Google Calendar
+              </Link>
+            ) : (
               <button
                 className="calendar-button calendar-button-primary"
                 type="button"
                 disabled={busy}
-                onClick={() => void loadCalendars()}
+                onClick={() => void connect()}
               >
-                Choose lesson calendar
+                {status?.state === 'reconnect_required' ? 'Reconnect Google' : 'Connect Google'}
               </button>
-            ) : null
-          ) : canConnect ? (
-            <button
-              className="calendar-button calendar-button-primary"
-              type="button"
-              disabled={busy}
-              onClick={() => void connect()}
-            >
-              {status?.state === 'reconnect_required' ? 'Reconnect Google' : 'Connect Google'}
-            </button>
-          ) : null}
-        </div>
-      </header>
-      {studioV2 && connected && studentId && (hasScheduleView || canLink) ? (
-        <div className="calendar-v2-actions" role="group" aria-label="Calendar actions">
-          {hasScheduleView && (
-            <button
-              type="button"
-              aria-pressed={activeView === 'schedule'}
-              aria-disabled={drawerBusy}
-              onClick={() => leaveSettings(() => setDrawerView('schedule'))}
-            >
-              <CalendarDays size={16} aria-hidden="true" /> Schedule lesson
-            </button>
-          )}
-          {canLink && (
-            <button
-              type="button"
-              aria-pressed={activeView === 'link'}
-              aria-disabled={drawerBusy}
-              onClick={() =>
-                leaveSettings(() => {
-                  setDrawerView('link');
-                  if (!unlinkedLoaded) void loadUnlinkedEvents();
-                })
-              }
-            >
-              <Link2 size={16} aria-hidden="true" /> Link existing event
-            </button>
-          )}
-          <button
-            type="button"
-            aria-pressed={activeView === 'settings'}
-            aria-disabled={drawerBusy}
-            onClick={() => {
-              if (!busy) setDrawerView('settings');
-            }}
-          >
-            <Settings2 size={16} aria-hidden="true" /> Calendar settings
-          </button>
-        </div>
-      ) : null}
+            )}
+          </div>
+        </header>
+      )}
+      {lessonView || linking ? null : calendarActions}
       {unavailable && (
         <p className="calendar-help">
           {connection.unavailableReason === 'google_calendar_disabled'
@@ -676,28 +577,30 @@ export function CalendarSchedulingPanel({
             : 'Google Calendar setup is incomplete.'}
         </p>
       )}
-      {!studioV2 && privacyNotice}
-      {studioV2 && !connected && canConnect && !choosingCalendar ? permissionScope : null}
+      {!studioV2 && <CalendarPrivacyNotice />}
       {error ? (
         <p className="calendar-notice calendar-notice-error" role="alert">
           {error}
         </p>
       ) : null}
-      {(!studioV2 || activeView === 'settings') && (
+      {!studioV2 && (
         <>
-          {statusNotice && <p className="calendar-notice">{statusNotice}</p>}
-          {(openIssues.length > 0 || cancellationIssues.length > 0) && (
+          {attention.notice && <p className="calendar-notice">{attention.notice}</p>}
+          {(attention.open.length > 0 || attention.cancellations.length > 0) && (
             <section className="calendar-notice" aria-label="Teaching calendar issues">
               <strong>Teaching calendar issues</strong>
-              {openIssues.length > 0 && renderIssues(openIssues)}
-              {cancellationIssues.length > 0 && (
+              {attention.open.length > 0 && issueList(attention.open)}
+              {attention.cancellations.length > 0 && (
                 <ul className="calendar-issue-list">
-                  {cancellationIssues.map((op) => (
+                  {attention.cancellations.map((op) => (
                     <li key={op.id}>
                       <strong>Cancellation needs review</strong>
                       <p>{attentionCopy(op.errorCode ?? '')}</p>
                       {op.lessonId && op.studentId && (
-                        <Link to={lessonUrl(op.lessonId, op.studentId)} onClick={openLesson}>
+                        <Link
+                          to={calendarLessonPath(op.lessonId, op.studentId, false)}
+                          onClick={openLesson}
+                        >
                           Open lesson
                         </Link>
                       )}
@@ -707,13 +610,13 @@ export function CalendarSchedulingPanel({
               )}
             </section>
           )}
-          {pastIssues.length > 0 && (
+          {attention.past.length > 0 && (
             <details className="calendar-v2-disclosure">
               <summary>Past issues</summary>
-              {renderIssues(pastIssues)}
+              {issueList(attention.past)}
             </details>
           )}
-          {issues?.hasMore && <p>Showing the first {issues.items.length} issues.</p>}
+          {status?.issues?.hasMore && <p>Showing the first {status.issues.items.length} issues.</p>}
         </>
       )}
       {studioV2 && !connected && connection?.enabled && !canConnect ? (
@@ -739,7 +642,7 @@ export function CalendarSchedulingPanel({
           ) : null}
         </div>
       ) : null}
-      {studioV2 && !connected && error && !choosingCalendar && (
+      {studioV2 && !connected && error && (
         <button
           className="calendar-button"
           type="button"
@@ -749,12 +652,9 @@ export function CalendarSchedulingPanel({
           Retry connection check
         </button>
       )}
-      {showSettings ? (
-        <ConnectionSettings
-          className="calendar-connection"
-          open={studioV2 ? undefined : !connected}
-        >
-          {!studioV2 && <summary>Connection settings</summary>}
+      {studioV2 ? null : (
+        <details className="calendar-connection" open={!connected}>
+          <summary>Connection settings</summary>
           <div className="calendar-connection-body">
             {connected && connection?.canSchedule && (
               <button
@@ -771,7 +671,7 @@ export function CalendarSchedulingPanel({
                 {syncInProgress ? 'Syncing…' : 'Sync now'}
               </button>
             )}
-            {connection?.connection && !choosingCalendar ? (
+            {connection?.connection ? (
               <dl className="calendar-connection-facts">
                 <div>
                   <dt>Google account</dt>
@@ -789,43 +689,38 @@ export function CalendarSchedulingPanel({
                 ) : null}
               </dl>
             ) : null}
-            {!choosingCalendar && (
-              <div className="calendar-actions">
-                {!studioV2 && (
-                  <button
-                    className="calendar-button"
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void run(refresh)}
-                  >
-                    Refresh status
-                  </button>
-                )}
-                {connected && canConnect ? (
-                  <button
-                    className="calendar-button"
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void connect()}
-                  >
-                    Reconnect Google
-                  </button>
-                ) : null}
-                {connection?.enabled && connection.canManage && connection.grant ? (
-                  <button
-                    className="calendar-button"
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void loadCalendars()}
-                  >
-                    {studioV2 ? 'Change lesson calendar' : 'Choose lesson calendar'}
-                  </button>
-                ) : null}
-              </div>
-            )}
+            <div className="calendar-actions">
+              <button
+                className="calendar-button"
+                type="button"
+                disabled={busy}
+                onClick={() => void run(refresh)}
+              >
+                Refresh status
+              </button>
+              {connected && canConnect ? (
+                <button
+                  className="calendar-button"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void connect()}
+                >
+                  Reconnect Google
+                </button>
+              ) : null}
+              {connection?.enabled && connection.canManage && connection.grant ? (
+                <button
+                  className="calendar-button"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void loadCalendars()}
+                >
+                  Choose lesson calendar
+                </button>
+              ) : null}
+            </div>
             {calendars.length ? (
               <form
-                className={studioV2 ? 'calendar-picker' : undefined}
                 onSubmit={(event) => {
                   event.preventDefault();
                   void run(async () => {
@@ -834,50 +729,21 @@ export function CalendarSchedulingPanel({
                   });
                 }}
               >
-                {studioV2 ? (
-                  <fieldset className="calendar-picker-options" disabled={busy}>
-                    <legend>Lesson calendar</legend>
-                    <div className="calendar-picker-list">
-                      {calendars.map((calendar, index) => (
-                        <label className="calendar-picker-option" key={calendar.id}>
-                          <input
-                            ref={
-                              (selectedCalendar ? selectedCalendar === calendar.id : index === 0)
-                                ? calendarChoiceRef
-                                : undefined
-                            }
-                            type="radio"
-                            name="lesson-calendar"
-                            value={calendar.id}
-                            checked={selectedCalendar === calendar.id}
-                            onChange={() => setSelectedCalendar(calendar.id)}
-                            required
-                          />
-                          <span>
-                            <strong>{calendar.summary}</strong>{' '}
-                            <small>Time zone: {timezoneName(calendar.timeZone)}</small>
-                          </span>
-                        </label>
-                      ))}
-                    </div>
-                  </fieldset>
-                ) : (
-                  <label>
-                    Lesson calendar
-                    <select
-                      required
-                      value={selectedCalendar}
-                      onChange={(event) => setSelectedCalendar(event.target.value)}
-                    >
-                      <option value="">Select a writable calendar</option>
-                      {calendars.map((calendar) => (
-                        <option key={calendar.id} value={calendar.id}>
-                          {calendar.summary} · Time zone: {timezoneName(calendar.timeZone)}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                )}
+                <label>
+                  Lesson calendar
+                  <select
+                    required
+                    value={selectedCalendar}
+                    onChange={(event) => setSelectedCalendar(event.target.value)}
+                  >
+                    <option value="">Select a writable calendar</option>
+                    {calendars.map((calendar) => (
+                      <option key={calendar.id} value={calendar.id}>
+                        {calendar.summary} · Time zone: {timezoneName(calendar.timeZone)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
                 {connection?.connection ? (
                   <label>
                     <input
@@ -890,9 +756,7 @@ export function CalendarSchedulingPanel({
                   </label>
                 ) : null}
                 <button
-                  className={
-                    studioV2 ? 'calendar-button calendar-button-primary' : 'calendar-button'
-                  }
+                  className="calendar-button"
                   type="submit"
                   disabled={
                     busy ||
@@ -905,25 +769,26 @@ export function CalendarSchedulingPanel({
               </form>
             ) : null}
             {connected && connection?.canManage && connection.connection && (
-              <LearnerBookingSettings
-                key={`${workspaceId}:${connection.connection.id}:${connection.connection.generation}:${bookingDiscards}`}
-                workspaceId={workspaceId}
-                lessonCalendar={connection.connection.calendarName}
-                onEditsChange={reportBookingEdits}
-              />
+              <details className="calendar-legacy-booking">
+                <summary>Learner booking</summary>
+                <LearnerBookingSettings
+                  key={`${workspaceId}:${connection.connection.id}:${connection.connection.generation}:${bookingDiscards}`}
+                  workspaceId={workspaceId}
+                  lessonCalendar={connection.connection.calendarName}
+                  onEditsChange={reportBookingEdits}
+                  checkCalendarsOnOpen={false}
+                />
+              </details>
             )}
-            {!studioV2 && (
-              <p className="calendar-help">
-                Existing appointments in other calendars remain yours to manage. Recreating them
-                here can leave duplicate events visible.
-              </p>
-            )}
+            <p className="calendar-help">
+              Existing appointments in other calendars remain yours to manage. Recreating them here
+              can leave duplicate events visible.
+            </p>
             {connected && connection?.canManage ? (
               <div className="calendar-disconnect">
                 <p>
-                  {studioV2
-                    ? 'Disconnecting stops scheduling and sync.'
-                    : 'Disconnecting stops Calendar scheduling and sync. Your lesson history and billing remain available.'}
+                  Disconnecting stops Calendar scheduling and sync. Your lesson history and billing
+                  remain available.
                 </p>
                 <button
                   className="calendar-button calendar-button-danger"
@@ -935,45 +800,44 @@ export function CalendarSchedulingPanel({
                 </button>
               </div>
             ) : null}
-            {studioV2 && connected && (
-              <>
-                {canConnect && permissionScope}
-                {privacyDetails}
-              </>
-            )}
-            {choosingCalendar && (
-              <div className="calendar-v2-switch-account">
-                <button
-                  className="calendar-v2-text-button"
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void connect()}
-                >
-                  Use another Google account
-                </button>
-                {permissionScope}
-              </div>
-            )}
           </div>
-        </ConnectionSettings>
-      ) : null}
-      {studioV2 && !connected && privacyDetails}
-      {studentId && (!studioV2 || !connected || activeView === 'schedule') ? (
+        </details>
+      )}
+      {studentId && !linking ? (
         <>
-          {!saved && (!studioV2 || canSchedule) ? (
+          {!saved && studioV2 && canSchedule ? (
+            <LessonScheduleForm
+              slots={slots}
+              newSlot={newLessonSlot}
+              timezone={timezone}
+              title={title}
+              recipient={recipient}
+              emailUnsaved={recipient.trim() !== savedRecipient}
+              sendInvitation={sendInvitation}
+              busy={busy}
+              onSlotsChange={setSlots}
+              onTitleChange={setTitle}
+              onRecipientChange={(value) => {
+                setRecipient(value);
+                setSendInvitation(Boolean(value));
+              }}
+              onSendInvitationChange={setSendInvitation}
+              onSubmit={() =>
+                void run(async () => {
+                  // Google invites the saved address, so a failed save must stop the request.
+                  if (recipient.trim() !== savedRecipient) await storeEmail();
+                  await submit();
+                })
+              }
+            />
+          ) : null}
+          {!saved && !studioV2 ? (
             <div className="calendar-creation">
               <form
                 className="calendar-email-form"
                 onSubmit={(event) => {
                   event.preventDefault();
-                  void run(async () => {
-                    const updated = await updateStudentProfile(studentId, {
-                      email: recipient.trim() || null,
-                    });
-                    setSavedRecipient(updated.email ?? '');
-                    setRecipient(updated.email ?? '');
-                    setSendInvitation(Boolean(updated.email));
-                  });
+                  saveEmail();
                 }}
               >
                 <div className="calendar-section-heading">
@@ -1194,7 +1058,102 @@ export function CalendarSchedulingPanel({
               </form>
             </div>
           ) : null}
-          {saved ? (
+          {restoringSetup ? (
+            <LoadingPlaceholder label="Checking the last request" count={1} />
+          ) : null}
+          {saved && studioV2 && !restoringSetup ? (
+            <section className="lesson-form__section" aria-label="Submitted lessons">
+              {saved.setupId ? null : (
+                <div className="calendar-notice">
+                  <p>
+                    Google acceptance is unconfirmed. Retry this same setup before starting another.
+                  </p>
+                  <button
+                    className="product-button product-button--primary"
+                    type="button"
+                    disabled={busy || !connected || !connection?.canSchedule}
+                    onClick={() => void run(submit)}
+                  >
+                    Retry submitted setup
+                  </button>
+                </div>
+              )}
+              <ul className="lesson-form__submitted">
+                {saved.request.slots.map((slot, index) => {
+                  const operation = setup?.operations.find(
+                    (op) => op.kind !== 'setup' && op.slotIndex === index,
+                  );
+                  return (
+                    <li key={index}>
+                      <PlannedLesson
+                        slot={{ ...slot, startDate: firstOccurrence(slot) }}
+                        studentName={studentName}
+                        title={saved.request.title}
+                        state={
+                          <span
+                            className="lesson-form__outcome"
+                            data-state={operation?.state}
+                            role="status"
+                          >
+                            {operation ? lessonOutcomes[operation.state] : 'Waiting for Google'}
+                            {operation?.errorCode ? `. ${attentionCopy(operation.errorCode)}` : ''}
+                            {saved.request.sendInvitation
+                              ? ' · Invitation requested'
+                              : ' · No invitation sent'}
+                          </span>
+                        }
+                      />
+                      {operation && operation.state !== 'succeeded' ? (
+                        <div className="lesson-panel__actions">{operationActions(operation)}</div>
+                      ) : operation && saved.request.slots.length > 1 ? (
+                        renderScheduled?.(
+                          { ...slot, startDate: firstOccurrence(slot) },
+                          closeDrawer,
+                        )
+                      ) : null}
+                    </li>
+                  );
+                })}
+              </ul>
+              {saved.setupId ? (
+                <div className="lesson-panel__actions">
+                  {saved.request.slots.length === 1 &&
+                  setup?.operations.some((op) => op.kind !== 'setup' && op.state === 'succeeded')
+                    ? renderScheduled?.(
+                        {
+                          ...saved.request.slots[0]!,
+                          startDate: firstOccurrence(saved.request.slots[0]!),
+                        },
+                        closeDrawer,
+                      )
+                    : null}
+                  <button
+                    className="product-button product-button--secondary"
+                    type="button"
+                    disabled={
+                      busy ||
+                      !setup ||
+                      setup.operations.some((op) =>
+                        ['pending', 'running', 'retry_wait'].includes(op.state),
+                      )
+                    }
+                    onClick={scheduleAnother}
+                  >
+                    Schedule another
+                  </button>
+                  <button
+                    className="product-button product-button--quiet"
+                    type="button"
+                    disabled={busy}
+                    onClick={closeDrawer}
+                  >
+                    Done
+                  </button>
+                </div>
+              ) : null}
+            </section>
+          ) : null}
+          {saved && !studioV2 ? (
             <div className="calendar-submitted">
               <div className="calendar-section-heading">
                 <h3>Submitted lesson setup</h3>
@@ -1246,18 +1205,14 @@ export function CalendarSchedulingPanel({
                       ['pending', 'running', 'retry_wait'].includes(op.state),
                     )
                   }
-                  onClick={() => {
-                    localStorage.removeItem(storageKey);
-                    setSaved(null);
-                    setSetup(null);
-                  }}
+                  onClick={forgetSetup}
                 >
                   Start another setup
                 </button>
               )}
             </div>
           ) : null}
-          {setup ? (
+          {setup && !studioV2 ? (
             <ol className="calendar-outcomes" aria-label="Per-series outcomes">
               {setup.operations
                 .filter((op) => op.kind !== 'setup')
@@ -1269,35 +1224,7 @@ export function CalendarSchedulingPanel({
                     {op.errorCode ? (
                       <p className="calendar-help">{attentionCopy(op.errorCode)}</p>
                     ) : null}
-                    {op.eventUrl ? (
-                      <a href={op.eventUrl} target="_blank" rel="noreferrer">
-                        Open in Google
-                      </a>
-                    ) : null}
-                    {['needs_review', 'retry_wait'].includes(op.state) ? (
-                      <button
-                        className="calendar-button"
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void run(() => retryCalendarOperation(workspaceId, op.id))}
-                      >
-                        Retry row {(op.slotIndex ?? 0) + 1}
-                      </button>
-                    ) : null}
-                    {connection?.canManage && ['needs_review', 'retry_wait'].includes(op.state) ? (
-                      <button
-                        className="calendar-button"
-                        type="button"
-                        disabled={busy}
-                        onClick={() =>
-                          void run(async () =>
-                            setReview(await reviewCalendarOperation(workspaceId, op.id)),
-                          )
-                        }
-                      >
-                        Review row {(op.slotIndex ?? 0) + 1} for adoption
-                      </button>
-                    ) : null}
+                    {operationActions(op)}
                   </li>
                 ))}
             </ol>
@@ -1340,7 +1267,7 @@ export function CalendarSchedulingPanel({
           ) : null}
         </>
       ) : null}
-      {studentId && (!studioV2 || (canLink && activeView === 'link')) && (
+      {studentId && (!studioV2 || linking) && (
         <CalendarAssociation
           className="calendar-association"
           aria-label={studioV2 ? 'Unlinked Google events' : undefined}
@@ -1431,6 +1358,14 @@ export function CalendarSchedulingPanel({
           ) : null}
         </CalendarAssociation>
       )}
+      {linking || (lessonView && studentId && !(setup && allCreated(setup))) ? (
+        <footer className="calendar-v2-lesson-footer">
+          <span>
+            {connection?.connection?.calendarName ?? 'Google Calendar'} · {stateLabel}
+          </span>
+          {calendarActions}
+        </footer>
+      ) : null}
       {studentId && !studioV2 ? (
         <p className="calendar-footer">
           Edit lesson times, recurrence, guests and cancellations in Google. Google sends
@@ -1460,75 +1395,92 @@ export function CalendarSchedulingPanel({
         {discardPrompt}
       </>
     );
+  // A page about all students shows the connection only when the tutor has to do something.
+  // A student picked there for a new lesson does not turn it into that student's page.
+  const onStudentPage = Boolean(studentId) && !scheduling;
+  const showConnection = Boolean(
+    onStudentPage || error || unavailable || needsAttention || status?.state === 'disconnected',
+  );
   return (
-    <div id="teaching-calendar" className="calendar-v2-entry">
-      <div className="calendar-v2-entry-info">
-        <span className="calendar-v2-dot" data-state={status?.state} />
-        <strong>Teaching calendar</strong>
-        {statusPending ? (
-          <LoadingPlaceholder label="Checking calendar connection" kind="inline" count={1} />
-        ) : (
-          <span role="status">{error ? 'Needs attention' : stateLabel}</span>
-        )}
-      </div>
-      <div className="calendar-v2-entry-actions">
-        <button
-          ref={manageRef}
-          type="button"
-          className="product-button product-button--quiet"
-          onClick={(event) => {
-            drawerTrigger.current = event.currentTarget;
-            setDrawerView('settings');
-            setExpanded(true);
-          }}
-        >
-          {needsAttention
-            ? 'Review calendar issues'
-            : pastIssues.length
-              ? 'Review past issues'
-              : 'Manage'}{' '}
-          <span aria-hidden="true">→</span>
-        </button>
-        {studentId && canSchedule && (
-          <button
-            type="button"
-            className="product-button product-button--primary"
-            aria-label={studentName ? `Schedule lesson for ${studentName}` : 'Schedule a lesson'}
-            onClick={(event) => {
-              drawerTrigger.current = event.currentTarget;
-              setDrawerView('schedule');
-              setExpanded(true);
-            }}
-          >
-            <CalendarDays size={16} aria-hidden="true" />
-            Schedule lesson
-          </button>
-        )}
-      </div>
-      {presentationActive && expanded ? (
+    <div
+      id="teaching-calendar"
+      className={showConnection ? 'calendar-v2-entry' : 'calendar-v2-entry--quiet'}
+    >
+      {showConnection ? (
+        <>
+          <div className="calendar-v2-entry-info">
+            <span className="calendar-v2-dot" data-state={status?.state} />
+            <strong>Teaching calendar</strong>
+            {statusPending ? (
+              <LoadingPlaceholder label="Checking calendar connection" kind="inline" count={1} />
+            ) : (
+              <span role="status">{error ? 'Needs attention' : stateLabel}</span>
+            )}
+          </div>
+          <div className="calendar-v2-entry-actions">
+            <Link className="product-button product-button--quiet" to={CALENDAR_SETTINGS_PATH}>
+              {status?.state === 'disconnected' && canConnect
+                ? 'Set up'
+                : needsAttention
+                  ? 'Review calendar issues'
+                  : attention.past.length
+                    ? 'Review past issues'
+                    : 'Calendar settings'}{' '}
+              <span aria-hidden="true">→</span>
+            </Link>
+            {onStudentPage && canSchedule && (
+              <button
+                type="button"
+                className="product-button product-button--primary"
+                aria-label={
+                  studentName ? `Schedule lesson for ${studentName}` : 'Schedule a lesson'
+                }
+                onClick={(event) => {
+                  drawerTrigger.current = event.currentTarget;
+                  setDrawerView('schedule');
+                  setExpanded(true);
+                }}
+              >
+                <Plus size={16} aria-hidden="true" />
+                Schedule lesson
+              </button>
+            )}
+          </div>
+        </>
+      ) : null}
+      {presentationActive && (expanded || scheduling) ? (
         <StudioV2Dialog
           title={
-            studentId && connected && activeView === 'link'
+            linking
               ? 'Link existing event'
-              : studentId && (connected ? activeView === 'schedule' : saved)
-                ? 'Schedule lesson'
-                : connected
-                  ? 'Calendar settings'
+              : lessonView && saved && setup && allCreated(setup)
+                ? saved.request.slots.length > 1
+                  ? 'Lessons scheduled'
+                  : 'Lesson scheduled'
+                : lessonView || scheduling
+                  ? 'Schedule lesson'
                   : 'Teaching calendar'
           }
           drawer
-          closeDisabled={drawerBusy}
-          onClose={() => leaveSettings(closeDrawer)}
+          closeDisabled={busy}
+          onClose={closeDrawer}
         >
           <div className="calendar-v2-drawer">
-            {studentName && activeView !== 'settings' && (canSchedule || saved) ? (
+            {lessonView && studentId && !saved ? (
+              <div className="lesson-panel__summary" aria-live="polite">
+                <PlannedLesson slot={slots[0]!} studentName={studentName} title={title} />
+                {scheduling?.studentField}
+              </div>
+            ) : studentName && linking ? (
               <div className="calendar-v2-context">
                 <strong>{studentName}</strong>
                 <span>Time zone: {timezoneName(timezone)}</span>
               </div>
             ) : null}
-            {panel}
-            {discardPrompt}
+            {lessonView && scheduling && !studentId ? (
+              <div className="lesson-panel">{scheduling.studentField}</div>
+            ) : null}
+            {lessonView && !studentId ? null : panel}
           </div>
         </StudioV2Dialog>
       ) : null}

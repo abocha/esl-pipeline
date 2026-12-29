@@ -5,6 +5,7 @@ import {
   deriveAssignmentWorkflow,
   getInvalidatedArtifacts,
   getTeacherNotesCommitDecision,
+  openEarlierSteps,
 } from './assignment-workflow';
 
 function session(overrides: Partial<AssignmentSession> = {}): AssignmentSession {
@@ -151,6 +152,17 @@ describe('assignment workflow model', () => {
       'publishedJob',
     ]);
     expect(getInvalidatedArtifacts('draft')).toEqual(['preview', 'publishedJob']);
+  });
+
+  it('keeps every step behind the open one reachable, and later ones locked', () => {
+    const steps = deriveAssignmentWorkflow(null);
+    expect(openEarlierSteps(steps, 'assignment').map((step) => step.status)).toEqual([
+      'current',
+      'available',
+      'available',
+      'locked',
+      'locked',
+    ]);
   });
 
   it('classifies teacher-note commits without changing the existing invalidation prompt', () => {

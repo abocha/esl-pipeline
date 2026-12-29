@@ -32,6 +32,11 @@ vi.mock('../../utils/api', () => ({
       super('Lesson changed. Review its charge before continuing. Your assignment link is saved.');
     }
   },
+  AssignmentLessonAlreadyActiveApiError: class extends Error {
+    constructor(public readonly activeSession: api.AssignmentSession) {
+      super('This lesson already has an unfinished assignment.');
+    }
+  },
   StudentLessonConflictApiError: class extends Error {},
   updateStudentLesson: vi.fn(),
   activateProfileRevision: vi.fn(),
@@ -518,7 +523,7 @@ export async function advanceSourceToCreate(user: ReturnType<typeof userEvent.se
     timeout: UI_WAIT_TIMEOUT_MS,
   });
   await user.click(continueButton);
-  await screen.findByRole('button', { name: /^Сгенерировать$/i }, { timeout: UI_WAIT_TIMEOUT_MS });
+  await screen.findByRole('button', { name: /^Generate$/i }, { timeout: UI_WAIT_TIMEOUT_MS });
 }
 
 export async function preparePromptReady(user: ReturnType<typeof userEvent.setup>) {
@@ -528,7 +533,7 @@ export async function preparePromptReady(user: ReturnType<typeof userEvent.setup
 
   await advanceSourceToCreate(user);
 
-  fireEvent.click(screen.getByRole('button', { name: /^Сгенерировать$/i }));
+  fireEvent.click(screen.getByRole('button', { name: /^Generate$/i }));
   await screen.findByText('Generated assignment draft', {}, { timeout: UI_WAIT_TIMEOUT_MS });
 }
 
@@ -643,7 +648,7 @@ async function waitForResumedPromptReady(
   } else {
     await user.click(createStep);
   }
-  await screen.findByRole('button', { name: /^Сгенерировать$/i }, { timeout: UI_WAIT_TIMEOUT_MS });
+  await screen.findByRole('button', { name: /^Generate$/i }, { timeout: UI_WAIT_TIMEOUT_MS });
   if (hasDraft)
     await screen.findByRole(
       'textbox',

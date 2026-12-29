@@ -1474,7 +1474,7 @@ describe('MinimalAssignment - staged workflow UI', () => {
       expect(screen.queryByText(/Select a student before uploading a recording\./i)).toBeNull();
       expect(screen.queryByText(/Drag a recording here or click to browse/i)).toBeNull();
       expect(screen.queryByText(/Learning profile context/i)).toBeNull();
-      expect(screen.queryByRole('button', { name: /^Сгенерировать$/i })).toBeNull();
+      expect(screen.queryByRole('button', { name: /^Generate$/i })).toBeNull();
       expect(screen.queryByRole('button', { name: /Preview assignment/i })).toBeNull();
       expect(screen.queryByRole('button', { name: /Share assignment/i })).toBeNull();
       await user.click(screen.getByRole('button', { name: /Drop audio file/i }));
@@ -1490,7 +1490,7 @@ describe('MinimalAssignment - staged workflow UI', () => {
       await user.click(
         screen.getByRole('button', { name: /Confirm and continue|Continue to Create/i }),
       );
-      await user.click(screen.getByRole('button', { name: /^Сгенерировать$/i }));
+      await user.click(screen.getByRole('button', { name: /^Generate$/i }));
       await screen.findByText('Generated assignment draft');
       await user.click(
         screen.getByRole('button', { name: /Confirm and continue|Continue to Create/i }),
@@ -1597,7 +1597,7 @@ describe('MinimalAssignment - staged workflow UI', () => {
         screen.getByRole('button', { name: /Confirm and continue|Continue to Create/i }),
       );
       const generateAssignmentButton = screen.getByRole('button', {
-        name: /^Сгенерировать$/i,
+        name: /^Generate$/i,
       });
       await waitFor(() => {
         expect((generateAssignmentButton as HTMLButtonElement).disabled).toBe(false);
@@ -1728,6 +1728,62 @@ describe('MinimalAssignment - staged workflow UI', () => {
       });
       expect(api.fetchAssignmentLearnerContext).toHaveBeenCalledTimes(3);
       expect(continueButton().disabled).toBe(false);
+    },
+    INTEGRATION_TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'goes on without a slow analysis when the tutor chooses not to wait',
+    async () => {
+      const user = createMinimalUser();
+      vi.mocked(api.fetchStudentOptions).mockResolvedValue({
+        students: [{ id: 'student-cora', name: 'Cora' }],
+      });
+      const recording = makeRecording({
+        studentId: 'student-cora',
+        status: 'transcribed',
+        transcriptId: 'tx-1',
+      });
+      vi.mocked(api.uploadRecording).mockResolvedValue(recording);
+      vi.mocked(api.getRecording).mockResolvedValue(recording);
+      const preparing = {
+        assignmentSessionId: 'session-1',
+        studentId: 'student-cora',
+        source: { recordingId: 'rec-1', transcriptId: 'tx-1', transcriptHash: 'a'.repeat(64) },
+        eligibility: 'eligible' as const,
+        state: 'preparing' as const,
+        operationState: 'waiting_evidence' as const,
+        profile: null,
+        pinned: null,
+        confirmationAvailable: false,
+        analysisOverdue: true,
+        warning: null,
+      };
+      vi.mocked(api.fetchAssignmentLearnerContext).mockResolvedValue(preparing);
+
+      renderMinimalAssignment();
+      await user.click(screen.getByRole('button', { name: /Start new assignment/i }));
+      await screen.findByRole('option', { name: 'Cora' });
+      await user.selectOptions(
+        screen.getByRole('combobox', { name: /Choose learner/i }),
+        'student-cora',
+      );
+      await user.click(screen.getByRole('button', { name: 'Continue' }));
+      await user.click(screen.getByRole('button', { name: /Drop audio file/i }));
+      await screen.findByDisplayValue('Student transcript text');
+      await user.click(screen.getByRole('button', { name: 'Confirm and continue' }));
+      await user.click(await screen.findByRole('button', { name: 'Continue without waiting' }));
+      const contextRequests = () =>
+        vi
+          .mocked(api.confirmAssignmentSessionStep)
+          .mock.calls.map(([, request]) => request)
+          .filter((request) => request.step === 'context');
+      await waitFor(() =>
+        expect(contextRequests()).toEqual([
+          expect.objectContaining({ profileRevisionId: null, continueWithoutAnalysis: true }),
+        ]),
+      );
+      expect(await screen.findByRole('button', { name: 'Generate' })).toBeTruthy();
     },
     INTEGRATION_TEST_TIMEOUT_MS,
   );
@@ -2377,7 +2433,7 @@ describe('MinimalAssignment - staged workflow UI', () => {
 
     renderMinimalAssignment();
 
-    await screen.findByRole('button', { name: /^Сгенерировать$/i });
+    await screen.findByRole('button', { name: /^Generate$/i });
     await user.click(screen.getByRole('button', { name: /Teaching context/i }));
     expect(screen.getByRole('heading', { name: /Learner context/i })).toBeTruthy();
     expect(
@@ -2413,7 +2469,7 @@ describe('MinimalAssignment - staged workflow UI', () => {
     vi.mocked(api.fetchAssignmentSession).mockResolvedValue(session);
     globalThis.history.replaceState(null, '', '/?sessionId=session-teacher-notes');
     renderMinimalAssignment();
-    await screen.findByRole('button', { name: /^Сгенерировать$/i });
+    await screen.findByRole('button', { name: /^Generate$/i });
     await user.click(screen.getByRole('button', { name: /Teaching context/i }));
     await waitFor(() =>
       expect(
@@ -2459,7 +2515,7 @@ describe('MinimalAssignment - staged workflow UI', () => {
     expect(screen.getByRole('status', { name: 'Opening assignment' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /^Step 4Create$/i })).toBeNull();
     await user.click(await screen.findByRole('button', { name: /^Step 4Create$/i }));
-    await screen.findByRole('button', { name: /^Сгенерировать$/i });
+    await screen.findByRole('button', { name: /^Generate$/i });
     await user.click(screen.getByRole('button', { name: /Teaching context/i }));
     await waitFor(() =>
       expect(

@@ -295,7 +295,6 @@ function StudentOverviewPendingCanvas({
             className="student-area-panel student-area-empty-state"
             data-testid="student-overview-unavailable"
           >
-            <p className="student-overview-section-label">Overview unavailable</p>
             <h2>Overview unavailable</h2>
             <p role="alert">{errorMessage}</p>
             <button type="button" className="workspace-secondary-btn" onClick={onRetry}>
@@ -595,55 +594,59 @@ export const StudentOverviewPage: React.FC = () => {
               <p>{formatLatestPayment(scheduleBilling)}</p>
             </div>
           </aside>
+          <section className="student-v2-overview-work" aria-label="Current work">
+            <header>
+              <h3>Current work</h3>
+              <Link to={studentAreaPath('schedule')}>
+                View schedule <ArrowRight size={16} aria-hidden="true" />
+              </Link>
+            </header>
+            {nextLesson ? (
+              <Link
+                className="student-v2-overview-next-lesson"
+                to={`${studentAreaPath('schedule')}#lesson-${nextLesson.id}`}
+              >
+                <CalendarDays size={21} aria-hidden="true" />
+                <div>
+                  <span className="student-v2-overview-label">Next lesson</span>
+                  <time dateTime={nextLesson.startsAt}>{formatDateTime(nextLesson.startsAt)}</time>
+                  <p>
+                    {nextLesson.durationMinutes} min
+                    {workspaceTimezone && ` · Time zone: ${timezoneName(workspaceTimezone)}`}
+                  </p>
+                </div>
+                <ArrowRight size={16} aria-hidden="true" />
+              </Link>
+            ) : (
+              <p>No upcoming lesson.</p>
+            )}
+            <StudentRecentAssignments
+              key={studentId}
+              studentId={studentId}
+              studentName={student?.student ?? 'Student'}
+            />
+          </section>
+          <section className="student-v2-overview-activity" aria-label="Recent activity">
+            <header>
+              <h3>Recent activity</h3>
+              <Link to={studentAreaPath('history')}>
+                View history <ArrowRight size={16} aria-hidden="true" />
+              </Link>
+            </header>
+            {renderedOverviewData.timeline.length ? (
+              <ol>
+                {renderedOverviewData.timeline.slice(0, 3).map((item) => (
+                  <li key={`${item.type}-${item.createdAt}-${item.displayName}`}>
+                    <span>{getActivityLabel(item)}</span>
+                    <time dateTime={item.createdAt}>{formatDateTime(item.createdAt)}</time>
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <p>No recorded activity yet.</p>
+            )}
+          </section>
         </div>
-        <section className="student-v2-overview-work" aria-label="Current work">
-          <header>
-            <h3>Current work</h3>
-            <Link to={studentAreaPath('schedule')}>
-              View schedule <ArrowRight size={16} aria-hidden="true" />
-            </Link>
-          </header>
-          {nextLesson ? (
-            <div className="student-v2-overview-next-lesson">
-              <CalendarDays size={21} aria-hidden="true" />
-              <div>
-                <span className="student-v2-overview-label">Next lesson</span>
-                <time dateTime={nextLesson.startsAt}>{formatDateTime(nextLesson.startsAt)}</time>
-                <p>
-                  {nextLesson.durationMinutes} min
-                  {workspaceTimezone && ` · Time zone: ${timezoneName(workspaceTimezone)}`}
-                </p>
-              </div>
-            </div>
-          ) : (
-            <p>No upcoming lesson in this window.</p>
-          )}
-          <StudentRecentAssignments
-            key={studentId}
-            studentId={studentId}
-            studentName={student?.student ?? 'Student'}
-          />
-        </section>
-        <section className="student-v2-overview-activity" aria-label="Recent activity">
-          <header>
-            <h3>Recent activity</h3>
-            <Link to={studentAreaPath('history')}>
-              View history <ArrowRight size={16} aria-hidden="true" />
-            </Link>
-          </header>
-          {renderedOverviewData.timeline.length ? (
-            <ol>
-              {renderedOverviewData.timeline.slice(0, 3).map((item) => (
-                <li key={`${item.type}-${item.createdAt}-${item.displayName}`}>
-                  <span>{getActivityLabel(item)}</span>
-                  <time dateTime={item.createdAt}>{formatDateTime(item.createdAt)}</time>
-                </li>
-              ))}
-            </ol>
-          ) : (
-            <p>No recorded activity yet.</p>
-          )}
-        </section>
       </section>
     );
   }

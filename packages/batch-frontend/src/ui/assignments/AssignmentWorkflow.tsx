@@ -11,6 +11,8 @@ import type React from 'react';
 import { useLayoutEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 
+import { LessonSummary } from '../lessons/LessonSummary';
+import type { LessonFacts } from '../lessons/lesson-facts';
 import { useStudioV2 } from '../studio-v2/StudioV2Context';
 import { ProductButton } from '../system/ProductButton';
 import type { AssignmentStepId, AssignmentWorkflowStep } from './assignment-workflow';
@@ -25,6 +27,9 @@ export interface AssignmentWorkflowProps {
   saveState: null | 'idle' | 'saving' | 'saved' | 'error' | 'conflict' | 'ambiguous';
   studentName?: string | null;
   lessonOnly?: boolean;
+  /** The lesson this work belongs to, kept in view from entry to sharing. */
+  lesson?: { id: string; studentId: string } & LessonFacts;
+  timezone?: string | null;
   guidance?: React.ReactNode;
   postFooter?: React.ReactNode;
   support?: React.ReactNode;
@@ -64,6 +69,8 @@ export function AssignmentWorkflow({
   saveState,
   studentName,
   lessonOnly = false,
+  lesson,
+  timezone = null,
   guidance,
   postFooter,
   support,
@@ -81,6 +88,8 @@ export function AssignmentWorkflow({
   const studioV2 = useStudioV2();
   const root = useRef<HTMLElement>(null);
   const progress = useRef<HTMLElement>(null);
+  const canvas = useRef<HTMLDivElement>(null);
+  const footer = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const host = root.current;
     const bar = progress.current;
@@ -99,26 +108,49 @@ export function AssignmentWorkflow({
       host.style.removeProperty('--assignment-progress-height');
     };
   }, [editorActive]);
+  const shownStep = useRef(activeStep);
+  useLayoutEffect(() => {
+    if (shownStep.current === activeStep) return;
+    shownStep.current = activeStep;
+    // A new step starts at its lesson and title. Focus left on the footer button would let a second
+    // Enter skip the step, and the browser would hold that button in place while the step loads.
+    if (footer.current?.contains(document.activeElement))
+      canvas.current?.focus({ preventScroll: true });
+    const host = root.current;
+    if (host && host.getBoundingClientRect().top < 0) host.scrollIntoView?.({ block: 'start' });
+  }, [activeStep]);
+  const lessonLink =
+    studioV2 && lesson ? (
+      <Link
+        className="assignment-workflow__lesson"
+        to={`/students/${encodeURIComponent(lesson.studentId)}/schedule#lesson-${encodeURIComponent(lesson.id)}`}
+        aria-label={`Open the lesson for ${studentName?.trim() || 'this assignment'}`}
+      >
+        <LessonSummary lesson={lesson} timezone={timezone} studentName={studentName} />
+      </Link>
+    ) : null;
   return (
     <section
       ref={root}
       className={`assignment-workflow${editorActive ? ' assignment-workflow--editing' : ''}${studioV2 ? ' assignment-workflow--v2' : ''}`}
       aria-label="Assignment builder"
     >
-      {studioV2 ? (
-        <Link className="assignment-workflow__back-list" to="/">
-          <ArrowLeft size={16} aria-hidden="true" />
-          Assignments
-        </Link>
-      ) : null}
-      {!editorActive && (studentName?.trim() || saveState) && (
+      {(studioV2 || (!editorActive && (studentName?.trim() || saveState))) && (
         <div className="assignment-workflow__status">
-          {studentName?.trim() ? (
-            <span className="assignment-workflow__identity">
-              {lessonOnly ? 'Lesson' : 'Assignment'} for {studentName.trim()}
-            </span>
+          {studioV2 ? (
+            <Link className="assignment-workflow__back-list" to="/">
+              <ArrowLeft size={16} aria-hidden="true" />
+              Assignments
+            </Link>
           ) : null}
-          {saveState && (
+          {lessonLink ??
+            (studentName?.trim() ? (
+              <span className="assignment-workflow__identity">
+                {lessonOnly ? 'Lesson' : 'Assignment'} for {studentName.trim()}
+              </span>
+            ) : null)}
+          {/* The editor reports its own saves beside its controls. */}
+          {saveState && !editorActive && (
             <span
               className={`assignment-workflow__save assignment-workflow__save--${saveState}`}
               role="status"
@@ -177,11 +209,13 @@ export function AssignmentWorkflow({
       <div
         className={`assignment-workflow__layout${guidance ? '' : ' assignment-workflow__layout--single'}`}
       >
-        <div className="assignment-workflow__canvas">{children}</div>
+        <div ref={canvas} className="assignment-workflow__canvas" tabIndex={-1}>
+          {children}
+        </div>
         {guidance ? <aside className="assignment-workflow__guidance">{guidance}</aside> : null}
       </div>
 
-      <footer className="assignment-workflow__footer">
+      <footer ref={footer} className="assignment-workflow__footer">
         {activeStep !== 'student' ? (
           <ProductButton variant="quiet" icon={<ArrowLeft />} onClick={onBack}>
             Back

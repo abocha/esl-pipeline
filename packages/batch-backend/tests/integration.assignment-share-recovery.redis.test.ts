@@ -1,15 +1,35 @@
 import './support/bootstrap-pg-test-env.js';
 
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import fs from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { ASSIGNMENT_HTML_RENDERER_VERSION } from '@esl-pipeline/html-publisher';
+import {
+  type AssignmentManifest,
+  HOMEWORK_SHARE_HOST,
+  homeworkSharePrefix,
+} from '@esl-pipeline/orchestrator';
+
 import { assignmentHash } from '../src/application/assignment-artifact.js';
+import {
+  buildShareAttemptManifestMdPath,
+  type RemoteObjectHead,
+  reconcileExpiredShareAttempts,
+  reconcileShareAttemptForJob,
+  type SharePublicationEvidenceReader,
+  type SharePublicationStorageEnv,
+} from '../src/application/reconcile-share-publication.js';
+import type { BatchBackendConfig } from '../src/config/env.js';
 import {
   advanceShareAttempt,
   failExpiredShareAttempts,
   getJobById,
   recoverAssignmentShareJob,
   renewShareLease,
+  ShareReconciliationRequiredError,
   updateJobStateAndResult,
 } from '../src/domain/job-repository.js';
 import { withPgClientSessionContext } from '../src/infrastructure/db.js';
@@ -397,7 +417,20 @@ describe('assignment Share recovery (requires PostgreSQL and Redis)', () => {
       }
 
       const enqueue = vi.fn(async () => {});
-      expect(await recoverAssignmentShareJob(params, enqueue)).toMatchObject({ state: 'queued' });
+      if (authorized) {
+        // The attempt may have published: only its own missing manifest permits a retry.
+        for (const missingManifestAttempt of [undefined, randomUUID()]) {
+          await expect(
+            recoverAssignmentShareJob({ ...params, missingManifestAttempt }, enqueue),
+          ).rejects.toThrow(ShareReconciliationRequiredError);
+        }
+        expect(enqueue).not.toHaveBeenCalled();
+        expect((await getJobById(id))?.state).toBe('failed');
+      }
+      const proof = authorized ? { missingManifestAttempt: old.attempt } : {};
+      expect(await recoverAssignmentShareJob({ ...params, ...proof }, enqueue)).toMatchObject({
+        state: 'queued',
+      });
       expect(enqueue).toHaveBeenCalledTimes(1);
 
       const current = await claim();
@@ -629,6 +662,417 @@ describe('assignment Share recovery (requires PostgreSQL and Redis)', () => {
         recoverAssignmentShareJob({ sessionId, userId, jobId }, unexpectedReactivation),
       ).resolves.toBeNull();
       expect(unexpectedReactivation).not.toHaveBeenCalled();
+    },
+    timeout,
+  );
+
+  it(
+    'reconciles an expired post-manifest attempt once under concurrent reconcilers with synthetic storage',
+    async () => {
+      const { params, claim, expire, contentHash } = await fixture();
+      const uploadDir = await fs.mkdtemp(path.join(tmpdir(), 'esl-share-reconcile-'));
+      const assignment = assignmentFixture();
+      const shadow = assignment.pronunciation;
+      if (shadow?.mode !== 'shadow_sentence') throw new Error('Fixture lost its shadow sentence');
+      const privateBucket = 'synthetic-private-bucket';
+      const prefix = homeworkSharePrefix(FIRST_TOKEN);
+      const shareUrl = `https://${HOMEWORK_SHARE_HOST}/${FIRST_TOKEN}`;
+      const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
+      const toB64 = (hex: string) => Buffer.from(hex, 'hex').toString('base64');
+
+      try {
+        const owner = await claim();
+        await advanceShareAttempt(owner, 'executing');
+        expect(await advanceShareAttempt(owner, 'authorized', FIRST_TOKEN)).toBe(FIRST_TOKEN);
+
+        const audioBody = 'synthetic-mp3-study-bytes';
+        const audioSha = sha256(audioBody);
+        const audioKey = `${prefix}/audio-0.mp3`;
+        const pronBody = 'synthetic-mp3-pron-bytes';
+        const pronSha = sha256(pronBody);
+        const pronKey = `${prefix}/audio-1.mp3`;
+        const audioSet = sha256('0:study_text\n1:primary-shadow-sentence');
+        const htmlBody = '<html><body>Reconciled Share</body></html>';
+        const htmlSha = sha256(htmlBody);
+        const htmlKey = `${prefix}/index.html`;
+
+        const objects = new Map<string, RemoteObjectHead>([
+          [
+            `${privateBucket}::${audioKey}`,
+            {
+              contentLength: audioBody.length,
+              etag: '"audio-etag"',
+              sha256Metadata: audioSha,
+              identityMetadata: `${contentHash}:audio:study_text`,
+              checksumSha256: toB64(audioSha),
+            },
+          ],
+          [
+            `${privateBucket}::${pronKey}`,
+            {
+              contentLength: pronBody.length,
+              etag: '"pron-etag"',
+              sha256Metadata: pronSha,
+              identityMetadata: `${contentHash}:audio:primary-shadow-sentence`,
+              checksumSha256: toB64(pronSha),
+            },
+          ],
+          [
+            `${privateBucket}::${htmlKey}`,
+            {
+              contentLength: htmlBody.length,
+              etag: '"html-etag"',
+              sha256Metadata: htmlSha,
+              identityMetadata: `${contentHash}:html:r${ASSIGNMENT_HTML_RENDERER_VERSION}:${audioSet}`,
+              checksumSha256: toB64(htmlSha),
+            },
+          ],
+        ]);
+
+        const manifest: AssignmentManifest = {
+          schemaVersion: 6,
+          assignmentHash: contentHash,
+          mdHash: contentHash,
+          publishTarget: 'html',
+          htmlUrl: shareUrl,
+          htmlKey,
+          htmlHash: htmlSha,
+          htmlEtag: '"html-etag"',
+          htmlReused: false,
+          publication: {
+            schemaVersion: 1,
+            rendererVersion: ASSIGNMENT_HTML_RENDERER_VERSION,
+            title: assignment.metadata.title,
+            icon: assignment.metadata.icon ?? '🎧',
+            studyTextAudioUrl: `${shareUrl}/audio-0.mp3`,
+            pronunciationAudioUrl: `${shareUrl}/audio-1.mp3`,
+          },
+          audioArtifacts: {
+            studyText: {
+              key: audioKey,
+              url: `${shareUrl}/audio-0.mp3`,
+              sha256: audioSha,
+              etag: '"audio-etag"',
+              sizeBytes: audioBody.length,
+              reused: false,
+            },
+            pronunciation: {
+              mode: 'shadow_sentence',
+              primaryClip: {
+                id: 'primary-shadow-sentence',
+                kind: 'shadow_sentence',
+                engine: 'provider',
+                text: shadow.shadowSentence,
+                key: pronKey,
+                url: `${shareUrl}/audio-1.mp3`,
+                sha256: pronSha,
+                etag: '"pron-etag"',
+                sizeBytes: pronBody.length,
+                reused: false,
+              },
+              itemClips: [],
+            },
+          },
+          timestamp: new Date().toISOString(),
+        };
+
+        const attemptMdPath = buildShareAttemptManifestMdPath(owner.id, owner.attempt, uploadDir);
+        const manifestPath = attemptMdPath.replace(/\.md$/, '.manifest.json');
+        await fs.mkdir(path.dirname(manifestPath), { recursive: true });
+        await fs.writeFile(manifestPath, JSON.stringify(manifest, null, 2), 'utf8');
+
+        // Mark job with_tts = true and upload = 's3' matching real Share publication.
+        await withPgClientSessionContext({ rlsBypass: true }, (client) =>
+          client.query("UPDATE jobs SET with_tts = true, upload = 's3' WHERE id = $1", [owner.id]),
+        );
+
+        const storageEnv: SharePublicationStorageEnv = {
+          homeworkShareBucket: privateBucket,
+          awsRegion: 'ap-southeast-1',
+          filesystemUploadDir: uploadDir,
+          storageProvider: 's3',
+        };
+        const evidenceReader: SharePublicationEvidenceReader = {
+          readManifest: async (mdPath) => {
+            const p = mdPath.replace(/\.md$/, '.manifest.json');
+            try {
+              const raw = await fs.readFile(p, 'utf8');
+              return { status: 'found', manifestPath: p, manifest: JSON.parse(raw) };
+            } catch (error) {
+              if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+                return { status: 'missing', manifestPath: p };
+              }
+              return { status: 'inaccessible', manifestPath: p, reason: 'fs error' };
+            }
+          },
+          headObject: async (bucket, key) => {
+            const found = objects.get(`${bucket}::${key}`);
+            return found ? { status: 'found', object: found } : { status: 'missing' };
+          },
+          readFrozenAssignment: async () => ({ status: 'found', assignment }),
+        };
+        const config = {
+          orchestrator: { manifestStore: 'filesystem' },
+          storage: { provider: 's3' },
+          generation: { targets: {} },
+        } as unknown as BatchBackendConfig;
+        const requestHomeworkMemory = vi.fn(async () => null);
+        const publishEvent = vi.fn();
+
+        // While lease is live, reconciler must not touch it.
+        const beforeExpiry = await reconcileExpiredShareAttempts({
+          overrides: { config, storageEnv, evidenceReader, requestHomeworkMemory, publishEvent },
+        });
+        expect(beforeExpiry).toEqual({ reconciled: [], reviewRequired: [], failed: [] });
+        expect((await getJobById(owner.id))?.state).toBe('running');
+
+        // Simulate crash after manifest before DB success; expire lease and run parallel reconcilers.
+        await expire();
+        const [r1, r2] = await Promise.all([
+          reconcileExpiredShareAttempts({
+            overrides: { config, storageEnv, evidenceReader, requestHomeworkMemory, publishEvent },
+          }),
+          reconcileExpiredShareAttempts({
+            overrides: { config, storageEnv, evidenceReader, requestHomeworkMemory, publishEvent },
+          }),
+        ]);
+        expect(r1.reconciled.length + r2.reconciled.length).toBe(1);
+        expect(r1.reviewRequired).toEqual([]);
+        expect(r2.reviewRequired).toEqual([]);
+        expect(requestHomeworkMemory).toHaveBeenCalledTimes(1);
+        expect(publishEvent).toHaveBeenCalledTimes(1);
+
+        expect(await getJobById(owner.id)).toMatchObject({
+          id: owner.id,
+          state: 'succeeded',
+          htmlUrl: shareUrl,
+          manifestPath,
+        });
+        const publication = await withPgClientSessionContext({ rlsBypass: true }, (client) =>
+          client.query(
+            `SELECT j.publication_sequence::int AS seq, j.published_content_hash AS hash,
+                    count(h.job_id)::int AS handoffs
+             FROM jobs j LEFT JOIN homework_memory_handoffs h ON h.assignment_lineage_key = j.id
+             WHERE j.id = $1 GROUP BY j.publication_sequence, j.published_content_hash`,
+            [owner.id],
+          ),
+        );
+        expect(publication.rows).toEqual([{ seq: 1, hash: contentHash, handoffs: 1 }]);
+
+        // Subsequent recovery or reconciliation is a no-op with zero extra enqueue/publish.
+        const enqueue = vi.fn(async () => {});
+        expect(await recoverAssignmentShareJob(params, enqueue)).toBeNull();
+        expect(enqueue).not.toHaveBeenCalled();
+      } finally {
+        await fs.rm(uploadDir, { recursive: true, force: true });
+      }
+    },
+    timeout,
+  );
+
+  it(
+    'closes conflicting or inaccessible expired authorized attempts to review_required and preserves cancellation',
+    async () => {
+      const { params, claim, expire, contentHash } = await fixture();
+      const uploadDir = await fs.mkdtemp(path.join(tmpdir(), 'esl-share-reconcile-neg-'));
+      const assignment = assignmentFixture();
+      const config = {
+        orchestrator: { manifestStore: 'filesystem' },
+        storage: { provider: 's3' },
+        generation: { targets: {} },
+      } as unknown as BatchBackendConfig;
+      const storageEnv: SharePublicationStorageEnv = {
+        homeworkShareBucket: 'synthetic-private-bucket',
+        awsRegion: 'ap-southeast-1',
+        filesystemUploadDir: uploadDir,
+        storageProvider: 's3',
+      };
+
+      try {
+        const owner = await claim();
+        await advanceShareAttempt(owner, 'executing');
+        await advanceShareAttempt(owner, 'authorized', FIRST_TOKEN);
+        await expire();
+
+        // Wrong manifest assignmentHash -> must reject and close to review_required.
+        const attemptMdPath = buildShareAttemptManifestMdPath(owner.id, owner.attempt, uploadDir);
+        const manifestPath = attemptMdPath.replace(/\.md$/, '.manifest.json');
+        await fs.mkdir(path.dirname(manifestPath), { recursive: true });
+        await fs.writeFile(
+          manifestPath,
+          JSON.stringify({
+            schemaVersion: 6,
+            assignmentHash: '0'.repeat(64),
+            mdHash: '0'.repeat(64),
+            publishTarget: 'html',
+            htmlUrl: `https://${HOMEWORK_SHARE_HOST}/${FIRST_TOKEN}`,
+            htmlKey: `${homeworkSharePrefix(FIRST_TOKEN)}/index.html`,
+            htmlHash: '1'.repeat(64),
+            publication: {
+              schemaVersion: 1,
+              rendererVersion: ASSIGNMENT_HTML_RENDERER_VERSION,
+              title: assignment.metadata.title,
+              icon: assignment.metadata.icon ?? '🎧',
+              studyTextAudioUrl: null,
+              pronunciationAudioUrl: null,
+            },
+            timestamp: new Date().toISOString(),
+          }),
+          'utf8',
+        );
+
+        const reader: SharePublicationEvidenceReader = {
+          readManifest: async (mdPath) => {
+            const p = mdPath.replace(/\.md$/, '.manifest.json');
+            return {
+              status: 'found',
+              manifestPath: p,
+              manifest: JSON.parse(await fs.readFile(p, 'utf8')),
+            };
+          },
+          headObject: async () => ({ status: 'missing' }),
+          readFrozenAssignment: async () => ({ status: 'found', assignment }),
+        };
+
+        const reviewed = await reconcileExpiredShareAttempts({
+          overrides: {
+            config,
+            storageEnv,
+            evidenceReader: reader,
+            requestHomeworkMemory: vi.fn(async () => null),
+            publishEvent: vi.fn(),
+          },
+        });
+        expect(reviewed.reconciled).toEqual([]);
+        expect(reviewed.reviewRequired).toHaveLength(1);
+        expect(await getJobById(owner.id)).toMatchObject({
+          state: 'failed',
+          htmlUrl: null,
+          error: expect.stringMatching(/^review_required:/),
+        });
+        // Stays closed for manual review; recoverAssignmentShareJob must not reactivate it.
+        const enqueue = vi.fn(async () => {});
+        const held = await recoverAssignmentShareJob(params, enqueue);
+        expect(held?.error).toMatch(/^review_required:/);
+        expect(enqueue).not.toHaveBeenCalled();
+
+        // Direct reconciliation on a closed review_required row stays closed.
+        const secondTry = await reconcileShareAttemptForJob(owner.id, {
+          allowFailedAuthorized: true,
+          overrides: { config, storageEnv, evidenceReader: reader },
+        });
+        expect(secondTry.outcome).toBe('skipped');
+        expect(contentHash).toHaveLength(64);
+      } finally {
+        await fs.rm(uploadDir, { recursive: true, force: true });
+      }
+    },
+    timeout,
+  );
+
+  it(
+    'does not replay an attempt whose lease ends between the evidence check and the retry',
+    async () => {
+      const { params, claim, expire } = await fixture();
+      const owner = await claim();
+      await advanceShareAttempt(owner, 'executing');
+      await advanceShareAttempt(owner, 'authorized', FIRST_TOKEN);
+      const manifestReads = vi.fn();
+      const overrides = {
+        config: {
+          orchestrator: { manifestStore: 'filesystem' },
+          storage: { provider: 's3' },
+        } as unknown as BatchBackendConfig,
+        storageEnv: {
+          homeworkShareBucket: 'synthetic-private-bucket',
+          storageProvider: 's3' as const,
+        },
+        evidenceReader: {
+          readManifest: async (manifestPath: string) => {
+            manifestReads();
+            return { status: 'missing' as const, manifestPath };
+          },
+          headObject: async () => ({ status: 'missing' as const }),
+          readFrozenAssignment: async () => ({
+            status: 'found' as const,
+            assignment: assignmentFixture(),
+          }),
+        },
+        publishEvent: vi.fn(),
+      };
+      const reconcile = () =>
+        reconcileShareAttemptForJob(owner.id, { allowFailedAuthorized: true, overrides });
+      const enqueue = vi.fn(async () => {});
+
+      // The live lease hides the attempt from the reconciler, then ends before the retry.
+      expect((await reconcile()).outcome).toBe('skipped');
+      expect(manifestReads).not.toHaveBeenCalled();
+      await expire();
+      await expect(recoverAssignmentShareJob(params, enqueue)).rejects.toThrow(
+        ShareReconciliationRequiredError,
+      );
+      expect(enqueue).not.toHaveBeenCalled();
+      expect((await getJobById(owner.id))?.state).toBe('running');
+
+      const checked = await reconcile();
+      expect(checked).toEqual({ outcome: 'manifest_missing', shareAttemptId: owner.attempt });
+      expect(manifestReads).toHaveBeenCalledTimes(1);
+      const proof = { ...params, missingManifestAttempt: owner.attempt };
+      expect(await recoverAssignmentShareJob(proof, enqueue)).toMatchObject({ state: 'queued' });
+      expect(enqueue).toHaveBeenCalledTimes(1);
+
+      // The old proof says nothing about the replacement, live or ended.
+      const replacement = await claim();
+      await advanceShareAttempt(replacement, 'executing');
+      await advanceShareAttempt(replacement, 'authorized', OTHER_TOKEN);
+      expect(await recoverAssignmentShareJob(proof, enqueue)).toBeNull();
+      await expire();
+      await expect(recoverAssignmentShareJob(proof, enqueue)).rejects.toThrow(
+        ShareReconciliationRequiredError,
+      );
+      expect(enqueue).toHaveBeenCalledTimes(1);
+    },
+    timeout,
+  );
+
+  it(
+    'holds an expired authorized attempt without a private link for review',
+    async () => {
+      const { params, claim, expire } = await fixture();
+      const owner = await claim();
+      await advanceShareAttempt(owner, 'executing');
+      await advanceShareAttempt(owner, 'authorized');
+      await expire();
+      const evidence = vi.fn(async () => {
+        throw new Error('an untracked publication needs no storage read');
+      });
+
+      const swept = await reconcileExpiredShareAttempts({
+        overrides: {
+          config: {} as BatchBackendConfig,
+          storageEnv: { storageProvider: 's3' },
+          evidenceReader: {
+            readManifest: evidence,
+            headObject: evidence,
+            readFrozenAssignment: evidence,
+          },
+          publishEvent: vi.fn(),
+        },
+      });
+
+      expect(swept.reviewRequired).toHaveLength(1);
+      expect(evidence).not.toHaveBeenCalled();
+      expect(await getJobById(owner.id)).toMatchObject({
+        state: 'failed',
+        htmlUrl: null,
+        error: 'review_required: Share publication outcome unknown',
+      });
+      const enqueue = vi.fn(async () => {});
+      await recoverAssignmentShareJob(
+        { ...params, missingManifestAttempt: owner.attempt },
+        enqueue,
+      );
+      expect(enqueue).not.toHaveBeenCalled();
     },
     timeout,
   );

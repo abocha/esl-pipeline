@@ -5,7 +5,7 @@
   --app-panel: #fff;
   --app-ink: #1d2935;
   --app-muted: #596777;
-  --app-blue: #214f80;
+  --app-blue: var(--cs-action);
   --app-blue-soft: #dce7f2;
   --app-line: #d6dde4;
   --app-radius-lg: 6px;
@@ -51,21 +51,26 @@
   line-height: 1.2;
   letter-spacing: 0;
 }
-.roster-add {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
-  height: 34px;
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: 4px;
-  color: #214f80;
-  background: transparent;
-  cursor: pointer;
+.product-button.roster-add {
+  gap: 5px;
+  min-height: 36px;
+  padding: 5px 12px 5px 9px;
+  border-radius: 5px;
+  color: var(--cs-action);
+  font-size: 14px;
+  font-weight: 600;
 }
-.roster-add:hover {
-  background: #dce7f2;
+.product-button.roster-first {
+  width: 100%;
+  font-size: 15px;
+  font-weight: 600;
+}
+:is(.roster-add, .roster-first) .product-button__icon {
+  display: inline-flex;
+}
+/* With nobody to select yet, the only next step is in the directory. */
+.student-workspace-layout:has(.roster-first) .student-workspace-empty {
+  visibility: hidden;
 }
 .roster-search {
   display: flex;
@@ -93,7 +98,7 @@
   color: #1d2935;
 }
 .roster-search:focus-within {
-  outline: 3px solid #214f80;
+  outline: 3px solid var(--cs-action);
   outline-offset: 2px;
 }
 .roster-toolbar {
@@ -118,7 +123,7 @@
   cursor: pointer;
 }
 .status-switch button[aria-pressed="true"] {
-  background: #214f80;
+  background: var(--cs-action);
   color: white;
 }
 .roster-scroll {
@@ -165,7 +170,7 @@
   border: 1px solid transparent;
   border-radius: 50%;
   background: #e8f0f7;
-  color: #214f80;
+  color: var(--cs-action);
   font-size: 14px;
   font-weight: 600;
 }
@@ -201,7 +206,7 @@
   width: fit-content;
   min-height: 34px;
   margin-top: 4px;
-  color: #214f80;
+  color: var(--cs-action);
   background: transparent;
   border: 0;
   text-decoration: underline;
@@ -234,7 +239,7 @@
   border: 1px solid #cbd6e1;
   border-radius: 4px;
   background: white;
-  color: #214f80;
+  color: var(--cs-action);
   cursor: pointer;
 }
 .student-workspace-pane {
@@ -293,7 +298,7 @@
   border: 1px solid transparent;
   border-radius: 6px;
   background: transparent;
-  color: #214f80;
+  color: var(--cs-action);
   cursor: pointer;
 }
 .pane-controls button:hover {
@@ -347,8 +352,8 @@
   }
 }
 .student-page-tabs a.active {
-  border-bottom-color: #214f80;
-  color: #214f80;
+  border-bottom-color: var(--cs-action);
+  color: var(--cs-action);
   font-weight: 600;
 }
 .student-workspace-layout .student-area-body {
@@ -383,92 +388,63 @@
   margin: auto;
   width: 480px;
   max-width: calc(100vw - 32px);
-  max-height: calc(100dvh - 32px);
+  max-height: calc(100dvh - 40px);
   overflow: auto;
-  padding: 28px;
-  border: 1px solid #d6dde4;
-  border-radius: 8px;
-  background: white;
-  color: #1d2935;
-  font: 15px / 1.45 var(--font-sans);
+  padding: 22px;
+  border: 1px solid var(--cs-border);
+  border-radius: 9px;
+  background: var(--cs-surface);
+  color: var(--cs-ink);
+  box-shadow: 0 16px 48px rgb(25 46 60 / 16%);
+  font: 16px / 1.5 var(--font-sans);
 }
 .student-workspace-dialog::backdrop {
-  background: #1d29354d;
+  background: rgb(24 40 45 / 36%);
 }
 .student-workspace-dialog h2 {
-  margin: 0 0 16px;
-  font-size: 24px;
+  margin: 0 0 12px;
+  font-size: 22px;
+  font-weight: 650;
+  line-height: 1.3;
 }
 .student-workspace-dialog p {
   margin: 0 0 16px;
 }
-.student-workspace-dialog input {
-  width: 100%;
-  min-width: 0;
+.student-workspace-dialog [role="alert"] {
+  color: var(--cs-error);
 }
-.student-workspace-dialog .workspace-field {
-  display: grid;
-  gap: 8px;
-  margin: 12px 0;
-}
-.student-workspace-dialog :is(input, textarea) {
-  padding: 12px;
-  border: 1px solid #cbd6e1;
-  border-radius: 5px;
-  font: 14px var(--font-sans);
-}
-.student-workspace-dialog .dialog-actions,
-.student-workspace-dialog .workspace-create-actions {
+.student-workspace-dialog .dialog-actions {
   display: flex;
   justify-content: flex-end;
   gap: 10px;
   flex-wrap: wrap;
-  margin-top: 24px;
+  margin-top: 20px;
 }
 .student-workspace-dialog button {
   min-height: 44px;
   padding: 9px 15px;
-  border: 1px solid #cbd6e1;
+  border: 1px solid var(--cs-border);
   border-radius: 5px;
-  background: white;
-  color: #214f80;
+  background: var(--cs-surface);
+  color: var(--cs-ink);
+  font: inherit;
+  font-weight: 600;
   cursor: pointer;
+}
+.student-workspace-dialog button:hover:not(:disabled) {
+  background: var(--cs-control-hover-surface);
 }
 .student-workspace-dialog button.workspace-primary-btn {
-  background: #214f80;
-  color: white;
-}
-.student-workspace-dialog button.product-button--danger {
   border-color: transparent;
-  background: var(--cs-error);
+  background: var(--cs-action);
   color: white;
 }
-.student-workspace-dialog .discard-changes-prompt {
-  margin-top: 24px;
-}
-.student-workspace-dialog .workspace-starter-profile {
-  margin-top: 16px;
-}
-.student-workspace-dialog .workspace-starter-summary {
-  cursor: pointer;
-  font-size: 13px;
-}
-.student-workspace-dialog .workspace-starter-description,
-.student-workspace-dialog .workspace-starter-badge {
-  display: none;
-}
-.student-workspace-dialog fieldset {
-  padding: 12px;
-  border: 1px solid #d6dde4;
-  min-width: 0;
-}
-.student-workspace-dialog textarea {
-  width: 100%;
-  min-width: 0;
+.student-workspace-dialog button.workspace-primary-btn:hover:not(:disabled) {
+  background: var(--cs-action-hover);
 }
 .student-workspace-layout :is(button, a, input):focus-visible,
-.student-workspace-dialog :is(button, input, textarea, summary):focus-visible {
-  outline: 3px solid #214f80;
+.student-workspace-dialog button:focus-visible {
+  outline: 3px solid var(--cs-action);
   outline-offset: 2px;
 }
 .student-workspace-layout button:disabled,
@@ -555,7 +531,7 @@
     justify-content: center;
     width: 44px;
     height: 44px;
-    color: #214f80;
+    color: var(--cs-action);
   }
   .focus-button {
     display: none !important;
@@ -575,7 +551,7 @@
   .student-workspace-layout .student-area-body {
     padding: 12px;
   }
-  .roster-add,
+  .product-button.roster-add,
   .pane-controls button {
     min-width: 44px;
     min-height: 44px;
@@ -606,6 +582,11 @@
 }
 
 /* Production v2 is opt-in; the existing workspace keeps its original rules. */
+/* Header, tabs and every page share one centered measure, so nothing moves between tabs. */
+.student-area-shell.student-v2 {
+  --student-pane-gutter: 30px;
+  --student-pane-inset: max(var(--student-pane-gutter), calc((100cqw - var(--cs-workspace)) / 2));
+}
 .student-workspace-layout:has(.student-roster.student-v2) {
   grid-template-columns: 236px minmax(0, 1fr);
   background: #f8fafb;
@@ -650,7 +631,7 @@
 }
 .student-area-shell.student-v2 .student-pane-header {
   min-height: 76px;
-  padding: 16px 30px;
+  padding: 16px var(--student-pane-inset);
   background: #fff;
 }
 .student-area-shell.student-v2 .pane-identity h2 {
@@ -664,10 +645,10 @@
   font-size: 13px;
 }
 .student-area-shell.student-v2 .student-page-tabs {
-  padding: 0 30px;
+  margin: 0;
+  padding: 0 var(--student-pane-inset);
   gap: 28px;
   background: #fff;
-  border-bottom: 1px solid #dce5eb;
   overflow-x: auto;
 }
 .student-area-shell.student-v2 .student-page-tabs a {
@@ -676,7 +657,7 @@
   white-space: nowrap;
 }
 .student-workspace-layout .student-area-shell.student-v2 .student-area-body {
-  padding: 30px;
+  padding: 30px var(--student-pane-inset);
   background: #f8fafb;
   scrollbar-gutter: stable;
 }
@@ -700,22 +681,21 @@
   .student-workspace-layout:has(.student-roster.student-v2) {
     grid-template-columns: 210px minmax(0, 1fr);
   }
+  .student-area-shell.student-v2 {
+    --student-pane-gutter: 24px;
+  }
   .student-workspace-layout .student-area-shell.student-v2 .student-area-body {
-    padding: 24px;
+    padding-block: 24px;
   }
 }
 @media (max-width: 760px) {
   .student-workspace-layout:has(.student-roster.student-v2) {
     grid-template-columns: minmax(0, 1fr);
   }
-  .student-area-shell.student-v2 .student-pane-header {
-    padding: 16px 20px;
+  .student-area-shell.student-v2 {
+    --student-pane-gutter: 18px;
   }
   .student-area-shell.student-v2 .student-page-tabs {
-    padding: 0 20px;
     gap: 24px;
-  }
-  .student-workspace-layout .student-area-shell.student-v2 .student-area-body {
-    padding: 24px 18px;
   }
 }

@@ -2,6 +2,10 @@ import { render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import {
+  AssignmentNavigationGuardContext,
+  type NavigationGuard,
+} from '../shell/assignment-navigation-guard';
 import { StudioV2Provider } from '../studio-v2/StudioV2Context';
 import {
   testApi as api,
@@ -39,6 +43,9 @@ function open(path: string) {
   );
   return createMinimalUser();
 }
+
+/** Choosing how to add the lesson source is what starts work for a lesson link. */
+const chooseSource = /^Use an existing transcript/;
 
 function expectReadOnly() {
   expect(api.confirmStudentAssignmentSession).not.toHaveBeenCalled();
@@ -93,13 +100,14 @@ describe('V2 assignment intent', () => {
       limit: 20,
     });
     const user = open(linked);
-    await screen.findByText(lesson.title!);
-    expect(screen.getByText(/3:00 PM · 60 min · Scheduled/)).toBeTruthy();
+    const header = await screen.findByRole('link', { name: /^Open the lesson for/ });
+    expect(header.textContent).toContain('3:00 PM');
+    expect(header.textContent).toContain(`${lesson.title} · 60 min · Ended`);
     expect(screen.queryByText('Unsaved changes')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Change student' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Continue assignment' })).toBeNull();
     expectReadOnly();
-    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await user.click(screen.getByRole('button', { name: chooseSource }));
     await waitFor(() =>
       expect(api.confirmStudentAssignmentSession).toHaveBeenCalledExactlyOnceWith({
         studentId: 'student-alex',
@@ -109,6 +117,91 @@ describe('V2 assignment intent', () => {
         requestId: expect.any(String),
       }),
     );
+  });
+
+  it('shows the exact student of a lesson and returns to it without starting or charging', async () => {
+    vi.mocked(api.getStudentLesson).mockResolvedValue(lesson);
+    const user = open(linked);
+    await screen.findByRole('button', { name: chooseSource });
+    await user.click(screen.getByRole('button', { name: 'Student' }));
+    expect(screen.getByRole('heading', { name: 'Alex' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: /^Open the lesson for/ })).toBeTruthy();
+    expect(location.search).toContain('lessonId=lesson-2');
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    expectReadOnly();
+    await user.click(screen.getByRole('button', { name: chooseSource }));
+    await waitFor(() =>
+      expect(api.confirmStudentAssignmentSession).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ studentId: 'student-alex', lessonId: 'lesson-2' }),
+      ),
+    );
+  });
+
+  it('drops the lesson when its Student step is changed to someone else', async () => {
+    vi.mocked(api.getStudentLesson).mockResolvedValue(lesson);
+    const user = open(linked);
+    await screen.findByRole('button', { name: chooseSource });
+    await user.click(screen.getByRole('button', { name: 'Student' }));
+    await user.click(screen.getByRole('button', { name: 'Change student' }));
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: 'Choose learner' }),
+      'student-bella',
+    );
+    await screen.findByRole('heading', { name: 'Bella' });
+    expect(screen.queryByRole('link', { name: /^Open the lesson for/ })).toBeNull();
+    expect(location.search).toBe('?studentId=student-bella');
+    expectReadOnly();
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await waitFor(() =>
+      expect(api.confirmStudentAssignmentSession).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ studentId: 'student-bella', lessonId: null }),
+      ),
+    );
+  });
+
+  it.each([true, false])(
+    'shows the lesson this start completed, not the schedule loaded before it (schedule reloads: %s)',
+    async (reloads) => {
+      const completed = { ...lesson, status: 'completed' as const, consumesCredit: false };
+      const confirmed = () => vi.mocked(api.confirmStudentAssignmentSession).mock.calls.length > 0;
+      vi.mocked(api.getStudentLesson).mockImplementation(async () =>
+        confirmed() ? completed : lesson,
+      );
+      vi.mocked(api.getStudentScheduleBillingSurface).mockImplementation(async () => {
+        if (confirmed() && !reloads) throw new Error('Unavailable');
+        return makeScheduleBillingSurface({ lessons: [confirmed() ? completed : lesson] });
+      });
+      const user = open(linked);
+      await user.click(await screen.findByRole('button', { name: chooseSource }));
+      await waitFor(() =>
+        expect(screen.getByRole('link', { name: /^Open the lesson for/ }).textContent).toContain(
+          'Completed',
+        ),
+      );
+      expect(api.confirmStudentAssignmentSession).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('lists work saved by a lost start after Back, without starting it again', async () => {
+    vi.mocked(api.getStudentLesson).mockResolvedValue(lesson);
+    vi.mocked(api.listAssignmentSessions).mockResolvedValue({ sessions: [], total: 0, limit: 20 });
+    vi.mocked(api.confirmStudentAssignmentSession).mockRejectedValueOnce(
+      new Error('Lost response'),
+    );
+    vi.mocked(globalThis.confirm).mockReturnValue(true);
+    const user = open(linked);
+    await user.click(await screen.findByRole('button', { name: chooseSource }));
+    await screen.findByText(/Could not confirm that the assignment was saved/);
+    vi.mocked(api.listAssignmentSessions).mockResolvedValue({
+      sessions: [makeAssignmentSession({ studentId: lesson.studentId, lessonId: lesson.id })],
+      total: 1,
+      limit: 20,
+    });
+    await user.click(screen.getByRole('button', { name: 'Back' }));
+    await user.click(await screen.findByRole('button', { name: 'Change choice' }));
+    await user.click(await screen.findByRole('button', { name: 'Resume recent work' }));
+    await screen.findByRole('radio', { name: /^Alex/ });
+    expect(api.confirmStudentAssignmentSession).toHaveBeenCalledTimes(1);
   });
 
   it.each([
@@ -126,8 +219,8 @@ describe('V2 assignment intent', () => {
     vi.mocked(api.getStudentLesson).mockResolvedValue(result);
     open(linked);
     await screen.findByRole('alert');
-    expect(screen.queryByRole('button', { name: 'Continue' })).toBeNull();
-    expect(Boolean(screen.queryByText(lesson.title!))).toBe(
+    expect(screen.queryByRole('button', { name: chooseSource })).toBeNull();
+    expect(Boolean(screen.queryByText(new RegExp(lesson.title!)))).toBe(
       result.studentId === lesson.studentId && result.id === lesson.id,
     );
     expectReadOnly();
@@ -139,23 +232,23 @@ describe('V2 assignment intent', () => {
       .mockRejectedValueOnce(new Error('Unavailable'))
       .mockResolvedValue(lesson);
     const user = open(linked);
-    await user.click(await screen.findByRole('button', { name: 'Continue' }));
+    await user.click(await screen.findByRole('button', { name: chooseSource }));
     await user.click(await screen.findByRole('button', { name: 'Try again' }));
-    await screen.findByText(lesson.title!);
+    await screen.findByText(new RegExp(lesson.title!));
     expect(screen.queryByText('Saving needs attention')).toBeNull();
     expectReadOnly();
   });
 
-  it('requires fresh confirmation when the charge changes before Continue', async () => {
+  it('requires fresh confirmation when the charge changes before the start', async () => {
     vi.mocked(api.getStudentLesson)
       .mockResolvedValueOnce(lesson)
       .mockResolvedValue({ ...lesson, plannedCharge: true });
     const user = open(linked);
     await screen.findByText(/No charge/);
-    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await user.click(screen.getByRole('button', { name: chooseSource }));
     await screen.findByText(/1 lesson credit/);
     expectReadOnly();
-    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await user.click(screen.getByRole('button', { name: chooseSource }));
     await waitFor(() =>
       expect(api.confirmStudentAssignmentSession).toHaveBeenCalledWith(
         expect.objectContaining({ expectedLessonPlannedCharge: true }),
@@ -234,10 +327,92 @@ describe('V2 assignment intent', () => {
       .mockResolvedValueOnce(lesson)
       .mockResolvedValue({ ...lesson, studentId: 'student-bella', plannedCharge: null });
     const user = open(linked);
-    await user.click(await screen.findByRole('button', { name: 'Continue' }));
+    await user.click(await screen.findByRole('button', { name: chooseSource }));
     await screen.findByText(/Could not verify/);
     expect(screen.queryByRole('region', { name: 'Review lesson charge' })).toBeNull();
     expectReadOnly();
+  });
+
+  it('offers the exact assignment another tab started, without sending the start again', async () => {
+    vi.mocked(api.getStudentLesson).mockResolvedValue(lesson);
+    const active = makeAssignmentSession({ id: 'session-other-tab', lessonId: 'lesson-2' });
+    vi.mocked(api.confirmStudentAssignmentSession).mockRejectedValueOnce(
+      new api.AssignmentLessonAlreadyActiveApiError(active),
+    );
+    const user = open(linked);
+    await user.click(await screen.findByRole('button', { name: chooseSource }));
+    const link = await screen.findByRole('link', { name: 'Continue assignment' });
+    expect(link.getAttribute('href')).toBe('/?sessionId=session-other-tab');
+    expect(screen.queryByRole('button', { name: chooseSource })).toBeNull();
+    expect(screen.queryByText('Saving needs attention')).toBeNull();
+    expect(api.confirmStudentAssignmentSession).toHaveBeenCalledTimes(1);
+    expect(api.updateStudentLesson).not.toHaveBeenCalled();
+  });
+
+  it('offers the assignment another tab started before this tab chose a source', async () => {
+    vi.mocked(api.getStudentLesson).mockResolvedValue(lesson);
+    const user = open(linked);
+    const source = await screen.findByRole('button', { name: chooseSource });
+    vi.mocked(api.getStudentLesson).mockResolvedValue({
+      ...lesson,
+      status: 'completed',
+      homework: {
+        ...lesson.homework,
+        status: 'session_in_progress',
+        assignmentSessionId: 'session-other-tab',
+      },
+    });
+    await user.click(source);
+    const link = await screen.findByRole('link', { name: 'Continue assignment' });
+    expect(link.getAttribute('href')).toBe('/?sessionId=session-other-tab');
+    expect(screen.queryByText(/Lesson changed/)).toBeNull();
+    expectReadOnly();
+  });
+
+  it('keeps the current work and its own lesson when another assignment holds the chosen lesson', async () => {
+    const current = makeAssignmentSession({
+      id: 'session-current',
+      studentId: 'student-alex',
+      lessonId: null,
+    });
+    const free = {
+      ...lesson,
+      startsAt: new Date(Date.now() - 86_400_000).toISOString(),
+      status: 'completed' as const,
+    };
+    vi.mocked(api.fetchAssignmentSession).mockResolvedValue(current);
+    vi.mocked(api.getStudentLesson).mockResolvedValue(free);
+    vi.mocked(api.getStudentScheduleBillingSurface).mockResolvedValue(
+      makeScheduleBillingSurface({ lessons: [free] }),
+    );
+    vi.mocked(api.updateAssignmentSessionRecovery).mockRejectedValueOnce(
+      new api.AssignmentLessonAlreadyActiveApiError(
+        makeAssignmentSession({ id: 'session-other-tab', lessonId: 'lesson-2' }),
+      ),
+    );
+    let leave: NavigationGuard | null = null;
+    history.replaceState(null, '', '/?sessionId=session-current');
+    render(
+      <AssignmentNavigationGuardContext.Provider value={(guard) => (leave = guard)}>
+        <MemoryRouter>
+          <StudioV2Provider enabled>
+            <MinimalAssignment />
+          </StudioV2Provider>
+        </MemoryRouter>
+      </AssignmentNavigationGuardContext.Provider>,
+    );
+    const user = createMinimalUser();
+    await user.click(await screen.findByRole('button', { name: /Second conversation/ }));
+    const other = await screen.findByRole('link', { name: 'Open that assignment' });
+    expect(other.getAttribute('href')).toBe('/?sessionId=session-other-tab');
+    expect(new URL(location.href).searchParams.get('sessionId')).toBe('session-current');
+    // The refusal is settled, so the offered link must be able to leave this assignment.
+    await expect(leave!()).resolves.toBe(true);
+    // The refused lesson must not travel with the next save.
+    expect(screen.queryByRole('link', { name: /^Open the lesson for/ })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Stay here' }));
+    expect(screen.queryByRole('link', { name: 'Open that assignment' })).toBeNull();
+    expect(api.updateAssignmentSessionRecovery).toHaveBeenCalledTimes(1);
   });
 
   it('replays the same request after a lost response even if the lesson now has a session', async () => {
@@ -246,13 +421,13 @@ describe('V2 assignment intent', () => {
       new Error('Lost response'),
     );
     const user = open(linked);
-    await user.click(await screen.findByRole('button', { name: 'Continue' }));
+    await user.click(await screen.findByRole('button', { name: chooseSource }));
     await screen.findByText('Saving needs attention');
     vi.mocked(api.getStudentLesson).mockResolvedValue({
       ...lesson,
       homework: { ...lesson.homework, status: 'session_in_progress' },
     });
-    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await user.click(screen.getByRole('button', { name: chooseSource }));
     await waitFor(() => expect(api.confirmStudentAssignmentSession).toHaveBeenCalledTimes(2));
     const calls = vi.mocked(api.confirmStudentAssignmentSession).mock.calls;
     expect(calls[1]).toEqual(calls[0]);
@@ -267,7 +442,7 @@ describe('V2 assignment intent', () => {
         new Error('Lost response'),
       );
       const user = open(linked);
-      await user.click(await screen.findByRole('button', { name: 'Continue' }));
+      await user.click(await screen.findByRole('button', { name: chooseSource }));
       await screen.findByText('Saving needs attention');
       vi.mocked(api.getStudentLesson).mockResolvedValue({
         ...shown,
@@ -279,7 +454,7 @@ describe('V2 assignment intent', () => {
           assignmentSessionId: 'session-1',
         },
       });
-      await user.click(screen.getByRole('button', { name: 'Continue' }));
+      await user.click(screen.getByRole('button', { name: chooseSource }));
       await waitFor(() => expect(api.confirmStudentAssignmentSession).toHaveBeenCalledTimes(2));
       const calls = vi.mocked(api.confirmStudentAssignmentSession).mock.calls;
       expect(calls[1]).toEqual(calls[0]);
@@ -300,7 +475,7 @@ describe('V2 assignment intent', () => {
       new Error('Lost response'),
     );
     const user = open(linked);
-    await user.click(await screen.findByRole('button', { name: 'Continue' }));
+    await user.click(await screen.findByRole('button', { name: chooseSource }));
     await screen.findByText('Saving needs attention');
     vi.mocked(api.getStudentLesson).mockResolvedValue({
       ...shown,
@@ -310,7 +485,7 @@ describe('V2 assignment intent', () => {
         status: assigned ? 'session_in_progress' : 'not_started',
       },
     });
-    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await user.click(screen.getByRole('button', { name: chooseSource }));
     await screen.findByText(/Lesson changed/);
     expect(api.confirmStudentAssignmentSession).toHaveBeenCalledTimes(1);
   });
@@ -329,7 +504,7 @@ describe('V2 assignment intent', () => {
     vi.mocked(api.getStudentLesson).mockRejectedValue(new Error('Forbidden'));
     open(linked);
     await screen.findByText(/Could not verify/);
-    expect(screen.queryByRole('button', { name: 'Continue' })).toBeNull();
+    expect(screen.queryByRole('button', { name: chooseSource })).toBeNull();
     expectReadOnly();
   });
 
@@ -338,9 +513,9 @@ describe('V2 assignment intent', () => {
     const user = open(linked);
     await screen.findByText(/Review charge first/);
     expectReadOnly();
-    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await user.click(screen.getByRole('button', { name: chooseSource }));
     await user.click(await screen.findByRole('button', { name: 'Cancel' }));
-    await screen.findByRole('button', { name: 'Continue' });
+    await screen.findByRole('button', { name: chooseSource });
     expectReadOnly();
   });
 });

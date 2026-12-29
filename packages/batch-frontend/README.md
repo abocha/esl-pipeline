@@ -44,14 +44,28 @@ Canonical behavior and current status live in:
   `/assignments/new` for native authoring, `/day` for the agenda, and separate student
   `/schedule` and `/billing` routes. Existing assignment deep links remain valid. The old
   student `/schedule-billing` URL redirects to Schedule in v2.
+- In v2, **Your day** and **Business** answer different questions. Your day is teaching: the agenda,
+  Schedule lesson, unfinished lesson follow-ups and Continue working. Business is running the
+  practice, in three tabs: `/business/overview` (the month's payments and lessons, students to
+  contact, recent payments), `/business/calendar` (the Google connection, its issues and learner
+  booking) and `/business/settings` (currency, time zone and lesson defaults). The agenda exists
+  only in Your day. `/business/schedule`, `/business/stats` and the Google return address
+  `/calendar/connection-result` redirect to their new places. V1 keeps My Schedule, My Stats and
+  Settings.
 - Schedule and Billing retain one mounted controller and Calendar panel across the sibling
   routes, including independent lesson cursors, form drafts, operation recovery and mutation
-  guards. Google remains authoritative for timing and recurrence. The v2 Calendar disclosure
-  keeps connection consent and provider actions available without crowding the agenda. Calendar
-  warnings leave the drawer closed. Upcoming linked lessons offer **Reschedule in Google** and
+  guards. Google remains authoritative for timing and recurrence. In v2 the connection, consent text
+  and booking rules live on **Business → Calendar & booking**. The student's Schedule shows the
+  connection state with a link there; Your day shows it only when the tutor has to act. Upcoming linked lessons offer **Reschedule in Google** and
   **Cancel lesson**. A cancellation is pending until Calendar confirms it. **Review calendar issues**
-  opens current exceptions in Calendar settings. **Past issues** shows historical differences and
+  opens Calendar & booking, which lists what needs a decision. **Past issues** shows historical differences and
   lets the tutor open the lesson or keep its existing ESL record.
+- In v2, `src/ui/lessons/` owns how a lesson looks and what a tutor can do with it. **Schedule lesson**
+  opens the same drawer from Your day (student first) and from the student's Schedule. It starts with
+  one lesson and no preset time, saves a changed student email with the same button, and ends with
+  **Open lesson**. The lesson drawer holds homework, outcome, notes, charge and calendar actions. The
+  lesson stays in the assignment header, and **Continue working** names it. Only a completed lesson
+  is shown as charged.
 - Scheduled legacy lessons can be hidden from the student’s Schedule list and new-assignment
   suggestions in the current browser. **Show hidden legacy lessons** lets the tutor review and restore
   them. Hiding a lesson follow-up also removes that lesson from new-assignment suggestions until undone.
@@ -64,6 +78,8 @@ Canonical behavior and current status live in:
   Share offers new homework again; an uncertain one stays under review. The cancelled assignment
   still owns its source, so new homework needs a different one. Reminders outside the
   loaded calendar check the exact lesson on demand. Roll out the backend first for these states.
+  While a lesson is publishing, an open schedule re-reads that lesson every five seconds until its
+  homework is ready or has failed.
 - The v2 assignment list loads active work, completed history and jobs in pages. Filters and
   search apply to loaded work and stay in the URL; older work remains available through Load
   older assignments. Exact session/job links open the full native editor and publication
@@ -127,11 +143,14 @@ Canonical behavior and current status live in:
   **Start assignment** in the list opens `/assignments/new?intent=new` at the learner picker.
   Student links preselect a known learner. Lesson links require the exact learner and lesson to
   match before showing the time in the tutor's workspace, status and completion consequences.
-  **Change choice** returns to unscoped entry. Opening a link never confirms a new assignment.
-  **Continue** rechecks the lesson before the existing charge review and student confirmation.
+  A lesson link opens at Lesson source with the student already chosen. Opening a link never
+  confirms a new assignment. Choosing a recording or transcript rechecks the lesson, runs the
+  existing charge review when needed, and starts the assignment. **Back** returns to the page
+  that opened the lesson link, and the Student step opens the learner picker. A lesson that already
+  has an assignment links to it instead.
   Saved session and job links take precedence over new-work hints. A confirmed start replaces the
   entry link with its session link, so a refresh reopens the saved work. If the response is lost,
-  **Continue** repeats the same request, and leaving asks first because the work may be saved.
+  choosing a source again repeats the same request, and leaving asks first because the work may be saved.
 - Step 1 shows four recent assignment lineages initially. Reruns are collapsed only when an existing
   `sourceJobId` relationship proves the lineage, while every exact version remains selectable.
   Older lineages are revealed progressively through the existing job and assignment-session APIs;
@@ -170,7 +189,31 @@ Canonical behavior and current status live in:
   editable profile or zero-candidate summary. History retains successful sources and previous
   entries on retry failure, names unavailable sources, and separates genuine empty results from
   incomplete history and filters with no matches. These states never initiate memory repair.
-- Local UI iteration can use the Vite mock-auth sandbox without a backend:
+- `pnpm sandbox` opens one fictional tutoring business for the whole product, with no backend. The
+  tutor starts at `http://127.0.0.1:5175/day` and the learner at `/portal`.
+  - Both roles share one state in this browser's local storage, so a booking, a new material or a
+    shared worksheet shows on the other side and survives a reload. A second tab works as well.
+  - The round **Sandbox** button switches role, moves time forward, and starts problems: Google
+    Calendar does not answer or refuses changes, a reply is lost after the change was stored, or
+    the connection is slow. File buttons can
+    take a built-in sample, so no file is needed. It also lists every email, calendar change and link that would have
+    left the app. **Reset…** starts again with two learners or as a new tutor.
+  - Google sign-in, consent and Calendar are local pages under `/sandbox/`. Sign-in codes appear in
+    the panel. An event moved or deleted in the simulated Calendar reaches the lesson within a minute.
+    The account has two lesson calendars, so Business → Calendar & booking can switch between them.
+  - Nothing leaves the page: there is no `/api` proxy, the content policy allows only this origin,
+    the interface uses system fonts, and other requests, links and pop-ups are stopped and listed. An unknown
+    `/api` route answers 404. The sandbox gate stays closed in production builds.
+  - Homework runs from an ended lesson to the learner's worksheet. Generation always returns the
+    same sample. Learning memory still uses the older fixtures, Telegram stays off, and files over
+    400 KB keep only their record.
+  - Confirming the first lesson of a new student starts a pretend profile analysis of about twenty
+    seconds, with the backend's own states. It survives a reload and leaving the page. No model runs:
+    the findings are sentences picked from the transcript. The panel can make it fail.
+  - `pnpm --filter @esl-pipeline/batch-frontend sandbox:build [folder]` writes a static copy.
+  - Code: `src/dev/offline`. It answers on top of `src/dev/frontend-sandbox-api.ts`. Assignment
+    requests go to that adapter first, and only the ones it does not implement are answered here.
+- Narrower UI states can use the Vite mock-auth sandbox scenarios:
   - PowerShell:
     ` $env:VITE_BATCH_FRONTEND_SANDBOX='mock-auth'; pnpm --filter @esl-pipeline/batch-frontend dev -- --host 127.0.0.1 --port 5173`
   - POSIX:
@@ -190,8 +233,8 @@ Canonical behavior and current status live in:
   - Open `http://localhost:5173/students/student-alex/history` for fictional recorded transitions,
     transcript/homework outcomes, reversals and older-page loading. These are preview examples,
     not evidence of production action recording or authorization.
-  - Open `http://localhost:5173/business/schedule` for a fictional, in-memory Business preview;
-    status changes and reminder hide/undo affect only that sandbox instance.
+  - Open `http://localhost:5173/business` for a fictional, in-memory Business preview. In v1 it opens
+    My Schedule, where status changes and reminder hide/undo affect only that sandbox instance.
   - Open `http://localhost:5173/students/student-alex/materials` for a fictional loaded library.
     Search, add and lesson-link edits work in memory and follow the backend's file, link and lesson
     checks. `/students/student-cora/materials` is empty. Add `?sandboxScenario=materials-errors` to
@@ -200,10 +243,23 @@ Canonical behavior and current status live in:
     refresh. `step-one-slow` shows the loading state. The sandbox does not cover the learner portal
     (use the separate portal preview below), storage or authorization.
   - Sandbox scenarios are allow-listed through `sandboxScenario`; unknown values use the default:
-    - With `VITE_CALM_STUDIO_V2=true`, open
-      `/students/student-alex/schedule?sandboxScenario=calendar-setup#teaching-calendar` to try the
-      integrated Calendar drawer with a fictional account, calendar selection and lesson setup.
-      The Connect action returns to the local preview and lesson outcomes are simulated.
+    - With `VITE_CALM_STUDIO_V2=true`, open `/day?sandboxScenario=lesson-workflow` to walk one
+      fictional teaching week: Schedule lesson, the lesson, its assignment from source to Review &
+      share, a correction, and back to the same lesson and day. The editor, review and student page
+      are the real components. Transcription, generation and sharing are simulated: assignments come
+      from a few prewritten texts chosen by lesson title (authentic text is used as pasted), audio is
+      absent and Support details are not implemented. No model, email, Google or backend is called.
+      The student link opens only in the same browser, which keeps the last 12 pages in local
+      storage; other changes stay in memory and a reload resets them.
+      Add `&loseStart=1` to save the first lesson start but lose its response.
+      Add `&startElsewhere=1` to have another tab start the lesson just before this tab's request
+      (the backend's `assignment_lesson_already_active` 409), or `&startElsewhere=shown` to have it
+      start one second after this tab reads the lesson.
+    - With `VITE_CALM_STUDIO_V2=true`, open `/business/calendar?sandboxScenario=calendar-setup` to
+      connect a fictional account, choose a calendar and save booking hours, then schedule a lesson
+      from Your day or a student's Schedule. The Connect action returns to the local preview and
+      lesson outcomes are simulated. Add `&calendarIssues=1` to `calendar-setup` or
+      `lesson-workflow` for one open and one past calendar issue.
     - `http://localhost:5173/?sandboxScenario=calm-studio-v2` opens the isolated Calm Studio v2
       design prototype. `studioView=day`, `overview`, `learning`, `history`, `schedule`, `billing`,
       `assignments`, `editor` or `settings` selects a workspace; `learner=alex`, `maria` or `daniel`
@@ -265,8 +321,13 @@ Canonical behavior and current status live in:
   edits. Cancel and failed saves retain the editor; draft saves remain drafts. Candidate-review
   text requires explicit discard or completion in Learning. In-flight writes must finish before
   leaving. This does not redesign student-page content or change backend ownership.
+- Add student (`ui/students/CreateStudentDialog`) opens a side panel: name, level and goals, with the
+  other profile fields folded. Only the name is required. `/students?add=1` opens it directly. The
+  backend allows one student per name, archived ones included, so a taken name offers to open or
+  restore that student. When no answer comes, the panel looks the student up by name and opens them
+  if the stored profile matches what was typed; otherwise it keeps the entries for another try.
 - Closing the profile editor, Add student, a credit adjustment, lesson or lesson-default edits, the
-  Materials dialog or Learner booking settings with unsaved edits asks **Keep editing** or
+  Materials dialog or Calendar & booking with unsaved booking settings asks **Keep editing** or
   **Discard changes** (`ui/system/DiscardChangesPrompt`). Escape in that prompt keeps editing. A
   material whose save is unclear closes to the refreshed list with a warning instead. An unfinished
   billing entry is kept when its dialog closes; discarding it after an unclear save refreshes billing first.
@@ -323,7 +384,7 @@ preview use the full width; the toolbar's section button names the current secti
 same outline on demand. Highlight toggles the selected text:
 fully highlighted selections become plain text; plain or mixed selections become highlighted.
 Editor highlights share the learner preview's blue fill and border, including answer explanations.
-Create has one “Сгенерировать” action. The backend selects the model. The session URL and prompt
+Create has one “Generate” action. The backend selects the model. The session URL and prompt
 link are saved before dispatch. Refresh in the same tab resumes by the run ID in session storage,
 scoped to the package and draft version. The timer uses server elapsed time on resume, and the
 long-running message after three minutes requires current server confirmation. Recovery does
@@ -473,6 +534,9 @@ behavior only, not backend persistence or live provider success.
 - Stable assignment/session, learner, and profile data refresh on entry, focus return, or directly
   related mutation completion. Recording, job, and pending initial profile enrichment states poll
   only while asynchronous work remains and stop at terminal state.
+- When the server answers `assignment_lesson_already_active`, the refused request is not retried.
+  The tutor is offered the exact assignment from the response. A refused start leaves nothing to
+  replay; a refused lesson link keeps the current work on its own lesson, with **Stay here**.
 - Share uses one stable request/job ID across automatic retry, remount, focus reconciliation, and
   lost responses. A reservation owned by another request is reported without retrying it.
   Focus, recovery and mutation responses cannot replace a newer revision of the same session.
@@ -584,7 +648,7 @@ The desktop sidebar and mobile bottom navigation share the same destinations. On
 contains Materials, Payments and Progress. Settings keeps the language and time zone in this
 browser only. Booking is available only to eligible learners. Notification preferences and optional Telegram
 linking live in Settings. Owners and admins grant or revoke access and manage workspace hours in
-Student Overview. Workspace booking hours, date-specific closures and conflict calendars live in Schedule → Teaching calendar → Manage → Learner booking. Only the lesson calendar receives writes. Progress and email changes are not implemented. The learner host uses a separate
+Student Overview. Workspace booking hours, date-specific closures and conflict calendars live in Business → Calendar & booking. Only the lesson calendar receives writes. Progress and email changes are not implemented. The learner host uses a separate
 generated HTML entry with no third-party fonts. See [controlled rollout](../../docs/operations/learner-pilot.md).
 
 Schedule keeps the submitted booking request in memory across portal navigation and access

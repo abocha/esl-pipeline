@@ -1,5 +1,5 @@
 .studio-assignment-list {
-  width: min(100%, 1120px);
+  width: min(100%, var(--cs-page));
   margin: 0 auto;
   color: var(--cs-ink);
 }
@@ -64,17 +64,12 @@
   display: flex;
   align-items: center;
   gap: 16px;
-  min-height: 100px;
-  padding: 18px 8px;
+  padding: 14px 4px;
   color: var(--cs-ink);
   text-decoration: none;
 }
 .studio-assignment-list__row:hover {
   background: color-mix(in srgb, var(--cs-selection) 45%, transparent);
-}
-.studio-assignment-list__row > svg {
-  flex-shrink: 0;
-  color: var(--cs-ink-muted);
 }
 .studio-assignment-list__identity,
 .studio-assignment-list__outcome {

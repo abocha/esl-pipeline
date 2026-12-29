@@ -8,11 +8,7 @@ export type AssignmentStepId = 'student' | 'source' | 'context' | 'assignment' |
 export type AssignmentStepStatus = 'complete' | 'current' | 'available' | 'locked' | 'skipped';
 export type AssignmentArtifact = 'transcript' | 'prompt' | 'draft' | 'preview' | 'publishedJob';
 export type AssignmentInputChange =
-  | 'student'
-  | 'recording'
-  | 'transcript'
-  | 'teacherNotes'
-  | 'draft';
+  'student' | 'recording' | 'transcript' | 'teacherNotes' | 'draft';
 
 export interface AssignmentWorkflowStep {
   id: AssignmentStepId;
@@ -54,6 +50,17 @@ export function deriveAssignmentWorkflow(
   const current = dirtyStep ?? baseDestination(session.confirmedStep);
   const currentIndex = STEP_DEFINITIONS.findIndex((step) => step.id === current);
   return mapStatuses(currentIndex, currentIndex - 1);
+}
+
+/** Back always reaches the steps before the open one, so the header never shows them as locked. */
+export function openEarlierSteps(
+  steps: AssignmentWorkflowStep[],
+  activeStep: AssignmentStepId,
+): AssignmentWorkflowStep[] {
+  const activeIndex = steps.findIndex((step) => step.id === activeStep);
+  return steps.map((step, index) =>
+    index < activeIndex && step.status === 'locked' ? { ...step, status: 'available' } : step,
+  );
 }
 
 export function deriveHistoricalAssignmentOutputWorkflow(): AssignmentWorkflowStep[] {

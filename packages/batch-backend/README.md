@@ -449,8 +449,22 @@ The assignment builder separates automatic recovery from tutor-owned confirmatio
 - `authorized` without a token (publication outside the private bucket) has an unknown outcome and
   becomes `failed` with `share_phase = 'review_required'`. Keep review rows closed pending evidence
   of the remote outcome; a missing manifest, empty URL, Redis state or job age is not evidence.
-- The batch worker closes expired attempts at startup and every 30 seconds so that the teacher can
-  retry them. It never retries or publishes by itself.
+- The batch worker reconciles expired Share attempts at startup and every 30 seconds. An expired
+  `authorized` attempt with a stored token succeeds through the existing success transaction, without
+  another upload or TTS, only when its own manifest matches the frozen assignment, renderer, owner and
+  lineage, and the remote page and audio carry the matching identity and S3 checksum. Conflicting or
+  malformed evidence, inaccessible storage and broken authority close it as `failed` with
+  `share_phase = 'review_required'`. A page outside the private bucket always goes to review: its key
+  derives from the manifest's own hash, so nothing ties it to the assignment.
+- Expired attempts before authorization, and private ones whose manifest is proven missing, close for
+  teacher retry. Only `NoSuchKey`, or an absent file in an existing directory, proves a missing
+  manifest; `NoSuchBucket`, any other 404 and access errors are inaccessible storage. The S3 identity
+  needs `s3:ListBucket`, because without it S3 answers 403 for a missing key.
+- A retry of an `authorized` attempt names the attempt whose manifest was found missing, and the job
+  lock compares it. If the lease ended or another attempt ran in between, Share checks again, up to
+  three times, then returns the job unchanged. One candidate's failure does not stop the sweep. Closed
+  review rows, cancellations, live leases, prior/newer publications and pre-0095 jobs stay untouched.
+  The worker never retries or publishes by itself.
 - Migration 0095 quarantines every unpublished Share root that predates checkpoints. Follow the
   [cutover gates](../../docs/backend-frontend/DEPLOYMENT.md#0095-share-cutover). Deploy matching
   backend and orchestrator builds together. Forked Share workers need database access for
@@ -493,6 +507,17 @@ The assignment builder separates automatic recovery from tutor-owned confirmatio
   finish evidence alone do not suppress follow-up. Linking an eligible elapsed scheduled lesson
   at Student confirmation/recovery retains existing completion and credit behavior. Finish does not
   charge or refund; concurrent completion shares the lesson lock and retains one active debit.
+- Each user may hold at most one unfinished resumable assignment session per `lesson_id` (matching
+  the lesson homework projection predicate: `confirmed_step <> 'share'`, `transcript_completed_at IS NULL`,
+  and not holding a clearly-cancelled unconfirmed Share reservation). Student confirmation, recovery
+  lesson relinking, Source lesson relinking, and `start-homework` promotion serialize on the target
+  `student_lessons` row lock before acquiring session locks. Same-`requestId` Student confirmation
+  replays continue to return HTTP 200 idempotently, unlinked (`lesson_id IS NULL`) sessions and
+  distinct lessons remain unrestricted, and completed homework, completed transcript-only, and
+  clearly-cancelled unconfirmed Share sessions do not block starting new work. A conflicting write
+  with a different request or session returns HTTP 409 with `code: 'assignment_lesson_already_active'`
+  and the active `AssignmentSessionDto` without mutating drafts or billing; any pre-existing legacy
+  duplicate rows remain preserved and editable.
 - Migration 0066 is runtime-incompatible despite additive columns: previous images cannot safely
   read/write transcript-only sessions. Recovery after these writes requires capable readers and
   writers, or restoring the paired pre-migration backup; no image-only downgrade is implied.

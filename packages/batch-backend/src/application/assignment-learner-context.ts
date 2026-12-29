@@ -3,7 +3,11 @@ import type {
   AssignmentLearnerContextDto,
 } from '@esl-pipeline/contracts';
 
+import { unansweredEnrichmentSql } from '../domain/profile-initial-enrichment-repository.js';
 import { withPgClient } from '../infrastructure/db.js';
+
+/** A healthy analysis answers sooner, so past this the tutor is offered to go on without it. */
+const ANALYSIS_OVERDUE_AFTER_MINUTES = 2;
 
 export async function getAssignmentLearnerContext(
   userId: string,
@@ -88,7 +92,8 @@ export async function getAssignmentLearnerContext(
           ? await client.query<{
               state: AssignmentLearnerContextDto['operationState'];
             }>(
-              `SELECT state FROM profile_initial_enrichment_operations
+              `SELECT CASE WHEN ${unansweredEnrichmentSql('op')} THEN 'uncertain' ELSE state END AS state
+         FROM profile_initial_enrichment_operations op
          WHERE student_id = $1 AND assignment_session_id = $2
            AND transcript_id = $3 AND transcript_hash = $4
          ORDER BY created_at DESC LIMIT 1`,
@@ -99,10 +104,14 @@ export async function getAssignmentLearnerContext(
       const priorSubmission =
         !operationState && profileRow?.provenance === 'tutor_only'
           ? await client.query<{ state: 'submitting' | 'uncertain' }>(
-              `SELECT state FROM profile_initial_enrichment_operations
-               WHERE student_id = $1 AND state IN ('submitting', 'uncertain')
-               ORDER BY created_at DESC LIMIT 1`,
-              [row.student_id],
+              `SELECT CASE WHEN op.assignment_session_id = $2 AND ${unansweredEnrichmentSql('op')}
+                 THEN 'uncertain' ELSE state END AS state
+               FROM profile_initial_enrichment_operations op
+               WHERE student_id = $1 AND (state IN ('submitting', 'uncertain')
+                 OR (assignment_session_id = $2 AND ${unansweredEnrichmentSql('op')}))
+               ORDER BY (assignment_session_id = $2 AND ${unansweredEnrichmentSql('op')}) DESC,
+                 created_at DESC LIMIT 1`,
+              [row.student_id, assignmentSessionId],
             )
           : null;
       const priorSubmissionState = priorSubmission?.rows[0]?.state ?? null;
@@ -127,6 +136,16 @@ export async function getAssignmentLearnerContext(
                   ))
               ? 'preparing'
               : 'not_applicable';
+      const analysisOverdue =
+        state === 'preparing' &&
+        !(
+          await client.query(
+            `SELECT 1 FROM profile_initial_enrichment_operations
+             WHERE student_id = $1
+               AND created_at > NOW() - INTERVAL '${ANALYSIS_OVERDUE_AFTER_MINUTES} minutes' LIMIT 1`,
+            [row.student_id],
+          )
+        ).rows[0];
       const result: AssignmentLearnerContextDto = {
         assignmentSessionId,
         studentId: row.student_id,
@@ -158,7 +177,9 @@ export async function getAssignmentLearnerContext(
               revisionHash: pinned.profileRevisionHash,
             }
           : null,
-        confirmationAvailable: canonicalSource && state !== 'preparing',
+        // A confirmed Context during an analysis means that the tutor chose not to wait for it.
+        confirmationAvailable: canonicalSource && (state !== 'preparing' || Boolean(pinned)),
+        analysisOverdue,
         warning:
           operationState === 'uncertain' || priorSubmissionState === 'uncertain'
             ? 'enrichment_uncertain'

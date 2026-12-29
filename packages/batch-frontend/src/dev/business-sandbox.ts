@@ -7,7 +7,7 @@ import type {
 } from '@esl-pipeline/contracts';
 
 // Fictional, in-memory data for the existing dev-only mock-auth sandbox.
-export function createBusinessSandbox() {
+export function createBusinessSandbox(workflowLessons?: BusinessLessonDto[]) {
   const now = new Date();
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format(now);
   const date = (offset: number, hour = 9) => {
@@ -60,7 +60,7 @@ export function createBusinessSandbox() {
     createdAt: date(-1),
     updatedAt: date(-1),
   });
-  const lessons = [
+  const lessons = workflowLessons ?? [
     lesson(0, 0, 7),
     lesson(1, 0, 9),
     lesson(2, 0, 11),
@@ -69,9 +69,18 @@ export function createBusinessSandbox() {
     lesson(5, 3, 8),
     lesson(6, 5, 10),
   ];
-  const followups: BusinessReminderDto[] = Array.from({ length: 6 }, (_, index) => {
-    const item = lesson(index + 10, -index - 1, 8);
-    return {
+  // The workflow scenario derives follow-ups from its own week of lessons.
+  const followupLessons =
+    workflowLessons?.filter(
+      (item) => item.status === 'completed' && item.homework.status === 'not_started',
+    ) ??
+    Array.from({ length: 6 }, (_, index) =>
+      Object.assign(lesson(index + 10, -index - 1, 8), {
+        title: index === 0 ? 'Travel plans and past experiences' : null,
+      }),
+    );
+  const followups = followupLessons.map(
+    (item): BusinessReminderDto => ({
       studentId: item.studentId,
       studentName: item.studentName,
       studentScheduleBillingPath: item.studentScheduleBillingPath,
@@ -87,13 +96,13 @@ export function createBusinessSandbox() {
         lessonId: item.id,
         startsAt: item.startsAt,
         durationMinutes: 50,
-        title: index === 0 ? 'Travel plans and past experiences' : null,
+        title: item.title,
       },
       title: 'Finish lesson follow-up',
       message: 'Homework is not published yet.',
       copyText: '',
-    };
-  });
+    }),
+  );
   const hidden = new Set<string>();
   let latestHiddenReminder: BusinessScheduleSurfaceResponse['latestHiddenReminder'] = null;
   const otherReminders: BusinessReminderDto[] = [
@@ -202,9 +211,7 @@ export function createBusinessSandbox() {
       return {};
     }
     const hideMatch =
-      /^\/students\/([^/]+)\/operations\/reminders\/lesson-followup\/(business-lesson-\d+)\/hide$/.exec(
-        path,
-      );
+      /^\/students\/([^/]+)\/operations\/reminders\/lesson-followup\/([^/]+)\/hide$/.exec(path);
     if (method === 'put' && hideMatch) {
       const item = followups.find((entry) => entry.lessonId === hideMatch[2]);
       if (item) {
