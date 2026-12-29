@@ -13,6 +13,7 @@ describeHttpServerIntegrationSuite(
     expect,
     generateDraftModule,
     it,
+    loggerModule,
     materializeDraftModule,
     settingsRepositoryModule,
     vi,
@@ -250,6 +251,41 @@ describeHttpServerIntegrationSuite(
         requestId: expect.any(String),
         timestamp: expect.any(String),
       });
+    });
+
+    it('logs a rejected draft with correlation IDs and paths but no provider text', async () => {
+      const warn = vi.mocked(loggerModule.logger.warn).mockClear();
+      vi.spyOn(generateDraftModule, 'generateDraft').mockRejectedValue(
+        new generateDraftModule.GenerateDraftProviderError({
+          category: 'provider_contract_error',
+          provider: 'openai',
+          model: 'gpt-6.3-astra',
+          message: 'PRIVATE LESSON TEXT',
+          providerRequestId: 'resp-hollow',
+          finishReason: 'completed',
+          usage: { totalTokens: 36 },
+          validationIssues: ['practice: too_small'],
+        }),
+      );
+      const response = await app.inject({
+        method: 'POST',
+        url: '/generation/drafts',
+        payload: { promptPackageId: 'prompt-1' },
+      });
+      expect(response.statusCode).toBe(502);
+      const entry = warn.mock.calls.find(
+        (call: unknown[]) =>
+          (call[1] as { event?: string } | undefined)?.event === 'generation_draft_failed',
+      );
+      expect(entry?.[1]).toMatchObject({
+        requestId: response.json().requestId,
+        promptPackageId: 'prompt-1',
+        code: 'provider_contract_error',
+        providerRequestId: 'resp-hollow',
+        usage: { totalTokens: 36 },
+        validationIssues: ['practice: too_small'],
+      });
+      expect(JSON.stringify(entry)).not.toContain('PRIVATE LESSON TEXT');
     });
 
     it('POST /generation/drafts maps budget errors to 429 with limit details', async () => {

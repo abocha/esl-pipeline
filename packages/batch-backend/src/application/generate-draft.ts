@@ -10,6 +10,7 @@ import {
   ASSIGNMENT_RESPONSE_SCHEMA,
   ASSIGNMENT_TEMPLATE_CONTRACT,
   ASSIGNMENT_TEMPLATE_ID,
+  AssignmentValidationError,
   HOMEWORK_MODELS,
   validateFreshAssignmentV1,
 } from '@esl-pipeline/contracts';
@@ -67,6 +68,8 @@ export class GenerateDraftProviderError extends Error {
   readonly usage?: GenerateDraftResponse['usage'];
   readonly providerRequestId?: string;
   readonly finishReason?: string;
+  /** Content-free rejection codes and paths, safe to log. */
+  readonly validationIssues?: readonly string[];
 
   constructor(args: {
     category: GenerationErrorCategory;
@@ -80,6 +83,7 @@ export class GenerateDraftProviderError extends Error {
     usage?: GenerateDraftResponse['usage'];
     providerRequestId?: string;
     finishReason?: string;
+    validationIssues?: readonly string[];
   }) {
     super(args.message);
     this.name = 'GenerateDraftProviderError';
@@ -94,6 +98,7 @@ export class GenerateDraftProviderError extends Error {
     this.usage = args.usage;
     this.providerRequestId = args.providerRequestId;
     this.finishReason = args.finishReason;
+    this.validationIssues = args.validationIssues;
   }
 }
 
@@ -256,6 +261,7 @@ export async function generateDraft(
       usage: execution.result.usage,
       providerRequestId: execution.result.providerRequestId,
       finishReason: execution.result.finishReason,
+      ...(error instanceof AssignmentValidationError ? { validationIssues: error.issues } : {}),
     });
   }
 

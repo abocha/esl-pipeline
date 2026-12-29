@@ -14,7 +14,7 @@
 [ESL-4](https://linear.app/abocha/issue/ESL-4) /
 [GitHub #308](https://github.com/abocha/esl-pipeline/issues/308) implements Slice 1.
 `packages/contracts/src/assignment-v1.ts` owns the Zod schema, inferred TypeScript domain and
-provider JSON Schema. Schema version is `1`, Responses schema name is `assignment_v1_generation_v10`, and the
+provider JSON Schema. Schema version is `1`, Responses schema name is `assignment_v1_generation_v11`, and the
 repository prompt compatibility version is `3.0.0` because old generation packages must be recreated.
 
 The object contains metadata, mission, one input source, declared speakers and turns,
@@ -25,7 +25,7 @@ six existing modes. Gender is male/female/neutral; child is represented by age, 
 
 The backend preserves source ownership checks before generation. Fresh packages must select the
 active `hw_prompt_assignment_v1.md` revision with the exact first-line declaration
-`Assignment output contract: assignment_v1_generation_v10`. The envelope retains the read-format
+`Assignment output contract: assignment_v1_generation_v11`. The envelope retains the read-format
 discriminator `promptVersion: assignment_v1` and pins
 the full strict schema and trusted validation context (canonical student display text, known input
 kind and exact URLs supplied in notes/transcript). Revision ID/hash and existing profile, memory,
@@ -76,6 +76,23 @@ its own clip. Minimal pairs have no primary sentence. Older assignments retain t
 stored shape and can synthesize clips without directions. Directions stay out of learner HTML.
 After deployment, activate the shipped v10 template and recreate pending older prompt packages
 that still need generation.
+
+### Required sections in the provider schema (ESL-174)
+
+Fresh v11 declares in the strict provider schema the nonempty lists that domain admission always
+requires: `mission.keyLanguage`, `toolkit.grammar`, `toolkit.vocabulary`, `practice` and each part's
+`items`, study-text `speakers` and `turns`, and the payload list of each pronunciation mode. They
+carry `minItems: 1`; `outputTask.sampleResponse` carries `minLength: 1`. Under v10 the model could
+return a completed, schema-valid response with these sections empty, which admission then rejected
+after the tokens were spent. The template now names this required content and applies economy to how
+much is written, not whether it is written.
+
+The schema cannot judge usefulness, so the domain validator still rejects blank text and still owns
+every cross-field rule. Runtime reads and the editor keep their existing shape and domain messages.
+A rejected draft logs `generation_draft_failed` with the request ID, prompt package, provider
+response ID, usage and validation codes/paths, without lesson text. The provider response ID matches
+`homework_generations.response_id`. After deployment, activate the shipped v11 template and recreate
+pending v10 prompt packages; until activation, new packages fail before any provider call.
 
 ### Learner handout convention and authored emoji (ESL-32)
 

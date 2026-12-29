@@ -40,7 +40,7 @@ describe('AssignmentV1 generation policy boundary', () => {
 
   it('requires a language tag in the closed fresh provider metadata', () => {
     const metadata = (ASSIGNMENT_RESPONSE_SCHEMA.schema as any).properties.metadata;
-    expect(ASSIGNMENT_RESPONSE_SCHEMA.name).toBe('assignment_v1_generation_v10');
+    expect(ASSIGNMENT_RESPONSE_SCHEMA.name).toBe('assignment_v1_generation_v11');
     expect(metadata.required).toContain('instructionLanguage');
     expect(metadata.additionalProperties).toBe(false);
     for (const language of ['en', 'ru', 'pt-BR']) {
@@ -207,6 +207,7 @@ describe('AssignmentV1 generation policy boundary', () => {
     'v6 marker with v8 schema',
     'v8 marker with v6 schema',
     'v8 non-strict schema',
+    'v10 package without required-section limits',
   ])('rejects %s before dispatch without rewriting pins', async (kind) => {
     const prompt = promptPackageFixture();
     if (kind.startsWith('v5'))
@@ -227,6 +228,17 @@ describe('AssignmentV1 generation policy boundary', () => {
       };
     if (kind === 'v8 non-strict schema')
       prompt.requestEnvelope.responseSchema = { ...ASSIGNMENT_RESPONSE_SCHEMA, strict: false };
+    if (kind.startsWith('v10')) {
+      prompt.requestEnvelope.instructions =
+        'Assignment output contract: assignment_v1_generation_v10\nOld policy.';
+      const schema = structuredClone(ASSIGNMENT_RESPONSE_SCHEMA.schema) as any;
+      delete schema.properties.practice.minItems;
+      prompt.requestEnvelope.responseSchema = {
+        ...ASSIGNMENT_RESPONSE_SCHEMA,
+        name: 'assignment_v1_generation_v10',
+        schema,
+      };
+    }
     if (kind === 'v4 package' || kind === 'v4 template')
       prompt.requestEnvelope.instructions =
         'Assignment output contract: assignment_v1_grammar_v4\nOld policy.';
@@ -264,7 +276,7 @@ describe('AssignmentV1 generation policy boundary', () => {
     expect(JSON.stringify(prompt)).toBe(before);
   });
 
-  it.each(['v5', 'v6', 'v9'])(
+  it.each(['v5', 'v6', 'v9', 'v10'])(
     'rejects an old active %s template before storing a fresh package',
     async (version) => {
       const transcript = createTranscriptRecord();

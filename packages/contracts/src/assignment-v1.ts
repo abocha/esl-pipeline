@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 import { assignmentPlainText } from './assignment-inline.js';
 
-export const ASSIGNMENT_RESPONSE_SCHEMA_NAME = 'assignment_v1_generation_v10';
+export const ASSIGNMENT_RESPONSE_SCHEMA_NAME = 'assignment_v1_generation_v11';
 export const ASSIGNMENT_TEMPLATE_ID = 'hw_prompt_assignment_v1.md';
 export const ASSIGNMENT_TEMPLATE_CONTRACT = `Assignment output contract: ${ASSIGNMENT_RESPONSE_SCHEMA_NAME}`;
 export const ASSIGNMENT_DELIVERY_DIRECTION_MAX_LENGTH = 400;
@@ -14,6 +14,7 @@ const questionAnswer = z.strictObject({ prompt: text, answer: text, explanation:
 
 function pronunciationSchema<D extends z.ZodString | z.ZodOptional<z.ZodNullable<z.ZodString>>>(
   deliveryDirection: D,
+  minPayloadItems = 0,
 ) {
   const word = z.strictObject({ text, transcription: optionalText, deliveryDirection });
   const pronunciationCommon = { target: text, focus: text, action: text, deliverable: text };
@@ -29,19 +30,21 @@ function pronunciationSchema<D extends z.ZodString | z.ZodOptional<z.ZodNullable
       ...pronunciationCommon,
       mode: z.literal('shadow_sentence'),
       deliveryDirection,
-      words: z.array(word),
+      words: z.array(word).min(minPayloadItems),
       shadowSentence: text,
     }),
     z.strictObject({
       ...pronunciationCommon,
       mode: z.literal('minimal_pair'),
-      pairs: z.array(z.strictObject({ left: word, right: word })),
+      pairs: z.array(z.strictObject({ left: word, right: word })).min(minPayloadItems),
     }),
     z.strictObject({
       ...pronunciationCommon,
       mode: z.literal('connected_speech'),
       deliveryDirection,
-      lines: z.array(z.strictObject({ careful: text, spoken: text, deliveryDirection })),
+      lines: z
+        .array(z.strictObject({ careful: text, spoken: text, deliveryDirection }))
+        .min(minPayloadItems),
       naturalSentence: text,
     }),
     ...(['intonation', 'rhythm_chunking', 'sentence_stress'] as const).map((mode) =>
@@ -49,7 +52,7 @@ function pronunciationSchema<D extends z.ZodString | z.ZodOptional<z.ZodNullable
         ...pronunciationCommon,
         mode: z.literal(mode),
         deliveryDirection,
-        drills: z.array(drill),
+        drills: z.array(drill).min(minPayloadItems),
         naturalSentence: text,
         contourCue: optionalText,
       }),
@@ -163,11 +166,26 @@ export const EditableAssignmentV1Schema = learnerRationaleAssignment.extend({
   outputTask: structuredOutputTask,
   toolkit: assignmentFields.toolkit.extend({ grammar: z.array(structuredGrammar) }),
 });
+const { studyText } = assignmentFields.input.shape;
+const practicePart = assignmentFields.practice.element;
+// Lists the domain validator always requires carry minItems, so the provider cannot complete
+// a paid response that admission is certain to reject. Reads and the editor keep domain errors.
 export const FreshAssignmentV1Schema = EditableAssignmentV1Schema.extend({
-  pronunciation: pronunciationSchema(text).nullable(),
+  mission: assignmentFields.mission.extend({ keyLanguage: texts.min(1) }),
   input: assignmentFields.input.extend({
-    studyText: assignmentFields.input.shape.studyText.extend({ deliveryDirection: optionalText }),
+    studyText: studyText.extend({
+      deliveryDirection: optionalText,
+      speakers: studyText.shape.speakers.min(1),
+      turns: studyText.shape.turns.min(1),
+    }),
   }),
+  toolkit: z.strictObject({
+    grammar: z.array(structuredGrammar).min(1),
+    vocabulary: assignmentFields.toolkit.shape.vocabulary.min(1),
+  }),
+  practice: z.array(practicePart.extend({ items: practicePart.shape.items.min(1) })).min(1),
+  pronunciation: pronunciationSchema(text, 1).nullable(),
+  outputTask: structuredOutputTask.extend({ sampleResponse: text.min(1) }),
 });
 /** Durable runtime/read admission, without normalization or inserted defaults. */
 export const AssignmentV1Schema = z.union([LegacyAssignmentV1Schema, learnerRationaleAssignment]);
@@ -208,14 +226,35 @@ function lexicalWords(value: string): string[] {
   );
 }
 
-function schemaIssues(issues: readonly z.core.$ZodIssue[]): string {
-  return issues
-    .map((issue) =>
-      issue.code === 'invalid_union'
-        ? issue.errors.map(schemaIssues).join('; ')
-        : `${issue.path.join('.')}: ${issue.message}`,
-    )
-    .join('; ');
+/** `issues` name codes, paths and fixed rules only, never authored lesson text. */
+export class AssignmentValidationError extends Error {
+  readonly issues: readonly string[];
+
+  constructor(message: string, issues: readonly string[]) {
+    super(message);
+    this.name = 'AssignmentValidationError';
+    this.issues = [...new Set(issues)];
+  }
+}
+
+function schemaError(stage: string, error: z.ZodError): AssignmentValidationError {
+  const issues = flattenSchemaIssues(error.issues);
+  return new AssignmentValidationError(
+    `${stage} validation failed: ${issues.map(({ path, message }) => `${path}: ${message}`).join('; ')}`,
+    issues.map(({ path, code }) => `${path}: ${code}`),
+  );
+}
+
+function flattenSchemaIssues(
+  issues: readonly z.core.$ZodIssue[],
+  parent: readonly PropertyKey[] = [],
+): Array<{ path: string; code: string; message: string }> {
+  return issues.flatMap((issue) => {
+    const path = [...parent, ...issue.path];
+    return issue.code === 'invalid_union'
+      ? issue.errors.flatMap((branch) => flattenSchemaIssues(branch, path))
+      : [{ path: path.join('.'), code: issue.code, message: issue.message }];
+  });
 }
 
 export function validateAssignmentV1(
@@ -223,8 +262,7 @@ export function validateAssignmentV1(
   context: AssignmentValidationContext = {},
 ): AssignmentV1 {
   const parsed = AssignmentV1Schema.safeParse(output);
-  if (!parsed.success)
-    throw new Error(`AssignmentV1 schema validation failed: ${schemaIssues(parsed.error.issues)}`);
+  if (!parsed.success) throw schemaError('AssignmentV1 schema', parsed.error);
   return validateAssignmentDomain(parsed.data, context);
 }
 
@@ -234,10 +272,7 @@ export function validateFreshAssignmentV1(
   context: AssignmentValidationContext = {},
 ): FreshAssignmentV1 {
   const parsed = FreshAssignmentV1Schema.safeParse(output);
-  if (!parsed.success)
-    throw new Error(
-      `AssignmentV1 fresh-generation schema validation failed: ${schemaIssues(parsed.error.issues)}`,
-    );
+  if (!parsed.success) throw schemaError('AssignmentV1 fresh-generation schema', parsed.error);
   return validateAssignmentDomain(parsed.data, context);
 }
 
@@ -355,6 +390,10 @@ function validateAssignmentDomain<T extends AssignmentV1>(
           errors.push('sentence_stress requires stressedWords');
       }
   }
-  if (errors.length) throw new Error(`AssignmentV1 domain validation failed: ${errors.join('; ')}`);
+  if (errors.length)
+    throw new AssignmentValidationError(
+      `AssignmentV1 domain validation failed: ${errors.join('; ')}`,
+      errors,
+    );
   return assignment;
 }
