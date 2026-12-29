@@ -630,9 +630,11 @@ ask for an explicit one-credit or No charge choice before the native lesson entr
 The charge editor writes planned intent for scheduled lessons and the existing recorded-charge
 correction for completed outcomes. Payments remain independent of lesson credits.
 
-The v2 assignment action is Add homework before a lesson ends and after it is completed: both do the
-same and leave the lesson as it is. An ended lesson that is still scheduled offers Complete & add
-homework. These enter the existing native assignment flow,
+The v2 assignment action is Add homework before a lesson ends and after it is completed; starting
+there leaves the lesson as it is. An ended lesson that is still scheduled offers Complete & add
+homework. Homework started before the lesson's end completes the lesson with its planned charge on
+the first progress save after that end; the source step and the workflow header say so. These enter
+the existing native assignment flow,
 where durable session linking owns automatic completion. Native requests carry the reviewed charge
 and status. If another writer changes them, the saved link remains available, no credit is consumed,
 and a fresh review is required before retry. The request ID/revision recovery path is preserved.

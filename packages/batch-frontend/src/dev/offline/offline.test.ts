@@ -106,6 +106,32 @@ describe('offline sandbox', () => {
     expect(lesson.status).toBe('scheduled');
   });
 
+  it('completes a lesson once on the first progress save after its end, as the backend does', async () => {
+    const lesson = loadOffline().lessons.find(
+      (item) => item.studentId === 'student-alex' && Date.parse(item.startsAt) > Date.now(),
+    )!;
+    const status = () => loadOffline().lessons.find((item) => item.id === lesson.id)!.status;
+    const credits = () => loadOffline().credits.filter((item) => item.sourceLessonId === lesson.id);
+    const tutor = openTutor();
+    const start = {
+      requestId: crypto.randomUUID(),
+      studentId: 'student-alex',
+      lessonId: lesson.id,
+    };
+    const { id } = await ask(tutor, 'post', '/assignment-sessions/confirm-student', start);
+    const save = (teacherNotes: string) =>
+      ask(tutor, 'patch', `/assignment-sessions/${id}/recovery`, { patch: { teacherNotes } });
+    await save('Before the lesson');
+    expect(status()).toBe('scheduled');
+    await skip(Date.parse(lesson.startsAt) + lesson.durationMinutes * 60_000 - Date.now() + 1000);
+    await ask(tutor, 'get', `/assignment-sessions/${id}`);
+    expect(status()).toBe('scheduled');
+    await save('After the lesson');
+    await save('And again');
+    expect(status()).toBe('completed');
+    expect(credits()).toHaveLength(1);
+  });
+
   it('takes homework from an ended lesson to the learner, across a reload', async () => {
     const lessonId = loadOffline().lessons.find((item) => item.studentId === 'student-cora')!.id;
     await withOffline((state) => {
