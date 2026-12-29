@@ -265,4 +265,31 @@ describe('persistent student workspace', () => {
     await user.click(screen.getByRole('heading', { name: 'Students' }));
     expect(screen.queryByRole('menu')).toBeNull();
   });
+
+  it('asks about a typed new student when the page behind finishes loading before Back', async () => {
+    let finish!: (value: unknown) => void;
+    api.getStudentProfile.mockImplementation((id) =>
+      id === 'b'
+        ? new Promise((resolve) => {
+            finish = resolve;
+          })
+        : Promise.resolve({ id, student: 'Alex' }),
+    );
+    const user = userEvent.setup(),
+      router = setup();
+    await screen.findByRole('heading', { name: 'Alex' });
+    await user.click(screen.getByRole('link', { name: 'Beatrice' }));
+    await user.click(screen.getByRole('button', { name: 'Add student' }));
+    const form = await screen.findByRole('dialog', { name: 'Add student' });
+    await user.type(within(form).getByLabelText('Name'), 'Olga Smith');
+    await act(async () => finish({ id: 'b', student: 'Beatrice' }));
+    await act(async () => {
+      await router.navigate(-1);
+    });
+    const question = await screen.findByRole('dialog', { name: 'Keep your changes?' });
+    expect(question.textContent).toContain('The new student has not been added yet.');
+    await user.click(within(question).getByRole('button', { name: 'Cancel' }));
+    expect(router.state.location.pathname).toBe('/students/b/learning');
+    expect(within(form).getByLabelText('Name').getAttribute('value')).toBe('Olga Smith');
+  });
 });
