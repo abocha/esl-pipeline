@@ -35,6 +35,7 @@ import { defaultRules } from '../src/application/portal-availability.js';
 import { bookingView, submitBooking } from '../src/application/portal-booking.js';
 import { readPortalPolicy, savePortalPolicy } from '../src/application/portal-booking-settings.js';
 import { dispatchBookingNotice } from '../src/application/portal-notices.js';
+import { dismissLearnerRequest, readLearnerRequests } from '../src/application/portal-requests.js';
 import { getStudentActivity } from '../src/application/student-activity.js';
 import {
   getStudentLesson,
@@ -1197,22 +1198,29 @@ describePg('Calendar durable runtime with PostgreSQL and a controlled provider',
       throw rejected();
     });
     await dispatchCalendarWork(w.provider, 1);
-    for (let attempt = 0; attempt < 2; attempt++) {
-      expect(await opFor(refused)).toMatchObject({
-        state: 'needs_review',
-        error_code: 'invalid_request',
-        write_attempted_at: null,
-      });
-      expect(await w.slots(w.b)).toEqual(expect.arrayContaining([at(7, 11), at(21, 11)]));
-      if (attempt) break;
-      await retryCalendarOperation(workspace, member, refused);
-      // A retry that is queued reserves the time again.
-      expect(await w.slots(w.b)).not.toContain(at(21, 11));
-      w.f.insert.mockImplementationOnce(async () => {
-        throw rejected();
-      });
-      await dispatchCalendarWork(w.provider, 1);
-    }
+    const closed = {
+      state: 'needs_review',
+      error_code: 'write_rejected',
+      write_attempted_at: null,
+    };
+    expect(await opFor(refused)).toMatchObject(closed);
+    // The same immutable request can neither be retried nor adopted, so it never reserves again.
+    await expect(retryCalendarOperation(workspace, member, refused)).rejects.toMatchObject({
+      code: 'operation_not_retryable',
+    });
+    const review = await reviewCalendarOperation(workspace, owner, refused);
+    await expect(
+      adoptCalendarOperation(workspace, owner, refused, review.requestHash),
+    ).rejects.toMatchObject({ code: 'operation_not_retryable' });
+    expect(await opFor(refused)).toMatchObject({ ...closed, adopted_by: null });
+    expect(await w.slots(w.b)).toEqual(expect.arrayContaining([at(7, 11), at(21, 11)]));
+
+    // A corrected setup is a new request and warns about whoever took the time meanwhile.
+    await w.book(w.b, at(14, 11));
+    await expect(series('corrected', '11:00')).rejects.toMatchObject({
+      code: 'learner_booking_conflict',
+    });
+    await dispatchCalendarWork(w.provider, 8);
 
     // An earlier unanswered attempt keeps protection, even if a later one is refused.
     const unknown = await series('unknown', '12:00');
@@ -1258,11 +1266,46 @@ describePg('Calendar durable runtime with PostgreSQL and a controlled provider',
       throw rejected();
     });
     await dispatchCalendarWork(w.provider, 8);
-    expect(await opFor(moveId)).toMatchObject({ state: 'needs_review', write_attempted_at: null });
+    expect(await opFor(moveId)).toMatchObject({
+      state: 'needs_review',
+      error_code: 'write_rejected',
+      write_attempted_at: null,
+    });
+    await expect(retryCalendarOperation(workspace, owner, moveId)).rejects.toMatchObject({
+      code: 'operation_not_retryable',
+    });
     const offered = await w.slots(w.b);
     expect(offered).toContain(at(8, 15));
     expect(offered).not.toContain(at(8, 9));
     expect(w.move).toHaveBeenCalledTimes(1);
+
+    // The learner's refused booking and move are dismissed, then asked for afresh.
+    w.f.insert.mockImplementationOnce(async () => {
+      throw rejected();
+    });
+    const bookId = await w.book(w.b, at(9, 9));
+    await dispatchCalendarWork(w.provider, 8);
+    const { requests } = await readLearnerRequests(workspace, owner);
+    for (const operationId of [moveId, bookId]) {
+      const request = requests.find((item) => item.operationId === operationId)!;
+      expect(request).toMatchObject({
+        errorCode: 'write_rejected',
+        canDismiss: true,
+        canRetry: false,
+      });
+      await dismissLearnerRequest(workspace, owner, request.id);
+    }
+    expect((await readLearnerRequests(workspace, owner)).requests).toEqual([]);
+    const freshMove = await w.moveOwnLesson(w.a, at(8, 15));
+    const freshBook = await w.book(w.b, at(9, 9));
+    await dispatchCalendarWork(w.provider, 8);
+    expect((await opFor(freshMove)).state).toBe('succeeded');
+    expect((await opFor(freshBook)).state).toBe('succeeded');
+
+    // A stored generic 400 is not proof of an unwritten rejection and keeps its retry.
+    await q("UPDATE calendar_operations SET error_code='invalid_request' WHERE id=$1", [unknown]);
+    await retryCalendarOperation(workspace, member, unknown);
+    expect((await opFor(unknown)).state).toBe('pending');
     expect(await w.creditEvents()).toBe(0);
   });
 
@@ -1415,16 +1458,19 @@ describePg('Calendar durable runtime with PostgreSQL and a controlled provider',
     };
 
     // Unconfirmed teacher setup must not silently create an overlap.
-    let firstConflict: {
+    type Refused = {
       code?: string;
       status?: number;
       details?: { confirmationToken: string; conflicts: Array<Record<string, unknown>> };
-    } | null = null;
-    try {
-      await createCalendarSetup(workspace, student, member, 'teacher-overlap-1', teacherOverlapInput);
-    } catch (error) {
-      firstConflict = error as typeof firstConflict;
-    }
+    };
+    const refusalOf = (work: Promise<unknown>) =>
+      work.then(
+        () => null,
+        (error) => error as Refused,
+      );
+    const firstConflict = await refusalOf(
+      createCalendarSetup(workspace, student, member, 'teacher-overlap-1', teacherOverlapInput),
+    );
     expect(firstConflict?.code).toBe('learner_booking_conflict');
     expect(firstConflict?.status).toBe(409);
     expect(firstConflict?.details?.conflicts).toHaveLength(1);
@@ -1452,15 +1498,12 @@ describePg('Calendar durable runtime with PostgreSQL and a controlled provider',
     const learnerOp2Id = (
       await q('SELECT operation_id FROM portal_booking_requests WHERE id=$1', [learnerReq2.id])
     ).rows[0].operation_id as string;
-    let secondConflict: typeof firstConflict = null;
-    try {
-      await createCalendarSetup(workspace, student, member, 'teacher-overlap-2', {
+    const secondConflict = await refusalOf(
+      createCalendarSetup(workspace, student, member, 'teacher-overlap-2', {
         ...teacherOverlapInput,
         overlapConfirmation: firstConflict!.details!.confirmationToken,
-      });
-    } catch (error) {
-      secondConflict = error as typeof secondConflict;
-    }
+      }),
+    );
     expect(secondConflict?.code).toBe('learner_booking_conflict');
     expect(secondConflict?.details?.conflicts).toHaveLength(2);
     expect(secondConflict?.details?.confirmationToken).not.toBe(

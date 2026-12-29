@@ -20,14 +20,12 @@ import {
   hashCalendarRequest,
   lockCalendarConnection,
   newCalendarEventId,
+  WRITE_REJECTED,
 } from '../domain/calendar-repository.js';
 import { assertWorkspaceCalendarRole } from '../domain/google-connection-repository.js';
 import { normalizeWorkspaceTimezone, readWorkspaceTimezone } from '../domain/workspace-timezone.js';
 import { safeCalendarEventUrl } from './calendar-sync.js';
-import {
-  expandPlannedCreateOccurrences,
-  type PlannedCreateEvent,
-} from './portal-availability.js';
+import { expandPlannedCreateOccurrences, type PlannedCreateEvent } from './portal-availability.js';
 import {
   assertPortalDispatch,
   assertPortalLocalAdmission,
@@ -513,7 +511,12 @@ export async function retryCalendarOperation(workspaceId: string, userId: string
     ).rows[0]!;
     if (op.student_id) await assertCalendarStudent(client, workspaceId, op.student_id);
     if (current.state === 'running') throw new CalendarError('operation_in_flight');
-    if (current.state === 'succeeded' || current.state === 'superseded' || current.kind === 'setup')
+    if (
+      current.state === 'succeeded' ||
+      current.state === 'superseded' ||
+      current.kind === 'setup' ||
+      current.error_code === WRITE_REJECTED
+    )
       throw new CalendarError('operation_not_retryable');
     // Revalidate local admission only for a new write; preserve GET-first recovery when a prior write may exist.
     if (!current.write_attempted_at && isPortalWriteOperation(current)) {
@@ -593,7 +596,7 @@ export async function adoptCalendarOperation(
     if (op.request_hash !== reviewedRequestHash)
       throw new CalendarError('operation_review_changed');
     if (op.state === 'running') throw new CalendarError('operation_in_flight');
-    if (op.state === 'succeeded' || op.state === 'superseded')
+    if (op.state === 'succeeded' || op.state === 'superseded' || op.error_code === WRITE_REJECTED)
       throw new CalendarError('operation_not_retryable');
     await assertCalendarStudent(client, workspaceId, op.student_id!);
     if (!op.write_attempted_at && isPortalWriteOperation(op)) {

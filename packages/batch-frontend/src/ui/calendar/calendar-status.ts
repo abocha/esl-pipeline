@@ -12,7 +12,9 @@ export function parseLearnerBookingConflict(
   error: unknown,
 ): CalendarLearnerBookingConflictResponseDto | null {
   if (!isAxiosError(error) || error.response?.status !== 409) return null;
-  const data = error.response.data as Partial<CalendarLearnerBookingConflictResponseDto> | undefined;
+  const data = error.response.data as
+    | Partial<CalendarLearnerBookingConflictResponseDto>
+    | undefined;
   if (
     !data ||
     data.error !== 'learner_booking_conflict' ||
@@ -87,6 +89,8 @@ export const attentionCopy = (code: string) => {
       return 'Google canceled the event. Review the ESL lesson record.';
     case 'event_write_forbidden':
       return 'Google did not allow ESL to cancel this event. Check the event in Google Calendar.';
+    case 'write_rejected':
+      return 'Google rejected this request, so nothing was saved. Check the details and create it again.';
     case 'sync_stale':
       return 'Calendar sync is behind. Use Sync now to request an update.';
   }

@@ -47,6 +47,8 @@ export const hashCalendarRequest = (value: unknown) =>
   createHash('sha256')
     .update(JSON.stringify(canonicalRequest(value)))
     .digest('hex');
+/** Google answered the first write of a create or move with HTTP 400. Terminal: it stays unwritten. */
+export const WRITE_REJECTED = 'write_rejected';
 export interface CalendarOperation {
   id: string;
   workspace_id: string;

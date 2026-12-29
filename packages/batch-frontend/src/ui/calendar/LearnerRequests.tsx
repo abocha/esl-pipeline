@@ -4,7 +4,6 @@ import { Link } from 'react-router-dom';
 import { retryCalendarOperation } from '../../utils/api';
 import apiClient, { buildApiProxyPath } from '../../utils/api-client';
 import { formatTutorTime } from '../../utils/tutor-time';
-
 import { attentionCopy } from './calendar-status';
 
 import './LearnerRequests.css';
@@ -116,7 +115,9 @@ export function LearnerRequests({
         ? 'That time is no longer free.'
         : item.errorCode === 'settings_changed' || item.errorCode === 'booking_access_changed'
           ? 'Booking settings or access changed at the same moment.'
-          : 'The calendar could not be updated.';
+          : item.errorCode === 'write_rejected'
+            ? 'Google rejected the request.'
+            : 'The calendar could not be updated.';
     const result =
       item.action === 'book' ? 'Nothing was booked.' : 'The request did not change the lesson.';
     return `${why} ${result}`;

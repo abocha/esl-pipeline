@@ -157,12 +157,12 @@ async function localBookings(
    AND l.status IN ('scheduled','completed','no_show') AND l.schedule_hidden_at IS NULL
    AND l.starts_at BETWEEN $5::timestamptz AND $6::timestamptz AND l.id IS DISTINCT FROM $3
    AND (
-     $4::text IS NULL OR NOT EXISTS(
+     $4::uuid IS NULL OR NOT EXISTS(
        SELECT 1 FROM calendar_lesson_bindings lb
        JOIN calendar_schedule_bindings sb ON sb.id=lb.schedule_binding_id
        JOIN calendar_operations to_op ON to_op.id=sb.setup_operation_id
        WHERE lb.lesson_id=l.id AND lb.connection_id=$2
-         AND COALESCE(to_op.request_payload->'approvedPortalOperations' ? $4::text, false)
+         AND COALESCE(to_op.request_payload->'approvedPortalOperations' ? $4::uuid::text, false)
      )
    )
  UNION ALL

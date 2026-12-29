@@ -1,6 +1,10 @@
 import type { PoolClient } from 'pg';
 
-import { CalendarError, calendarTransaction } from '../domain/calendar-repository.js';
+import {
+  CalendarError,
+  calendarTransaction,
+  WRITE_REJECTED,
+} from '../domain/calendar-repository.js';
 import { assertWorkspaceCalendarRole } from '../domain/google-connection-repository.js';
 import { permitted } from '../domain/portal-access.js';
 
@@ -35,8 +39,9 @@ function neverWritten(op: Refusal) {
     op.errorCode !== 'lesson_cancellation_review'
   );
 }
-// The request is fenced to the rules, access and lesson version it was made with.
-const final = ['settings_changed', 'booking_access_changed', 'move_source_changed'];
+// The request is fenced to the rules, access and lesson version it was made with,
+// and one that Google rejected would only be rejected again.
+const final = ['settings_changed', 'booking_access_changed', 'move_source_changed', WRITE_REJECTED];
 
 /**
  * What learners asked for in the portal and nobody has settled: late changes that need the tutor,
@@ -108,8 +113,9 @@ export async function dismissLearnerRequest(workspace: string, user: string, id:
     await assertWorkspaceCalendarRole(db, workspace, user, true);
     const operation = await lockRefusal(db, workspace, id);
     // Superseded is terminal: neither a retry from another tab nor a worker can revive it.
+    // Replace the code too, because reconnecting resumes rows superseded as connection_changed.
     await db.query(
-      "UPDATE calendar_operations SET state='superseded',updated_at=now() WHERE id=$1",
+      "UPDATE calendar_operations SET state='superseded',error_code='request_dismissed',updated_at=now() WHERE id=$1",
       [operation],
     );
     await db.query('UPDATE portal_booking_requests SET resolved_at=now() WHERE id=$1', [id]);
