@@ -683,7 +683,9 @@ describe('AssignmentV1 authoring and historical access', () => {
       fail(new Error('Generation failed'));
       await generation;
     });
-    expect(result.current.generationError?.message).toContain('Generation failed');
+    // The unexpected error's own text stays out of the page.
+    expect(result.current.generationError?.message).not.toContain('Generation failed');
+    expect(result.current.generationError?.message).toContain('may have been charged');
     expect(result.current.assignmentValidationError).toContain('syntax error');
     expect(result.current.draftText).toBe('{');
   });

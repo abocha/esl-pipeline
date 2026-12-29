@@ -28,7 +28,6 @@ pnpm smoke:generation reset                # deletes tmp/generation-smoke, after
 | `server`   | HTTP 500                                              |
 | `rejected` | HTTP 400                                              |
 
-All ports listen on `127.0.0.1`, apart from the API, which listens on all interfaces as in normal
-development: frontend 15176, API 18176, PostgreSQL 55476, Redis 56476. `start` refuses to run when
-one is taken. Provider error bodies contain `PROVIDER-TEXT-MUST-NOT-LEAK`; it must never reach the
+Everything listens on `127.0.0.1` only: frontend 15176, API 18176, PostgreSQL 55476, Redis 56476.
+`start` refuses to run when one is taken. Provider error bodies contain `PROVIDER-TEXT-MUST-NOT-LEAK`; it must never reach the
 page, a response or `api.log`.

@@ -22,7 +22,7 @@ export function describeGenerationFailure(error: unknown, runId: string | null):
   switch (code) {
     case 'generation_output_unusable':
       return {
-        message: `The AI answered, but the result was not a usable assignment and was not saved. This attempt used paid tokens, and so will another. If it fails again, stop and contact support.${reference}`,
+        message: `The AI answered, but the result was not a usable assignment and was not saved. This attempt used AI tokens and may be charged, and so may another. If it fails again, stop and contact support.${reference}`,
         next: 'again',
       };
     case 'provider_timeout':
@@ -60,13 +60,23 @@ export function describeGenerationFailure(error: unknown, runId: string | null):
     case 'generation_in_progress':
       return {
         message:
-          'This assignment is already being generated. Wait for it to finish, then refresh the page.',
+          'This assignment is already being generated, probably in another tab. Nothing new was sent to the AI. Wait a few minutes, then refresh the page.',
+      };
+    case 'generation_superseded':
+      return {
+        message:
+          'This assignment was changed in another tab. Nothing was sent to the AI. Refresh the page to see the latest version.',
       };
   }
-  if (code === 'generation_outcome_unknown' || apiError?.status === 500)
+  // Our API answers a provider failure with one of the codes above. Other refusals come earlier.
+  if ((apiError?.status ?? 500) < 500)
     return {
-      message: `Generation ended without an assignment. This attempt may have been charged.${reference}`,
-      next: 'again',
+      message:
+        'Generation could not start. Nothing was sent to the AI. Refresh the page and try again.',
     };
-  return { message: error instanceof Error ? error.message : 'Unable to generate draft.' };
+  // Never show the text of an unexpected error: it can quote lesson content or a provider.
+  return {
+    message: `Generation ended without an assignment. This attempt may have been charged.${reference}`,
+    next: 'again',
+  };
 }

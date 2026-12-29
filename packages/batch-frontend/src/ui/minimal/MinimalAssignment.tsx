@@ -29,6 +29,7 @@ import {
   ArtifactWorkingConflictApiError,
   AssignmentLessonAlreadyActiveApiError,
   AssignmentLessonConflictApiError,
+  AssignmentGenerationInProgressApiError,
   AssignmentSessionConflictApiError,
   AssignmentSourceOwnershipApiError,
   AssignmentSpeakerRoleMappingRequiredApiError,
@@ -1057,6 +1058,8 @@ export const MinimalAssignment: React.FC = () => {
     });
   }, []);
 
+  // Why the last session change was refused, for the Generate button to explain.
+  const sessionRefusalRef = useRef<unknown>(null);
   const saveAssignmentSessionProgress = useCallback(
     async (
       patch: UpdateAssignmentSessionRecoveryRequest['patch'],
@@ -1188,9 +1191,13 @@ export const MinimalAssignment: React.FC = () => {
           return null;
         }
         console.warn('Unable to save assignment session progress', error);
+        sessionRefusalRef.current = error;
         if (assignmentSessionMutationSequenceRef.current === mutationSequence) {
           setAssignmentSaveState(
-            error instanceof AssignmentSessionConflictApiError ? 'conflict' : 'error',
+            error instanceof AssignmentSessionConflictApiError ||
+              error instanceof AssignmentGenerationInProgressApiError
+              ? 'conflict'
+              : 'error',
           );
           setAssignmentRecoveryError(
             error instanceof Error
@@ -1292,7 +1299,11 @@ export const MinimalAssignment: React.FC = () => {
             response = await confirmAssignmentSessionStep(current.id, request);
           } catch (error) {
             if (!isCurrentMutation()) return null;
-            if (error instanceof AssignmentLessonAlreadyActiveApiError) throw error;
+            if (
+              error instanceof AssignmentLessonAlreadyActiveApiError ||
+              error instanceof AssignmentGenerationInProgressApiError
+            )
+              throw error;
             if (error instanceof AssignmentSpeakerRoleMappingRequiredApiError) {
               await reconcileRecordingAndTranscript();
               throw error;
@@ -1354,11 +1365,13 @@ export const MinimalAssignment: React.FC = () => {
           return null;
         }
         console.warn('Unable to confirm assignment step', error);
+        sessionRefusalRef.current = error;
         if (assignmentSessionMutationSequenceRef.current === mutationSequence) {
           const message = error instanceof Error ? error.message : 'Please try again.';
           setAssignmentConfirmationError(`Could not confirm this step: ${message}`);
           setAssignmentSaveState(
-            error instanceof AssignmentSessionConflictApiError
+            error instanceof AssignmentSessionConflictApiError ||
+              error instanceof AssignmentGenerationInProgressApiError
               ? 'conflict'
               : error instanceof ArtifactWorkingConflictApiError
                 ? 'conflict'
@@ -1829,6 +1842,8 @@ export const MinimalAssignment: React.FC = () => {
           teacherNotes: teacherNotes.trim() || null,
           material,
         });
+        if (sessionRefusalRef.current instanceof AssignmentGenerationInProgressApiError)
+          throw sessionRefusalRef.current;
         if (saved?.promptPackageId !== promptPackageId) return false;
         assignmentSessionMilestoneRef.current.draftId = '';
       }
@@ -2528,6 +2543,14 @@ export const MinimalAssignment: React.FC = () => {
 
     const saved = await saveAssignmentSessionProgress(committedRecovery);
     if (!saved || !isCurrentContext()) return null;
+    // Saving adopts another tab's newer session. Do not discard a draft this tab never showed.
+    if (saved.draftId && saved.draftId !== authoring.draft?.id) {
+      const conflict = new AssignmentSessionConflictApiError(saved);
+      sessionRefusalRef.current = conflict;
+      setAssignmentSaveState('conflict');
+      setAssignmentRecoveryError(conflict.message);
+      return null;
+    }
 
     const hadDownstream = Boolean(saved.confirmed.create || saved.promptPackageId || saved.draftId);
     const confirmed = await confirmAssignmentStep((session) => ({
@@ -2556,6 +2579,7 @@ export const MinimalAssignment: React.FC = () => {
     committedTeacherNotesRef.current = normalizedTeacherNotes;
     return hadDownstream ? 'invalidated' : 'committed';
   }, [
+    authoring.draft?.id,
     confirmAssignmentStep,
     learnerContext,
     learnerContextReady,
@@ -2577,9 +2601,16 @@ export const MinimalAssignment: React.FC = () => {
     }
     markAssignmentUserEdit();
     setPreparingHomework(true);
+    sessionRefusalRef.current = null;
     try {
       const commitResult = await commitTeacherNotes();
-      if (!commitResult) return;
+      if (!commitResult) {
+        if (sessionRefusalRef.current instanceof AssignmentGenerationInProgressApiError)
+          authoring.failGeneration(sessionRefusalRef.current);
+        else if (sessionRefusalRef.current instanceof AssignmentSessionConflictApiError)
+          authoring.failGeneration({ code: 'generation_superseded' });
+        return;
+      }
       await authoring.generateAssignment({
         forceFreshPrompt: commitResult === 'invalidated',
         prepareGeneration,

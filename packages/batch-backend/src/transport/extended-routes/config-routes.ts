@@ -222,12 +222,8 @@ export function registerConfigRoutes(app: FastifyInstance, context: ExtendedRout
         if (!userId || !(await isPromptPackageAccessibleForUser(body.promptPackageId, userId)))
           return errorResponse(reply, 'not_found');
         const generated = await runHomeworkGeneration(body, userId, config);
-        if (generated === 'conflict')
-          return reply.code(409).send({
-            error: 'conflict',
-            code: 'generation_in_progress',
-            message: 'Generation already started.',
-          });
+        if (generated && 'conflict' in generated)
+          return reply.code(409).send({ error: 'conflict', code: generated.conflict });
 
         if (!generated) {
           logger.info('Draft generation skipped; prompt package missing', {

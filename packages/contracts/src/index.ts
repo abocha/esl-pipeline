@@ -125,7 +125,7 @@ export type GenerationErrorCategory =
   | 'provider_timeout'
   | 'provider_contract_error'
   | 'budget_exceeded'
-  /** The provider answered and spent tokens, but no usable assignment came out of it. */
+  /** The provider answered, using tokens, but no usable assignment came out of it. */
   | 'generation_output_unusable';
 
 export type GenerationQuotaSource = 'configured' | 'provider' | 'hybrid';

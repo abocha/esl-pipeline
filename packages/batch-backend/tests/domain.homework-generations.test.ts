@@ -2,6 +2,7 @@ import './support/bootstrap-pg-test-env.js';
 import { randomUUID } from 'node:crypto';
 import { afterAll, expect, it } from 'vitest';
 
+import { updateAssignmentSessionRecovery } from '../src/domain/assignment-session-repository.js';
 import {
   finishHomeworkRun,
   getHomeworkModel,
@@ -16,16 +17,10 @@ import { requirePgTestEnv } from './support/test-env.js';
 requirePgTestEnv();
 afterAll(closePgPool);
 
-it('pins the global choice per run, guards concurrent dispatch and restricts recovered content to the current owner', async () => {
-  const student = randomUUID(),
-    user = randomUUID(),
-    workspace = randomUUID(),
-    recording = randomUUID(),
-    transcript = randomUUID(),
-    prompt = randomUUID(),
-    first = randomUUID(),
-    second = randomUUID(),
-    third = randomUUID();
+async function createPackageLineage() {
+  const [student, user, workspace, recording, transcript, prompt] = Array.from({ length: 6 }, () =>
+    randomUUID(),
+  ) as [string, string, string, string, string, string];
   await withPgClient(async (c) => {
     await c.query('DELETE FROM homework_generation_settings');
     await c.query("INSERT INTO users(id,email,password_hash) VALUES ($1,$2,'hash')", [
@@ -54,9 +49,19 @@ it('pins the global choice per run, guards concurrent dispatch and restricts rec
       [prompt, recording, transcript],
     );
   });
+  return { student, user, workspace, recording, transcript, prompt };
+}
+
+it('pins the global choice per run, guards concurrent dispatch and restricts recovered content to the current owner', async () => {
+  const { user, prompt } = await createPackageLineage();
+  const first = randomUUID(),
+    second = randomUUID(),
+    third = randomUUID();
   try {
     expect(await getHomeworkModel()).toBe('gpt-6.3-astra');
-    expect(await startHomeworkRun(first, user, prompt, 240000)).toBe('gpt-6.3-astra');
+    expect(await startHomeworkRun(first, user, prompt, 240000)).toEqual({
+      model: 'gpt-6.3-astra',
+    });
     await setHomeworkModel('gpt-6.1-sol');
     expect(await readHomeworkRun(first, user, prompt)).toMatchObject({ status: 'running' });
     await withPgClient((c) =>
@@ -66,7 +71,9 @@ it('pins the global choice per run, guards concurrent dispatch and restricts rec
       ),
     );
     expect(await readHomeworkRun(first, user, prompt)).toMatchObject({ status: 'checking' });
-    expect(await startHomeworkRun(second, user, prompt, 240000)).toBeNull();
+    expect(await startHomeworkRun(second, user, prompt, 240000)).toEqual({
+      conflict: 'generation_in_progress',
+    });
     await finishHomeworkRun(
       first,
       {
@@ -86,7 +93,9 @@ it('pins the global choice per run, guards concurrent dispatch and restricts rec
       status: 'succeeded',
       result: { text: 'private draft' },
     });
-    expect(await startHomeworkRun(second, user, prompt, 240000)).toBe('gpt-6.1-sol');
+    expect(await startHomeworkRun(second, user, prompt, 240000)).toEqual({
+      model: 'gpt-6.1-sol',
+    });
     await finishHomeworkRun(second, null, undefined);
     expect(await readHomeworkRun(second, user, prompt)).toEqual({
       status: 'failed',
@@ -101,7 +110,9 @@ it('pins the global choice per run, guards concurrent dispatch and restricts rec
     });
     await setHomeworkModel('gpt-5.6-luna');
     expect(await getHomeworkModel()).toBe('gpt-5.6-luna');
-    expect(await startHomeworkRun(third, user, prompt, 240000)).toBe('gpt-5.6-luna');
+    expect(await startHomeworkRun(third, user, prompt, 240000)).toEqual({
+      model: 'gpt-5.6-luna',
+    });
     await finishHomeworkRun(
       third,
       {
@@ -138,5 +149,102 @@ it('pins the global choice per run, guards concurrent dispatch and restricts rec
     expect(await readHomeworkRun(first, user, prompt)).toBeNull();
   } finally {
     await withPgClient((c) => c.query('DELETE FROM homework_generation_settings'));
+  }
+});
+
+it('runs one generation per assignment when tabs use different packages, and keeps its place', async () => {
+  const { student, user, recording, transcript, prompt } = await createPackageLineage();
+  const id = randomUUID();
+  const other = randomUUID();
+  const source = {
+    lessonId: null,
+    recordingId: recording,
+    transcriptId: transcript,
+    transcriptWorkingVersion: 1,
+    transcriptStorageUri: 'memory://transcript',
+    transcriptHash: 'a'.repeat(64),
+  };
+  const confirmed = { student: { studentId: student }, source, context: null, create: null };
+  await withPgClient(async (c) => {
+    await c.query(
+      `INSERT INTO prompt_packages(id,recording_id,transcript_id,template_version,storage_uri)
+       VALUES ($1,$2,$3,'v1','memory://other')`,
+      [other, recording, transcript],
+    );
+    await c.query(
+      `UPDATE prompt_packages SET student_id=$1, request_envelope='{"promptVersion":"assignment_v1"}'
+       WHERE recording_id=$2`,
+      [student, recording],
+    );
+    await c.query(
+      `INSERT INTO assignment_sessions(id,user_id,student_id,recording_id,transcript_id,prompt_package_id,confirmed_step,confirmed_snapshot)
+       VALUES ($1,$2,$3,$4,$5,$6,'source',$7)`,
+      [id, user, student, recording, transcript, prompt, JSON.stringify(confirmed)],
+    );
+    await c.query('UPDATE prompt_packages SET assignment_session_id=$1 WHERE recording_id=$2', [
+      id,
+      recording,
+    ]);
+  });
+  const revision = () =>
+    withPgClient(
+      async (c) =>
+        (await c.query('SELECT revision FROM assignment_sessions WHERE id=$1', [id])).rows[0]
+          .revision as number,
+    );
+  const save = async (patch: Parameters<typeof updateAssignmentSessionRecovery>[0]['patch']) =>
+    updateAssignmentSessionRecovery({
+      id,
+      userId: user,
+      expectedRevision: await revision(),
+      patch,
+    });
+  const start = (promptPackageId: string, run = randomUUID()) =>
+    startHomeworkRun(run, user, promptPackageId, 240000);
+
+  const run = randomUUID();
+  expect(await start(prompt, run)).toHaveProperty('model');
+  expect(await start(other)).toEqual({ conflict: 'generation_in_progress' });
+  await expect(save({ promptPackageId: other, draftId: null })).rejects.toMatchObject({
+    code: 'ASSIGNMENT_GENERATION_IN_PROGRESS',
+  });
+  await expect(save({ teacherNotes: 'Still editable' })).resolves.toMatchObject({
+    promptPackageId: prompt,
+  });
+
+  // A crashed server must not lock the assignment for good.
+  await withPgClient((c) =>
+    c.query(
+      `UPDATE homework_generations SET heartbeat_at=now()-interval '1 hour', reclaim_after=now()-interval '1 minute' WHERE id=$1`,
+      [run],
+    ),
+  );
+  await expect(save({ promptPackageId: other, draftId: null })).resolves.toMatchObject({
+    promptPackageId: other,
+  });
+  expect(await start(prompt)).toEqual({ conflict: 'generation_superseded' });
+
+  // Whichever tab commits first, at most one generation starts and it stays the current one.
+  for (let round = 0; round < 10; round++) {
+    const next = round % 2 ? prompt : other;
+    await save({ promptPackageId: next, draftId: null });
+    const results = await Promise.allSettled([
+      start(next),
+      save({ promptPackageId: next === prompt ? other : prompt, draftId: null }),
+      start(next === prompt ? other : prompt),
+      start(next),
+    ]);
+    const started = results.filter((r) => r.status === 'fulfilled' && 'model' in r.value);
+    const active = await withPgClient((c) =>
+      c.query(
+        `UPDATE homework_generations g SET status='failed', finished_at=now()
+          FROM prompt_packages p JOIN assignment_sessions s ON s.id=p.assignment_session_id
+          WHERE p.id=g.prompt_package_id AND s.id=$1 AND g.status='running' AND g.reclaim_after > now()
+          RETURNING g.prompt_package_id=s.prompt_package_id AS current`,
+        [id],
+      ),
+    );
+    expect(started).toHaveLength(1);
+    expect(active.rows).toEqual([{ current: true }]);
   }
 });

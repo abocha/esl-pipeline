@@ -235,7 +235,7 @@ export async function generateDraft(
 
     execution = { target, result, quotaUsage };
   } catch (error) {
-    // The provider already answered, so a later failure here is ours and the tokens are spent.
+    // The provider already answered, so a later failure here is ours and the tokens are used.
     if (received)
       throw new GenerateDraftProviderError({
         category: 'generation_output_unusable',

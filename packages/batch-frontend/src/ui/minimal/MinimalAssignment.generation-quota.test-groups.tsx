@@ -106,6 +106,24 @@ export function registerGenerationDefaultsTests() {
     );
 
     it(
+      'does not generate over a draft that another tab saved and this one never showed',
+      async () => {
+        const { user } = await renderResumedAssignment();
+        const save = vi.mocked(api.updateAssignmentSessionRecovery).getMockImplementation()!;
+        vi.mocked(api.updateAssignmentSessionRecovery).mockImplementation(async (id, request) => ({
+          ...(await save(id, request)),
+          draftId: 'draft-from-another-tab',
+        }));
+        vi.mocked(api.confirmAssignmentSessionStep).mockClear();
+        await user.click(await screen.findByRole('button', { name: 'Generate' }));
+        await screen.findByText(/changed in another tab\. Nothing was sent to the AI/);
+        expect(api.confirmAssignmentSessionStep).not.toHaveBeenCalled();
+        expect(api.generateDraft).not.toHaveBeenCalled();
+      },
+      INTEGRATION_TEST_TIMEOUT_MS,
+    );
+
+    it(
       'rechecks an unconfirmed run instead of paying for a second one',
       async () => {
         const first = await renderResumedAssignment();
@@ -125,7 +143,7 @@ export function registerGenerationDefaultsTests() {
             failureCode: 'generation_output_unusable',
           });
           await vi.advanceTimersByTimeAsync(5000);
-          await screen.findByText(/This attempt used paid tokens/);
+          await screen.findByText(/This attempt used AI tokens and may be charged/);
           expect(screen.getByRole('button', { name: 'Generate again' })).toBeTruthy();
           expect(api.generateDraft).not.toHaveBeenCalled();
           expect(sessionStorage.getItem(key)).toBeNull();

@@ -560,6 +560,7 @@ export interface AuthoringController extends AuthoringState {
   }) => Promise<GenerateDraftResponse | null>;
   generateDraft: () => Promise<GenerateDraftResponse | null>;
   checkGeneration: () => Promise<GenerateDraftResponse | null>;
+  failGeneration: (error: unknown) => void;
   runValidation: () => Promise<AssignmentValidationResponse>;
   saveDraft: () => Promise<DraftResponse | null>;
   flushDraftAutosave: () => Promise<DraftResponse | null>;
@@ -1514,6 +1515,13 @@ export function useMinimalAssignmentAuthoringController({
     return id && runId ? generateDraftForPromptPackageId(id, runId) : null;
   }, [generateDraftForPromptPackageId, state.generationError, state.promptPackage?.id]);
 
+  const failGeneration = useCallback((error: unknown) => {
+    dispatch({
+      type: 'draft_generate_failed',
+      payload: { error: describeGenerationFailure(error, null) },
+    });
+  }, []);
+
   const generateAssignment = useCallback(
     async (options: {
       forceFreshPrompt?: boolean;
@@ -1527,7 +1535,13 @@ export function useMinimalAssignmentAuthoringController({
       if (!promptPackage?.id) return null;
       const version = generationRequestVersionRef.current;
       dispatch({ type: 'draft_generate_started' });
-      const ready = await options.prepareGeneration(promptPackage.id);
+      let ready = false;
+      try {
+        ready = await options.prepareGeneration(promptPackage.id);
+      } catch (error) {
+        if (generationRequestVersionRef.current === version) failGeneration(error);
+        return null;
+      }
       if (generationRequestVersionRef.current !== version) return null;
       if (!ready) {
         dispatch({
@@ -1538,7 +1552,13 @@ export function useMinimalAssignmentAuthoringController({
       }
       return generateDraftForPromptPackageId(promptPackage.id);
     },
-    [generateDraftForPromptPackageId, generatePrompt, state.promptPackage, structuredDraft],
+    [
+      failGeneration,
+      generateDraftForPromptPackageId,
+      generatePrompt,
+      state.promptPackage,
+      structuredDraft,
+    ],
   );
 
   const previewDraft = useCallback(async () => {
@@ -2012,6 +2032,7 @@ export function useMinimalAssignmentAuthoringController({
     generateAssignment,
     generateDraft: generateDraftHandler,
     checkGeneration,
+    failGeneration,
     runValidation,
     saveDraft,
     flushDraftAutosave,

@@ -31,7 +31,6 @@ const env = {
 };
 
 function pgTool(name) {
-  // biome-ignore lint/suspicious/noUndeclaredEnvVars: Optional operator override outside Turbo tasks.
   const bin = process.env['PG_BIN'] ?? (windows ? 'C:/Program Files/PostgreSQL/18/bin' : '');
   return bin ? path.join(bin, name) : name;
 }

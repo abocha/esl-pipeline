@@ -198,6 +198,15 @@ export class ArtifactWorkingConflictApiError extends Error {
   }
 }
 
+export class AssignmentGenerationInProgressApiError extends Error {
+  readonly code = 'generation_in_progress';
+
+  constructor() {
+    super('This assignment is being generated. Wait for it to finish, then refresh the page.');
+    this.name = 'AssignmentGenerationInProgressApiError';
+  }
+}
+
 export class AssignmentSpeakerRoleMappingRequiredApiError extends Error {
   constructor() {
     super('Speaker roles are required. Assign every speaker before confirming this source.');
@@ -1719,6 +1728,11 @@ function getArtifactWorkingConflict(
     | { code?: unknown; artifact?: ContractArtifactWorkingContentDto }
     | undefined;
   return data?.code === 'artifact_working_conflict' && data.artifact ? data.artifact : null;
+}
+
+function isAssignmentGenerationInProgress(error: AxiosError | null): boolean {
+  const data = error?.response?.data as { code?: unknown } | undefined;
+  return error?.response?.status === 409 && data?.code === 'generation_in_progress';
 }
 
 function isAssignmentSpeakerRoleMappingRequired(error: AxiosError | null): boolean {
@@ -3550,6 +3564,8 @@ export async function updateAssignmentSessionRecovery(
     return response.data;
   } catch (error: unknown) {
     const axiosError = toAxiosError(error);
+    if (isAssignmentGenerationInProgress(axiosError))
+      throw new AssignmentGenerationInProgressApiError();
     const lessonConflict = getAssignmentLessonConflict(axiosError);
     if (lessonConflict) throw new AssignmentLessonConflictApiError(lessonConflict);
     const active = getActiveLessonAssignment(axiosError);
@@ -3610,6 +3626,8 @@ export async function confirmAssignmentSessionStep(
     return response.data;
   } catch (error: unknown) {
     const axiosError = toAxiosError(error);
+    if (isAssignmentGenerationInProgress(axiosError))
+      throw new AssignmentGenerationInProgressApiError();
     const active = getActiveLessonAssignment(axiosError);
     if (active) throw new AssignmentLessonAlreadyActiveApiError(active);
     const conflict = getAssignmentSessionConflict(axiosError);

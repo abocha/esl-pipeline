@@ -39,6 +39,7 @@ import {
 } from './assignment-session-model.js';
 import type { DraftRecord } from './draft-model.js';
 import { getDraftByIdForUpdate } from './draft-repository.js';
+import { hasActiveHomeworkRun } from './homework-generations.js';
 import { CORRECTION_RESERVATION_MESSAGE } from './job-action-history-model.js';
 import { insertJobActionHistory } from './job-action-history-repository.js';
 import { JobActionType } from './job-actions.js';
@@ -256,7 +257,8 @@ export class AssignmentSessionRepositoryError extends Error {
       | 'ASSIGNMENT_SESSION_NOT_FOUND'
       | 'ASSIGNMENT_SESSION_COMPLETED'
       | 'ASSIGNMENT_SESSION_SHARE_IN_PROGRESS'
-      | 'ASSIGNMENT_HOMEWORK_INTENT_CONFLICT',
+      | 'ASSIGNMENT_HOMEWORK_INTENT_CONFLICT'
+      | 'ASSIGNMENT_GENERATION_IN_PROGRESS',
   ) {
     super(code);
     this.name = 'AssignmentSessionRepositoryError';
@@ -1118,6 +1120,18 @@ async function getAuthorizedCreateLineageForUpdate(
   };
 }
 
+/** A running generation returns to the package it started from, so nothing may replace it yet. */
+async function assertGenerationNotReplaced(
+  client: PoolClient,
+  current: AssignmentSessionRecord,
+  next: { promptPackageId?: string | null; draftId?: string | null },
+): Promise<void> {
+  const { promptPackageId = current.promptPackageId, draftId = current.draftId } = next;
+  if (promptPackageId === current.promptPackageId && draftId === current.draftId) return;
+  if (await hasActiveHomeworkRun(client, current.id))
+    throw new AssignmentSessionRepositoryError('ASSIGNMENT_GENERATION_IN_PROGRESS');
+}
+
 async function updateConfirmedSession(
   client: PoolClient,
   current: AssignmentSessionRecord,
@@ -1127,6 +1141,10 @@ async function updateConfirmedSession(
     columns: Record<string, unknown>;
   },
 ): Promise<AssignmentSessionRecord> {
+  await assertGenerationNotReplaced(client, current, {
+    promptPackageId: values.columns.prompt_package_id as string | null | undefined,
+    draftId: values.columns.draft_id as string | null | undefined,
+  });
   const assignments = ['confirmed_step = $3', 'confirmed_snapshot = $4::jsonb'];
   const params: unknown[] = [
     current.id,
@@ -1733,6 +1751,7 @@ export async function updateAssignmentSessionRecovery(
       ) {
         throw new AssignmentSessionRepositoryError('ASSIGNMENT_HOMEWORK_INTENT_CONFLICT');
       }
+      await assertGenerationNotReplaced(client, current, params.patch);
       await assertRecoverySourceLineage(client, current, params.patch, params.userId);
       await assertRecoveryPromptDraftLineage(client, current, params.patch, params.userId);
       if (

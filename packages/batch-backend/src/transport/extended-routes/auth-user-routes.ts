@@ -1344,6 +1344,8 @@ export function registerAuthUserRoutes(app: FastifyInstance, context: ExtendedRo
             session: getConflictSession(error),
           });
         }
+        if (code === 'ASSIGNMENT_GENERATION_IN_PROGRESS')
+          return reply.code(409).send({ code: 'generation_in_progress' });
         if (code === 'SOURCE_IDENTITY_REQUIRED') {
           return reply.code(409).send({ code: 'source_identity_required' });
         }
@@ -1610,6 +1612,8 @@ export function registerAuthUserRoutes(app: FastifyInstance, context: ExtendedRo
             .code(410)
             .send({ error: error.code, code: error.code, message: error.message });
         const errorCode = getErrorCode(error);
+        if (errorCode === 'ASSIGNMENT_GENERATION_IN_PROGRESS')
+          return reply.code(409).send({ code: 'generation_in_progress' });
         if (errorCode === 'assignment_lesson_changed')
           return reply.code(409).send({
             code: errorCode,

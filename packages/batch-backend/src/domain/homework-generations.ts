@@ -6,6 +6,8 @@ import {
   type HomeworkModel,
 } from '@esl-pipeline/contracts';
 
+import type { PoolClient } from 'pg';
+
 import { withPgClient } from '../infrastructure/db.js';
 
 const currentModel =
@@ -28,26 +30,68 @@ export function setHomeworkModel(model: HomeworkModel) {
   });
 }
 
+/** Every click makes a new prompt package, so a running generation belongs to the assignment. */
+export async function hasActiveHomeworkRun(client: PoolClient, assignmentSessionId: string) {
+  const active = await client.query(
+    `SELECT 1 FROM homework_generations g JOIN prompt_packages p ON p.id=g.prompt_package_id
+      WHERE p.assignment_session_id=$1 AND g.status='running'
+        AND NOT (g.reclaim_after < now() AND g.heartbeat_at < now() - interval '45 seconds') LIMIT 1`,
+    [assignmentSessionId],
+  );
+  return active.rowCount !== 0;
+}
+
+export type HomeworkRunStart =
+  | { model: HomeworkModel }
+  | { conflict: 'generation_in_progress' | 'generation_superseded' };
+
 export function startHomeworkRun(
   id: string,
   userId: string,
   promptPackageId: string,
   timeoutMs: number,
-): Promise<HomeworkModel | null> {
+): Promise<HomeworkRunStart> {
   return withPgClient(async (client) => {
     await client.query(`UPDATE homework_generations SET result = NULL
       WHERE result IS NOT NULL AND finished_at < now() - interval '1 hour'`);
     await client.query(`UPDATE homework_generations SET status='interrupted',finished_at=heartbeat_at
       WHERE status='running' AND reclaim_after < now() AND heartbeat_at < now() - interval '45 seconds'`);
-    // One statement snapshots the global choice. No transaction spans a provider call.
+    // This short transaction ends before the provider call. The assignment row lock orders competing
+    // tabs, and the same lock guards every change of the assignment's current package and draft.
+    await client.query('BEGIN');
+    try {
+      const start = await claim(client);
+      await client.query('COMMIT');
+      return start;
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    }
+  });
+
+  async function claim(client: PoolClient): Promise<HomeworkRunStart> {
+    const session = (
+      await client.query(
+        `SELECT s.id, s.prompt_package_id FROM assignment_sessions s
+          JOIN prompt_packages p ON p.assignment_session_id=s.id WHERE p.id=$1 FOR UPDATE OF s`,
+        [promptPackageId],
+      )
+    ).rows[0];
+    if (session && (await hasActiveHomeworkRun(client, session.id)))
+      return { conflict: 'generation_in_progress' };
+    // The result could not be attached to an assignment that has moved on.
+    if (session && session.prompt_package_id !== promptPackageId)
+      return { conflict: 'generation_superseded' };
+    // One statement snapshots the global choice.
     const result = await client.query(
       `INSERT INTO homework_generations
       (id, user_id, prompt_package_id, requested_model,reclaim_after) VALUES ($2,$3,$4,${currentModel},now()+interval '1 minute'+$5*interval '1 millisecond')
       ON CONFLICT DO NOTHING RETURNING requested_model`,
       [HOMEWORK_MODELS[0], id, userId, promptPackageId, timeoutMs],
     );
-    return result.rows[0]?.requested_model ?? null;
-  });
+    const model = result.rows[0]?.requested_model;
+    return model ? { model } : { conflict: 'generation_in_progress' };
+  }
 }
 
 export function heartbeatHomeworkRun(id: string) {
@@ -90,8 +134,8 @@ export function finishHomeworkRun(
   });
 }
 
-// Provider metadata is recorded only after an answer arrives, so it separates a paid, unusable
-// result from a failure where nothing came back.
+// Provider metadata is recorded only after an answer arrives, so it separates a received but
+// unusable result from a failure where nothing came back.
 const outcome = `CASE WHEN g.status='running' AND g.heartbeat_at < now() - interval '45 seconds'
     THEN CASE WHEN g.reclaim_after < now() THEN 'interrupted' ELSE 'checking' END ELSE g.status END AS status,
   floor(1000 * extract(epoch FROM (coalesce(g.finished_at, CASE WHEN g.heartbeat_at < now() - interval '45 seconds'
