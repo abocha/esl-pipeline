@@ -7,6 +7,7 @@ import {
   type ConfirmAssignmentSessionStepRequest,
   EditableAssignmentV1Schema,
   parseAssignmentV1,
+  type RecordingDto,
   serializeAssignmentV1,
 } from '@esl-pipeline/contracts';
 
@@ -14,6 +15,7 @@ import { editorFixture } from '../assignment-editor-fixture';
 import { studentName } from './calendar';
 import {
   loadOffline,
+  type OfflineRecording,
   type OfflineState,
   publishHomework,
   withOffline,
@@ -43,8 +45,10 @@ export function bridgeAssignments(base: AxiosAdapter): AxiosAdapter {
       const response = await base(config);
       if (path === '/user/jobs' && method === 'get') return jobList(config, response);
       if (path === '/user/assignment-sessions' && method === 'get') return sessionList(response);
-      if (path === '/assignment-sessions/confirm-student') return start(config, response);
-      if (path === '/generation/drafts') return generate(response);
+      if (path === '/assignment-sessions/confirm-student') return start(config, response, body);
+      if (path === '/recordings/upload' || path === '/recordings/transcript-source')
+        return keepSource(config, response, body);
+      if (path === '/generation/drafts') return generate(response, String(body.promptPackageId));
       if (path === '/preview/html' && String(response.data.html).includes('Sandbox preview.')) {
         const { renderPreview } = await import('./preview');
         return { ...response, data: { html: renderPreview(body.assignment as AssignmentV1) } };
@@ -68,25 +72,37 @@ export function bridgeAssignments(base: AxiosAdapter): AxiosAdapter {
   };
 
   /**
-   * The older adapter's session for an existing learner is a fixed sample that it cannot read back.
-   * Such a session is kept here from its start; one that the adapter can read back stays with it.
+   * The older adapter's session is a fixed sample that it cannot read back, or it forgets the lesson.
+   * Such a session is kept here from its start; one that the adapter keeps in full stays with it.
    */
-  async function start(config: InternalAxiosRequestConfig, response: AxiosResponse) {
+  async function start(
+    config: InternalAxiosRequestConfig,
+    response: AxiosResponse,
+    body: Record<string, unknown>,
+  ) {
+    const lessonId = typeof body.lessonId === 'string' ? body.lessonId : null;
     const created = response.data as AssignmentSessionDto;
-    const kept = await ask(config, 'get', `/assignment-sessions/${created.id}`).catch(() => null);
+    const kept =
+      (created.lessonId ?? null) === lessonId &&
+      (await ask(config, 'get', `/assignment-sessions/${created.id}`).catch(() => null));
     const session = await withOffline((state) => {
-      completeForHomework(state, created.lessonId);
+      completeForHomework(state, lessonId);
       const open =
-        created.lessonId &&
+        lessonId &&
         Object.values(state.assignments).find(
-          (item) =>
-            item.adopted && isOpen(item.session) && item.session.lessonId === created.lessonId,
+          (item) => item.adopted && isOpen(item.session) && item.session.lessonId === lessonId,
         );
       if (open) return open.session;
       const now = new Date().toISOString();
       const next = kept
         ? created
-        : { ...created, id: `session-${crypto.randomUUID()}`, createdAt: now, updatedAt: now };
+        : {
+            ...created,
+            id: `session-${crypto.randomUUID()}`,
+            lessonId,
+            createdAt: now,
+            updatedAt: now,
+          };
       state.assignments[next.id] = { adopted: !kept, session: next };
       if (!kept) markLesson(state, next);
       return next;
@@ -95,11 +111,12 @@ export function bridgeAssignments(base: AxiosAdapter): AxiosAdapter {
   }
 
   function sessionList(response: AxiosResponse) {
+    const listed = response.data.sessions as AssignmentSessionDto[];
     const open = Object.values(loadOffline().assignments)
-      .filter((item) => item.adopted && isOpen(item.session))
       .map((item) => item.session)
+      .filter((item) => isOpen(item) && !listed.some(({ id }) => id === item.id))
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-    const sessions = [...open, ...(response.data.sessions as AssignmentSessionDto[])];
+    const sessions = [...open, ...listed];
     return { ...response, data: { ...response.data, sessions, total: sessions.length } };
   }
 
@@ -119,7 +136,11 @@ export function bridgeAssignments(base: AxiosAdapter): AxiosAdapter {
         '/assignment-sessions/session-sandbox/learner-context',
       );
       const { studentId, recordingId, transcriptId, confirmed } = known.session;
+      const surface = `/students/${encodeURIComponent(studentId!)}/surfaces/learning`;
+      const profile = (await ask(config, 'get', surface).catch(() => null))?.data.profile;
+      const revisionId = profile?.activeRevisionId;
       Object.assign(response.data, {
+        profile: revisionId ? { ...profile, revisionId, revisionHash: `hash-${revisionId}` } : null,
         assignmentSessionId: id,
         studentId,
         source: { recordingId, transcriptId, transcriptHash: confirmed.source?.transcriptHash },
@@ -168,42 +189,104 @@ export function bridgeAssignments(base: AxiosAdapter): AxiosAdapter {
     return { data: structuredClone(data), status: 200, statusText: '', headers: {}, config };
   }
 
-  /** A pasted transcript has no prompt or edit route of its own in the older adapter. */
-  async function recording(config: InternalAxiosRequestConfig, method: string, path: string) {
-    const own = '/recordings/recording-manual-sandbox';
-    if (method === 'post' && path === `${own}/prompt-package`) {
-      const response = await ask(config, 'post', '/recordings/recording-sandbox/prompt-package');
-      const ids = {
-        recordingId: 'recording-manual-sandbox',
-        transcriptId: 'transcript-manual-sandbox',
+  /** The older adapter has one shared sample per source, so each new source gets its own record. */
+  async function keepSource(
+    config: InternalAxiosRequestConfig,
+    response: AxiosResponse,
+    body: Record<string, unknown>,
+  ) {
+    const file = config.data instanceof FormData ? config.data.get('file') : null;
+    const params = config.params as { studentId?: string } | undefined;
+    const studentId = String((file ? params?.studentId : body.studentId) ?? 'student-alex');
+    const recording = await withOffline((state) => {
+      const id = `recording-${crypto.randomUUID()}`;
+      state.recordings[id] = {
+        id,
+        studentId,
+        source: file ? 'upload' : 'manual_transcript',
+        name: file instanceof File ? file.name : 'Pasted lesson transcript',
+        bytes: file instanceof File ? file.size : String(body.text).length,
+        text: file ? spokenLesson(studentName(state, studentId)) : String(body.text).trim(),
+        version: 1,
+        operationId: String(config.headers?.['x-upload-operation-id'] ?? ''),
+        createdAt: new Date().toISOString(),
       };
-      return { ...response, data: { ...response.data, ...ids } };
+      return state.recordings[id];
+    });
+    return { ...response, data: recordingDto(recording) };
+  }
+
+  async function recording(
+    config: InternalAxiosRequestConfig,
+    method: string,
+    path: string,
+  ): Promise<AxiosResponse | null> {
+    const { recordings } = loadOffline();
+    const reply = (data: unknown) => ({
+      data,
+      status: 200,
+      statusText: '',
+      headers: {},
+      config,
+    });
+    const operation = /^\/recording-upload-operations\/([^/]+)$/.exec(path)?.[1];
+    if (operation) {
+      const known = Object.values(recordings).find((item) => item.operationId === operation);
+      return known ? reply(recordingDto(known)) : { ...reply({}), status: 404 };
     }
-    if (method === 'put' && path === `${own}/transcript`) {
-      const { studentId, displayName } = (await ask(config, 'get', own)).data;
-      const text = typeof config.data === 'string' ? readText(config.data) : '';
-      await ask(config, 'post', '/recordings/transcript-source', { studentId, displayName, text });
-      const response = await ask(config, 'get', `${own}/transcript`);
-      return { ...response, data: { ...response.data, workingVersion: 2 } };
+    const [, id, action = ''] =
+      /^\/(?:recordings\/|prompt-packages\/prompt-)(recording-[^/]+)(\/[^/]+)?$/.exec(path) ?? [];
+    const known = id && recordings[id];
+    if (!known) return null;
+    if (path.startsWith('/prompt-packages/') || action === '/prompt-package') {
+      const response = await ask(config, 'post', '/recordings/recording-sandbox/prompt-package');
+      const own = {
+        id: `prompt-${id}`,
+        recordingId: id,
+        transcriptId: transcriptOf(id),
+        studentId: known.studentId,
+      };
+      return { ...response, data: { ...response.data, ...own } };
     }
-    return null;
+    if (action === '') return reply(recordingDto(known));
+    if (action !== '/transcript') return null;
+    const saved =
+      method === 'put'
+        ? await withOffline((state) => {
+            const item = state.recordings[id]!;
+            item.text = readText(String(config.data));
+            item.version += 1;
+            return item;
+          })
+        : known;
+    const sample = await ask(config, 'get', '/recordings/recording-sandbox/transcript');
+    const own = {
+      recordingId: id,
+      transcriptId: transcriptOf(id),
+      text: saved.text,
+      workingVersion: saved.version,
+      contentHash: String(saved.version).padStart(64, 'a'),
+      createdAt: saved.createdAt,
+    };
+    return { ...sample, data: { ...sample.data, ...own } };
   }
 
   /** The older sample draft predates the visual editor, so a new draft uses the editable sample. */
-  async function generate(response: AxiosResponse) {
+  async function generate(response: AxiosResponse, promptPackageId: string) {
     if (EditableAssignmentV1Schema.safeParse(response.data.assignment).success) return response;
     const draft = await withOffline((state) => {
-      const session = Object.values(state.assignments)
-        .filter((item) => item.adopted && isOpen(item.session))
-        .map((item) => item.session)
-        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
-      const studentId = session?.studentId ?? response.data.studentId;
+      const recordingId = promptPackageId.replace(/^prompt-/, '');
+      const session = Object.values(state.assignments).find(
+        (item) => item.session.recordingId === recordingId,
+      )?.session;
+      const studentId = state.recordings[recordingId]?.studentId ?? response.data.studentId;
       const name = studentName(state, studentId);
       const sample = editorFixture();
       const assignment = { ...sample, metadata: { ...sample.metadata, student: name } };
       const next = {
         ...response.data,
         id: `draft-${crypto.randomUUID()}`,
+        promptPackageId,
         studentId,
         lessonId: session?.lessonId ?? null,
         assignment,
@@ -467,3 +550,41 @@ function isMissing(error: unknown): boolean {
   const data = (error as { response?: { data?: { error?: string } } }).response?.data;
   return data?.error === 'sandbox_endpoint_not_implemented';
 }
+
+const transcriptOf = (recordingId: string) => recordingId.replace('recording', 'transcript');
+
+/** An upload is transcribed a few seconds after it arrives. */
+function recordingDto(item: OfflineRecording): RecordingDto {
+  const ready = item.source !== 'upload' || Date.now() - Date.parse(item.createdAt) > 4000;
+  return {
+    recordingId: item.id,
+    status: ready ? 'transcribed' : 'transcribing',
+    productState: ready ? 'ready' : 'transcribing',
+    runState: ready ? 'succeeded' : 'submitting',
+    transcriptId: ready ? transcriptOf(item.id) : null,
+    error: null,
+    errorCode: null,
+    source: item.source,
+    studentId: item.studentId,
+    displayName: item.name,
+    durationSec: item.source === 'upload' ? 2940 : null,
+    channels: item.source === 'upload' ? 1 : null,
+    audioTopology: null,
+    audioLifecycle: 'not_retained',
+    audioAvailable: false,
+    bytes: item.bytes,
+    createdAt: item.createdAt,
+    updatedAt: item.createdAt,
+  };
+}
+
+/** What the simulated transcription "hears" in any uploaded recording. */
+const spokenLesson = (name: string) =>
+  [
+    'Tutor: How did the project update go on Monday?',
+    `${name}: It was okay, but the team asked many questions. I didn't understood one of them.`,
+    "Tutor: You didn't understand it. What did you say?",
+    `${name}: I said "repeat, please". Maybe it is not so polite.`,
+    'Tutor: You could say "Could you say that again, please?" or "Do you mean the test deadline?"',
+    `${name}: Do you mean the test deadline? Yes, this is better.`,
+  ].join('\n');

@@ -22,7 +22,7 @@ import { dateInputInTimezone } from '../../utils/scheduling-time';
  * tab or the other role always sees the same facts. Nothing here reaches a server.
  */
 /** Raise the version when `OfflineState` changes shape, so old browsers start from a fresh seed. */
-export const OFFLINE_STORAGE_KEY = 'esl-offline-sandbox:v1';
+export const OFFLINE_STORAGE_KEY = 'esl-offline-sandbox:v2';
 export const OFFLINE_WORKSPACE_ID = '0ff11e00-0000-4000-8000-000000000001';
 export const LESSON_CALENDAR_ID = 'offline-lessons';
 export const PERSONAL_CALENDAR_ID = 'offline-personal';
@@ -114,6 +114,18 @@ export type OfflineEffect = {
   summary: string;
   detail?: string;
 };
+/** A lesson source: an uploaded recording or a pasted transcript. */
+export type OfflineRecording = {
+  id: string;
+  studentId: string;
+  source: 'upload' | 'manual_transcript';
+  name: string;
+  bytes: number;
+  text: string;
+  version: number;
+  operationId: string;
+  createdAt: string;
+};
 /** A generated homework draft: the draft response plus the edits made to it. */
 export type OfflineDraft = {
   id: string;
@@ -165,6 +177,7 @@ export type OfflineState = {
   /** Homework sessions as last seen. An adopted one is kept here instead of in the older adapter. */
   assignments: Record<string, { adopted: boolean; session: AssignmentSessionDto }>;
   drafts: Record<string, OfflineDraft>;
+  recordings: Record<string, OfflineRecording>;
 };
 
 export const emptyHomework: StudentLessonHomeworkDto = {
@@ -300,6 +313,7 @@ function seedState(seed: OfflineSeed): OfflineState {
     assignmentLessons: {},
     assignments: {},
     drafts: {},
+    recordings: {},
   };
   if (seed === 'new') return state;
 

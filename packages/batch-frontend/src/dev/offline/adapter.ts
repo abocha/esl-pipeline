@@ -26,7 +26,6 @@ export function createOfflineAdapter(
   prompts: AxiosAdapter,
 ): AxiosAdapter {
   let draft: AssignmentV1 | null = null;
-  let transcript: string | null = null;
   const restored = replayJournal(base, false);
   const askPrompts = keepPrompts(prompts);
   const assignments = bridgeAssignments(base);
@@ -48,10 +47,8 @@ export function createOfflineAdapter(
     const response = await assignments(config);
     if (request.path.startsWith('/drafts/') || request.path.startsWith('/generation/drafts'))
       draft = (response.data as { assignment?: AssignmentV1 }).assignment ?? draft;
-    if (/^\/recordings\/[^/]+\/transcript$/.test(request.path))
-      transcript = (response.data as { text?: string }).text ?? transcript;
     await withOffline((state) => {
-      follow(state, config, request, response, { draft, transcript });
+      follow(state, config, request, response, draft);
     });
     return deliver(config, request, { status: response.status, data: ownRows(request, response) });
   };
@@ -112,7 +109,7 @@ async function deliver(
   if (lost || status === 0)
     throw new AxiosError('Network Error', AxiosError.ERR_NETWORK, config, { sandbox: true });
   const response = respond(config, data, status);
-  if (status < 300) return response;
+  if (status < 300 || config.validateStatus?.(status)) return response;
   throw new AxiosError(
     `Request failed with status code ${status}`,
     status < 500 ? AxiosError.ERR_BAD_REQUEST : AxiosError.ERR_BAD_RESPONSE,
@@ -156,14 +153,14 @@ function keepPrompts(prompts: AxiosAdapter): AxiosAdapter {
   };
 }
 
-type Seen = { draft: AssignmentV1 | null; transcript: string | null };
 /** Carries facts from the older adapter's answers into the shared business. */
 function follow(
   state: OfflineState,
   config: InternalAxiosRequestConfig,
   request: OfflineRequest,
   response: AxiosResponse,
-  seen: Seen,
+  /** The latest draft the older adapter showed, for a session it keeps itself. */
+  draft: AssignmentV1 | null,
 ) {
   const { method, path, body } = request;
   if (method === 'get') return;
@@ -182,9 +179,6 @@ function follow(
     remember(state, config);
   } else if (/^\/students\/[^/]+\/profile/.test(path) || path === '/admin/homework/model') {
     remember(state, config);
-  } else if (path === '/recordings/transcript-source') {
-    state.journal = state.journal.filter((item) => item.url !== config.url);
-    remember(state, config);
   } else if (path === '/assignment-sessions/confirm-student') {
     const { id } = response.data as { id: string };
     if (typeof body.lessonId === 'string') state.assignmentLessons[id] = body.lessonId;
@@ -193,12 +187,12 @@ function follow(
     const session = /^\/assignment-sessions\/([^/]+)\/share$/.exec(path)?.[1];
     const lessonId = session && state.assignmentLessons[session];
     const jobId = (response.data as { job?: { jobId?: string } }).job?.jobId ?? null;
-    const draftId = session && state.assignments[session]?.session.draftId;
+    const own = session ? state.assignments[session]?.session : null;
     if (lessonId)
       publishHomework(state, lessonId, {
         jobId,
-        assignment: (draftId && state.drafts[draftId]?.assignment) || seen.draft,
-        transcript: seen.transcript,
+        assignment: state.drafts[own?.draftId ?? '']?.assignment ?? draft,
+        transcript: state.recordings[own?.recordingId ?? '']?.text,
       });
   }
 }
