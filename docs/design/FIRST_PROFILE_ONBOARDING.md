@@ -131,7 +131,7 @@ available; it must never pin partial profile lineage.
 
 When the analysis takes longer than usual, currently two minutes, the tutor may continue without
 waiting. This is not a decision about the profile: the assignment pins the profile as it stands,
-and the analysis keeps running and may still update the profile. A draft made meanwhile stays when
+and the analysis keeps running and may still update the profile until the assignment is shared. A draft made meanwhile stays when
 only the profile changed; generating again uses the newer profile.
 
 A provider call with an unknown outcome is never repeated for its own lesson. The next confirmed

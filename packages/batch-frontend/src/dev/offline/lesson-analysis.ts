@@ -13,7 +13,7 @@ import { loadOffline, type OfflineState, withOffline } from './state';
  * Kept from the backend: only a learner whose profile no lesson has filled yet is analysed, once per
  * confirmed transcript; a profile typed by the tutor is only added to; a profile changed meanwhile
  * wins over the analysis; after a failure the next lesson tries again; an analysis that takes too
- * long can be left running, and it still fills the profile if it ends.
+ * long can be left running, and it still fills the profile if it ends before the homework is shared.
  */
 export type OfflineAnalysis = {
   studentId: string;
@@ -97,7 +97,8 @@ export async function settleAnalyses(base: AxiosAdapter) {
     for (const item of state.analyses.filter(isDue)) {
       const current = await profileOf(base, item.studentId);
       const student = state.students.find((candidate) => candidate.id === item.studentId);
-      if (!student || (current?.activeRevisionId ?? null) !== item.seedRevisionId) {
+      const shared = state.assignments[item.sessionId]?.session.confirmedStep === 'share';
+      if (!student || shared || (current?.activeRevisionId ?? null) !== item.seedRevisionId) {
         item.result = 'superseded';
         continue;
       }

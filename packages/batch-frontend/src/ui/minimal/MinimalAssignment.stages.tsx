@@ -1162,14 +1162,15 @@ function LessonAnalysisStatus({
         </ul>
         {chosenNotToWait ? (
           <p>
-            You continued without waiting. The profile is still updated if the analysis finishes.
+            You continued without waiting. The profile is still updated if the analysis finishes
+            before you share the assignment.
           </p>
         ) : context.analysisOverdue ? (
           <>
             <p>
               This is taking longer than usual. You can continue{' '}
               {hasProfile ? 'with the profile below' : 'without a learner profile'}. The profile is
-              still updated if the analysis finishes later.
+              still updated if the analysis finishes before you share the assignment.
             </p>
             {onContinueWithoutAnalysis ? (
               <button
