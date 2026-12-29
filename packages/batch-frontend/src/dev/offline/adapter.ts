@@ -3,9 +3,11 @@ import { AxiosError } from 'axios';
 
 import type { AssignmentV1 } from '@esl-pipeline/contracts';
 
+import { bridgeAssignments } from './assignment-bridge';
 import { settleCalendar } from './calendar';
 import { addEffect, loadOffline, type OfflineState, withOffline, worksheetUrl } from './state';
 import {
+  activity,
   answerTutor,
   type OfflineReply,
   type OfflineRequest,
@@ -26,6 +28,7 @@ export function createOfflineAdapter(
   let draft: AssignmentV1 | null = null;
   let transcript: string | null = null;
   const restored = replayJournal(base);
+  const assignments = bridgeAssignments(base);
 
   return async (config) => {
     await restored;
@@ -41,7 +44,7 @@ export function createOfflineAdapter(
     const overview = /^\/students\/([^/]+)\/surfaces\/overview$/.exec(request.path)?.[1];
     if (overview) return respond(config, await readOverview(base, config, overview));
 
-    const response = await base(config);
+    const response = await assignments(config);
     if (request.path.startsWith('/drafts/') || request.path.startsWith('/generation/drafts'))
       draft = (response.data as { assignment?: AssignmentV1 }).assignment ?? draft;
     if (/^\/recordings\/[^/]+\/transcript$/.test(request.path))
@@ -159,6 +162,9 @@ function follow(
     remember(state, config);
   } else if (/^\/students\/[^/]+\/profile/.test(path) || path === '/admin/homework/model') {
     remember(state, config);
+  } else if (path === '/recordings/transcript-source') {
+    state.journal = state.journal.filter((item) => item.url !== config.url);
+    remember(state, config);
   } else if (path === '/assignment-sessions/confirm-student') {
     const { id } = response.data as { id: string };
     if (typeof body.lessonId === 'string') state.assignmentLessons[id] = body.lessonId;
@@ -233,12 +239,25 @@ async function readOverview(
   ).data as Record<string, unknown>;
   const studentId = decodeURIComponent(encodedId);
   const state = loadOffline();
+  const recent = activity(state, studentId, new URLSearchParams()).items.map((item) => ({
+    type: item.type,
+    studentId,
+    status: 'recorded',
+    createdAt: item.occurredAt,
+    displayName: item.subject,
+  }));
   return {
     profile: learning.profile,
     revisions: learning.revisions,
     memory: learning.memory,
     pendingCandidates: { items: [], total: 0, limit: 200, offset: 0, order: 'desc' },
-    recentTimeline: { items: [], total: 0, limit: 10, offset: 0, order: 'desc' },
+    recentTimeline: {
+      items: recent.slice(0, 10),
+      total: recent.length,
+      limit: 10,
+      offset: 0,
+      order: 'desc',
+    },
     scheduleBilling: scheduleBilling(state, studentId),
   };
 }

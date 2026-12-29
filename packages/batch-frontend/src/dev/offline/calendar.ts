@@ -168,12 +168,12 @@ function perform(state: OfflineState, operation: OfflineOperation) {
     addEffect(
       state,
       'google',
-      `Google event created: ${work.request.title}`,
+      `Event created: ${work.request.title}`,
       first
         ? `${when(state, first)}${starts.length > 1 ? ` and ${starts.length - 1} more, weekly` : ''}`
         : 'No date in this range',
     );
-    if (work.guest) addEffect(state, 'email', `Google invitation to ${work.guest}`);
+    if (work.guest) addEffect(state, 'email', `Google Calendar invitation to ${work.guest}`);
     if (first && state.requests.some((request) => request.operationId === operation.id))
       notifyLearner(state, operation.studentId!, `lesson booked for ${when(state, first)}`);
     return;
@@ -187,12 +187,7 @@ function perform(state: OfflineState, operation: OfflineOperation) {
       event.cancelled = true;
       lesson.status = 'canceled';
       lesson.consumesCredit = false;
-      addEffect(
-        state,
-        'google',
-        `Google event canceled: ${event.title}`,
-        when(state, event.startsAt),
-      );
+      addEffect(state, 'google', `Event canceled: ${event.title}`, when(state, event.startsAt));
       notifyLearner(state, lesson.studentId, `lesson canceled, ${when(state, lesson.startsAt)}`);
       return;
     }
@@ -202,7 +197,7 @@ function perform(state: OfflineState, operation: OfflineOperation) {
     addEffect(
       state,
       'google',
-      `Google event moved: ${event.title}`,
+      `Event moved: ${event.title}`,
       `${when(state, before)} → ${when(state, work.startsAt)}`,
     );
     notifyLearner(state, lesson.studentId, `lesson moved to ${when(state, work.startsAt)}`);

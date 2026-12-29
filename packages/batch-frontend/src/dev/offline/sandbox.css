@@ -27,6 +27,9 @@
   font: inherit;
   cursor: pointer;
 }
+.offline-panel select {
+  appearance: auto;
+}
 .offline-panel button:hover,
 .offline-page button:hover {
   background: #f1f5f7;
@@ -42,21 +45,28 @@
   cursor: default;
 }
 .offline-panel .offline-toggle {
-  display: flex;
-  gap: 6px;
-  align-items: center;
+  /* Small enough to stay in the page margin, clear of the controls at the end of a row. */
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
   margin-left: auto;
+  padding: 0;
+  border-radius: 50%;
   border-color: #d9b84a;
   background: #fff3c9;
   box-shadow: 0 2px 8px rgb(38 55 68 / 18%);
 }
 .offline-notice {
-  max-width: 320px;
+  max-width: 260px;
   margin: 0 0 8px;
   padding: 8px 12px;
   border-radius: 8px;
   color: #fff;
-  background: #263744;
+  background: rgb(38 55 68 / 88%);
+  font-size: 13px;
+  /* It lies over the screen, so clicks go through to whatever is under it. */
+  pointer-events: none;
 }
 .offline-sheet {
   width: 360px;
@@ -156,12 +166,19 @@
     sans-serif;
   letter-spacing: 0;
 }
+.offline-page p {
+  margin: 0 0 12px;
+}
+.offline-page > ul:not(.offline-events) {
+  margin: 0 0 20px;
+  padding-left: 20px;
+}
 .offline-list {
   display: grid;
   gap: 8px;
   margin-bottom: 16px;
 }
-.offline-list button {
+.offline-page .offline-list button {
   display: flex;
   gap: 8px;
   justify-content: space-between;

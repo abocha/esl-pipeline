@@ -311,6 +311,12 @@ function updateLesson(
   if (body.skipHomeworkFollowup) hideFollowup(state, lesson);
   return ok(scheduleBilling(state, lesson.studentId));
 }
+/** As in the backend, opening homework for an ended lesson completes and charges it. */
+export function completeForHomework(state: OfflineState, lessonId: string | null) {
+  const lesson = state.lessons.find((item) => item.id === lessonId);
+  if (lesson?.status === 'scheduled' && lessonEnds(lesson) <= Date.now())
+    updateLesson(state, lesson, { status: 'completed' });
+}
 function hideFollowup(state: OfflineState, lesson: OfflineLesson) {
   lesson.followupHidden = true;
   state.latestHidden = {
@@ -513,7 +519,7 @@ function businessStats(state: OfflineState, query: URLSearchParams): BusinessSta
   };
 }
 
-function activity(state: OfflineState, studentId: string, query: URLSearchParams) {
+export function activity(state: OfflineState, studentId: string, query: URLSearchParams) {
   const { timezone } = state.settings;
   const owner = `/students/${encodeURIComponent(studentId)}`;
   const time = new Intl.DateTimeFormat('en-GB', {
@@ -677,9 +683,14 @@ function calendarRoute(
     const waiting = calendar.operations.some((item) =>
       ['pending', 'running', 'retry_wait'].includes(item.state),
     );
-    const review = calendar.operations.some(
-      (item) => item.state === 'needs_review' && item.kind !== 'setup',
-    );
+    // As in the backend, a refused cancellation stops counting once its lesson is no longer ahead.
+    const relevant = calendar.operations.filter((item) => {
+      if (item.work.type !== 'cancel' || item.state !== 'needs_review') return true;
+      const { lessonId } = item.work;
+      const lesson = state.lessons.find((row) => row.id === lessonId);
+      return lesson?.status === 'scheduled' && Date.parse(lesson.startsAt) > Date.now();
+    });
+    const review = relevant.some((item) => item.state === 'needs_review' && item.kind !== 'setup');
     return ok({
       state: !connected
         ? 'disconnected'
@@ -694,7 +705,7 @@ function calendarRoute(
       lastSyncedAt: calendar.lastSyncedAt,
       lastAppliedAt: calendar.lastAppliedAt,
       errorCode: null,
-      operations: calendar.operations.slice(0, 20).map((item) => ({
+      operations: relevant.slice(0, 20).map((item) => ({
         ...operationDto(item),
         ...(item.work.type === 'cancel' || item.work.type === 'move'
           ? { lessonId: item.work.lessonId }
@@ -730,7 +741,7 @@ function calendarRoute(
   if (method === 'post' && action === 'connect')
     return ok({
       authorizationUrl: `/sandbox/google-consent?returnTo=${encodeURIComponent(
-        window.location.pathname + window.location.search + '#teaching-calendar',
+        `${window.location.pathname}${window.location.search}#teaching-calendar`,
       )}`,
     });
   if (method === 'post' && action === 'disconnect') {
@@ -977,6 +988,13 @@ export async function answerTutor(
   if (method === 'post' && cancel) {
     const lesson = state.lessons.find((item) => item.id === cancel[2]);
     if (!lesson || lesson.status !== 'scheduled') return refuse(409, 'lesson_changed', 'Changed.');
+    for (const item of state.calendar.operations)
+      if (
+        item.state === 'needs_review' &&
+        item.work.type === 'cancel' &&
+        item.work.lessonId === lesson.id
+      )
+        item.state = 'superseded';
     return ok({
       ...operationDto(
         queueOperation(

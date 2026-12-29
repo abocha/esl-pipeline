@@ -1,0 +1,358 @@
+import type { AxiosAdapter, AxiosResponse, InternalAxiosRequestConfig } from 'axios';
+
+import type {
+  AssignmentConfirmedSnapshot,
+  AssignmentSessionDto,
+  ConfirmAssignmentSessionStepRequest,
+} from '@esl-pipeline/contracts';
+
+import { studentName } from './calendar';
+import { loadOffline, type OfflineState, withOffline, worksheetUrl } from './state';
+import { completeForHomework } from './tutor-api';
+
+/**
+ * Keeps homework that starts from a lesson usable to the end, on top of the older adapter.
+ *
+ * The older adapter is always asked first. Only a request it does not implement is answered here,
+ * so a fuller assignment flow added there takes over without changing this file.
+ */
+export function bridgeAssignments(base: AxiosAdapter): AxiosAdapter {
+  const ask = (config: InternalAxiosRequestConfig, method: string, url: string, data?: unknown) =>
+    base({ ...config, method, url, params: {}, data: data ? JSON.stringify(data) : undefined });
+
+  return async (config) => {
+    const method = (config.method ?? 'get').toLowerCase();
+    const path = new URL(config.url ?? '/', 'http://sandbox.local').pathname.replace(/^\/api/, '');
+    const [, id, action = ''] = /^\/assignment-sessions\/([^/]+)(\/[^/]+)?$/.exec(path) ?? [];
+    const body = readBody(config);
+
+    if (id && loadOffline().assignments[id]?.adopted)
+      return (await session(config, method, id, action, body)) ?? base(config);
+    try {
+      const response = await base(config);
+      if (path === '/user/jobs' && method === 'get') return jobList(config, response);
+      if (path === '/user/assignment-sessions' && method === 'get') return sessionList(response);
+      if (path === '/assignment-sessions/confirm-student') return start(config, response);
+      const seen = path.startsWith('/assignment-sessions/') && readSession(response.data);
+      if (seen)
+        await withOffline((state) => {
+          state.assignments[seen.id] = { adopted: false, session: seen };
+        });
+      return response;
+    } catch (error) {
+      if (!isMissing(error)) throw error;
+      const answer = id
+        ? await session(config, method, id, action, body)
+        : ((await recording(config, method, path)) ?? (await job(config, method, path)));
+      if (!answer) throw error;
+      return answer;
+    }
+  };
+
+  /**
+   * The older adapter's session for an existing learner is a fixed sample that it cannot read back.
+   * Such a session is kept here from its start; one that the adapter can read back stays with it.
+   */
+  async function start(config: InternalAxiosRequestConfig, response: AxiosResponse) {
+    const created = response.data as AssignmentSessionDto;
+    const kept = await ask(config, 'get', `/assignment-sessions/${created.id}`).catch(() => null);
+    const session = await withOffline((state) => {
+      completeForHomework(state, created.lessonId);
+      const open =
+        created.lessonId &&
+        Object.values(state.assignments).find(
+          (item) =>
+            item.adopted && isOpen(item.session) && item.session.lessonId === created.lessonId,
+        );
+      if (open) return open.session;
+      const now = new Date().toISOString();
+      const next = kept
+        ? created
+        : { ...created, id: `session-${crypto.randomUUID()}`, createdAt: now, updatedAt: now };
+      state.assignments[next.id] = { adopted: !kept, session: next };
+      if (!kept) markLesson(state, next);
+      return next;
+    });
+    return { ...response, data: structuredClone(session) };
+  }
+
+  function sessionList(response: AxiosResponse) {
+    const open = Object.values(loadOffline().assignments)
+      .filter((item) => item.adopted && isOpen(item.session))
+      .map((item) => item.session)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    const sessions = [...open, ...(response.data.sessions as AssignmentSessionDto[])];
+    return { ...response, data: { ...response.data, sessions, total: sessions.length } };
+  }
+
+  async function session(
+    config: InternalAxiosRequestConfig,
+    method: string,
+    id: string,
+    action: string,
+    body: Record<string, unknown>,
+  ): Promise<AxiosResponse | null> {
+    const known = loadOffline().assignments[id];
+    if (!known) return null;
+    if (action === '/learner-context') {
+      const response = await ask(
+        config,
+        'get',
+        '/assignment-sessions/session-sandbox/learner-context',
+      );
+      const { studentId, recordingId, transcriptId, confirmed } = known.session;
+      Object.assign(response.data, {
+        assignmentSessionId: id,
+        studentId,
+        source: { recordingId, transcriptId, transcriptHash: confirmed.source?.transcriptHash },
+      });
+      return response;
+    }
+    const next = method === 'get' ? known.session : advance(known.session, action, body);
+    if (!next) return null;
+    let share: AxiosResponse | null = null;
+    if (action === '/share') {
+      share = await ask(config, 'post', '/assignment-sessions/session-sandbox/share', body);
+      next.shareJobId = `job-${crypto.randomUUID()}`;
+    }
+    const lessons = await withOffline((state) => {
+      state.assignments[id] = { adopted: known.adopted || method !== 'get', session: next };
+      markLesson(state, next);
+      return state.lessons;
+    });
+    const data =
+      action === '/source-attachment'
+        ? { outcome: 'source_attached', session: next }
+        : action === '/confirm'
+          ? { session: next, invalidated: [] }
+          : action === '/share'
+            ? {
+                session: next,
+                job: {
+                  ...share!.data.job,
+                  jobId: next.shareJobId,
+                  studentId: next.studentId,
+                  studentName: studentName(loadOffline(), next.studentId),
+                  lessonId: next.lessonId,
+                  ...(lessons.some((item) => item.id === next.lessonId)
+                    ? { htmlUrl: worksheetUrl(next.lessonId!) }
+                    : {}),
+                },
+              }
+            : action === '' || action === '/recovery'
+              ? next
+              : { session: next };
+    return { data: structuredClone(data), status: 200, statusText: '', headers: {}, config };
+  }
+
+  /** A pasted transcript has no prompt or edit route of its own in the older adapter. */
+  async function recording(config: InternalAxiosRequestConfig, method: string, path: string) {
+    const own = '/recordings/recording-manual-sandbox';
+    if (method === 'post' && path === `${own}/prompt-package`) {
+      const response = await ask(config, 'post', '/recordings/recording-sandbox/prompt-package');
+      const ids = {
+        recordingId: 'recording-manual-sandbox',
+        transcriptId: 'transcript-manual-sandbox',
+      };
+      return { ...response, data: { ...response.data, ...ids } };
+    }
+    if (method === 'put' && path === `${own}/transcript`) {
+      const { studentId, displayName } = (await ask(config, 'get', own)).data;
+      const text = typeof config.data === 'string' ? readText(config.data) : '';
+      await ask(config, 'post', '/recordings/transcript-source', { studentId, displayName, text });
+      const response = await ask(config, 'get', `${own}/transcript`);
+      return { ...response, data: { ...response.data, workingVersion: 2 } };
+    }
+    return null;
+  }
+
+  async function job(config: InternalAxiosRequestConfig, method: string, path: string) {
+    const [, jobId, rest = ''] = /^\/jobs\/([^/]+)(\/provenance)?$/.exec(path) ?? [];
+    const state = loadOffline();
+    const lesson = jobId && state.lessons.find((item) => item.homework.jobId === jobId);
+    if (method !== 'get' || !lesson) return null;
+    const response = await ask(config, 'get', `/jobs/job-sandbox${rest}`);
+    return rest ? response : { ...response, data: jobOf(state, lesson, response.data) };
+  }
+
+  /** The published list shows this business's lessons instead of one fixed sample row. */
+  async function jobList(config: InternalAxiosRequestConfig, response: AxiosResponse) {
+    const state = loadOffline();
+    const query = new URL(config.url ?? '/', 'http://sandbox.local').searchParams;
+    for (const [key, value] of Object.entries(config.params ?? {}))
+      if (value !== undefined && value !== null) query.set(key, String(value));
+    const sample = (await ask(config, 'get', '/jobs/job-sandbox')).data;
+    const jobs = [
+      ...(response.data.jobs as { jobId: string }[]).filter((item) => item.jobId !== 'job-sandbox'),
+      ...state.lessons
+        .filter((item) => item.homework.jobId && item.homework.htmlUrl)
+        .sort((a, b) => (b.homework.updatedAt ?? '').localeCompare(a.homework.updatedAt ?? ''))
+        .map((lesson) => jobOf(state, lesson, sample)),
+    ].filter(
+      (item) =>
+        !query.get('studentId') ||
+        (item as { studentId?: string }).studentId === query.get('studentId'),
+    );
+    const offset = Number(query.get('offset') ?? 0);
+    const limit = Number(query.get('limit') ?? 20);
+    return {
+      ...response,
+      data: { jobs: jobs.slice(offset, offset + limit), total: jobs.length, limit, offset },
+    };
+  }
+}
+
+function jobOf(state: OfflineState, lesson: OfflineState['lessons'][number], sample: object) {
+  const at = lesson.homework.updatedAt ?? lesson.updatedAt;
+  return {
+    ...sample,
+    jobId: lesson.homework.jobId!,
+    lessonId: lesson.id,
+    studentId: lesson.studentId,
+    studentName: studentName(state, lesson.studentId),
+    htmlUrl: lesson.homework.htmlUrl,
+    createdAt: at,
+    updatedAt: at,
+    startedAt: at,
+    finishedAt: at,
+  };
+}
+
+/** The session after one of the backend's own transitions, or null for one unknown here. */
+function advance(
+  session: AssignmentSessionDto,
+  action: string,
+  body: Record<string, unknown>,
+): AssignmentSessionDto | null {
+  const next: AssignmentSessionDto = {
+    ...session,
+    revision: session.revision + 1,
+    updatedAt: new Date().toISOString(),
+  };
+  if (action === '/recovery') return Object.assign(next, body.patch);
+  if (action === '/source-attachment')
+    return Object.assign(next, { recordingId: body.recordingId, transcriptId: body.transcriptId });
+  if (action === '/confirm')
+    return confirm(next, body as unknown as ConfirmAssignmentSessionStepRequest);
+  if (action === '/finish-transcript') {
+    const completedAt = next.updatedAt;
+    return {
+      ...next,
+      homeworkIntent: 'none',
+      transcriptCompletedAt: completedAt,
+      completionKind: 'transcript_only',
+      transcriptCompletionHistory: [
+        ...(session.transcriptCompletionHistory ?? []),
+        {
+          completedAt,
+          expectedRevision: session.revision,
+          resultingRevision: next.revision,
+          studentId: session.studentId,
+          source: sourceOf(body),
+        },
+      ],
+      confirmed: { ...session.confirmed, source: sourceOf(body) },
+      confirmedStep: 'source',
+    };
+  }
+  if (action === '/start-homework')
+    return { ...next, homeworkIntent: 'create', transcriptCompletedAt: null, completionKind: null };
+  if (action === '/share') return { ...next, confirmedStep: 'share', completionKind: 'homework' };
+  return null;
+}
+
+function sourceOf(
+  body: Record<string, unknown>,
+): NonNullable<AssignmentConfirmedSnapshot['source']> {
+  return {
+    lessonId: (body.lessonId as string | null) ?? null,
+    recordingId: String(body.recordingId),
+    transcriptId: String(body.transcriptId),
+    transcriptWorkingVersion: Number(body.transcriptWorkingVersion),
+    transcriptStorageUri: 'memory://sandbox/lesson-transcript.txt',
+    transcriptHash: 'd'.repeat(64),
+  };
+}
+
+function confirm(
+  next: AssignmentSessionDto,
+  body: ConfirmAssignmentSessionStepRequest,
+): AssignmentSessionDto {
+  next.confirmedStep = body.step;
+  if (body.step === 'source') {
+    const source = sourceOf(body as unknown as Record<string, unknown>);
+    next.confirmed = { ...next.confirmed, source, context: null, create: null };
+  } else if (body.step === 'context') {
+    const { teacherNotes, material, profileRevisionId, profileRevisionHash } = body;
+    Object.assign(next, {
+      teacherNotes,
+      material,
+      selectedProfileRevisionId: profileRevisionId,
+      selectedProfileRevisionHash: profileRevisionHash,
+    });
+    next.confirmed = {
+      ...next.confirmed,
+      context: { teacherNotes, material, profileRevisionId, profileRevisionHash },
+      create: null,
+    } as AssignmentConfirmedSnapshot;
+  } else {
+    const { promptPackageId, draftId, draftWorkingVersion } = body;
+    Object.assign(next, { promptPackageId, draftId });
+    next.confirmed = {
+      ...next.confirmed,
+      create: {
+        promptPackageId,
+        draftId,
+        draftWorkingVersion,
+        draftStorageUri: 'memory://sandbox/lesson-draft.json',
+        draftHash: 'b'.repeat(64),
+      },
+    };
+  }
+  return next;
+}
+
+/** Shows the unfinished homework on its lesson, so Schedule and Your day offer to resume it. */
+function markLesson(state: OfflineState, session: AssignmentSessionDto) {
+  const lesson = state.lessons.find((item) => item.id === session.lessonId);
+  if (!lesson || lesson.homework.htmlUrl || session.confirmedStep === 'share') return;
+  const finished = session.completionKind === 'transcript_only';
+  Object.assign(lesson.homework, {
+    status: finished
+      ? 'not_planned'
+      : session.draftId
+        ? 'draft_in_progress'
+        : 'session_in_progress',
+    assignmentSessionId: session.id,
+    transcriptResultSessionId: finished ? session.id : null,
+    updatedAt: session.updatedAt,
+  });
+}
+
+const isOpen = (session: AssignmentSessionDto) =>
+  session.confirmedStep !== 'share' && !session.completionKind;
+
+function readBody(config: InternalAxiosRequestConfig): Record<string, unknown> {
+  if (typeof config.data !== 'string') return (config.data as Record<string, unknown>) ?? {};
+  try {
+    return JSON.parse(config.data);
+  } catch {
+    return {};
+  }
+}
+function readText(data: string): string {
+  try {
+    const body = JSON.parse(data);
+    return typeof body === 'string' ? body : (body.text ?? data);
+  } catch {
+    return data;
+  }
+}
+function readSession(data: unknown): AssignmentSessionDto | null {
+  const body = data as { session?: AssignmentSessionDto; confirmed?: unknown } | null;
+  return body?.session ?? (body?.confirmed ? (body as AssignmentSessionDto) : null);
+}
+function isMissing(error: unknown): boolean {
+  const data = (error as { response?: { data?: { error?: string } } }).response?.data;
+  return data?.error === 'sandbox_endpoint_not_implemented';
+}

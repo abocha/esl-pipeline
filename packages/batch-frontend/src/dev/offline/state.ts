@@ -1,4 +1,5 @@
 import type {
+  AssignmentSessionDto,
   AssignmentV1,
   BusinessSettingsDto,
   CalendarOperationDto,
@@ -18,6 +19,7 @@ import { dateInputInTimezone } from '../../utils/scheduling-time';
  * It lives in this browser's localStorage and is read again for every request, so a reload, a new
  * tab or the other role always sees the same facts. Nothing here reaches a server.
  */
+/** Raise the version when `OfflineState` changes shape, so old browsers start from a fresh seed. */
 export const OFFLINE_STORAGE_KEY = 'esl-offline-sandbox:v1';
 export const OFFLINE_WORKSPACE_ID = '0ff11e00-0000-4000-8000-000000000001';
 export const LESSON_CALENDAR_ID = 'offline-lessons';
@@ -147,6 +149,8 @@ export type OfflineState = {
   journal: { method: string; url: string; data: string | null }[];
   /** Which lesson an assignment session was opened for, so Share can publish to that lesson. */
   assignmentLessons: Record<string, string>;
+  /** Homework sessions as last seen. An adopted one is kept here instead of in the older adapter. */
+  assignments: Record<string, { adopted: boolean; session: AssignmentSessionDto }>;
 };
 
 export const emptyHomework: StudentLessonHomeworkDto = {
@@ -173,7 +177,7 @@ export function zonedInstant(date: string, time: string, timezone: string): numb
     timeStyle: 'medium',
   });
   const offsetAt = (instant: number) =>
-    Date.parse(wall.format(instant).replace(' ', 'T') + 'Z') - instant;
+    Date.parse(`${wall.format(instant).replace(' ', 'T')}Z`) - instant;
   const first = wanted - offsetAt(wanted);
   return wanted - offsetAt(first);
 }
@@ -280,6 +284,7 @@ function seedState(seed: OfflineSeed): OfflineState {
     effects: [],
     journal: [],
     assignmentLessons: {},
+    assignments: {},
   };
   if (seed === 'new') return state;
 
@@ -351,7 +356,7 @@ function seedState(seed: OfflineSeed): OfflineState {
     lesson.homework = {
       ...emptyHomework,
       status: 'published',
-      jobId: 'job-sandbox',
+      jobId: `job-${lesson.id}`,
       htmlUrl: worksheetUrl(lesson.id),
       updatedAt: lesson.startsAt,
     };

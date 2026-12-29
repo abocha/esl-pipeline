@@ -47,7 +47,7 @@ export function SandboxPanel() {
   const [seen, setSeen] = useState(latest?.id);
   if (latest && latest.id !== seen) {
     setSeen(latest.id);
-    setNotice(latest.summary);
+    setNotice(`${channels[latest.channel]}: ${latest.summary}`);
   }
   useEffect(() => {
     if (!notice) return;
@@ -230,9 +230,14 @@ export function SandboxPanel() {
               {notice}
             </p>
           )}
-          <button type="button" className="offline-toggle" onClick={() => setOpen(true)}>
-            <FlaskConical size={16} aria-hidden="true" />
-            Sandbox
+          <button
+            type="button"
+            className="offline-toggle"
+            aria-label="Sandbox"
+            title="Sandbox: role, time, problems, reset"
+            onClick={() => setOpen(true)}
+          >
+            <FlaskConical size={20} aria-hidden="true" />
           </button>
         </>
       )}

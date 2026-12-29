@@ -101,6 +101,50 @@ describe('offline sandbox', () => {
     expect(lesson.status).toBe('scheduled');
   });
 
+  it('takes homework from an ended lesson to the learner, across a reload', async () => {
+    const lessonId = loadOffline().lessons.find((item) => item.studentId === 'student-cora')!.id;
+    await withOffline((state) => {
+      const lesson = state.lessons.find((item) => item.id === lessonId)!;
+      Object.assign(lesson, { studentId: 'student-alex', startsAt: '2026-12-29T01:00:00.000Z' });
+    });
+    const credits = () => loadOffline().credits.filter((item) => item.sourceLessonId === lessonId);
+    const start = { requestId: crypto.randomUUID(), studentId: 'student-alex', lessonId };
+    const { id } = await ask(openTutor(), 'post', '/assignment-sessions/confirm-student', start);
+    // Opening the lesson again resumes the same homework and must not charge twice.
+    const again = await ask(openTutor(), 'post', '/assignment-sessions/confirm-student', start);
+    expect(again.id).toBe(id);
+    expect(credits()).toHaveLength(1);
+
+    const tutor = openTutor();
+    const text = 'Tutor: On Friday. Alex: We will finish on Friday.';
+    const source = await ask(tutor, 'post', '/recordings/transcript-source', {
+      studentId: 'student-alex',
+      text,
+    });
+    await ask(tutor, 'post', `/assignment-sessions/${id}/source-attachment`, source);
+    const confirm = { step: 'source', lessonId, transcriptWorkingVersion: 1, ...source };
+    await ask(tutor, 'post', `/assignment-sessions/${id}/confirm`, confirm);
+
+    const reloaded = openTutor();
+    const session = await ask(reloaded, 'get', `/assignment-sessions/${id}`);
+    expect(session).toMatchObject({ lessonId, confirmedStep: 'source' });
+    expect((await ask(reloaded, 'get', `/recordings/${session.recordingId}/transcript`)).text).toBe(
+      text,
+    );
+    const prompt = await ask(
+      reloaded,
+      'post',
+      `/recordings/${session.recordingId}/prompt-package`,
+      {},
+    );
+    await ask(reloaded, 'post', '/generation/drafts', { promptPackageId: prompt.id });
+    const { job } = await ask(reloaded, 'post', `/assignment-sessions/${id}/share`, {});
+    expect(await ask(openTutor(), 'get', `/jobs/${job.jobId}`)).toMatchObject({ lessonId });
+
+    const { lessons } = (await learner('home')).data;
+    expect(lessons.find((item: { id: string }) => item.id === lessonId).homework).toHaveLength(1);
+  });
+
   it('restores an added learner and closes the portal when access is revoked', async () => {
     const student = await ask(openTutor(), 'post', '/students', { student: 'Daria' });
     const access = await ask(openTutor(), 'post', `/students/${student.id}/portal-access`, {
