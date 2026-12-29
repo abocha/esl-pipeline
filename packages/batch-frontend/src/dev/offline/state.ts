@@ -36,24 +36,27 @@ export const googleCalendars = [
   { id: GROUP_CALENDAR_ID, summary: 'Group lessons', connectionId: seedId(6, 2) },
   // Shared with the tutor to read, so it can block learner booking but never hold lessons.
   { id: PERSONAL_CALENDAR_ID, summary: 'Personal', connectionId: null },
-  // Listed only when the sandbox plays an account with many calendars.
-  ...[
-    'Family',
-    'Birthdays',
-    'Holidays in Thailand',
-    'Gym and swimming',
-    'Teacher training: autumn cohort, shared planning and observation calendar',
-    'Travel',
-    'Doctor and dentist',
-    'School term dates',
-    'Book club',
-    'Old lessons 2025',
-    'very.long.shared.calendar.address.without.spaces@group.calendar.example.test',
-  ].map((summary, index) => ({
-    id: `offline-extra-${index + 1}`,
-    summary,
-    connectionId: index % 2 ? seedId(6, index + 3) : null,
-  })),
+  // Listed only when the sandbox plays an account with many calendars. Written out, because a
+  // computed list would stay in the production bundle.
+  { id: 'offline-extra-1', summary: 'Family', connectionId: null },
+  { id: 'offline-extra-2', summary: 'Birthdays', connectionId: seedId(6, 4) },
+  { id: 'offline-extra-3', summary: 'Holidays in Thailand', connectionId: null },
+  { id: 'offline-extra-4', summary: 'Gym and swimming', connectionId: seedId(6, 6) },
+  {
+    id: 'offline-extra-5',
+    summary: 'Teacher training: autumn cohort, shared planning and observation calendar',
+    connectionId: null,
+  },
+  { id: 'offline-extra-6', summary: 'Travel', connectionId: seedId(6, 8) },
+  { id: 'offline-extra-7', summary: 'Doctor and dentist', connectionId: null },
+  { id: 'offline-extra-8', summary: 'School term dates', connectionId: seedId(6, 10) },
+  { id: 'offline-extra-9', summary: 'Book club', connectionId: null },
+  { id: 'offline-extra-10', summary: 'Old lessons 2025', connectionId: seedId(6, 12) },
+  {
+    id: 'offline-extra-11',
+    summary: 'very.long.shared.calendar.address.without.spaces@group.calendar.example.test',
+    connectionId: null,
+  },
 ];
 /** The calendars this pretend Google account shows: three unless the sandbox panel says otherwise. */
 export const listedCalendars = ({ faults }: OfflineState) =>
