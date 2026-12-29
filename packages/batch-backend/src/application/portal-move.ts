@@ -11,7 +11,11 @@ import type {
 } from '../infrastructure/google-calendar-client.js';
 import { assertCalendarStudent } from './calendar-scheduling.js';
 import { calendarEventTiming, projectCalendarObservation } from './calendar-sync.js';
-import { assertPortalDispatch, checkPortalDispatch } from './portal-booking.js';
+import {
+  assertPortalDispatch,
+  assertPortalLocalAdmission,
+  checkPortalDispatch,
+} from './portal-booking.js';
 import { enqueueBookingNotice } from './portal-notices.js';
 
 export async function processPortalMove(
@@ -51,10 +55,14 @@ export async function processPortalMove(
       throw new CalendarError('move_source_changed');
     const policy = await checkPortalDispatch(op, provider);
     await calendarTransaction(async (client) => {
-      await assertPortalDispatch(client, op, policy);
+      const portal = await assertPortalDispatch(client, op, policy);
       await assertWorkspaceCalendarRole(client, op.workspace_id, op.initiating_user_id!, true);
       await assertCalendarStudent(client, op.workspace_id, op.student_id!);
       await lockCalendarOperation(client, op);
+      if (portal)
+        await assertPortalLocalAdmission(client, op, portal, {
+          enforceDailyLimit: Boolean(op.write_attempted_at),
+        });
       const source = await client.query(
         `SELECT l.id FROM student_lessons l JOIN calendar_lesson_bindings b ON b.lesson_id=l.id
     WHERE l.id=$1 AND l.workspace_id=$2 AND l.student_id=$3 AND l.status='scheduled' AND l.starts_at=$4 AND l.starts_at>now()

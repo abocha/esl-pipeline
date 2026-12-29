@@ -66,7 +66,10 @@ export function registerCalendarSchedulingRoutes(
           if (error instanceof z.ZodError)
             return reply.code(400).send({ error: 'invalid_calendar_request' });
           if (error instanceof CalendarError || error instanceof CalendarConnectionError)
-            return reply.code(error.status).send({ error: error.code });
+            return reply.code(error.status).send({
+              error: error.code,
+              ...(error instanceof CalendarError ? error.details : undefined),
+            });
           if (error instanceof GoogleCalendarError)
             return reply.code(503).send({ error: error.code });
           // Provider/event payloads and contacts must never reach the ordinary error logger.

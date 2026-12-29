@@ -22,7 +22,10 @@ import {
   type Busy,
   calendarBusy,
   compiler,
+  expandPlannedCreateOccurrences,
   lessonSlots,
+  type PlannedCreateEvent,
+  type PlannedOccurrence,
   type Rules,
   ruleSchema,
   withinNotice,
@@ -119,6 +122,87 @@ async function ownLessons(db: PoolClient, c: Context) {
   ).rows;
 }
 
+const dayMs = 86_400_000;
+
+async function localBookings(
+  db: PoolClient,
+  workspaceId: string,
+  connectionId: string,
+  windowStartMs: number,
+  windowEndMs: number,
+  excludeLessonId?: string | null,
+  excludeOperationId?: string | null,
+): Promise<PlannedOccurrence[]> {
+  const windowStart = new Date(windowStartMs);
+  const windowEnd = new Date(windowEndMs);
+  // The caller holds the Calendar row lock when accepting or revalidating. Unconfirmed writes occupy the slot, too.
+  const direct = (
+    await db.query<{ starts_at: Date; duration_minutes: number }>(
+      `
+ SELECT l.starts_at,l.duration_minutes FROM student_lessons l
+  WHERE (l.workspace_id=$1 OR (l.workspace_id IS NULL AND $1='00000000-0000-4000-8000-000000000001'::uuid))
+   AND l.status IN ('scheduled','completed','no_show') AND l.schedule_hidden_at IS NULL
+   AND l.starts_at BETWEEN $5::timestamptz AND $6::timestamptz AND l.id IS DISTINCT FROM $3
+   AND (
+     $4::text IS NULL OR NOT EXISTS(
+       SELECT 1 FROM calendar_lesson_bindings lb
+       JOIN calendar_schedule_bindings sb ON sb.id=lb.schedule_binding_id
+       JOIN calendar_operations to_op ON to_op.id=sb.setup_operation_id
+       WHERE lb.lesson_id=l.id AND lb.connection_id=$2
+         AND COALESCE(to_op.request_payload->'approvedPortalOperations' ? $4::text, false)
+     )
+   )
+ UNION ALL
+ SELECT r.starts_at,r.duration_minutes FROM portal_booking_requests r
+  JOIN calendar_operations o ON o.id=r.operation_id
+  WHERE o.workspace_id=$1 AND o.connection_id=$2 AND o.id IS DISTINCT FROM $4 AND r.starts_at IS NOT NULL
+   AND r.starts_at BETWEEN $5::timestamptz AND $6::timestamptz
+   AND (o.state IN ('pending','running','retry_wait') OR (o.state='needs_review' AND o.write_attempted_at IS NOT NULL))`,
+      [
+        workspaceId,
+        connectionId,
+        excludeLessonId ?? null,
+        excludeOperationId ?? null,
+        windowStart,
+        windowEnd,
+      ],
+    )
+  ).rows;
+  const teacherCreates = (
+    await db.query<{ event: PlannedCreateEvent }>(
+      `
+ SELECT o.request_payload->'event' AS event
+ FROM calendar_operations o
+ WHERE o.workspace_id=$1 AND o.connection_id=$2 AND o.kind='create' AND o.id IS DISTINCT FROM $3
+   AND ($3::text IS NULL OR NOT COALESCE(o.request_payload->'approvedPortalOperations' ? $3::text, false))
+   AND NOT EXISTS(SELECT 1 FROM portal_booking_requests r WHERE r.operation_id=o.id)
+   AND o.request_payload#>>'{event,start,dateTime}' IS NOT NULL
+   AND (
+     o.state IN ('pending','running','retry_wait')
+     OR (o.state='needs_review' AND o.write_attempted_at IS NOT NULL)
+     OR (
+       o.state='succeeded'
+       AND EXISTS(
+         SELECT 1 FROM calendar_schedule_bindings b
+         WHERE b.setup_operation_id=o.id AND b.connection_id=o.connection_id
+           AND b.kind='series' AND b.projected_until IS NULL
+           AND b.next_projection_at<>'infinity'::timestamptz
+       )
+     )
+   )`,
+      [workspaceId, connectionId, excludeOperationId ?? null],
+    )
+  ).rows;
+  const items: PlannedOccurrence[] = direct.map((row) => ({
+    start: row.starts_at.getTime(),
+    end: row.starts_at.getTime() + row.duration_minutes * 60000,
+  }));
+  for (const row of teacherCreates) {
+    items.push(...expandPlannedCreateOccurrences(row.event, windowStartMs, windowEndMs));
+  }
+  return items;
+}
+
 async function available(
   db: PoolClient,
   c: Context,
@@ -127,41 +211,23 @@ async function available(
   source?: Lesson,
   ignore?: string,
 ) {
-  // The caller holds the Calendar row lock when accepting. Unconfirmed writes occupy the slot, too.
-  const local = (
-    await db.query<{ starts_at: Date; duration_minutes: number }>(
-      `
- SELECT starts_at,duration_minutes FROM student_lessons
-  WHERE (workspace_id=$1 OR (workspace_id IS NULL AND $1='00000000-0000-4000-8000-000000000001'::uuid))
-   AND status IN ('scheduled','completed','no_show') AND schedule_hidden_at IS NULL
-   AND starts_at BETWEEN now()-interval '2 days' AND now()+interval '62 days' AND id IS DISTINCT FROM $2
- UNION ALL
- SELECT r.starts_at,r.duration_minutes FROM portal_booking_requests r
-  JOIN calendar_operations o ON o.id=r.operation_id
-  WHERE o.workspace_id=$1 AND o.id IS DISTINCT FROM $3 AND r.starts_at IS NOT NULL
-   AND (o.state IN ('pending','running','retry_wait') OR (o.state='needs_review' AND o.write_attempted_at IS NOT NULL))
- UNION ALL
- SELECT (o.request_payload#>>'{event,start,dateTime}')::timestamptz,
-   (extract(epoch FROM ((o.request_payload#>>'{event,end,dateTime}')::timestamptz-
-                        (o.request_payload#>>'{event,start,dateTime}')::timestamptz))/60)::int
- FROM calendar_operations o WHERE o.workspace_id=$1 AND o.kind='create'
-   AND o.state IN ('pending','running','retry_wait') AND NOT EXISTS(SELECT 1 FROM portal_booking_requests r WHERE r.operation_id=o.id)
-   AND o.request_payload#>>'{event,start,dateTime}' IS NOT NULL`,
-      [c.e.workspace_id, source?.id ?? null, ignore ?? null],
-    )
-  ).rows;
+  const local = await localBookings(
+    db,
+    c.e.workspace_id,
+    c.connection,
+    now - 2 * dayMs,
+    now + (c.rules.horizon + 2) * dayMs,
+    source?.id ?? null,
+    ignore ?? null,
+  );
   const busy = external.filter((b) => !source || b.event !== source.provider_event_id);
-  for (const l of local)
-    busy.push({
-      start: l.starts_at.getTime(),
-      end: l.starts_at.getTime() + l.duration_minutes * 60000,
-    });
+  for (const l of local) busy.push(l);
   return lessonSlots(
     c.rules,
     c.timezone,
     now,
     busy,
-    local.map((l) => l.starts_at.getTime()),
+    local.filter((l) => !l.folded).map((l) => l.start),
     source?.duration_minutes,
   );
 }
@@ -318,6 +384,7 @@ export async function submitBooking(
               },
             ],
           },
+          { checkLearnerConflicts: false },
         );
         operationId = result.operations[0]!.id;
       } else if (action.action === 'cancel') {
@@ -382,7 +449,7 @@ export async function submitBooking(
 
 // The Calendar worker checks live conflicts once more immediately before writing. A lost response
 // is first reconciled against the provider identity, never treated as a second booking.
-type DispatchPolicy = Pick<
+export type DispatchPolicy = Pick<
   Settings,
   'version' | 'rules' | 'calendar_timezone' | 'conflict_calendar_ids' | 'conflict_connection_id'
 > & {
@@ -390,11 +457,30 @@ type DispatchPolicy = Pick<
   email: string;
   booking_enabled: boolean;
   revoked_at: Date | null;
+  lesson_id: string | null;
   starts_at: Date | null;
   duration_minutes: number;
   source: string | null;
   policy_version: string | null;
 };
+
+export function isPortalWriteOperation(op: Pick<CalendarOperation, 'kind' | 'idempotency_key'>) {
+  return op.kind === 'move_lesson' || op.idempotency_key.startsWith('portal:');
+}
+
+/** Acquire enrollment and policy share locks before lockCalendarConnection to keep global lock order. */
+export async function lockPortalRetryContext(db: PoolClient, op: CalendarOperation) {
+  await db.query(
+    `SELECT e.id,p.workspace_id
+     FROM portal_booking_requests r JOIN student_portal_enrollments e ON e.id=r.enrollment_id
+     LEFT JOIN portal_booking_rules p ON p.workspace_id=e.workspace_id
+     WHERE r.operation_id=$1 FOR SHARE OF e`,
+    [op.id],
+  );
+  await db.query('SELECT version FROM portal_booking_rules WHERE workspace_id=$1 FOR SHARE', [
+    op.workspace_id,
+  ]);
+}
 
 export async function assertPortalDispatch(
   db: PoolClient,
@@ -403,7 +489,7 @@ export async function assertPortalDispatch(
 ) {
   const data = (
     await db.query<DispatchPolicy>(
-      `SELECT e.student_id,e.email,e.booking_enabled,e.revoked_at,r.starts_at,r.duration_minutes,r.policy_version,
+      `SELECT e.student_id,e.email,e.booking_enabled,e.revoked_at,r.lesson_id,r.starts_at,r.duration_minutes,r.policy_version,
       p.rules,p.version,p.conflict_calendar_ids,p.conflict_connection_id,b.provider_event_id AS source,c.calendar_timezone
       FROM portal_booking_requests r JOIN student_portal_enrollments e ON e.id=r.enrollment_id
       JOIN workspace_calendar_connections c ON c.id=$2
@@ -414,8 +500,7 @@ export async function assertPortalDispatch(
     )
   ).rows[0];
   if (!data) {
-    if (op.kind === 'move_lesson' || op.idempotency_key.startsWith('portal:'))
-      throw new CalendarError('booking_access_changed');
+    if (isPortalWriteOperation(op)) throw new CalendarError('booking_access_changed');
     return null;
   }
   if (
@@ -444,8 +529,57 @@ export async function assertPortalDispatch(
   return data;
 }
 
+/** Revalidate local slot overlap, buffer and (on re-admission) daily cap under the held Calendar connection lock. */
+export async function assertPortalLocalAdmission(
+  db: PoolClient,
+  op: CalendarOperation,
+  data: DispatchPolicy,
+  options: { enforceDailyLimit?: boolean } = {},
+) {
+  if (!data.starts_at) return;
+  const start = data.starts_at.getTime();
+  if (start <= Date.now()) throw new CalendarError('slot_unavailable');
+  const rules = ruleSchema.parse(data.rules);
+  const timezone = await readWorkspaceTimezone(db, op.workspace_id);
+  const local = await localBookings(
+    db,
+    op.workspace_id,
+    op.connection_id,
+    start - 2 * dayMs,
+    start + 2 * dayMs,
+    data.lesson_id,
+    op.id,
+  );
+  const bufferMs = rules.buffer * 60000;
+  const end = start + data.duration_minutes * 60000;
+  if (local.some((b) => b.start < end + bufferMs && b.end > start - bufferMs))
+    throw new CalendarError('slot_unavailable');
+  if (options.enforceDailyLimit === false) return;
+  const clock = compiler(timezone);
+  const targetDate = clock.date(start);
+  let dayCount = 0;
+  for (const item of local) {
+    if (!item.folded && clock.date(item.start) === targetDate) dayCount++;
+  }
+  if (dayCount >= rules.limit) throw new CalendarError('slot_unavailable');
+}
+
 export async function checkPortalDispatch(op: CalendarOperation, provider: CalendarProvider) {
-  const data = await calendarTransaction((db) => assertPortalDispatch(db, op));
+  const { data, approvedEvents } = await calendarTransaction(async (db) => {
+    const policy = await assertPortalDispatch(db, op);
+    const approved = policy?.starts_at
+      ? (
+          await db.query<{ provider_event_id: string }>(
+            `SELECT provider_event_id FROM calendar_operations
+             WHERE workspace_id=$1 AND connection_id=$2 AND kind='create'
+               AND provider_event_id IS NOT NULL
+               AND COALESCE(request_payload->'approvedPortalOperations' ? $3::text, false)`,
+            [op.workspace_id, op.connection_id, op.id],
+          )
+        ).rows.map((row) => row.provider_event_id)
+      : [];
+    return { data: policy, approvedEvents: new Set(approved) };
+  });
   if (!data?.starts_at) return undefined;
   const start = data.starts_at.getTime();
   const rules = ruleSchema.parse(data.rules);
@@ -463,6 +597,8 @@ export async function checkPortalDispatch(op: CalendarOperation, provider: Calen
     busy.some(
       (b) =>
         !(data.source && b.event === data.source) &&
+        !(b.event && approvedEvents.has(b.event)) &&
+        !(b.recurringEventId && approvedEvents.has(b.recurringEventId)) &&
         b.start < start + (data.duration_minutes + rules.buffer) * 60000 &&
         b.end > start - rules.buffer * 60000,
     )

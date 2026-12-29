@@ -4,6 +4,7 @@ import { expect, it } from 'vitest';
 import {
   calendarBusy,
   defaultRules,
+  expandPlannedCreateOccurrences,
   lessonSlots,
   withinNotice,
 } from '../src/application/portal-availability.js';
@@ -128,5 +129,87 @@ it('treats an all-day event in the extra calendar’s timezone as busy, not as a
   );
   expect(busy).toEqual([
     { start: Date.parse('2030-01-07T05:00:00Z'), end: Date.parse('2030-01-08T05:00:00Z') },
+  ]);
+});
+
+it('expands planned one-off and weekly creates across UNTIL, DST transitions and folds', () => {
+  expect(
+    expandPlannedCreateOccurrences(
+      {
+        start: { dateTime: '2030-01-07T04:00:00.000Z', timeZone: 'Asia/Ho_Chi_Minh' },
+        end: { dateTime: '2030-01-07T05:00:00.000Z', timeZone: 'Asia/Ho_Chi_Minh' },
+      },
+      Date.parse('2030-01-06T00:00:00Z'),
+      Date.parse('2030-01-08T00:00:00Z'),
+    ),
+  ).toEqual([
+    { start: Date.parse('2030-01-07T04:00:00Z'), end: Date.parse('2030-01-07T05:00:00Z') },
+  ]);
+
+  // Weekly series covering T and T+7 with UNTIL before T+14.
+  expect(
+    expandPlannedCreateOccurrences(
+      {
+        start: { dateTime: '2030-01-07T04:00:00.000Z', timeZone: 'Asia/Ho_Chi_Minh' },
+        end: { dateTime: '2030-01-07T05:00:00.000Z', timeZone: 'Asia/Ho_Chi_Minh' },
+        recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=MO;UNTIL=20300114T165900Z'],
+      },
+      Date.parse('2030-01-06T00:00:00Z'),
+      Date.parse('2030-01-28T00:00:00Z'),
+    ),
+  ).toEqual([
+    { start: Date.parse('2030-01-07T04:00:00Z'), end: Date.parse('2030-01-07T05:00:00Z') },
+    { start: Date.parse('2030-01-14T04:00:00Z'), end: Date.parse('2030-01-14T05:00:00Z') },
+  ]);
+
+  // Spring-forward preserves local 09:00 wall time (14:00Z EST -> 13:00Z EDT).
+  expect(
+    expandPlannedCreateOccurrences(
+      {
+        start: { dateTime: '2026-03-02T14:00:00.000Z', timeZone: 'America/New_York' },
+        end: { dateTime: '2026-03-02T14:50:00.000Z', timeZone: 'America/New_York' },
+        recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=MO'],
+      },
+      Date.parse('2026-03-01T00:00:00Z'),
+      Date.parse('2026-03-15T00:00:00Z'),
+    ),
+  ).toEqual([
+    { start: Date.parse('2026-03-02T14:00:00Z'), end: Date.parse('2026-03-02T14:50:00Z') },
+    { start: Date.parse('2026-03-09T13:00:00Z'), end: Date.parse('2026-03-09T13:50:00Z') },
+  ]);
+
+  // Fall-back fold blocks both ambiguous instants while flagging the second so daily caps count once.
+  expect(
+    expandPlannedCreateOccurrences(
+      {
+        start: { dateTime: '2026-10-25T05:30:00.000Z', timeZone: 'America/New_York' },
+        end: { dateTime: '2026-10-25T06:20:00.000Z', timeZone: 'America/New_York' },
+        recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=SU'],
+      },
+      Date.parse('2026-10-31T00:00:00Z'),
+      Date.parse('2026-11-02T00:00:00Z'),
+    ),
+  ).toEqual([
+    { start: Date.parse('2026-11-01T05:30:00Z'), end: Date.parse('2026-11-01T06:20:00Z') },
+    {
+      start: Date.parse('2026-11-01T06:30:00Z'),
+      end: Date.parse('2026-11-01T07:20:00Z'),
+      folded: true,
+    },
+  ]);
+
+  // Fast-forwards past long-running DTSTART without hitting iteration guard.
+  expect(
+    expandPlannedCreateOccurrences(
+      {
+        start: { dateTime: '2020-01-06T04:00:00.000Z', timeZone: 'Asia/Ho_Chi_Minh' },
+        end: { dateTime: '2020-01-06T05:00:00.000Z', timeZone: 'Asia/Ho_Chi_Minh' },
+        recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=MO'],
+      },
+      Date.parse('2030-01-06T00:00:00Z'),
+      Date.parse('2030-01-14T00:00:00Z'),
+    ),
+  ).toEqual([
+    { start: Date.parse('2030-01-07T04:00:00Z'), end: Date.parse('2030-01-07T05:00:00Z') },
   ]);
 });
