@@ -50,6 +50,8 @@ export class GoogleCalendarError extends Error {
       | 'invalid_provider_response'
       | 'invalid_request',
     public retryable = false,
+    /** Google answered this write with HTTP 400: it validated the request and changed nothing. */
+    public writeRejected = false,
   ) {
     super(code);
   }
@@ -189,7 +191,11 @@ export class GoogleCalendarClient implements CalendarProvider {
                         : response.status >= 500
                           ? 'provider_unavailable'
                           : 'invalid_request';
-      throw new GoogleCalendarError(code, quotaLimited || response.status >= 500);
+      throw new GoogleCalendarError(
+        code,
+        quotaLimited || response.status >= 500,
+        body !== undefined && response.status === 400,
+      );
     }
     if (deleteVersion && !body) return;
     try {

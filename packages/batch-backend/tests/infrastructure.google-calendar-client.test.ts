@@ -29,6 +29,20 @@ beforeEach(() => {
 });
 
 describe('Google Calendar concrete adapter', () => {
+  it('marks only an HTTP 400 answer to a write as proof that nothing was written', async () => {
+    const failure = async (
+      status: number,
+      call: (client: GoogleCalendarClient) => Promise<unknown>,
+    ) =>
+      call(
+        new GoogleCalendarClient(vi.fn().mockResolvedValue(new Response('{}', { status }))),
+      ).catch((error: GoogleCalendarError) => error.writeRejected);
+    const insert = (client: GoogleCalendarClient) => client.insert('connection', '3', event, false);
+    expect(await failure(400, insert)).toBe(true);
+    expect(await failure(408, insert)).toBe(false);
+    expect(await failure(500, insert)).toBe(false);
+    expect(await failure(400, (client) => client.get('connection', '3', event.id))).toBe(false);
+  });
   it('conditionally deletes only the requested occurrence and asks Google to notify guests', async () => {
     const fetcher = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
     const client = new GoogleCalendarClient(fetcher);

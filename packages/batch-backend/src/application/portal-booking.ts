@@ -124,6 +124,19 @@ async function ownLessons(db: PoolClient, c: Context) {
 
 const dayMs = 86_400_000;
 
+// A lesson and its requested move share an identity: the same lesson.
+type LocalBooking = PlannedOccurrence & { lesson?: string | null };
+
+/** Daily cap input: one start per logical lesson per day. All occurrences still block their time. */
+function dailyLessonStarts(local: LocalBooking[], timezone: string) {
+  const clock = compiler(timezone);
+  const starts = new Map<string | LocalBooking, number>();
+  for (const item of local)
+    if (!item.folded)
+      starts.set(item.lesson ? `${item.lesson} ${clock.date(item.start)}` : item, item.start);
+  return [...starts.values()];
+}
+
 async function localBookings(
   db: PoolClient,
   workspaceId: string,
@@ -132,14 +145,14 @@ async function localBookings(
   windowEndMs: number,
   excludeLessonId?: string | null,
   excludeOperationId?: string | null,
-): Promise<PlannedOccurrence[]> {
+): Promise<LocalBooking[]> {
   const windowStart = new Date(windowStartMs);
   const windowEnd = new Date(windowEndMs);
   // The caller holds the Calendar row lock when accepting or revalidating. Unconfirmed writes occupy the slot, too.
   const direct = (
-    await db.query<{ starts_at: Date; duration_minutes: number }>(
+    await db.query<{ lesson: string | null; starts_at: Date; duration_minutes: number }>(
       `
- SELECT l.starts_at,l.duration_minutes FROM student_lessons l
+ SELECT l.id AS lesson,l.starts_at,l.duration_minutes FROM student_lessons l
   WHERE (l.workspace_id=$1 OR (l.workspace_id IS NULL AND $1='00000000-0000-4000-8000-000000000001'::uuid))
    AND l.status IN ('scheduled','completed','no_show') AND l.schedule_hidden_at IS NULL
    AND l.starts_at BETWEEN $5::timestamptz AND $6::timestamptz AND l.id IS DISTINCT FROM $3
@@ -153,7 +166,7 @@ async function localBookings(
      )
    )
  UNION ALL
- SELECT r.starts_at,r.duration_minutes FROM portal_booking_requests r
+ SELECT r.lesson_id,r.starts_at,r.duration_minutes FROM portal_booking_requests r
   JOIN calendar_operations o ON o.id=r.operation_id
   WHERE o.workspace_id=$1 AND o.connection_id=$2 AND o.id IS DISTINCT FROM $4 AND r.starts_at IS NOT NULL
    AND r.starts_at BETWEEN $5::timestamptz AND $6::timestamptz
@@ -193,7 +206,8 @@ async function localBookings(
       [workspaceId, connectionId, excludeOperationId ?? null],
     )
   ).rows;
-  const items: PlannedOccurrence[] = direct.map((row) => ({
+  const items: LocalBooking[] = direct.map((row) => ({
+    lesson: row.lesson,
     start: row.starts_at.getTime(),
     end: row.starts_at.getTime() + row.duration_minutes * 60000,
   }));
@@ -227,7 +241,7 @@ async function available(
     c.timezone,
     now,
     busy,
-    local.filter((l) => !l.folded).map((l) => l.start),
+    dailyLessonStarts(local, c.timezone),
     source?.duration_minutes,
   );
 }
@@ -557,10 +571,9 @@ export async function assertPortalLocalAdmission(
   if (options.enforceDailyLimit === false) return;
   const clock = compiler(timezone);
   const targetDate = clock.date(start);
-  let dayCount = 0;
-  for (const item of local) {
-    if (!item.folded && clock.date(item.start) === targetDate) dayCount++;
-  }
+  const dayCount = dailyLessonStarts(local, timezone).filter(
+    (other) => clock.date(other) === targetDate,
+  ).length;
   if (dayCount >= rules.limit) throw new CalendarError('slot_unavailable');
 }
 

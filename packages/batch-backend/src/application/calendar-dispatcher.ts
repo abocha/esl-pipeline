@@ -300,10 +300,15 @@ async function failCalendarOperation(op: CalendarOperation, error: unknown): Pro
     (error instanceof CalendarConnectionError && error.status === 503) ||
     code === 'calendar_internal_error' ||
     code === 'calendar_shutdown';
+  // `op` is the row as claimed. With no earlier attempt marked, a rejected write proves nothing ever
+  // landed, so clear the mark and release the time. An earlier attempt may still have landed.
+  const nothingWritten =
+    error instanceof GoogleCalendarError && error.writeRejected && !op.write_attempted_at;
   await calendarTransaction(async (client) => {
     // Failure recording cannot revive stale generations or a worker whose lease was superseded.
     await client.query(
-      `UPDATE calendar_operations SET state=$3,error_code=$4,due_at=now()+($5*interval '1 second'),lease_token=NULL,lease_expires_at=NULL,updated_at=now()
+      `UPDATE calendar_operations SET state=$3,error_code=$4,due_at=now()+($5*interval '1 second'),lease_token=NULL,lease_expires_at=NULL,updated_at=now(),
+        write_attempted_at=CASE WHEN $6 THEN NULL ELSE write_attempted_at END
       WHERE id=$1 AND lease_token=$2 AND state='running'`,
       [
         op.id,
@@ -311,6 +316,7 @@ async function failCalendarOperation(op: CalendarOperation, error: unknown): Pro
         retry ? 'retry_wait' : 'needs_review',
         code,
         Math.min(3600, 15 * 2 ** Math.min(op.attempts, 8)) + Math.floor(Math.random() * 10),
+        nothingWritten,
       ],
     );
     if (
