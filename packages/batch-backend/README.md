@@ -1264,8 +1264,7 @@ denser, potentially overlapping 30-minute candidate starts in `slots`. Already-a
 needs-review bookings on older off-grid times (such as `17:10`) continue to replay idempotently,
 reconcile, and dispatch through the worker using the shared overlap-plus-buffer check without
 re-validating the new `:00`/`:30` grid. The frontend offline sandbox mirror (`freeSlots` in
-`packages/batch-frontend/src/dev/offline/calendar.ts`) still steps by `duration + gap` and can be
-aligned in the frontend UX follow-up.
+`packages/batch-frontend/src/dev/offline/calendar.ts`) uses the same half-hour candidate grid.
 
 The portal reads timetable, lesson history, linked worksheets and billing in one session-scoped
 query. The lesson route loads only verified confirmed transcript text and rechecks authorization
