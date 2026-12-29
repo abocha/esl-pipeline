@@ -397,6 +397,8 @@ export const MinimalAssignment: React.FC = () => {
   const [promptOptions, setPromptOptions] = useState<PromptOptionsResponse | null>(null);
   const [operatorSelectedTemplateId, setOperatorSelectedTemplateId] = useState('');
   const [linkedLessonId, setLinkedLessonId] = useState(scheduleFollowupContext.lessonId);
+  // Looking at the Student step of a lesson link. The lesson stays linked and nothing starts.
+  const [reviewingLessonStudent, setReviewingLessonStudent] = useState(false);
   const [scheduleSurface, setScheduleSurface] = useState<StudentScheduleBillingSurface | null>(
     null,
   );
@@ -3374,21 +3376,27 @@ export const MinimalAssignment: React.FC = () => {
     transcriptRecoveryConflict,
   ]);
   useAssignmentNavigationGuard(flushAssignmentRecoveryForNavigation);
-  const chooseAnotherStudent = async () => {
+  /** Lets go of the linked lesson, which belongs to its own student only. */
+  const leaveLesson = async (view: 'new' | 'choice', nextStudentId = '') => {
     if (startingAssignmentRef.current || !(await flushAssignmentRecoveryForNavigation())) return;
     // An unsettled start may have saved work that the loaded list does not show yet.
     if (studentConfirmationRequestRef.current) void resumeLoadResumeJobs();
     resetForNewAssignment('');
-    replaceEntryContext();
+    replaceEntryContext(nextStudentId);
+    if (nextStudentId) handleStudentSelectionChange(nextStudentId);
+    setReviewingLessonStudent(false);
     setAssignmentSaveState('idle');
     setAssignmentRecoveryError(null);
-    setEntryView('new');
+    setEntryView(view);
+  };
+  const reviewLessonStudent = () => {
+    if (!startingAssignmentRef.current) setReviewingLessonStudent(true);
   };
   const leaveLessonEntry = () => {
     if (startingAssignmentRef.current) return;
     // Back to where the lesson was opened. Only a directly opened link has nowhere to return to.
     if (window.history.state?.idx > 0) window.history.back();
-    else void chooseAnotherStudent();
+    else reviewLessonStudent();
   };
 
   useEffect(() => {
@@ -3690,7 +3698,7 @@ export const MinimalAssignment: React.FC = () => {
   const advancedStage = workflowStages[5] ?? reviewStage;
 
   // A lesson already answers the Student step, so its link opens at the lesson source.
-  const startsFromLesson =
+  const opensFromLesson =
     activeStep === 'student' &&
     entryView === 'new' &&
     scheduleFollowupContext.hasLesson &&
@@ -3698,10 +3706,14 @@ export const MinimalAssignment: React.FC = () => {
     (lessonAlreadyActive?.during === 'start' ||
       linkedLesson?.homework.status === 'not_started' ||
       Boolean(studentConfirmationRequestRef.current));
+  const showsLessonStudent = opensFromLesson && reviewingLessonStudent;
+  const startsFromLesson = opensFromLesson && !reviewingLessonStudent;
 
   // The lesson has no source to choose until its unfinished assignment is opened or finished.
   const startBlockedByActive =
-    lessonAlreadyActive?.during === 'start' && scheduleFollowupContext.hasLesson;
+    lessonAlreadyActive?.during === 'start' &&
+    scheduleFollowupContext.hasLesson &&
+    !showsLessonStudent;
 
   if (resume.initialResumePending) return <PageLoading label="Opening assignment" />;
 
@@ -3731,7 +3743,11 @@ export const MinimalAssignment: React.FC = () => {
             ? focusedWorkflowSteps.map((step) =>
                 step.id === 'student' ? { ...step, status: 'complete' as const } : step,
               )
-            : focusedWorkflowSteps
+            : showsLessonStudent
+              ? focusedWorkflowSteps.map((step) =>
+                  step.id === 'source' ? { ...step, status: 'available' as const } : step,
+                )
+              : focusedWorkflowSteps
         }
         activeStep={startsFromLesson ? 'source' : activeStep}
         highestAvailableStep={
@@ -3780,9 +3796,13 @@ export const MinimalAssignment: React.FC = () => {
         onStepRequest={
           startsFromLesson
             ? (step) => {
-                if (step === 'student') void chooseAnotherStudent();
+                if (step === 'student') reviewLessonStudent();
               }
-            : handleFocusedStepRequest
+            : showsLessonStudent
+              ? (step) => {
+                  if (step === 'source') setReviewingLessonStudent(false);
+                }
+              : handleFocusedStepRequest
         }
         onBack={startsFromLesson ? leaveLessonEntry : handleFocusedBack}
         {...(activeStep === 'review' ||
@@ -3904,6 +3924,7 @@ export const MinimalAssignment: React.FC = () => {
                     lessonId: scheduleFollowupContext.lessonId,
                     lesson: linkedLesson,
                     lessonInHeader: true,
+                    reviewingStudent: showsLessonStudent,
                     retrying: Boolean(studentConfirmationRequestRef.current),
                     loading: !exactLinkedLesson && !linkedLesson,
                     onRetry: () => setLessonRetry((count) => count + 1),
@@ -3918,6 +3939,10 @@ export const MinimalAssignment: React.FC = () => {
             onEnterResume={() => setEntryView('resume')}
             onEnterNew={() => setEntryView('new')}
             onChangeChoice={() => {
+              if (showsLessonStudent) {
+                void leaveLesson('choice');
+                return;
+              }
               if (scheduleFollowupContext.startNew) replaceEntryContext();
               // A start left unsettled may have finished since the list was loaded.
               if (studioV2) void resume.loadResumeJobs();
@@ -3928,13 +3953,19 @@ export const MinimalAssignment: React.FC = () => {
             onLoadMoreRecent={resume.loadMoreResumeJobs}
             onOpenRecent={() => void handleOpenRecentAssignment()}
             onSelectLearner={(id) => {
+              if (showsLessonStudent) {
+                if (id !== source.selectedStudentId) void leaveLesson('new', id);
+                return;
+              }
               if (scheduleFollowupContext.scoped) replaceEntryContext(id);
               handleStudentSelectionChange(id);
             }}
             onRetryLearners={() => void loadStudentOptions()}
-            onStartNew={(displayed, sourceMode) =>
-              void commitNewAssignment(source.selectedStudentId, displayed, sourceMode)
-            }
+            onStartNew={(displayed, sourceMode) => {
+              // Only choosing a source starts work for a lesson. Its Student step leads back there.
+              if (showsLessonStudent) setReviewingLessonStudent(false);
+              else void commitNewAssignment(source.selectedStudentId, displayed, sourceMode);
+            }}
             onChangeAssignment={handleStartNewAssignmentWithSessionReset}
           />
         </div>

@@ -120,21 +120,30 @@ describe('V2 assignment entry in the browser router', () => {
     await screen.findByText(/Could not confirm that the assignment was saved/);
 
     const prompt = vi.mocked(globalThis.confirm).mockReturnValue(false);
+    const chooseBella = async () => {
+      await user.click(screen.getByRole('button', { name: 'Change student' }));
+      await user.selectOptions(
+        screen.getByRole('combobox', { name: 'Choose learner' }),
+        'student-bella',
+      );
+    };
+    // Looking at the student keeps the lesson. Only choosing someone else lets go of it.
     await user.click(screen.getByRole('button', { name: 'Student' }));
+    expect(screen.getByRole('heading', { name: 'Alex' })).toBeTruthy();
+    expect(prompt).not.toHaveBeenCalled();
+    await chooseBella();
     await waitFor(() => expect(prompt).toHaveBeenCalledTimes(1));
     expect(prompt).toHaveBeenLastCalledWith(expect.stringContaining('may already be saved'));
+    expect(screen.getByRole('heading', { name: 'Alex' })).toBeTruthy();
     await go(-1);
     await waitFor(() => expect(prompt).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(location.search).toContain('lessonId=lesson-2'));
     expect(screen.getByText(new RegExp(lesson.title!))).toBeTruthy();
 
     prompt.mockReturnValue(true);
-    await user.click(screen.getByRole('button', { name: 'Student' }));
-    await user.selectOptions(
-      await screen.findByRole('combobox', { name: 'Choose learner' }),
-      'student-alex',
-    );
-    expect(location.pathname + location.search).toBe('/assignments/new');
+    await chooseBella();
+    await screen.findByRole('heading', { name: 'Bella' });
+    expect(location.pathname + location.search).toBe('/?studentId=student-bella');
     await user.click(screen.getByRole('button', { name: 'Continue' }));
     await waitFor(() => expect(api.confirmStudentAssignmentSession).toHaveBeenCalledTimes(2));
     const [first, second] = vi.mocked(api.confirmStudentAssignmentSession).mock.calls;

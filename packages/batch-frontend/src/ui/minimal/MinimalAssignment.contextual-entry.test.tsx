@@ -119,6 +119,46 @@ describe('V2 assignment intent', () => {
     );
   });
 
+  it('shows the exact student of a lesson and returns to it without starting or charging', async () => {
+    vi.mocked(api.getStudentLesson).mockResolvedValue(lesson);
+    const user = open(linked);
+    await screen.findByRole('button', { name: chooseSource });
+    await user.click(screen.getByRole('button', { name: 'Student' }));
+    expect(screen.getByRole('heading', { name: 'Alex' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: /^Open the lesson for/ })).toBeTruthy();
+    expect(location.search).toContain('lessonId=lesson-2');
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    expectReadOnly();
+    await user.click(screen.getByRole('button', { name: chooseSource }));
+    await waitFor(() =>
+      expect(api.confirmStudentAssignmentSession).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ studentId: 'student-alex', lessonId: 'lesson-2' }),
+      ),
+    );
+  });
+
+  it('drops the lesson when its Student step is changed to someone else', async () => {
+    vi.mocked(api.getStudentLesson).mockResolvedValue(lesson);
+    const user = open(linked);
+    await screen.findByRole('button', { name: chooseSource });
+    await user.click(screen.getByRole('button', { name: 'Student' }));
+    await user.click(screen.getByRole('button', { name: 'Change student' }));
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: 'Choose learner' }),
+      'student-bella',
+    );
+    await screen.findByRole('heading', { name: 'Bella' });
+    expect(screen.queryByRole('link', { name: /^Open the lesson for/ })).toBeNull();
+    expect(location.search).toBe('?studentId=student-bella');
+    expectReadOnly();
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await waitFor(() =>
+      expect(api.confirmStudentAssignmentSession).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ studentId: 'student-bella', lessonId: null }),
+      ),
+    );
+  });
+
   it.each([true, false])(
     'shows the lesson this start completed, not the schedule loaded before it (schedule reloads: %s)',
     async (reloads) => {

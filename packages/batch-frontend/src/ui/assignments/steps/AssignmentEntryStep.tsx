@@ -44,6 +44,8 @@ interface AssignmentEntryStepProps {
     lesson: StudentLessonDto | null;
     /** The workflow header already shows this exact lesson. */
     lessonInHeader?: boolean;
+    /** The tutor opened the Student step; Continue leads back to this lesson's source. */
+    reviewingStudent?: boolean;
     retrying: boolean;
     loading: boolean;
     onRetry: () => void;
@@ -416,7 +418,7 @@ export function AssignmentEntryStep({
 
   if (view === 'new') {
     const changeChoice =
-      context && !starting ? (
+      context && !context.reviewingStudent && !starting ? (
         <Link className="product-button product-button--quiet" to="/assignments/new">
           Change choice
         </Link>
@@ -457,6 +459,7 @@ export function AssignmentEntryStep({
     }
     if (
       context &&
+      !context.reviewingStudent &&
       (context.hasLesson || !learners.some((learner) => learner.id === context.studentId))
     ) {
       const { lesson, studentId, lessonId } = context;

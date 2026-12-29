@@ -168,7 +168,7 @@ html:has(.business-dashboard-page) {
 }
 .business-dashboard-page button:disabled {
   opacity: 0.5;
-  cursor: wait;
+  cursor: default;
 }
 .business-dashboard-page .business-primary-button {
   background: var(--cs-action);

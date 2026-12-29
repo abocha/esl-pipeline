@@ -8,7 +8,11 @@ import type { AuthMode } from './auth/AuthDialog';
 import { LegalLinks } from './LegalLinks';
 import { CalmStudioShell } from './shell/CalmStudioShell';
 import { StudioV2Provider, useStudioV2 } from './studio-v2/StudioV2Context';
-import { LoadingPlaceholder, PageLoading } from './system/LoadingPlaceholder';
+import {
+  BusinessOverviewLoading,
+  LoadingPlaceholder,
+  PageLoading,
+} from './system/LoadingPlaceholder';
 import './AppShell.css';
 
 const CalmStudioV2 = import.meta.env.DEV
@@ -366,7 +370,7 @@ const AuthenticatedApp: React.FC<AuthenticatedAppProps> = ({ user, onLogout, log
               <Route
                 path="overview"
                 element={
-                  <Suspense fallback={<RouteLoadingFallback />}>
+                  <Suspense fallback={<BusinessOverviewLoading />}>
                     <BusinessOverviewPage />
                   </Suspense>
                 }

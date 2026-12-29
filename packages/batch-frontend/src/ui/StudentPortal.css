@@ -555,10 +555,26 @@ body:has(.student-portal) {
   background: #397eaa;
   pointer-events: none;
 }
+/* The first paint keeps the header and content where the opened portal puts them. */
+.student-portal header > strong {
+  padding-block: 0.215rem;
+  color: #164c7d;
+  font-size: 1.2rem;
+  font-weight: 750;
+  letter-spacing: -0.04em;
+}
 .sp-placeholder {
   border-radius: 1.2rem;
-  height: 9rem;
+  height: 10.4rem;
   background: #e4ebf2;
+}
+.sp-placeholder + .sp-placeholder {
+  margin-top: 1rem;
+}
+@media (min-width: 761px) {
+  .sp-placeholder {
+    margin-inline-start: calc(13rem + clamp(1.5rem, 4vw, 3.25rem));
+  }
 }
 @media (prefers-reduced-motion: no-preference) {
   .sp-content,
