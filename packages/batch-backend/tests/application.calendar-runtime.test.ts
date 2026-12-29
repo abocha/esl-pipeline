@@ -1807,9 +1807,7 @@ describePg('Calendar durable runtime with PostgreSQL and a controlled provider',
       ),
     ]);
     expect(overlapRace.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
-    const rejected = overlapRace.filter(
-      (r): r is PromiseRejectedResult => r.status === 'rejected',
-    );
+    const rejected = overlapRace.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
     expect(rejected).toHaveLength(1);
     expect(rejected[0]!.reason).toMatchObject({ code: 'slot_unavailable' });
   });
