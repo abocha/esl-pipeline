@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.24.4] - 2026-12-30
+
+### Changed
+
+- Automated release from PR #638: ESL-176: durable recovery of uncertain material creation (https://github.com/abocha/esl-pipeline/pull/638)
+
 ## [25.24.3] - 2026-12-30
 
 ### Changed
