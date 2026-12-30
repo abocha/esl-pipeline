@@ -9,6 +9,7 @@ import type {
   AcousticTerminal,
   AcousticVerdict,
 } from '../domain/acoustic-attempt-repository.js';
+import { ACOUSTIC_ABSTENTION_REASONS } from '../domain/acoustic-job-profile.js';
 import {
   ACOUSTIC_BUCKET_ENV,
   ACOUSTIC_REQUEST_ENV,
@@ -29,7 +30,7 @@ const ACOUSTIC_MAX_INPUT_SECONDS = 90 * 60;
 
 const TASK_TIMEOUT = '300s';
 const LIMITS = { cpu: '4', memory: '16Gi', 'nvidia.com/gpu': '1' };
-const ABSTAINED = new Set(['no_pair', 'weak_dialogue', 'ambiguous', 'too_little_left']);
+const ABSTAINED = new Set<string>(ACOUSTIC_ABSTENTION_REASONS);
 const WORKER_FAILURES = new Set([
   'input_mismatch',
   'too_long',

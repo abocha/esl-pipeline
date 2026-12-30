@@ -3,11 +3,14 @@ import { beforeEach } from 'vitest';
 
 import { AssignmentArtifactValidationError } from '../src/application/assignment-artifact.js';
 import * as routing from '../src/application/transcription-routing.js';
+import * as acousticAttemptRepositoryModule from '../src/domain/acoustic-attempt-repository.js';
 import * as draftRepository from '../src/domain/draft-repository.js';
 import * as promptRepository from '../src/domain/prompt-package-repository.js';
 import type { InsertRecordingParams } from '../src/domain/recording-repository.js';
 import * as recordingUploadOperationRepositoryModule from '../src/domain/recording-upload-operation-repository.js';
 import type { InsertTranscriptParams } from '../src/domain/transcript-repository.js';
+import { ACOUSTIC_WORKER_PROFILE } from '../src/infrastructure/acoustic-job-api.js';
+import { FAKE_TARGET } from './support/fake-acoustic-cloud.js';
 import { describeHttpServerIntegrationSuite } from './transport.http-server.integration.harness.js';
 
 describeHttpServerIntegrationSuite(
@@ -16,6 +19,7 @@ describeHttpServerIntegrationSuite(
     app,
     assignmentSessionRepositoryModule,
     createDraftModule,
+    createHttpServer,
     createPromptPackageModule,
     deriveStudentId,
     expect,
@@ -189,17 +193,18 @@ describeHttpServerIntegrationSuite(
       expect(cacheLookup).not.toHaveBeenCalled();
     });
 
+    const mockCachedRecordingLineage = async ({
+      recording,
+      transcript,
+    }: {
+      recording: InsertRecordingParams;
+      transcript: InsertTranscriptParams;
+    }) => ({
+      recording: await recordingRepositoryModule.insertRecording(recording),
+      transcript: await transcriptRepositoryModule.insertTranscript(transcript),
+    });
     vi.spyOn(recordingRepositoryModule, 'insertCachedRecordingLineage').mockImplementation(
-      async ({
-        recording,
-        transcript,
-      }: {
-        recording: InsertRecordingParams;
-        transcript: InsertTranscriptParams;
-      }) => ({
-        recording: await recordingRepositoryModule.insertRecording(recording),
-        transcript: await transcriptRepositoryModule.insertTranscript(transcript),
-      }),
+      mockCachedRecordingLineage,
     );
 
     function arrangeCacheCloneFault() {
@@ -672,6 +677,349 @@ describeHttpServerIntegrationSuite(
         }
       },
     );
+
+    it('POST /recordings/upload rejects a repeat upload of an already-abstained audio hash without storing audio or enqueueing work', async () => {
+      const acousticEnv: Record<string, string> = {
+        ESL_STT_ACOUSTIC_BACKEND: 'cloud_run_job',
+        ESL_STT_ACOUSTIC_JOB_PROJECT_ID: FAKE_TARGET.project,
+        ESL_STT_ACOUSTIC_JOB_PROJECT_NUMBER: FAKE_TARGET.projectNumber,
+        ESL_STT_ACOUSTIC_JOB_REGION: FAKE_TARGET.region,
+        ESL_STT_ACOUSTIC_JOB_NAME: FAKE_TARGET.job,
+        ESL_STT_ACOUSTIC_JOB_BUCKET: FAKE_TARGET.bucket,
+        ESL_STT_ACOUSTIC_JOB_IMAGE: FAKE_TARGET.image,
+        ESL_STT_ACOUSTIC_JOB_SERVICE_ACCOUNT: FAKE_TARGET.serviceAccount,
+        ESL_STT_ACOUSTIC_JOB_CREDENTIALS_FILE: '/run/secrets/acoustic.json',
+        ESL_STT_ACOUSTIC_JOB_DAILY_LAUNCH_LIMIT: '10',
+      };
+      const previousEnv = Object.fromEntries(
+        Object.keys(acousticEnv).map((key) => [key, process.env[key]]),
+      );
+      let acousticApp: Awaited<ReturnType<typeof createHttpServer>> | undefined;
+      const priorRecording = {
+        id: 'recording-prior-abstained',
+        workspaceId: '00000000-0000-4000-8000-000000000001',
+        source: 'upload' as const,
+        studentId: deriveStudentId('Anna'),
+        sourcePath: 'lesson-a.mp3',
+        storageUri: null,
+        sha256: 'a'.repeat(64),
+        bytes: 9,
+        durationSec: 120,
+        channels: 1,
+        audioTopology: 'mixed_recording' as const,
+        mediaPreparationVersion: 'recording-media-v1',
+        audioLifecycle: 'deleted' as const,
+        status: 'failed' as const,
+        error: 'speakers_not_separated',
+        createdAt: new Date('2026-09-01T00:00:00.000Z'),
+        updatedAt: new Date('2026-09-01T00:01:00.000Z'),
+      };
+      const listRecordingsBySha256 = vi
+        .spyOn(recordingRepositoryModule, 'listRecordingsBySha256ForWorkspace')
+        .mockResolvedValueOnce([priorRecording]);
+      const listLatestTranscripts = vi
+        .spyOn(transcriptRepositoryModule, 'listLatestTranscriptsByRecordingIdsForWorkspace')
+        .mockResolvedValueOnce([]);
+      const findAbstention = vi
+        .spyOn(acousticAttemptRepositoryModule, 'findReusableAcousticAbstention')
+        .mockResolvedValueOnce({
+          attemptId: 'f'.repeat(40),
+          runId: '11111111-1111-4111-8111-111111111111',
+          recordingId: priorRecording.id,
+          reason: 'no_pair',
+        });
+      const putAudio = vi.spyOn(
+        transcriptionStorageModule.FilesystemTranscriptionStorage.prototype,
+        'putAudio',
+      );
+      const insertRecordingWithRun = vi.spyOn(
+        recordingRepositoryModule,
+        'insertRecordingWithQueuedTranscriptionRun',
+      );
+      putAudio.mockClear();
+      insertRecordingWithRun.mockClear();
+
+      const boundary = '----acoustic-abstention-reuse-boundary';
+      const payload = Buffer.concat([
+        Buffer.from(
+          `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="lesson-a.mp3"\r\n\r\n`,
+        ),
+        Buffer.from('synthetic'),
+        Buffer.from(`\r\n--${boundary}--\r\n`),
+      ]);
+      try {
+        Object.assign(process.env, acousticEnv);
+        acousticApp = await createHttpServer();
+        await acousticApp.ready();
+
+        const response = await acousticApp.inject({
+          method: 'POST',
+          url: `/recordings/upload?studentId=${deriveStudentId('Anna')}`,
+          headers: {
+            'content-type': `multipart/form-data; boundary=${boundary}`,
+            'x-upload-operation-id': randomUUID(),
+          },
+          payload,
+        });
+
+        expect(response.statusCode).toBe(400);
+        expect(response.json()).toMatchObject({
+          error: 'validation_failed',
+          code: 'speakers_not_separated',
+          cacheHit: true,
+          cacheReason: 'acoustic_abstention_reused',
+        });
+        expect(findAbstention).toHaveBeenCalledWith(
+          expect.objectContaining({
+            workspaceId: '00000000-0000-4000-8000-000000000001',
+            audioTopology: 'mixed_recording',
+            mediaPreparationVersion: 'recording-media-v1',
+            provider: 'elevenlabs',
+            requestProfile: routing.ACOUSTIC_JOB_ELEVENLABS_PROFILE,
+            image: FAKE_TARGET.image,
+            workerProfile: ACOUSTIC_WORKER_PROFILE,
+          }),
+        );
+        expect(putAudio).not.toHaveBeenCalled();
+        expect(insertRecordingWithRun).not.toHaveBeenCalled();
+      } finally {
+        await acousticApp?.close();
+        for (const [key, value] of Object.entries(previousEnv)) {
+          if (value === undefined) delete process.env[key];
+          else process.env[key] = value;
+        }
+        listRecordingsBySha256.mockRestore();
+        listLatestTranscripts.mockRestore();
+        findAbstention.mockRestore();
+        putAudio.mockRestore();
+        insertRecordingWithRun.mockRestore();
+      }
+    });
+
+    it('POST /recordings/upload does not invoke acoustic abstention reuse on non-acoustic-job profiles', async () => {
+      const findAbstention = vi.spyOn(
+        acousticAttemptRepositoryModule,
+        'findReusableAcousticAbstention',
+      );
+      const listRecordingsBySha256 = vi
+        .spyOn(recordingRepositoryModule, 'listRecordingsBySha256ForWorkspace')
+        .mockResolvedValueOnce([
+          {
+            id: 'recording-prior',
+            workspaceId: '00000000-0000-4000-8000-000000000001',
+            source: 'upload' as const,
+            studentId: deriveStudentId('Anna'),
+            sourcePath: 'lesson-a.mp3',
+            storageUri: null,
+            sha256: 'a'.repeat(64),
+            bytes: 9,
+            durationSec: 120,
+            channels: 1,
+            audioTopology: 'mixed_recording' as const,
+            mediaPreparationVersion: 'v1',
+            audioLifecycle: 'deleted' as const,
+            status: 'failed' as const,
+            error: 'speakers_not_separated',
+            createdAt: new Date('2026-09-01T00:00:00.000Z'),
+            updatedAt: new Date('2026-09-01T00:01:00.000Z'),
+          },
+        ]);
+      const listLatestTranscripts = vi
+        .spyOn(transcriptRepositoryModule, 'listLatestTranscriptsByRecordingIdsForWorkspace')
+        .mockResolvedValueOnce([]);
+      const putAudio = vi
+        .spyOn(transcriptionStorageModule.FilesystemTranscriptionStorage.prototype, 'putAudio')
+        .mockRejectedValueOnce(new Error('storage unavailable'));
+      const boundary = '----non-acoustic-profile-boundary';
+      const payload = Buffer.concat([
+        Buffer.from(
+          `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="lesson-a.mp3"\r\n\r\n`,
+        ),
+        Buffer.from('synthetic'),
+        Buffer.from(`\r\n--${boundary}--\r\n`),
+      ]);
+      try {
+        const response = await injectRecordingUpload({
+          method: 'POST',
+          url: `/recordings/upload?studentId=${deriveStudentId('Anna')}`,
+          headers: { 'content-type': `multipart/form-data; boundary=${boundary}` },
+          payload,
+        });
+        expect(response.statusCode).toBe(500);
+        expect(findAbstention).not.toHaveBeenCalled();
+      } finally {
+        findAbstention.mockRestore();
+        listRecordingsBySha256.mockRestore();
+        listLatestTranscripts.mockRestore();
+        putAudio.mockRestore();
+      }
+    });
+
+    it('POST /recordings/upload still reuses a valid cached transcript before checking acoustic abstentions', async () => {
+      const acousticEnv: Record<string, string> = {
+        ESL_STT_ACOUSTIC_BACKEND: 'cloud_run_job',
+        ESL_STT_ACOUSTIC_JOB_PROJECT_ID: FAKE_TARGET.project,
+        ESL_STT_ACOUSTIC_JOB_PROJECT_NUMBER: FAKE_TARGET.projectNumber,
+        ESL_STT_ACOUSTIC_JOB_REGION: FAKE_TARGET.region,
+        ESL_STT_ACOUSTIC_JOB_NAME: FAKE_TARGET.job,
+        ESL_STT_ACOUSTIC_JOB_BUCKET: FAKE_TARGET.bucket,
+        ESL_STT_ACOUSTIC_JOB_IMAGE: FAKE_TARGET.image,
+        ESL_STT_ACOUSTIC_JOB_SERVICE_ACCOUNT: FAKE_TARGET.serviceAccount,
+        ESL_STT_ACOUSTIC_JOB_CREDENTIALS_FILE: '/run/secrets/acoustic.json',
+        ESL_STT_ACOUSTIC_JOB_DAILY_LAUNCH_LIMIT: '10',
+      };
+      const previousEnv = Object.fromEntries(
+        Object.keys(acousticEnv).map((key) => [key, process.env[key]]),
+      );
+      let acousticApp: Awaited<ReturnType<typeof createHttpServer>> | undefined;
+      const studentId = deriveStudentId('Anna');
+      const cachedRecording = {
+        id: 'recording-cached-acoustic',
+        workspaceId: '00000000-0000-4000-8000-000000000001',
+        source: 'upload' as const,
+        studentId,
+        sourcePath: 'lesson-ok.mp3',
+        storageUri: null,
+        sha256: 'b'.repeat(64),
+        bytes: 9,
+        durationSec: 120,
+        channels: 1,
+        audioTopology: 'mixed_recording' as const,
+        mediaPreparationVersion: 'recording-media-v1',
+        audioLifecycle: 'not_retained' as const,
+        status: 'transcribed' as const,
+        error: null,
+        createdAt: new Date('2026-09-01T00:00:00.000Z'),
+        updatedAt: new Date('2026-09-01T00:01:00.000Z'),
+      };
+      const cachedTranscript = {
+        id: 'transcript-cached-acoustic',
+        recordingId: cachedRecording.id,
+        storageUri: 'memory://transcripts/cached-acoustic.txt',
+        workingVersion: 1,
+        contentHash: 'c'.repeat(64),
+        rawResponseUri: null,
+        mode: 'timeline' as const,
+        model: 'scribe_v3',
+        language: 'auto',
+        sttProvider: 'elevenlabs' as const,
+        fallbackUsed: false,
+        summaryJson: {
+          provider: 'elevenlabs',
+          audioTopology: 'mixed_recording',
+          sttRequestProfile: routing.ACOUSTIC_JOB_ELEVENLABS_PROFILE,
+          mediaPreparationVersion: 'recording-media-v1',
+        },
+        createdAt: new Date('2026-09-01T00:01:00.000Z'),
+        updatedAt: new Date('2026-09-01T00:01:00.000Z'),
+      };
+      const listRecordingsBySha256 = vi
+        .spyOn(recordingRepositoryModule, 'listRecordingsBySha256ForWorkspace')
+        .mockResolvedValueOnce([cachedRecording]);
+      const listLatestTranscripts = vi
+        .spyOn(transcriptRepositoryModule, 'listLatestTranscriptsByRecordingIdsForWorkspace')
+        .mockResolvedValueOnce([cachedTranscript]);
+      const findAbstention = vi.spyOn(
+        acousticAttemptRepositoryModule,
+        'findReusableAcousticAbstention',
+      );
+      const createStorageForUri = vi
+        .spyOn(transcriptionStorageModule, 'createTranscriptionStorageForUri')
+        .mockReturnValue({
+          getText: vi.fn().mockResolvedValue('cached acoustic transcript'),
+        } as never);
+      const putTranscript = vi
+        .spyOn(transcriptionStorageModule.FilesystemTranscriptionStorage.prototype, 'putTranscript')
+        .mockResolvedValueOnce({
+          uri: 'local://transcripts/cloned-acoustic.txt',
+          bytes: 26,
+          sha256: 'd'.repeat(64),
+        });
+      const insertCachedLineage = vi
+        .spyOn(recordingRepositoryModule, 'insertCachedRecordingLineage')
+        .mockImplementationOnce(
+          async ({
+            recording,
+            transcript,
+          }: {
+            recording: InsertRecordingParams;
+            transcript: InsertTranscriptParams;
+          }) => ({
+            recording: {
+              ...cachedRecording,
+              id: recording.id ?? 'recording-cloned-acoustic',
+            },
+            transcript: {
+              ...cachedTranscript,
+              id: transcript.id ?? 'transcript-cloned-acoustic',
+              recordingId: recording.id ?? 'recording-cloned-acoustic',
+            },
+          }),
+        );
+      const getRecordingSpy = vi.spyOn(getRecordingModule, 'getRecording').mockResolvedValueOnce({
+        recordingId: 'recording-cloned-acoustic',
+        status: 'transcribed',
+        productState: 'ready',
+        runState: null,
+        transcriptId: 'transcript-cloned-acoustic',
+        error: null,
+        errorCode: null,
+        source: 'upload',
+        studentId,
+        displayName: 'lesson-ok.mp3',
+        durationSec: 120,
+        channels: 1,
+        audioTopology: 'mixed_recording',
+        audioLifecycle: 'not_retained',
+        audioAvailable: false,
+        bytes: 9,
+        createdAt: '2026-09-01T00:00:00.000Z',
+        updatedAt: '2026-09-01T00:01:00.000Z',
+      });
+
+      const boundary = '----acoustic-cache-wins-boundary';
+      const payload = Buffer.concat([
+        Buffer.from(
+          `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="lesson-ok.mp3"\r\n\r\n`,
+        ),
+        Buffer.from('synthetic'),
+        Buffer.from(`\r\n--${boundary}--\r\n`),
+      ]);
+      try {
+        Object.assign(process.env, acousticEnv);
+        acousticApp = await createHttpServer();
+        await acousticApp.ready();
+
+        const response = await acousticApp.inject({
+          method: 'POST',
+          url: `/recordings/upload?studentId=${studentId}`,
+          headers: {
+            'content-type': `multipart/form-data; boundary=${boundary}`,
+            'x-upload-operation-id': randomUUID(),
+          },
+          payload,
+        });
+        expect(response.statusCode).toBe(200);
+        expect(response.json()).toMatchObject({
+          cacheHit: true,
+          cacheReason: 'transcript_reused',
+        });
+        expect(findAbstention).not.toHaveBeenCalled();
+      } finally {
+        await acousticApp?.close();
+        for (const [key, value] of Object.entries(previousEnv)) {
+          if (value === undefined) delete process.env[key];
+          else process.env[key] = value;
+        }
+        listRecordingsBySha256.mockRestore();
+        listLatestTranscripts.mockRestore();
+        findAbstention.mockRestore();
+        createStorageForUri.mockRestore();
+        putTranscript.mockRestore();
+        insertCachedLineage.mockReset().mockImplementation(mockCachedRecordingLineage);
+        getRecordingSpy.mockRestore();
+      }
+    });
 
     it('POST /recordings/upload rejects insufficient disk capacity before multipart media work', async () => {
       const media = await import('../src/infrastructure/recording-media.js');

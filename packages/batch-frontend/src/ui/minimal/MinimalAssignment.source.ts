@@ -18,6 +18,7 @@ import {
   getRecording as getRecordingStatus,
   getRecordingUploadOperation,
   RecordingUploadPreDispatchError,
+  RecordingUploadRejectedError,
   subscribeToJobEvents,
   updateRecordingTranscript,
   uploadRecording,
@@ -606,7 +607,10 @@ export function useMinimalAssignmentSourceController({
       } catch (error) {
         if (!ownsPendingUploadOperation(operation)) return;
         if (replacingCurrentAudio) setSelectedFileName(previousFileName);
-        if (error instanceof RecordingUploadPreDispatchError) {
+        if (
+          error instanceof RecordingUploadPreDispatchError ||
+          error instanceof RecordingUploadRejectedError
+        ) {
           clearPendingUploadOperation(operation);
           setUploadError(error.message);
         } else if (controller.signal.aborted) {

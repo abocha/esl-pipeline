@@ -113,8 +113,7 @@ const PUBLICATION_FAILURE: ClassifiedTranscriptionFailure = {
 };
 
 type ProcessTranscribePayload =
-  | TranscribeQueuePayload
-  | (Omit<TranscribeQueuePayload, 'runId'> & { runId?: undefined });
+  TranscribeQueuePayload | (Omit<TranscribeQueuePayload, 'runId'> & { runId?: undefined });
 
 export class TranscriptionDeliveryDeferredError extends Error {
   constructor() {
@@ -348,6 +347,13 @@ async function processTranscribeJobWithinFence(
           sha256,
           bytes,
           signal: lease.signal,
+          reuseScope: {
+            workspaceId: claimed.workspaceId,
+            audioTopology: topology,
+            mediaPreparationVersion: recording.mediaPreparationVersion ?? null,
+            provider: route.provider,
+            requestProfile: route.profile,
+          },
         });
       } catch (error) {
         if (lease.signal.aborted) throw new TranscriptionExecutionLostError();

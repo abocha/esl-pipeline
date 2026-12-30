@@ -46,6 +46,7 @@ import {
 } from '../../application/transcription-routing.js';
 import { updateRecordingTranscript } from '../../application/update-recording-transcript.js';
 import { resolvePrimaryWorkspaceIdForUser } from '../../application/workspace-context.js';
+import { findReusableAcousticAbstention } from '../../domain/acoustic-attempt-repository.js';
 import {
   getAssignmentSessionByIdForUser,
   getCanonicalAssignmentSessionBySourceIdentity,
@@ -79,6 +80,7 @@ import {
   getTranscriptByRecordingIdForWorkspace,
   listLatestTranscriptsByRecordingIdsForWorkspace,
 } from '../../domain/transcript-repository.js';
+import { ACOUSTIC_WORKER_PROFILE } from '../../infrastructure/acoustic-job-api.js';
 import { FileSanitizationError } from '../../infrastructure/file-sanitization-service.js';
 import { FileValidationError } from '../../infrastructure/file-validation-service.js';
 import { logger } from '../../infrastructure/logger.js';
@@ -471,6 +473,46 @@ export function registerRecordingRoutes(
               message: problem.message,
               code: problem.code,
             });
+          }
+
+          if (
+            cachedRecordings.length > 0 &&
+            route.profile === ACOUSTIC_JOB_ELEVENLABS_PROFILE &&
+            config.stt.acousticJob
+          ) {
+            const reusableAbstention = await findReusableAcousticAbstention({
+              workspaceId,
+              sha256: fileSha256,
+              audioTopology,
+              mediaPreparationVersion: prepared.preparationVersion,
+              provider: effectiveSttProvider,
+              requestProfile: route.profile,
+              image: config.stt.acousticJob.target.image,
+              workerProfile: ACOUSTIC_WORKER_PROFILE,
+            });
+            if (reusableAbstention) {
+              logger.info('Recording upload skipped duplicate acoustic abstention', {
+                event: 'recording_upload_acoustic_abstention_reused',
+                route: routePath,
+                userId: authenticatedUser.id,
+                sha256: fileSha256,
+                priorRecordingId: reusableAbstention.recordingId,
+                priorRunId: reusableAbstention.runId,
+                priorAttemptId: reusableAbstention.attemptId,
+                acousticReason: reusableAbstention.reason,
+                requestProfile: route.profile,
+                acousticImage: config.stt.acousticJob.target.image,
+                acousticWorkerProfile: ACOUSTIC_WORKER_PROFILE,
+              });
+              return reply.code(400).send({
+                error: 'validation_failed',
+                code: 'speakers_not_separated',
+                message:
+                  'This recording already failed voice separation. It was not analyzed again. Check both voices, then replace the audio or use a transcript.',
+                cacheHit: true,
+                cacheReason: 'acoustic_abstention_reused',
+              });
+            }
           }
 
           const record = await ingestRecordingUpload({

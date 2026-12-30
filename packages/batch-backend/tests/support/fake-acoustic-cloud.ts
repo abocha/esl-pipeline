@@ -28,10 +28,10 @@ type WorkerResult =
 
 type LaunchAnswer = 'ok' | 'lost' | 'lost_without_execution' | 'never_connected' | number;
 
-const task = (env: { name: string; value: string }[]) => ({
+const task = (env: { name: string; value: string }[], image = FAKE_TARGET.image) => ({
   containers: [
     {
-      image: FAKE_TARGET.image,
+      image,
       env,
       resources: { limits: { cpu: '4', 'nvidia.com/gpu': '1', memory: '16Gi' } },
     },
@@ -56,6 +56,7 @@ export class FakeAcousticCloud {
   /** Runs when the audio has been received, before it becomes an object. */
   beforeStore: (() => Promise<void>) | undefined;
   jobChanges: { etag?: string } = {};
+  image = FAKE_TARGET.image;
   /** Runs before each answer, with the method and path. */
   onCall: ((call: string) => Promise<void>) | undefined;
   /** Runs after the database permitted a launch, before the caller learns about it. */
@@ -103,7 +104,7 @@ export class FakeAcousticCloud {
       template: {
         parallelism: 1,
         taskCount: 1,
-        template: task([{ name: 'ACOUSTIC_BUCKET', value: FAKE_TARGET.bucket }]),
+        template: task([{ name: 'ACOUSTIC_BUCKET', value: FAKE_TARGET.bucket }], this.image),
       },
       latestCreatedExecution: {},
       satisfiesPzs: true,
@@ -178,10 +179,13 @@ export class FakeAcousticCloud {
       parallelism: 1,
       taskCount: 1,
       createTime: '2026-01-01T00:00:00Z',
-      template: task([
-        { name: 'ACOUSTIC_BUCKET', value: FAKE_TARGET.bucket },
-        { name: 'ACOUSTIC_REQUEST', value: request },
-      ]),
+      template: task(
+        [
+          { name: 'ACOUSTIC_BUCKET', value: FAKE_TARGET.bucket },
+          { name: 'ACOUSTIC_REQUEST', value: request },
+        ],
+        this.image,
+      ),
       conditions: [{ type: 'Started', state: 'CONDITION_SUCCEEDED' }],
       runningCount: 1,
     };

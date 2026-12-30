@@ -6,6 +6,7 @@ import {
   GENERIC_RECORDING_TERMINAL_ACTION,
   getRecordingErrorAction,
   getRecordingProductLabel,
+  RECORDING_DUPLICATE_SPEAKERS_NOT_SEPARATED_ACTION,
   RECORDING_ERROR_ACTIONS,
   selectNewestRecording,
 } from './recording-state';
@@ -37,6 +38,17 @@ describe('recording product state', () => {
   it('names the voice-separation limits instead of the general upload limits', () => {
     expect(getRecordingErrorAction('voice_analysis_file_too_large')).toContain('512 MiB');
     expect(getRecordingErrorAction('voice_analysis_recording_too_long')).toContain('90 minutes');
+  });
+
+  it('gives speakers_not_separated concise actionable voice-separation guidance without claiming a transcript ran', () => {
+    const message = getRecordingErrorAction('speakers_not_separated');
+    expect(message).toBe(
+      'Could not separate two voices. Check that both are audible, then replace the audio or use a transcript. Avoid retrying unchanged audio.',
+    );
+    expect(message.toLowerCase()).not.toContain('transcript did not contain');
+    expect(RECORDING_DUPLICATE_SPEAKERS_NOT_SEPARATED_ACTION).toBe(
+      'This recording already failed voice separation. It was not analyzed again. Check both voices, then replace the audio or use a transcript.',
+    );
   });
 
   it('gives account-unavailable recordings the approved operator guidance', () => {

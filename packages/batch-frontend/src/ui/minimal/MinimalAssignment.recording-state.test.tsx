@@ -5,6 +5,10 @@ import { afterEach, beforeEach, describe, it } from 'vitest';
 
 import type { JobEvent, RecordingListItem } from '../../utils/api';
 import {
+  RECORDING_DUPLICATE_SPEAKERS_NOT_SEPARATED_ACTION,
+  RECORDING_ERROR_ACTIONS,
+} from '../../utils/recording-state';
+import {
   testAct as act,
   testApi as api,
   createMinimalUser,
@@ -151,6 +155,111 @@ describe('MinimalAssignment recording projection', () => {
         'Automatic transcription is unavailable because the transcription service account needs attention. The recording itself is not the problem. Contact the service operator; replacing the recording will not help.',
       ),
     ).not.toHaveLength(0);
+  });
+
+  it('shows concise actionable voice-separation guidance across initial upload, SSE/poll failure, and resume', async () => {
+    let receiveEvent: ((event: JobEvent) => void) | null = null;
+    vi.mocked(api.subscribeToJobEvents).mockImplementation((onEvent) => {
+      receiveEvent = onEvent;
+      return { close: vi.fn() } as never;
+    });
+    const processing = makeRecording({
+      status: 'transcribing',
+      productState: 'transcribing',
+      runState: 'submitting',
+      transcriptId: null,
+      updatedAt: '2026-09-10T10:00:00.000Z',
+    });
+    const abstained = makeRecording({
+      status: 'failed',
+      productState: 'attention',
+      runState: 'failed',
+      transcriptId: null,
+      error: 'speakers_not_separated',
+      errorCode: 'speakers_not_separated',
+      updatedAt: '2026-09-10T10:00:05.000Z',
+    });
+    vi.mocked(api.uploadRecording).mockResolvedValueOnce(processing);
+    vi.mocked(api.getRecording).mockResolvedValueOnce(processing);
+
+    const user = createMinimalUser();
+    const firstRender = renderMinimalAssignment();
+    await startNewAssignmentForLearner(user);
+    fireEvent.click(screen.getByRole('button', { name: /Drop audio file/i }));
+    await waitFor(() => expect(receiveEvent).not.toBeNull());
+
+    await act(async () => {
+      receiveEvent?.({ type: 'recording_state_changed', ...abstained });
+    });
+
+    expect(await screen.findByText('Recording needs attention')).toBeTruthy();
+    expect(screen.getByText(RECORDING_ERROR_ACTIONS.speakers_not_separated)).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Replace audio/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Change source/i })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Retry transcript/i })).toBeNull();
+    firstRender.unmount();
+
+    vi.mocked(api.getRecording).mockResolvedValue(abstained);
+    const resumed = await renderResumedAssignment(
+      { status: { state: 'running', transcriptId: null, promptPackageId: null } },
+      { waitFor: 'none' },
+    );
+    await resumed.user.click(screen.getByRole('button', { name: /Step 2.*Lesson source/i }));
+    expect(screen.getAllByText('Recording needs attention')).not.toHaveLength(0);
+    expect(screen.getAllByText(RECORDING_ERROR_ACTIONS.speakers_not_separated)).not.toHaveLength(0);
+    expect(screen.getByRole('button', { name: /Replace audio/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Change source/i })).toBeTruthy();
+  });
+
+  it('rejects a repeat abstained upload cleanly without showing a Retry upload button', async () => {
+    const abstained = makeRecording({
+      recordingId: 'rec-abstained',
+      status: 'failed',
+      productState: 'attention',
+      runState: 'failed',
+      transcriptId: null,
+      error: 'speakers_not_separated',
+      errorCode: 'speakers_not_separated',
+    });
+    const replacement = makeRecording({
+      recordingId: 'rec-fixed',
+      displayName: 'fixed.mp3',
+      status: 'queued',
+      productState: 'waiting',
+      runState: 'queued',
+      transcriptId: null,
+    });
+    vi.mocked(api.uploadRecording)
+      .mockResolvedValueOnce(abstained)
+      .mockRejectedValueOnce(
+        new api.RecordingUploadRejectedError(
+          RECORDING_DUPLICATE_SPEAKERS_NOT_SEPARATED_ACTION,
+          'speakers_not_separated',
+        ),
+      )
+      .mockResolvedValueOnce(replacement);
+    vi.mocked(api.getRecording).mockImplementation((recordingId) =>
+      Promise.resolve(recordingId === abstained.recordingId ? abstained : replacement),
+    );
+
+    const user = createMinimalUser();
+    renderMinimalAssignment();
+    await startNewAssignmentForLearner(user);
+    fireEvent.click(screen.getByRole('button', { name: /Drop audio file/i }));
+    await screen.findByText(RECORDING_ERROR_ACTIONS.speakers_not_separated);
+
+    fireEvent.click(screen.getByRole('button', { name: /Replace audio/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Drop replacement audio/i }));
+
+    expect(await screen.findByText(RECORDING_DUPLICATE_SPEAKERS_NOT_SEPARATED_ACTION)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Retry upload/i })).toBeNull();
+
+    // Selecting a fixed recording afterwards proceeds with a fresh upload operation ID.
+    fireEvent.click(screen.getByRole('button', { name: /Drop replacement audio/i }));
+    await screen.findByText(/fixed\.mp3/i);
+    expect(vi.mocked(api.uploadRecording).mock.calls[2]?.[1]?.uploadOperationId).not.toBe(
+      vi.mocked(api.uploadRecording).mock.calls[1]?.[1]?.uploadOperationId,
+    );
   });
 
   it('keeps a cache-hit recording ready with no synthesized run or audio control', async () => {

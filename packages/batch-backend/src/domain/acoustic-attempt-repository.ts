@@ -1,7 +1,13 @@
 import type { PoolClient } from 'pg';
 
+import type { AudioInputTopology, SttProviderId } from '@esl-pipeline/contracts';
+
 import { withPgClient } from '../infrastructure/db.js';
 import type { VoicePlan } from '../infrastructure/voice-lab.js';
+import {
+  ACOUSTIC_ABSTENTION_REASONS,
+  type AcousticAbstentionReason,
+} from './acoustic-job-profile.js';
 
 /**
  * Durable facts about acoustic Cloud Run Job attempts. Every fact is written once and never
@@ -371,6 +377,112 @@ export async function releaseUnresolvedAcousticAttempt(
       [id],
     );
     return selectAttempt(client, id);
+  });
+}
+
+export interface ReusableAcousticAbstentionMatch {
+  attemptId: string;
+  runId: string;
+  recordingId: string;
+  reason: AcousticAbstentionReason;
+}
+
+/**
+ * Find a prior confirmed deterministic acoustic abstention for the exact same workspace, prepared
+ * audio fingerprint, preparation version, request route, GPU image digest, and worker profile.
+ * Joins `recordings.sha256` rather than `acoustic_attempts.audio_sha256`, so it remains accurate
+ * after `purgeFinishedAcousticMetadata` clears attempt-row metadata and naturally disappears if the
+ * workspace recording is deleted. Never matches transient, crashed, lost, cancelled, or Scribe
+ * failures, nor any audio that has succeeded on GPU under the same exact scope.
+ */
+export async function findReusableAcousticAbstention(params: {
+  workspaceId: string;
+  sha256: string;
+  audioTopology: AudioInputTopology;
+  mediaPreparationVersion: string | null;
+  provider: SttProviderId;
+  requestProfile: string;
+  image: string;
+  workerProfile: string;
+  excludeRunId?: string;
+}): Promise<ReusableAcousticAbstentionMatch | null> {
+  return withPgClient(async (client) => {
+    const result = await client.query<{
+      attempt_id: string;
+      run_id: string;
+      recording_id: string;
+      reason: AcousticAbstentionReason;
+    }>(
+      `SELECT
+         a.id AS attempt_id,
+         tr.id AS run_id,
+         r.id AS recording_id,
+         a.verdict_reason AS reason
+       FROM recordings r
+       JOIN transcription_runs tr
+         ON tr.recording_id = r.id
+        AND tr.workspace_id = r.workspace_id
+       JOIN acoustic_attempts a
+         ON a.transcription_run_id = tr.id
+       WHERE r.workspace_id = $1
+         AND r.sha256 = $2
+         AND r.audio_topology = $3
+         AND r.media_preparation_version IS NOT DISTINCT FROM $4
+         AND tr.provider = $5
+         AND tr.request_profile = $6
+         AND tr.state = 'failed'
+         AND tr.error_code = 'speakers_not_separated'
+         AND tr.submission_slots_reserved = 0
+         AND ($9::uuid IS NULL OR tr.id <> $9)
+         AND a.target->>'image' = $7
+         AND a.target->>'profile' = $8
+         AND a.verdict = 'abstained'
+         AND a.verdict_reason = ANY($10::text[])
+         AND a.terminal->>'platformSucceeded' = 'true'
+         AND jsonb_array_length(COALESCE(a.execution_drift, '[]'::jsonb)) = 0
+         AND NOT EXISTS (
+           SELECT 1
+           FROM recordings r2
+           JOIN transcription_runs tr2
+             ON tr2.recording_id = r2.id
+            AND tr2.workspace_id = r2.workspace_id
+           JOIN acoustic_attempts a2
+             ON a2.transcription_run_id = tr2.id
+           WHERE r2.workspace_id = $1
+             AND r2.sha256 = $2
+             AND r2.audio_topology = $3
+             AND r2.media_preparation_version IS NOT DISTINCT FROM $4
+             AND tr2.provider = $5
+             AND tr2.request_profile = $6
+             AND ($9::uuid IS NULL OR tr2.id <> $9)
+             AND a2.target->>'image' = $7
+             AND a2.target->>'profile' = $8
+             AND a2.verdict = 'succeeded'
+             AND a2.terminal->>'platformSucceeded' = 'true'
+         )
+       ORDER BY a.created_at DESC, a.id DESC
+       LIMIT 1`,
+      [
+        params.workspaceId,
+        params.sha256,
+        params.audioTopology,
+        params.mediaPreparationVersion,
+        params.provider,
+        params.requestProfile,
+        params.image,
+        params.workerProfile,
+        params.excludeRunId ?? null,
+        [...ACOUSTIC_ABSTENTION_REASONS],
+      ],
+    );
+    const row = result.rows[0];
+    if (!row) return null;
+    return {
+      attemptId: String(row.attempt_id),
+      runId: String(row.run_id),
+      recordingId: String(row.recording_id),
+      reason: row.reason,
+    };
   });
 }
 
