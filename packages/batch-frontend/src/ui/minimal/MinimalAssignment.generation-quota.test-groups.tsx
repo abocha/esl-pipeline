@@ -35,7 +35,7 @@ export function registerGenerationDefaultsTests() {
     });
 
     it(
-      'rejoins after reload and survives a refused draft link without dispatching twice',
+      'rejoins the server run in a tab that has no record of it and saves without dispatching twice',
       async () => {
         const user = createMinimalUser();
         vi.mocked(api.generateDraft).mockImplementationOnce(() => new Promise(() => {}));
@@ -45,12 +45,9 @@ export function registerGenerationDefaultsTests() {
         const runId = vi.mocked(api.generateDraft).mock.calls[0]![0].runId;
         expect(location.search).toContain('sessionId=session-resumed');
         first.unmount();
-        const save = vi.mocked(api.updateAssignmentSessionRecovery).getMockImplementation()!;
-        let refuseLink = true;
-        vi.mocked(api.updateAssignmentSessionRecovery).mockImplementation(async (id, request) => {
-          if (request.patch.draftId && refuseLink) throw new Error('Draft link unavailable');
-          return save(id, request);
-        });
+        // A new tab has no record of the run. The server names it.
+        sessionStorage.clear();
+        vi.mocked(api.fetchGenerationRecovery).mockResolvedValue({ runId: runId!, draft: null });
         vi.mocked(api.fetchDraftGenerationStatus)
           .mockResolvedValueOnce({ status: 'running', durationMs: 190000 })
           .mockResolvedValue({
@@ -64,7 +61,7 @@ export function registerGenerationDefaultsTests() {
               quota: { source: 'hybrid', lastUpdatedAt: now },
             },
           });
-        const second = renderMinimalAssignment();
+        renderMinimalAssignment();
         await screen.findByText('Taking longer than usual. Still generating');
         expect(api.fetchDraftGenerationStatus).toHaveBeenCalledWith(runId, 'pkg-1');
         expect(screen.getByRole('timer').textContent).toMatch(/^3:1[0-4]$/);
@@ -75,25 +72,37 @@ export function registerGenerationDefaultsTests() {
             expect.objectContaining({ patch: expect.objectContaining({ draftId: 'draft-1' }) }),
           ),
         );
-        const key = 'homework-run:pkg-1::';
-        expect(sessionStorage.getItem(key)).toBe(runId);
-        second.unmount();
-        refuseLink = false;
-        vi.mocked(api.updateAssignmentSessionRecovery).mockClear();
-        vi.mocked(api.fetchDraftGenerationStatus).mockClear();
-        renderMinimalAssignment();
-        await waitFor(() => expect(sessionStorage.getItem(key)).toBeNull());
-        expect(api.fetchDraftGenerationStatus).toHaveBeenLastCalledWith(runId, 'pkg-1');
-        await waitFor(() =>
-          expect(api.updateAssignmentSessionRecovery).toHaveBeenCalledWith(
-            'session-resumed',
-            expect.objectContaining({
-              patch: expect.objectContaining({ draftId: 'draft-1', promptPackageId: 'pkg-1' }),
-            }),
-          ),
-        );
         expect(api.generateDraft).toHaveBeenCalledTimes(1);
         expect(screen.queryByRole('timer')).toBeNull();
+      },
+      INTEGRATION_TEST_TIMEOUT_MS,
+    );
+
+    it(
+      'restores the replaced draft only when asked and without generating',
+      async () => {
+        const user = createMinimalUser();
+        const first = await renderResumedAssignment();
+        await user.click(screen.getByRole('button', { name: 'Generate' }));
+        await waitFor(() => expect(api.generateDraft).toHaveBeenCalledTimes(1));
+        first.unmount();
+        vi.mocked(api.generateDraft).mockClear();
+        vi.mocked(api.updateAssignmentSessionRecovery).mockClear();
+        vi.mocked(api.fetchGenerationRecovery).mockResolvedValue({
+          runId: null,
+          draft: { id: 'draft-old', promptPackageId: 'pkg-old' },
+        });
+        renderMinimalAssignment();
+        const restore = await screen.findByRole('button', { name: 'Restore saved draft' });
+        expect(api.updateAssignmentSessionRecovery).not.toHaveBeenCalled();
+        await user.click(restore);
+        await waitFor(() =>
+          expect(api.updateAssignmentSessionRecovery).toHaveBeenCalledWith('session-resumed', {
+            expectedRevision: expect.any(Number),
+            patch: { promptPackageId: 'pkg-old', draftId: 'draft-old' },
+          }),
+        );
+        expect(api.generateDraft).not.toHaveBeenCalled();
       },
       INTEGRATION_TEST_TIMEOUT_MS,
     );
@@ -150,7 +159,10 @@ export function registerGenerationDefaultsTests() {
         const first = await renderResumedAssignment();
         first.unmount();
         const key = 'homework-run:pkg-1::';
-        sessionStorage.setItem(key, 'unconfirmed-run');
+        vi.mocked(api.fetchGenerationRecovery).mockResolvedValue({
+          runId: 'unconfirmed-run',
+          draft: null,
+        });
         vi.useFakeTimers({ shouldAdvanceTime: true });
         vi.mocked(api.fetchDraftGenerationStatus).mockRejectedValue(new Error('offline'));
         try {

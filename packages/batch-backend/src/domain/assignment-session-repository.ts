@@ -2439,7 +2439,10 @@ export async function getAssignmentGenerationRecovery(
          AND p.lesson_id IS NOT DISTINCT FROM a.lesson_id
          AND d.lesson_id IS NOT DISTINCT FROM a.lesson_id
          AND ${assignmentPackageSourceSql}
-       ORDER BY d.prompt_package_id = a.prompt_package_id DESC, d.updated_at DESC`,
+       ORDER BY p.id = a.prompt_package_id DESC,
+         -- A tab whose Generate was refused keeps its older text under a package that never ran.
+         EXISTS (SELECT 1 FROM homework_generations g WHERE g.prompt_package_id = p.id) DESC,
+         d.updated_at DESC`,
       [id],
     );
     const draft = drafts.rows.find((candidate) => packageMatchesContext(candidate, context));

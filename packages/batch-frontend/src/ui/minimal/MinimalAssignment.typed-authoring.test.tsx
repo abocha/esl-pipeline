@@ -606,8 +606,7 @@ describe('AssignmentV1 authoring and historical access', () => {
       expect(result.current.draft?.assignment).toEqual(saveSucceeds ? assignment : undefined);
       expect(result.current.draftError).toBe(saveSucceeds ? null : 'Draft save failed');
       const id = vi.mocked(api.generateDraft).mock.lastCall![0].runId;
-      // Creating the draft alone does not link it to the assignment.
-      expect(Object.values(sessionStorage)).toContain(id);
+      expect(Object.values(sessionStorage).includes(id)).toBe(!saveSucceeds);
       sessionStorage.clear();
       act(() => result.current.setDraftText(''));
       expect(result.current.assignmentValidationError).toContain('syntax error');
@@ -685,7 +684,6 @@ describe('AssignmentV1 authoring and historical access', () => {
     expect(api.fetchDraftGenerationStatus).toHaveBeenLastCalledWith(runId, promptPackageId);
     expect(api.createDraft).toHaveBeenCalledWith(promptPackageId, replacement.text?.trim());
     expect(api.generateDraft).toHaveBeenCalledTimes(1);
-    expect(sessionStorage.getItem(`homework-run:${promptPackageId}::`)).toBe(runId);
     unmount();
   });
 
