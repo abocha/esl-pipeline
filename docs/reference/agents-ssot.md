@@ -285,7 +285,7 @@ Validation contracts (execution and evidence selection are owned by the
 
 Canonical blocking PR check names are `CI gate`, `repository policy (node 24.x)`,
 `build + code quality (node 24.x)`, `unit + component (node 24.x)`,
-`deterministic integration (blocking)`, `recording media (blocking)`, `backend db + worker integration (blocking)`, and
+`frontend unit + component (node 24.x)`, `deterministic integration (blocking)`, `recording media (blocking)`, `backend db + worker integration (blocking)`, and
 `telegram command-loop compose smoke`; the conditional packaging check is
 `production backend packaging`. `CI gate` is the aggregate result and should become the
 single branch-protection requirement when repository plan capabilities permit. Every selected job

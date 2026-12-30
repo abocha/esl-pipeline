@@ -97,7 +97,8 @@ describe('benchmark manifest fingerprints and paths', () => {
     ).toThrow(/relativePath/u);
 
     const root = await mkdtemp(path.join(os.tmpdir(), 'audio-benchmark-root-'));
-    expect(() => resolveUnderBenchmarkRoot('C:\\private\\outside.wav', root)).toThrow(
+    const outsidePath = path.join(path.dirname(root), 'outside.wav');
+    expect(() => resolveUnderBenchmarkRoot(outsidePath, root)).toThrow(
       /inside ESL_AUDIO_BENCHMARK_ROOT/u,
     );
     await rm(root, { recursive: true, force: true });

@@ -1049,7 +1049,9 @@ Deployment changes should preserve green CI for:
 - `repository policy (node 24.x)`
 - `build + code quality (node 24.x)`
 - `unit + component (node 24.x)`
-- `deterministic integration + media (blocking)`
+- `frontend unit + component (node 24.x)`
+- `deterministic integration (blocking)`
+- `recording media (blocking)`
 - `backend db + worker integration (blocking)`
 - `telegram command-loop compose smoke`
 

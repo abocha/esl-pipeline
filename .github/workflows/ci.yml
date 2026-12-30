@@ -340,6 +340,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  # Every package except batch-frontend, so a new package is covered here by default.
   unit-component:
     name: unit + component (node 24.x)
     needs: change-scope
@@ -349,7 +350,7 @@ jobs:
     env:
       NODE_OPTIONS: --max_old_space_size=4096
       UNIT_WORKSPACE_CONCURRENCY: '2'
-      UNIT_MAX_WORKERS: '1'
+      UNIT_MAX_WORKERS: '2'
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
@@ -377,7 +378,8 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          pnpm build 2>&1 | tee tmp/ci-logs/unit-component/build.log
+          pnpm -r --filter "./packages/*" --filter "!@esl-pipeline/batch-frontend" run build \
+            2>&1 | tee tmp/ci-logs/unit-component/build.log
 
       - name: Display runner resources
         id: runner_resources
@@ -399,16 +401,16 @@ jobs:
           set -o pipefail
           node scripts/test/assert-test-unit-scripts.mjs
           /usr/bin/time -v -o tmp/ci-logs/unit-component/unit-resource-usage.txt \
-            pnpm -r --parallel --workspace-concurrency="$UNIT_WORKSPACE_CONCURRENCY" \
-              --filter "./packages/*" --if-present run test:unit:prebuilt \
-              --maxWorkers="$UNIT_MAX_WORKERS" \
+            pnpm -r --no-sort --stream --workspace-concurrency="$UNIT_WORKSPACE_CONCURRENCY" \
+              --filter "./packages/*" --filter "!@esl-pipeline/batch-frontend" \
+              --if-present run test:unit:prebuilt --maxWorkers="$UNIT_MAX_WORKERS" \
             2>&1 | tee tmp/ci-logs/unit-component/test-unit-prebuilt.log
 
       - name: Write unit and component log manifest
         if: always()
         env:
           UNIT_RESULTS: >-
-            [{"command":"pnpm build","conclusion":"${{ steps.build.outcome }}","logPath":"tmp/ci-logs/unit-component/build.log"},{"command":"node scripts/test/assert-test-unit-scripts.mjs && pnpm -r --parallel --workspace-concurrency=$UNIT_WORKSPACE_CONCURRENCY --filter ./packages/* run test:unit:prebuilt --maxWorkers=$UNIT_MAX_WORKERS","conclusion":"${{ steps.unit_tests.outcome }}","logPath":"tmp/ci-logs/unit-component/test-unit-prebuilt.log"},{"command":"runner resource display","conclusion":"${{ steps.runner_resources.outcome }}","logPath":"tmp/ci-logs/unit-component/runner-resources.log"},{"command":"/usr/bin/time -v pnpm -r --workspace-concurrency=$UNIT_WORKSPACE_CONCURRENCY test:unit:prebuilt","conclusion":"${{ steps.unit_tests.outcome }}","logPath":"tmp/ci-logs/unit-component/unit-resource-usage.txt"}]
+            [{"command":"pnpm -r --filter ./packages/* --filter !@esl-pipeline/batch-frontend run build","conclusion":"${{ steps.build.outcome }}","logPath":"tmp/ci-logs/unit-component/build.log"},{"command":"node scripts/test/assert-test-unit-scripts.mjs && pnpm -r --no-sort --stream --workspace-concurrency=$UNIT_WORKSPACE_CONCURRENCY --filter ./packages/* --filter !@esl-pipeline/batch-frontend --if-present run test:unit:prebuilt --maxWorkers=$UNIT_MAX_WORKERS","conclusion":"${{ steps.unit_tests.outcome }}","logPath":"tmp/ci-logs/unit-component/test-unit-prebuilt.log"},{"command":"runner resource display","conclusion":"${{ steps.runner_resources.outcome }}","logPath":"tmp/ci-logs/unit-component/runner-resources.log"},{"command":"/usr/bin/time -v pnpm -r --workspace-concurrency=$UNIT_WORKSPACE_CONCURRENCY test:unit:prebuilt","conclusion":"${{ steps.unit_tests.outcome }}","logPath":"tmp/ci-logs/unit-component/unit-resource-usage.txt"}]
         run: |
           mkdir -p tmp/ci-logs/unit-component
           node -e "require('node:fs').writeFileSync('tmp/ci-logs/unit-component/manifest.json', JSON.stringify(JSON.parse(process.env.UNIT_RESULTS), null, 2) + '\n')"
@@ -419,6 +421,85 @@ jobs:
         with:
           name: unit-component-logs
           path: tmp/ci-logs/unit-component
+          if-no-files-found: warn
+          retention-days: 14
+
+  frontend-unit-component:
+    name: frontend unit + component (node 24.x)
+    needs: change-scope
+    if: ${{ fromJSON(needs.change-scope.outputs.build_unit) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      NODE_OPTIONS: --max_old_space_size=4096
+      UNIT_MAX_WORKERS: '3'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+        with:
+          run_install: false
+
+      - name: Setup Node
+        uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Install deps
+        run: pnpm install --frozen-lockfile
+
+      - name: Initialize frontend unit and component logs
+        run: mkdir -p tmp/ci-logs/frontend-unit-component
+
+      - name: Build frontend test prerequisites
+        id: build
+        shell: bash
+        run: |
+          set -o pipefail
+          pnpm --filter "@esl-pipeline/batch-frontend^..." run build \
+            2>&1 | tee tmp/ci-logs/frontend-unit-component/build.log
+
+      - name: Display runner resources
+        id: runner_resources
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "UNIT_MAX_WORKERS=$UNIT_MAX_WORKERS"
+            echo "nproc=$(nproc)"
+            free -h
+            df -h "$GITHUB_WORKSPACE"
+          } | tee tmp/ci-logs/frontend-unit-component/runner-resources.log
+
+      - name: Frontend unit and component tests
+        id: unit_tests
+        shell: bash
+        run: |
+          set -o pipefail
+          /usr/bin/time -v -o tmp/ci-logs/frontend-unit-component/unit-resource-usage.txt \
+            pnpm --filter @esl-pipeline/batch-frontend run test:unit:prebuilt \
+              --maxWorkers="$UNIT_MAX_WORKERS" \
+            2>&1 | tee tmp/ci-logs/frontend-unit-component/test-unit-prebuilt.log
+
+      - name: Write frontend unit and component log manifest
+        if: always()
+        env:
+          UNIT_RESULTS: >-
+            [{"command":"pnpm --filter @esl-pipeline/batch-frontend^... run build","conclusion":"${{ steps.build.outcome }}","logPath":"tmp/ci-logs/frontend-unit-component/build.log"},{"command":"pnpm --filter @esl-pipeline/batch-frontend run test:unit:prebuilt --maxWorkers=$UNIT_MAX_WORKERS","conclusion":"${{ steps.unit_tests.outcome }}","logPath":"tmp/ci-logs/frontend-unit-component/test-unit-prebuilt.log"},{"command":"runner resource display","conclusion":"${{ steps.runner_resources.outcome }}","logPath":"tmp/ci-logs/frontend-unit-component/runner-resources.log"},{"command":"/usr/bin/time -v pnpm --filter @esl-pipeline/batch-frontend run test:unit:prebuilt","conclusion":"${{ steps.unit_tests.outcome }}","logPath":"tmp/ci-logs/frontend-unit-component/unit-resource-usage.txt"}]
+        run: |
+          mkdir -p tmp/ci-logs/frontend-unit-component
+          node -e "require('node:fs').writeFileSync('tmp/ci-logs/frontend-unit-component/manifest.json', JSON.stringify(JSON.parse(process.env.UNIT_RESULTS), null, 2) + '\n')"
+
+      - name: Upload frontend unit and component logs
+        if: always()
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: frontend-unit-component-logs
+          path: tmp/ci-logs/frontend-unit-component
           if-no-files-found: warn
           retention-days: 14
 
@@ -544,11 +625,18 @@ jobs:
           set -o pipefail
           pnpm --filter @esl-pipeline/batch-backend test:media 2>&1 | tee tmp/ci-logs/recording-media/test-media.log
 
+      - name: Audio benchmark tests
+        id: audio_benchmark_tests
+        shell: bash
+        run: |
+          set -o pipefail
+          pnpm audio-benchmark:test 2>&1 | tee tmp/ci-logs/recording-media/test-audio-benchmark.log
+
       - name: Write recording-media log manifest
         if: always()
         env:
           LANE_RESULTS: >-
-            [{"command":"pnpm --filter @esl-pipeline/batch-backend... run build","conclusion":"${{ steps.build.outcome }}","logPath":"tmp/ci-logs/recording-media/build.log"},{"command":"pnpm --filter @esl-pipeline/batch-backend test:media","conclusion":"${{ steps.media_tests.outcome }}","logPath":"tmp/ci-logs/recording-media/test-media.log"}]
+            [{"command":"pnpm --filter @esl-pipeline/batch-backend... run build","conclusion":"${{ steps.build.outcome }}","logPath":"tmp/ci-logs/recording-media/build.log"},{"command":"pnpm --filter @esl-pipeline/batch-backend test:media","conclusion":"${{ steps.media_tests.outcome }}","logPath":"tmp/ci-logs/recording-media/test-media.log"},{"command":"pnpm audio-benchmark:test","conclusion":"${{ steps.audio_benchmark_tests.outcome }}","logPath":"tmp/ci-logs/recording-media/test-audio-benchmark.log"}]
         run: |
           mkdir -p tmp/ci-logs/recording-media
           node -e "require('node:fs').writeFileSync('tmp/ci-logs/recording-media/manifest.json', JSON.stringify(JSON.parse(process.env.LANE_RESULTS), null, 2) + '\n')"
@@ -767,6 +855,7 @@ jobs:
       - repository-policy
       - build-code-quality
       - unit-component
+      - frontend-unit-component
       - deterministic-integration
       - recording-media
       - backend-db-integration
@@ -778,7 +867,7 @@ jobs:
       - name: Evaluate required CI results
         env:
           CI_RESULTS: >-
-            {"change-scope":"${{ needs.change-scope.result }}","repository-policy":"${{ needs.repository-policy.result }}","build-code-quality":"${{ needs.build-code-quality.result }}","unit-component":"${{ needs.unit-component.result }}","deterministic-integration":"${{ needs.deterministic-integration.result }}","recording-media":"${{ needs.recording-media.result }}","backend-db-integration":"${{ needs.backend-db-integration.result }}","telegram-compose-smoke":"${{ needs.telegram-compose-smoke.result }}","production-backend-packaging":"${{ needs.production-backend-packaging.result }}"}
+            {"change-scope":"${{ needs.change-scope.result }}","repository-policy":"${{ needs.repository-policy.result }}","build-code-quality":"${{ needs.build-code-quality.result }}","unit-component":"${{ needs.unit-component.result }}","frontend-unit-component":"${{ needs.frontend-unit-component.result }}","deterministic-integration":"${{ needs.deterministic-integration.result }}","recording-media":"${{ needs.recording-media.result }}","backend-db-integration":"${{ needs.backend-db-integration.result }}","telegram-compose-smoke":"${{ needs.telegram-compose-smoke.result }}","production-backend-packaging":"${{ needs.production-backend-packaging.result }}"}
           CI_SCOPES: >-
             {"build_unit":"${{ needs.change-scope.outputs.build_unit }}","integration":"${{ needs.change-scope.outputs.integration }}","media":"${{ needs.change-scope.outputs.media }}","backend_db_worker":"${{ needs.change-scope.outputs.backend_db_worker }}","telegram":"${{ needs.change-scope.outputs.telegram }}","production_backend":"${{ needs.change-scope.outputs.production_backend }}"}
         run: |
@@ -790,6 +879,7 @@ jobs:
           const conditional = {
             'build-code-quality': 'build_unit',
             'unit-component': 'build_unit',
+            'frontend-unit-component': 'build_unit',
             'deterministic-integration': 'integration',
             'recording-media': 'media',
             'backend-db-integration': 'backend_db_worker',
