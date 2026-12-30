@@ -228,7 +228,7 @@ describe('AssignmentV1 grammar composition', () => {
         rawText: JSON.stringify({ ...input, toolkit: { ...input.toolkit, grammar } }),
       });
       await expect(generation(execute)).rejects.toMatchObject({
-        category: 'provider_contract_error',
+        category: 'generation_output_unusable',
       });
       expect(execute).toHaveBeenCalledTimes(1);
     },
