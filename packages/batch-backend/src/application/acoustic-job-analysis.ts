@@ -3,6 +3,8 @@ import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 
+import type { AudioInputTopology, SttProviderId } from '@esl-pipeline/contracts';
+
 import type { BatchBackendConfig } from '../config/env.js';
 import {
   type AcousticAttempt,
@@ -12,6 +14,7 @@ import {
   beginAcousticAttempt,
   bindAcousticExecution,
   cancelAcousticAttempt,
+  findReusableAcousticAbstention,
   listAcousticAttemptsForRun,
   listOpenAcousticAttempts,
   markAcousticUploadStarted,
@@ -82,6 +85,15 @@ export interface AcousticJobDependencies {
   createApi: (target: AcousticTarget) => AcousticJobApi;
   sleep: (ms: number, signal: AbortSignal) => Promise<unknown>;
   now: () => number;
+  findReusableAbstention: typeof findReusableAcousticAbstention;
+}
+
+export interface AcousticAbstentionReuseScope {
+  workspaceId: string;
+  audioTopology: AudioInputTopology;
+  mediaPreparationVersion: string | null;
+  provider: SttProviderId;
+  requestProfile: string;
 }
 
 export interface AnalyzeJobVoicesArgs {
@@ -93,6 +105,8 @@ export interface AnalyzeJobVoicesArgs {
   sha256: string;
   bytes: number;
   signal: AbortSignal;
+  /** When supplied, reuses a matching prior deterministic abstention before launching a GPU Job. */
+  reuseScope?: AcousticAbstentionReuseScope;
 }
 
 const googleApi =
@@ -119,6 +133,7 @@ export async function analyzeJobVoices(
     createApi: overrides.createApi ?? googleApi(args.settings),
     sleep: overrides.sleep ?? ((ms, signal) => delay(ms, undefined, { signal })),
     now: overrides.now ?? Date.now,
+    findReusableAbstention: overrides.findReusableAbstention ?? findReusableAcousticAbstention,
   };
   if (args.bytes > ACOUSTIC_MAX_INPUT_BYTES) throw new AcousticAnalysisError('too_large');
 
@@ -156,6 +171,26 @@ export async function analyzeJobVoices(
       deps.now() - last.updatedAt.getTime() < BACKOFF_MS * last.attemptNumber
     ) {
       throw new AcousticAnalysisDeferredError('backoff');
+    }
+  } else if (args.reuseScope) {
+    const prior = await deps.findReusableAbstention({
+      ...args.reuseScope,
+      sha256: args.sha256,
+      image: args.settings.target.image,
+      workerProfile: ACOUSTIC_WORKER_PROFILE,
+      excludeRunId: args.runId,
+    });
+    if (prior) {
+      logger.info('Acoustic analysis reused prior workspace abstention without GPU launch', {
+        event: 'acoustic_abstention_reused',
+        runId: args.runId,
+        priorRunId: prior.runId,
+        priorAttemptId: prior.attemptId,
+        acousticReason: prior.reason,
+        acousticImage: args.settings.target.image,
+        acousticWorkerProfile: ACOUSTIC_WORKER_PROFILE,
+      });
+      throw new AcousticAnalysisError(`abstained_${prior.reason}`);
     }
   }
 

@@ -22,12 +22,15 @@ export const RECORDING_ERROR_ACTIONS: Record<RecordingErrorCode, string> = {
   preparation_failed:
     "This video's audio could not be extracted without conversion. Upload an audio export.",
   speakers_not_separated:
-    'The transcript did not contain the expected two lesson speakers after automatic recovery. Upload a clearer or full lesson recording.',
+    'Could not separate two voices. Check that both are audible, then replace the audio or use a transcript. Avoid retrying unchanged audio.',
   transcription_provider_account_unavailable:
     'Automatic transcription is unavailable because the transcription service account needs attention. The recording itself is not the problem. Contact the service operator; replacing the recording will not help.',
   transcription_unavailable_after_retries:
     'Automatic transcription could not finish. Upload the recording again later.',
 };
+
+export const RECORDING_DUPLICATE_SPEAKERS_NOT_SEPARATED_ACTION =
+  'This recording already failed voice separation. It was not analyzed again. Check both voices, then replace the audio or use a transcript.';
 
 export const GENERIC_RECORDING_TERMINAL_ACTION =
   'Automatic transcription could not finish. Replace the recording or upload it again later.';

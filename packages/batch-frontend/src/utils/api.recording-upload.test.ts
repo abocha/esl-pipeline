@@ -1,7 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { RecordingUploadPreDispatchError, uploadRecording } from './api';
+import {
+  RecordingUploadPreDispatchError,
+  RecordingUploadRejectedError,
+  uploadRecording,
+} from './api';
 import apiClient, { buildApiProxyPath } from './api-client';
+import {
+  RECORDING_DUPLICATE_SPEAKERS_NOT_SEPARATED_ACTION,
+  RECORDING_ERROR_ACTIONS,
+} from './recording-state';
 
 vi.mock('./api-client', () => ({
   __esModule: true,
@@ -130,5 +138,69 @@ describe('utils/api recording upload request', () => {
       outcome: 'existing_assignment_resumed',
       session: { id: 'assignment-1' },
     });
+  });
+
+  it('throws a non-retryable rejection with duplicate-abstention copy when same-hash abstention is reused', async () => {
+    vi.mocked(apiClient.post).mockRejectedValueOnce({
+      isAxiosError: true,
+      response: {
+        status: 400,
+        data: {
+          error: 'validation_failed',
+          code: 'speakers_not_separated',
+          cacheHit: true,
+          cacheReason: 'acoustic_abstention_reused',
+        },
+      },
+    });
+
+    const caught = await uploadRecording(
+      new File(['audio'], 'lesson.mp3', { type: 'audio/mpeg' }),
+      {
+        studentId: 'student-1',
+        uploadOperationId: '3a4e8b44-4967-4d3e-b8b5-1b4c434873f7',
+      },
+    ).catch((error: unknown) => error);
+    expect(caught).toBeInstanceOf(RecordingUploadRejectedError);
+    expect(caught).toMatchObject({
+      code: 'speakers_not_separated',
+      message: RECORDING_DUPLICATE_SPEAKERS_NOT_SEPARATED_ACTION,
+    });
+  });
+
+  it('throws a non-retryable rejection for ordinary 400 speakers_not_separated and keeps capacity 400 retryable', async () => {
+    vi.mocked(apiClient.post)
+      .mockRejectedValueOnce({
+        isAxiosError: true,
+        response: {
+          status: 400,
+          data: { error: 'validation_failed', code: 'speakers_not_separated' },
+        },
+      })
+      .mockRejectedValueOnce({
+        isAxiosError: true,
+        response: {
+          status: 400,
+          data: { error: 'validation_failed', code: 'insufficient_upload_capacity' },
+        },
+      });
+
+    const rejected = await uploadRecording(
+      new File(['audio'], 'lesson.mp3', { type: 'audio/mpeg' }),
+      { studentId: 'student-1' },
+    ).catch((error: unknown) => error);
+    expect(rejected).toBeInstanceOf(RecordingUploadRejectedError);
+    expect(rejected).toMatchObject({
+      code: 'speakers_not_separated',
+      message: RECORDING_ERROR_ACTIONS.speakers_not_separated,
+    });
+
+    const capacity = await uploadRecording(
+      new File(['audio'], 'lesson.mp3', { type: 'audio/mpeg' }),
+      { studentId: 'student-1' },
+    ).catch((error: unknown) => error);
+    expect(capacity).toBeInstanceOf(Error);
+    expect(capacity).not.toBeInstanceOf(RecordingUploadRejectedError);
+    expect((capacity as Error).message).toBe(RECORDING_ERROR_ACTIONS.insufficient_upload_capacity);
   });
 });

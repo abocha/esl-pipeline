@@ -108,7 +108,9 @@ describe('acoustic Cloud Run Job in the transcription worker', () => {
     },
   });
 
-  function configure(options: { dailyLaunchLimit?: number; capable?: boolean } = {}) {
+  function configure(
+    options: { dailyLaunchLimit?: number; capable?: boolean; image?: string } = {},
+  ) {
     const config = loadConfig();
     config.stt.voiceLabDir = undefined;
     config.stt.storeRawResponse = false;
@@ -116,7 +118,7 @@ describe('acoustic Cloud Run Job in the transcription worker', () => {
     if (options.capable !== false) {
       config.stt.acousticBackend = 'cloud_run_job';
       config.stt.acousticJob = {
-        target: FAKE_TARGET,
+        target: options.image ? { ...FAKE_TARGET, image: options.image } : FAKE_TARGET,
         credentialsFile: 'unused',
         dailyLaunchLimit: options.dailyLaunchLimit ?? 50,
       };
@@ -175,28 +177,38 @@ describe('acoustic Cloud Run Job in the transcription worker', () => {
   const busyStorage = () => Object.assign(new Error('storage is busy'), { status: 429 });
 
   async function seedRun(
-    options: { profile?: string; bytes?: number; text?: string } = {},
+    options: {
+      profile?: string;
+      bytes?: number;
+      text?: string;
+      workspaceId?: string;
+      studentId?: string;
+      mediaPreparationVersion?: string | null;
+    } = {},
   ): Promise<{ id: string; recordingId: string }> {
+    const workspaceId = options.workspaceId ?? tenant.workspaceId;
+    const studentId = options.studentId ?? tenant.studentId;
     const stored = await storage.putAudio({
-      workspaceId: tenant.workspaceId,
+      workspaceId,
       recordingId: randomUUID(),
       stream: Readable.from([Buffer.from(options.text ?? 'synthetic audio')]),
       extension: '.mp3',
     });
     const recording = await insertRecording({
-      workspaceId: tenant.workspaceId,
+      workspaceId,
       source: 'upload',
-      studentId: tenant.studentId,
+      studentId,
       sourcePath: 'lesson.mp3',
       storageUri: stored.uri,
       sha256: stored.sha256,
       bytes: options.bytes ?? stored.bytes,
       audioTopology: 'mixed_recording',
+      mediaPreparationVersion: options.mediaPreparationVersion ?? null,
       status: 'queued',
     });
     return createQueuedTranscriptionRun({
       recordingId: recording.id,
-      workspaceId: tenant.workspaceId,
+      workspaceId,
       provider: 'elevenlabs',
       requestProfile: options.profile ?? ACOUSTIC_JOB_ELEVENLABS_PROFILE,
     });
@@ -555,6 +567,76 @@ describe('acoustic Cloud Run Job in the transcription worker', () => {
     expect(cloud.launches).toBe(1);
     expect(cloud.audioObjects).toEqual([]);
     expect(scribe).not.toHaveBeenCalled();
+  });
+
+  it('reuses a prior deterministic abstention for identical audio in the same workspace even after metadata purge, while staying isolated across tenants, images, preparation versions, and non-abstention failures', async () => {
+    cloud.result = () => ({ status: 'abstained', reason: 'no_pair' });
+    const first = await seedRun({ text: 'bad-mic-audio', mediaPreparationVersion: 'v1' });
+    await expect(deliver(first)).resolves.toBeNull();
+    expect(cloud.launches).toBe(1);
+    expect(scribe).not.toHaveBeenCalled();
+
+    // Purge attempt metadata (clears acoustic_attempts.audio_sha256); recordings.sha256 still scopes reuse.
+    await reconcile();
+    const { rows: purgedRows } = await sql(
+      'SELECT audio_sha256, metadata_purged_at FROM acoustic_attempts WHERE transcription_run_id = $1',
+      [first.id],
+    );
+    expect(purgedRows[0]).toMatchObject({
+      audio_sha256: null,
+      metadata_purged_at: expect.any(Date),
+    });
+
+    // Same workspace, same audio hash, same prep version, same image -> skips GPU launch.
+    const duplicate = await seedRun({ text: 'bad-mic-audio', mediaPreparationVersion: 'v1' });
+    await expect(deliver(duplicate)).resolves.toBeNull();
+    expect(await getTranscriptionRunById(duplicate.id)).toMatchObject({
+      state: 'failed',
+      errorCode: 'speakers_not_separated',
+      submissionSlotsReserved: 0,
+    });
+    expect(await listAcousticAttemptsForRun(duplicate.id)).toEqual([]);
+    expect(cloud.launches).toBe(1);
+    expect(scribe).not.toHaveBeenCalled();
+
+    // Different workspace with identical audio hash -> NO cross-tenant leakage; runs GPU.
+    const otherTenant = await seedTenant();
+    const foreign = await seedRun({
+      text: 'bad-mic-audio',
+      mediaPreparationVersion: 'v1',
+      workspaceId: otherTenant.workspaceId,
+      studentId: otherTenant.studentId,
+    });
+    await expect(deliver(foreign)).resolves.toBeNull();
+    expect(cloud.launches).toBe(2);
+
+    // Different media preparation version in the same workspace -> runs GPU.
+    const newPrep = await seedRun({ text: 'bad-mic-audio', mediaPreparationVersion: 'v2' });
+    await expect(deliver(newPrep)).resolves.toBeNull();
+    expect(cloud.launches).toBe(3);
+
+    // New acoustic image digest in the same workspace -> runs GPU and can succeed.
+    const nextImage = FAKE_TARGET.image.replace(/c{64}$/, '1'.repeat(64));
+    cloud.image = nextImage;
+    cloud.result = ({ sha256 }) => ({ status: 'succeeded', plan: planFor(sha256) });
+    const upgraded = await seedRun({ text: 'bad-mic-audio', mediaPreparationVersion: 'v1' });
+    await deliver(upgraded, { image: nextImage });
+    expect((await getTranscriptionRunById(upgraded.id))?.state).toBe('succeeded');
+    expect(cloud.launches).toBe(4);
+    expect(scribe).toHaveBeenCalledTimes(1);
+
+    // Prior non-abstention failure (decode_failed) must NEVER block a subsequent run.
+    cloud.image = FAKE_TARGET.image;
+    cloud.result = () => ({ status: 'failed', reason: 'decode_failed' });
+    const failedRun = await seedRun({ text: 'transient-audio', mediaPreparationVersion: 'v1' });
+    await expect(deliver(failedRun)).resolves.toBeNull();
+    expect(cloud.launches).toBe(5);
+    const retryAfterFailure = await seedRun({
+      text: 'transient-audio',
+      mediaPreparationVersion: 'v1',
+    });
+    await expect(deliver(retryAfterFailure)).resolves.toBeNull();
+    expect(cloud.launches).toBe(6);
   });
 
   it('pays for one more launch after a confirmed crash, and then stops', async () => {

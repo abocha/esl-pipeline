@@ -117,7 +117,10 @@ import apiClient, {
   handleApiError,
   isAuthError,
 } from './api-client';
-import { getRecordingErrorAction } from './recording-state';
+import {
+  getRecordingErrorAction,
+  RECORDING_DUPLICATE_SPEAKERS_NOT_SEPARATED_ACTION,
+} from './recording-state';
 
 export type JobState = ContractJobState;
 export type TtsStrategy = ContractTtsStrategy;
@@ -160,8 +163,7 @@ export type PronunciationChunkTtsProviderId = ContractPronunciationChunkTtsProvi
 export type AssignmentValidationResponse = ContractAssignmentValidationResponse;
 export type GenerateDraftRequest = ContractGenerateDraftRequest;
 export type RecordingSourceAcquisitionResult =
-  | RecordingListItem
-  | { outcome: 'existing_assignment_resumed'; session: AssignmentSession };
+  RecordingListItem | { outcome: 'existing_assignment_resumed'; session: AssignmentSession };
 
 export class AssignmentSessionConflictApiError extends Error {
   constructor(public readonly latestSession: AssignmentSession) {
@@ -201,7 +203,9 @@ export class ArtifactWorkingConflictApiError extends Error {
 
 export class AssignmentGenerationInProgressApiError extends Error {
   constructor(
-    readonly code: 'generation_in_progress' | 'generation_result_waiting' = 'generation_in_progress',
+    readonly code:
+      | 'generation_in_progress'
+      | 'generation_result_waiting' = 'generation_in_progress',
   ) {
     super(
       code === 'generation_in_progress'
@@ -847,17 +851,10 @@ export interface StudentMemorySnapshotListResponse {
 }
 
 export type StudentProfileCandidateStatus =
-  | 'pending_review'
-  | 'approved'
-  | 'rejected'
-  | 'promoted'
-  | 'superseded';
+  'pending_review' | 'approved' | 'rejected' | 'promoted' | 'superseded';
 
 export type StudentProfileCandidateReviewState =
-  | 'unreviewed'
-  | 'deferred'
-  | 'approved'
-  | 'rejected';
+  'unreviewed' | 'deferred' | 'approved' | 'rejected';
 
 export interface StudentProfileCandidateEvidence extends FactEvidence {
   sourceKind?: string | null;
@@ -1958,6 +1955,21 @@ export class RecordingUploadPreDispatchError extends Error {
 }
 
 /**
+ * The server definitively rejected the recording file before storing or queueing it
+ * (for example unsupported media, limit exceeded, or a previously abstained file).
+ * Callers may safely retire the browser-owned upload operation instead of offering retry.
+ */
+export class RecordingUploadRejectedError extends Error {
+  constructor(
+    message: string,
+    readonly code: string,
+  ) {
+    super(message);
+    this.name = 'RecordingUploadRejectedError';
+  }
+}
+
+/**
  * Upload an audio recording via POST /recordings/upload.
  * Returns the created recording metadata.
  */
@@ -2012,12 +2024,30 @@ export async function uploadRecording(
       throw new Error('Authentication required. Please login to upload recordings.');
     }
     const data = axiosError?.response?.data;
+    const status = axiosError?.response?.status;
     const code =
       data && typeof data === 'object' && 'code' in data && typeof data.code === 'string'
         ? data.code
         : null;
+    const cacheReason =
+      data &&
+      typeof data === 'object' &&
+      'cacheReason' in data &&
+      typeof data.cacheReason === 'string'
+        ? data.cacheReason
+        : null;
     if (code) {
-      throw new Error(getRecordingErrorAction(code));
+      const message =
+        code === 'speakers_not_separated' && cacheReason === 'acoustic_abstention_reused'
+          ? RECORDING_DUPLICATE_SPEAKERS_NOT_SEPARATED_ACTION
+          : getRecordingErrorAction(code);
+      if (
+        (status === 400 || status === 413 || status === 422) &&
+        code !== 'insufficient_upload_capacity'
+      ) {
+        throw new RecordingUploadRejectedError(message, code);
+      }
+      throw new Error(message);
     }
     throw new Error(
       axiosError?.request

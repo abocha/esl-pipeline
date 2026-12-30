@@ -74,6 +74,15 @@ vi.mock('../../utils/api', () => ({
       this.name = 'RecordingUploadPreDispatchError';
     }
   },
+  RecordingUploadRejectedError: class RecordingUploadRejectedError extends Error {
+    constructor(
+      message: string,
+      readonly code: string,
+    ) {
+      super(message);
+      this.name = 'RecordingUploadRejectedError';
+    }
+  },
   approveJob: vi.fn(),
   cancelJob: vi.fn(),
   confirmAssignmentSessionStep: vi.fn(),

@@ -255,11 +255,22 @@ both. An ended execution whose result files cannot be read is then closed as `lo
 the hash stays, because it is part of the request that identifies the execution. The row keeps IDs,
 size, launch, execution, end, verdict and timings as a spend record.
 
-**Limits.** For this profile the upload route rejects prepared audio larger than 512 MiB
-(`voice_analysis_file_too_large`) or longer than 90 minutes (`voice_analysis_recording_too_long`)
-before it is stored, unless an existing transcript can be reused. The transcribe worker checks the
-size again before any cloud call. The Job still rejects audio whose length the probe did not report.
-Other profiles keep 2 GiB and 100 minutes.
+**Limits and duplicate abstentions.** For this profile the upload route rejects prepared audio larger
+than 512 MiB (`voice_analysis_file_too_large`) or longer than 90 minutes
+(`voice_analysis_recording_too_long`) before it is stored, unless an existing transcript can be
+reused. The transcribe worker checks the size again before any cloud call. The Job still rejects
+audio whose length the probe did not report. Other profiles keep 2 GiB and 100 minutes.
+
+After canonical assignment resume and transcript-cache lookup, the upload route and worker also
+avoid repeating GPU analysis when the same workspace already has a confirmed deterministic acoustic
+abstention (`no_pair`, `weak_dialogue`, `ambiguous`, `too_little_left`) for the exact prepared audio
+SHA-256, audio topology, media preparation version, provider, request profile, pinned Job image
+digest, and worker profile, with zero Scribe submissions and no successful GPU verdict for that
+same scope. Matching uploads are rejected before storage with `speakers_not_separated` and
+`cacheReason: acoustic_abstention_reused`; concurrent queued duplicates fail before launching a
+second GPU execution. Transient, crashed, lost, cancelled, non-abstention worker failures, and
+Scribe failures are never reused, and changing workspace, route, preparation version, image digest,
+or worker profile re-runs analysis normally.
 
 **Scribe requests.** For this profile a received result is stored in `transcription_run_checkpoints`
 before reconciliation, without the raw response unless that archive is enabled. The first stored

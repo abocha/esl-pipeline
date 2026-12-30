@@ -798,6 +798,15 @@ export function SourceStageSection({
         {!hideStudentSelection && studentOptionsError ? (
           <p className="minimal-error">{studentOptionsError}</p>
         ) : null}
+        {uploadError ? (
+          <div className="lesson-source-status is-warning" role="alert">
+            <TriangleAlert aria-hidden="true" />
+            <div>
+              <strong>Upload needs attention</strong>
+              <p>{uploadError}</p>
+            </div>
+          </div>
+        ) : null}
         {!recording && !uploading ? (
           <details className="minimal-details">
             <summary>Recording settings</summary>
@@ -876,7 +885,8 @@ export function SourceStageSection({
             onCancel={onCancelUpload}
           />
         ) : null}
-        {needsAttention || (preparing && !transcriptReady && transcriptStatus !== 'failed') ? (
+        {(needsAttention && !(replacingAudio && uploadError)) ||
+        (preparing && !transcriptReady && transcriptStatus !== 'failed') ? (
           <div
             className={`lesson-source-status${needsAttention ? ' is-warning' : ''}`}
             role="status"
@@ -898,7 +908,6 @@ export function SourceStageSection({
             </div>
           </div>
         ) : null}
-        {uploadError ? <p className="minimal-error">{uploadError}</p> : null}
         {canRetryUpload && !uploading ? (
           <button type="button" className="minimal-secondary" onClick={onRetryUpload}>
             Retry upload
