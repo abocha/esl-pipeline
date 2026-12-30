@@ -336,8 +336,13 @@ hints and snapshots the global setting before dispatch. It keeps the synchronous
 accepts an optional UUID `runId`. An assignment has one active run at a time, whichever prompt package,
 tab or user starts it. A second attempt returns 409 `generation_in_progress`, and so does any change
 of the assignment's current package or draft until the run ends. A package that is no longer current
-returns 409 `generation_superseded`. The assignment row lock orders these checks; nothing is sent to
-the provider after a 409.
+returns 409 `generation_superseded`. A successful answer that is not attached yet also blocks a new
+run, package or lesson link with 409 `generation_result_waiting` while its result is readable and its
+source is still current. The assignment row lock orders these checks; nothing is sent to the provider after a
+409. `GET /assignment-sessions/:id/generation-recovery` returns, to the assignment's owner only, the
+run to rejoin and the draft that a failed replacement left behind. It reads existing rows and changes
+nothing; the client attaches either through the revision-checked session recovery. Saving the same
+result twice returns the same draft while that draft is unedited.
 A disconnected browser can read `GET /generation/drafts/:runId?promptPackageId=…` with the
 same user, current workspace access and canonical source. The server records a heartbeat every
 10 seconds. A 45-second gap makes status uncertain until the provider timeout plus a minute has

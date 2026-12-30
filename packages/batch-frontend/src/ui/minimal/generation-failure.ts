@@ -60,7 +60,7 @@ export function describeGenerationFailure(error: unknown, runId: string | null):
     case 'generation_result_waiting':
       return {
         message:
-          'The AI already answered for this assignment. Nothing new was sent to the AI. Refresh the page to open the saved result.',
+          'The AI already answered for this assignment. Nothing new was sent to the AI. If the saved result is not shown here, refresh the page.',
       };
     case 'assignment_not_saved':
       return {

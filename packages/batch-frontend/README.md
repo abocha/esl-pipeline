@@ -396,9 +396,12 @@ link are saved before dispatch. Refresh in the same tab resumes by the run ID in
 scoped to the package and draft version. The timer uses server elapsed time on resume, and the
 long-running message after three minutes requires current server confirmation. Recovery does
 not resubmit the generation. While a replacement is running or awaiting a status check, the
-previous draft cannot autosave into the new prompt. For a new draft the tab keeps the run ID
-until the session acknowledges the draft link. Refreshing before that acknowledgement can
-recreate the draft from the saved result without another AI call.
+previous draft cannot autosave into the new prompt.
+An assignment whose current prompt has no attached draft asks the server what is recoverable, so a
+refresh or a new tab needs no local record. A running or answered run is rejoined and its result is
+attached without another AI call. If the replacement failed or its result expired, Create offers
+**Restore saved draft**, which reattaches the last draft of the same student, lesson and context.
+It is never restored automatically.
 Failures state whether nothing was sent or the attempt may be charged, and carry the run reference shown in
 Administration → Homework. When the status cannot be read, the action becomes **Check status**,
 which rejoins the same run instead of starting another. Generate stops with a request to refresh when

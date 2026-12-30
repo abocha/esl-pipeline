@@ -306,6 +306,9 @@ it('keeps a paid answer until it is attached, then offers the draft a failed rep
   expect(await start(prompt)).toEqual({ conflict: 'generation_result_waiting' });
   await expect(save({ promptPackageId: other, draftId: null })).rejects.toMatchObject(waiting);
 
+  // Linking a lesson would make the answer unusable, so it waits too.
+  await expect(save({ lessonId: randomUUID() })).rejects.toMatchObject(waiting);
+
   // Two tabs that save the same answer share one draft.
   const [draft, again] = await Promise.all([
     draftOf(prompt, 'c'.repeat(64)),

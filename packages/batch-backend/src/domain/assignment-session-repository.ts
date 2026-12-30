@@ -1135,17 +1135,23 @@ async function getAuthorizedCreateLineageForUpdate(
 
 /**
  * A running generation returns to the package it started from, and a paid answer waits there until it
- * is attached. Until then only a draft of that package may take the place.
+ * is attached. Until then only a draft of that package may take the place, and the lesson that the
+ * package was built for stays linked.
  */
 async function assertGenerationNotReplaced(
   client: PoolClient,
   current: AssignmentSessionRecord,
-  next: { promptPackageId?: string | null; draftId?: string | null },
+  next: { promptPackageId?: string | null; draftId?: string | null; lessonId?: string | null },
 ): Promise<void> {
-  const { promptPackageId = current.promptPackageId, draftId = current.draftId } = next;
-  if (promptPackageId === current.promptPackageId && draftId === current.draftId) return;
+  const {
+    promptPackageId = current.promptPackageId,
+    draftId = current.draftId,
+    lessonId = current.lessonId,
+  } = next;
+  const samePackage = promptPackageId === current.promptPackageId && lessonId === current.lessonId;
+  if (samePackage && draftId === current.draftId) return;
   const unsettled = await findUnsettledHomeworkRun(client, current.id);
-  if (!unsettled || (unsettled.answered && promptPackageId === current.promptPackageId)) return;
+  if (!unsettled || (unsettled.answered && samePackage)) return;
   throw new AssignmentSessionRepositoryError(
     unsettled.answered
       ? 'ASSIGNMENT_GENERATION_RESULT_WAITING'
