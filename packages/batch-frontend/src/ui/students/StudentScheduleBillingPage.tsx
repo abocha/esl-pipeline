@@ -520,6 +520,16 @@ const StudentScheduleBillingContent: React.FC<{ split?: boolean }> = ({ split = 
     setBillingDialogError(null);
     setConfirmPlanDiscard(false);
   };
+  // For a draft whose save got no reply: close only once the balance has been read again.
+  const refreshAndCloseBillingDialog = async () => {
+    const refreshed = await runAction(
+      'refresh-billing',
+      () => getStudentScheduleBillingSurface(studentId),
+      setBillingDialogError,
+    );
+    if (refreshed) closeBillingDialog();
+    return refreshed;
+  };
   const requestClosePlan = () => {
     const edited =
       planForm.defaultDurationMinutes !== String(surface.lessonPlan.defaultDurationMinutes) ||
@@ -1657,15 +1667,7 @@ const StudentScheduleBillingContent: React.FC<{ split?: boolean }> = ({ split = 
           saving={Boolean(saving)}
           error={billingDialogError}
           onClose={closeBillingDialog}
-          onDiscardAttempt={async () => {
-            const refreshed = await runAction(
-              'refresh-billing',
-              () => getStudentScheduleBillingSurface(studentId),
-              setBillingDialogError,
-            );
-            if (refreshed) closeBillingDialog();
-            return refreshed;
-          }}
+          onDiscardAttempt={refreshAndCloseBillingDialog}
           onSave={async (entry) => {
             const saved = await runAction(
               entry.kind,
@@ -1689,12 +1691,15 @@ const StudentScheduleBillingContent: React.FC<{ split?: boolean }> = ({ split = 
           {planFormContent}
         </StudioV2Dialog>
       ) : null}
-      {billing && billingDialog === 'adjustment' && (
+      {billingDialog === 'adjustment' && (
         <StudentCreditAdjustmentDialog
+          // Stays mounted off the Billing route, so Back and Forward keep the retry identity.
+          open={billing}
           balance={surface.creditSummary.remaining}
           saving={Boolean(saving)}
           error={billingDialogError}
           onClose={closeBillingDialog}
+          onDiscardAttempt={refreshAndCloseBillingDialog}
           onSave={async (adjustment) => {
             const saved = await runAction(
               'adjustment',

@@ -361,6 +361,7 @@ function billing(
       sourcePaymentId: null,
       note: optionalText(body.note),
     });
+    if (requestId) state.billingRequests.push(requestId);
     return ok(scheduleBilling(state, studentId));
   }
   const lessons = Number(body.lessons);

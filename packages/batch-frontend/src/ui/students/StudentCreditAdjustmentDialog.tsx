@@ -6,16 +6,20 @@ import { StudioV2Dialog } from '../studio-v2/StudioV2Dialog';
 import { DiscardChangesPrompt } from '../system/DiscardChangesPrompt';
 
 export function StudentCreditAdjustmentDialog({
+  open,
   balance,
   saving,
   error,
   onClose,
+  onDiscardAttempt,
   onSave,
 }: {
+  open: boolean;
   balance: number;
   saving: boolean;
   error: string | null;
   onClose: () => void;
+  onDiscardAttempt: () => Promise<unknown>;
   onSave: (adjustment: AdjustStudentCreditsRequest) => Promise<void>;
 }) {
   const [direction, setDirection] = useState(1);
@@ -23,14 +27,29 @@ export function StudentCreditAdjustmentDialog({
   const [note, setNote] = useState('');
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const submitting = useRef(false);
+  // One identity from the first save until success or discard, so a retry is never a second change.
+  const [requestId, setRequestId] = useState<string | null>(null);
+  if (!open) return null;
   const amount = Number(quantity);
   const validAmount = Number.isInteger(amount) && amount >= 1 && amount <= 500;
   const canSave = validAmount && note.trim().length > 0;
   const newBalance = balance + amount * direction;
 
   const requestClose = () => {
-    if (direction !== 1 || quantity !== '' || note !== '') setConfirmDiscard(true);
+    if (requestId || direction !== 1 || quantity !== '' || note !== '') setConfirmDiscard(true);
     else onClose();
+  };
+
+  const discard = async () => {
+    if (!requestId) return onClose();
+    if (saving || submitting.current) return;
+    submitting.current = true;
+    try {
+      // A save without a reply may have changed the balance, so read it before closing.
+      await onDiscardAttempt();
+    } finally {
+      submitting.current = false;
+    }
   };
 
   return (
@@ -41,8 +60,10 @@ export function StudentCreditAdjustmentDialog({
           event.preventDefault();
           if (!canSave || saving || confirmDiscard || submitting.current) return;
           submitting.current = true;
+          const id = requestId ?? crypto.randomUUID();
+          setRequestId(id);
           try {
-            await onSave({ quantityDelta: amount * direction, note: note.trim() });
+            await onSave({ requestId: id, quantityDelta: amount * direction, note: note.trim() });
           } finally {
             submitting.current = false;
           }
@@ -96,12 +117,19 @@ export function StudentCreditAdjustmentDialog({
             {error}
           </p>
         )}
+        {requestId && !saving && (
+          <p className="student-schedule-billing-wide">
+            Saving again will not apply this adjustment twice.
+          </p>
+        )}
         {confirmDiscard ? (
           <div className="student-schedule-billing-wide">
             <DiscardChangesPrompt
               label="Unsaved credit adjustment"
+              question={requestId ? 'Discard draft? A save that went through stays.' : undefined}
+              discardLabel={requestId ? 'Discard and refresh balance' : undefined}
               onKeepEditing={() => setConfirmDiscard(false)}
-              onDiscard={onClose}
+              onDiscard={() => void discard()}
             />
           </div>
         ) : (
