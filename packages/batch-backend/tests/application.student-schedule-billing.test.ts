@@ -801,7 +801,12 @@ describeIfPg('application/student-schedule-billing', () => {
       () => undoLatestHiddenStudentReminder(alpha.workspaceId, betaStudentId, alpha.userId),
       () => addStudentPackage(alpha.workspaceId, betaStudentId, { lessons: 4 }, alpha.userId),
       () =>
-        adjustStudentCredits(alpha.workspaceId, betaStudentId, { quantityDelta: 2 }, alpha.userId),
+        adjustStudentCredits(
+          alpha.workspaceId,
+          betaStudentId,
+          { quantityDelta: 2 },
+          alpha.userId,
+        ),
       () =>
         recordStudentPayment(
           alpha.workspaceId,
@@ -2602,6 +2607,67 @@ describeIfPg('application/student-schedule-billing', () => {
     });
   });
 
+  it('replays one adjustment intent exactly once and scopes request identity by workspace and student', async () => {
+    const alpha = await seedWorkspaceTutor('alpha');
+    const beta = await seedWorkspaceTutor('beta');
+    const alphaStudentId = await seedStudentInWorkspace(alpha.workspaceId, 'Alpha learner');
+    const betaStudentId = await seedStudentInWorkspace(beta.workspaceId, 'Beta learner');
+    const requestId = randomUUID();
+    const params = { requestId, quantityDelta: 3, note: 'Synthetic correction' };
+
+    const [first, concurrent] = await Promise.all([
+      adjustStudentCredits(alpha.workspaceId, alphaStudentId, params, alpha.userId),
+      adjustStudentCredits(alpha.workspaceId, alphaStudentId, params, alpha.userId),
+    ]);
+    await adjustStudentCredits(
+      alpha.workspaceId,
+      alphaStudentId,
+      { requestId: randomUUID(), quantityDelta: 1, note: 'Synthetic later correction' },
+      alpha.userId,
+    );
+    const replay = await adjustStudentCredits(
+      alpha.workspaceId,
+      alphaStudentId,
+      params,
+      alpha.userId,
+    );
+
+    expect(first.creditSummary.remaining).toBe(3);
+    expect(concurrent.creditSummary.remaining).toBe(3);
+    expect(replay.creditSummary.remaining).toBe(4);
+    expect(
+      replay.creditEvents.filter((event) => event.eventType === 'credit_adjusted'),
+    ).toHaveLength(2);
+
+    await expect(
+      adjustStudentCredits(
+        alpha.workspaceId,
+        alphaStudentId,
+        { ...params, quantityDelta: -3 },
+        alpha.userId,
+      ),
+    ).rejects.toMatchObject({ code: 'credit_adjustment_request_conflict', status: 409 });
+
+    const otherStudent = await adjustStudentCredits(
+      beta.workspaceId,
+      betaStudentId,
+      params,
+      beta.userId,
+    );
+    expect(otherStudent.creditSummary.remaining).toBe(3);
+    await withPgClientSessionContext({ rlsBypass: true }, async (client) => {
+      const events = await client.query<{ student_id: string; count: string }>(
+        `SELECT student_id, COUNT(*)::text AS count
+         FROM student_credit_events
+         WHERE event_type = 'credit_adjusted'
+         GROUP BY student_id
+         ORDER BY student_id`,
+      );
+      expect(events.rows).toHaveLength(2);
+      expect(events.rows.map((row) => Number(row.count))).toEqual([2, 1]);
+    });
+  });
+
   it('derives credit totals from all active events while returning a bounded event list', async () => {
     const { studentId, userId } = await seedStudent();
 
@@ -2609,7 +2675,7 @@ describeIfPg('application/student-schedule-billing', () => {
       await adjustStudentCredits(
         DEFAULT_WORKSPACE_ID,
         studentId,
-        { quantityDelta: 1, note: `Adjustment ${index}` },
+        { requestId: randomUUID(), quantityDelta: 1, note: `Adjustment ${index}` },
         userId,
       );
     }

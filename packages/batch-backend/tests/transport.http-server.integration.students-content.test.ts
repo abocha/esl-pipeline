@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import { WorkspaceContextError } from '../src/application/workspace-context.js';
 import { MIGRATED_PROFILE_REVISION_ID } from './fixtures/migrated-profile-revision.js';
 import { describeHttpServerIntegrationSuite } from './transport.http-server.integration.harness.js';
@@ -1364,14 +1366,14 @@ describeHttpServerIntegrationSuite(
           await app.inject({
             method: 'POST',
             url: `/students/${studentId}/credits/adjustments`,
-            payload: { quantityDelta: 2 },
+            payload: { requestId: randomUUID(), quantityDelta: 2 },
           })
         ).statusCode,
       ).toBe(201);
       expect(mockAdjustStudentCredits).toHaveBeenCalledWith(
         DEFAULT_WORKSPACE_ID,
         studentId,
-        { quantityDelta: 2 },
+        { requestId: expect.any(String), quantityDelta: 2 },
         'test-user-id',
       );
 
@@ -1409,7 +1411,7 @@ describeHttpServerIntegrationSuite(
       const mutationResponse = await app.inject({
         method: 'POST',
         url: `/students/${studentId}/credits/adjustments`,
-        payload: { quantityDelta: 2 },
+        payload: { requestId: randomUUID(), quantityDelta: 2 },
       });
       expect(mutationResponse.statusCode).toBe(403);
       expect(mutationResponse.json()).toMatchObject({ error: 'workspace_required' });

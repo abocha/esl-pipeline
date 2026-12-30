@@ -4,6 +4,7 @@ import { z } from 'zod';
 
 import type {
   AddStudentPackageRequest,
+  AdjustStudentCreditsRequest,
   RecordStudentPaymentRequest,
   StudentCreditEventDto,
   StudentCreditSummaryDto,
@@ -117,7 +118,12 @@ interface ReminderPreferences {
 
 export class StudentScheduleBillingError extends Error {
   constructor(
-    readonly code: 'not_found' | 'invalid_request' | 'lesson_conflict' | 'billing_request_conflict',
+    readonly code:
+      | 'not_found'
+      | 'invalid_request'
+      | 'lesson_conflict'
+      | 'billing_request_conflict'
+      | 'credit_adjustment_request_conflict',
     readonly status: number,
     message: string,
   ) {
@@ -739,12 +745,14 @@ export async function addStudentPackage(
 export async function adjustStudentCredits(
   workspaceId: string,
   studentId: string,
-  params: { quantityDelta: number; note?: string | null },
+  params: AdjustStudentCreditsRequest,
   actorUserId?: string | null,
 ): Promise<StudentScheduleBillingSurfaceResponse> {
   return withScheduleBillingTransaction(workspaceId, async (client) => {
     await setStudentActivityActor(client, actorUserId);
     const context = await requireAuthorizedStudentContext(client, workspaceId, studentId);
+    const shouldRecord = await claimCreditAdjustmentRequest(client, context, params);
+    if (!shouldRecord) return getSurfaceForContext(client, context);
     await insertCreditEvent(client, {
       context,
       eventType: 'credit_adjusted',
@@ -756,6 +764,38 @@ export async function adjustStudentCredits(
     });
     return getSurfaceForContext(client, context);
   });
+}
+
+async function claimCreditAdjustmentRequest(
+  client: PoolClient,
+  context: StudentContext,
+  params: AdjustStudentCreditsRequest,
+): Promise<boolean> {
+  if (!params.requestId) return true; // Preserve legacy clients; modern clients get safe replay.
+  const digest = createHash('sha256')
+    .update(JSON.stringify(['credit_adjustment', params.quantityDelta, params.note ?? null]))
+    .digest('hex');
+  const key = [context.workspaceId ?? DEFAULT_WORKSPACE_ID, context.id, params.requestId];
+  const inserted = await client.query(
+    `INSERT INTO student_credit_adjustment_requests (workspace_id, student_id, request_id, request_hash)
+     VALUES ($1, $2, $3, $4)
+     ON CONFLICT (workspace_id, student_id, request_id) DO NOTHING`,
+    [...key, digest],
+  );
+  if (inserted.rowCount === 1) return true;
+  const existing = await client.query<{ request_hash: string }>(
+    `SELECT request_hash FROM student_credit_adjustment_requests
+     WHERE workspace_id = $1 AND student_id = $2 AND request_id = $3`,
+    key,
+  );
+  if (existing.rows[0]?.request_hash !== digest) {
+    throw new StudentScheduleBillingError(
+      'credit_adjustment_request_conflict',
+      409,
+      'This credit adjustment request was already recorded with different values. Check the student balance before retrying.',
+    );
+  }
+  return false;
 }
 
 export async function recordStudentPayment(
