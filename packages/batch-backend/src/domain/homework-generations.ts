@@ -9,6 +9,7 @@ import {
 } from '@esl-pipeline/contracts';
 
 import { withPgClient } from '../infrastructure/db.js';
+import { assignmentPackageSourceSql } from './prompt-package-repository.js';
 
 const currentModel =
   'COALESCE((SELECT model FROM homework_generation_settings WHERE singleton), $1::text)';
@@ -30,19 +31,38 @@ export function setHomeworkModel(model: HomeworkModel) {
   });
 }
 
-/** Every click makes a new prompt package, so a running generation belongs to the assignment. */
-export async function hasActiveHomeworkRun(client: PoolClient, assignmentSessionId: string) {
-  const active = await client.query(
-    `SELECT 1 FROM homework_generations g JOIN prompt_packages p ON p.id=g.prompt_package_id
-      WHERE p.assignment_session_id=$1 AND g.status='running'
-        AND NOT (g.reclaim_after < now() AND g.heartbeat_at < now() - interval '45 seconds') LIMIT 1`,
+/**
+ * A generation that must settle before another may replace it: it is running, or its answer is paid
+ * for, still stored and not attached to the assignment as a draft. An answer that the assignment can
+ * no longer use does not count. Every click makes a new prompt package, so a running generation
+ * belongs to the assignment.
+ */
+export async function findUnsettledHomeworkRun(
+  client: PoolClient,
+  assignmentSessionId: string,
+): Promise<{ id: string; userId: string; answered: boolean } | null> {
+  const found = await client.query(
+    `SELECT g.id, g.user_id AS "userId", g.status='succeeded' AS answered
+      FROM homework_generations g JOIN prompt_packages p ON p.id=g.prompt_package_id
+      JOIN assignment_sessions a ON a.id=p.assignment_session_id
+      WHERE a.id=$1 AND ((g.status='running'
+        AND NOT (g.reclaim_after < now() AND g.heartbeat_at < now() - interval '45 seconds'))
+      OR (g.status='succeeded' AND g.result IS NOT NULL AND g.finished_at >= now() - interval '1 hour'
+        AND a.prompt_package_id=p.id AND a.draft_id IS NULL AND g.user_id=a.user_id
+        AND p.student_id=a.student_id AND p.recording_id=a.recording_id
+        AND p.transcript_id=a.transcript_id AND p.lesson_id IS NOT DISTINCT FROM a.lesson_id
+        AND ${assignmentPackageSourceSql}))
+      ORDER BY answered, g.started_at DESC LIMIT 1`,
     [assignmentSessionId],
   );
-  return active.rowCount !== 0;
+  return found.rows[0] ?? null;
 }
 
 export type HomeworkRunStart =
-  { model: HomeworkModel } | { conflict: 'generation_in_progress' | 'generation_superseded' };
+  | { model: HomeworkModel }
+  | {
+      conflict: 'generation_in_progress' | 'generation_result_waiting' | 'generation_superseded';
+    };
 
 export function startHomeworkRun(
   id: string,
@@ -76,11 +96,12 @@ export function startHomeworkRun(
         [promptPackageId],
       )
     ).rows[0];
-    if (session && (await hasActiveHomeworkRun(client, session.id)))
-      return { conflict: 'generation_in_progress' };
+    const unsettled = session && (await findUnsettledHomeworkRun(client, session.id));
+    if (unsettled && !unsettled.answered) return { conflict: 'generation_in_progress' };
     // The result could not be attached to an assignment that has moved on.
     if (session && session.prompt_package_id !== promptPackageId)
       return { conflict: 'generation_superseded' };
+    if (unsettled) return { conflict: 'generation_result_waiting' };
     // One statement snapshots the global choice.
     const result = await client.query(
       `INSERT INTO homework_generations

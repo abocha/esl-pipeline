@@ -16,6 +16,7 @@ const api = `http://127.0.0.1:${ports.api}`;
 const web = `http://127.0.0.1:${ports.web}`;
 const backend = ['--filter', '@esl-pipeline/batch-backend'];
 const kinds = ['success', 'invalid', 'rate', 'server', 'rejected'];
+const faults = ['none', 'offline', 'draft', 'link'];
 const windows = process.platform === 'win32';
 
 const env = {
@@ -172,6 +173,7 @@ async function start() {
   for (const port of Object.values(ports)) await portFree(port);
   mkdirSync(dir, { recursive: true });
   rmSync(file('stop'), { force: true });
+  writeFileSync(file('fault'), 'none');
   const fresh = !existsSync(file('account.json'));
   const children = [];
   let stopping = false;
@@ -292,5 +294,8 @@ else if (command === 'stop') {
   if (!kinds.includes(value?.split(':')[0]))
     throw new Error(`Use ${kinds.join('|')}, optionally with a delay: invalid:3000`);
   writeFileSync(file('mode'), value);
+} else if (command === 'fault') {
+  if (!faults.includes(value)) throw new Error(`Use ${faults.join('|')}`);
+  writeFileSync(file('fault'), value);
 } else if (command === 'calls') process.stdout.write(readFileSync(file('calls.log'), 'utf8'));
-else throw new Error('Use start|stop|reset|mode <kind[:ms]>|calls');
+else throw new Error('Use start|stop|reset|mode <kind[:ms]>|fault <name>|calls');

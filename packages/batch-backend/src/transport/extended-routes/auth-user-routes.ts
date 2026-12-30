@@ -39,6 +39,7 @@ import { SubmitJobRequest, submitJob, ValidationError } from '../../application/
 import { WorkspaceContextError } from '../../application/workspace-context.js';
 import type { BatchBackendConfig } from '../../config/env.js';
 import type { AssignmentSessionRecord } from '../../domain/assignment-session-model.js';
+import { getAssignmentGenerationRecovery } from '../../domain/assignment-session-repository.js';
 import { postgresUuidSchema } from '../../domain/postgres-uuid.js';
 import {
   isValidTtsProvider,
@@ -63,7 +64,7 @@ import { logger } from '../../infrastructure/logger.js';
 import { MaterialTranscriptError } from '../../infrastructure/material-transcript.js';
 import { getAuthenticatedUser, requireRole } from '../auth-middleware.js';
 import { invalidateCalendarAttemptCookie } from '../calendar-attempt-cookie.js';
-import { resolveRoutePath } from '../route-helpers.js';
+import { errorResponse, resolveRoutePath } from '../route-helpers.js';
 import type { ExtendedRoutesContext } from './context.js';
 
 function getErrorCode(error: unknown): string | null {
@@ -1167,6 +1168,21 @@ export function registerAuthUserRoutes(app: FastifyInstance, context: ExtendedRo
     },
   );
 
+  app.get(
+    '/assignment-sessions/:id/generation-recovery',
+    { preHandler: authenticate },
+    async (request, reply) => {
+      reply.header('Cache-Control', 'private, no-store');
+      const params = z.object({ id: z.string().uuid() }).safeParse(request.params);
+      const userId = getAuthenticatedUser(request)?.id;
+      const recovery =
+        params.success && userId
+          ? await getAssignmentGenerationRecovery(params.data.id, userId)
+          : null;
+      return recovery ?? errorResponse(reply, 'not_found');
+    },
+  );
+
   app.get('/assignment-sessions/:id', { preHandler: authenticate }, async (request, reply) => {
     const authenticatedUser = getAuthenticatedUser(request);
     if (!authenticatedUser) {
@@ -1344,8 +1360,11 @@ export function registerAuthUserRoutes(app: FastifyInstance, context: ExtendedRo
             session: getConflictSession(error),
           });
         }
-        if (code === 'ASSIGNMENT_GENERATION_IN_PROGRESS')
-          return reply.code(409).send({ code: 'generation_in_progress' });
+        if (
+          code === 'ASSIGNMENT_GENERATION_IN_PROGRESS' ||
+          code === 'ASSIGNMENT_GENERATION_RESULT_WAITING'
+        )
+          return reply.code(409).send({ code: code.slice('ASSIGNMENT_'.length).toLowerCase() });
         if (code === 'SOURCE_IDENTITY_REQUIRED') {
           return reply.code(409).send({ code: 'source_identity_required' });
         }
@@ -1612,8 +1631,11 @@ export function registerAuthUserRoutes(app: FastifyInstance, context: ExtendedRo
             .code(410)
             .send({ error: error.code, code: error.code, message: error.message });
         const errorCode = getErrorCode(error);
-        if (errorCode === 'ASSIGNMENT_GENERATION_IN_PROGRESS')
-          return reply.code(409).send({ code: 'generation_in_progress' });
+        if (
+          errorCode === 'ASSIGNMENT_GENERATION_IN_PROGRESS' ||
+          errorCode === 'ASSIGNMENT_GENERATION_RESULT_WAITING'
+        )
+          return reply.code(409).send({ code: errorCode.slice('ASSIGNMENT_'.length).toLowerCase() });
         if (errorCode === 'assignment_lesson_changed')
           return reply.code(409).send({
             code: errorCode,

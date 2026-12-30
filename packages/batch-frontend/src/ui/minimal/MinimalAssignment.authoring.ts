@@ -560,6 +560,7 @@ export interface AuthoringController extends AuthoringState {
   }) => Promise<GenerateDraftResponse | null>;
   generateDraft: () => Promise<GenerateDraftResponse | null>;
   checkGeneration: () => Promise<GenerateDraftResponse | null>;
+  resumeGeneration: (runId: string) => Promise<GenerateDraftResponse | null>;
   failGeneration: (error: unknown) => void;
   runValidation: () => Promise<AssignmentValidationResponse>;
   saveDraft: () => Promise<DraftResponse | null>;
@@ -1458,8 +1459,7 @@ export function useMinimalAssignmentAuthoringController({
               format: generated.format,
               validationContext: generated.validationContext,
             });
-            // New drafts still need a separate assignment-session acknowledgement.
-            clearRun = Boolean(saved && draft && saved.id === draft.id);
+            clearRun = Boolean(saved);
             draftAutosaveLastSavedAtRef.current = Date.now();
           } catch (error) {
             const message =
@@ -1494,9 +1494,10 @@ export function useMinimalAssignmentAuthoringController({
     if (!pendingHydration.current) return;
     pendingHydration.current = false;
     const id = state.promptPackage?.id;
-    if (!id || !structuredDraft || currentJobId) return;
+    // Without a draft the server knows which run to rejoin; see the recovery effect in the page.
+    if (!id || !state.draft || !structuredDraft || currentJobId) return;
     const runId = sessionStorage.getItem(
-      pendingRunKey(id, state.draft?.id, state.draft?.workingVersion),
+      pendingRunKey(id, state.draft.id, state.draft.workingVersion),
     );
     if (runId) void generateDraftForPromptPackageId(id, runId);
   }, [
@@ -1520,6 +1521,14 @@ export function useMinimalAssignmentAuthoringController({
   }, [generateDraftForPromptPackageId, state.promptPackage?.id, structuredDraft]);
 
   // Reattach to the unconfirmed run instead of paying for a second one.
+  const resumeGeneration = useCallback(
+    async (runId: string) => {
+      const id = state.promptPackage?.id;
+      return id && structuredDraft ? generateDraftForPromptPackageId(id, runId) : null;
+    },
+    [generateDraftForPromptPackageId, state.promptPackage?.id, structuredDraft],
+  );
+
   const checkGeneration = useCallback(async (): Promise<GenerateDraftResponse | null> => {
     const id = state.promptPackage?.id;
     const runId = state.generationError?.runId;
@@ -2047,6 +2056,7 @@ export function useMinimalAssignmentAuthoringController({
     generateAssignment,
     generateDraft: generateDraftHandler,
     checkGeneration,
+    resumeGeneration,
     failGeneration,
     runValidation,
     saveDraft,

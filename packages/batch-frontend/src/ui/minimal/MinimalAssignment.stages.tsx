@@ -315,6 +315,7 @@ interface AssignmentStageSectionProps {
   draftDirty: boolean;
   generationOptionsAvailable: boolean;
   onGenerateAssignment: () => void;
+  onRestoreDraft?: () => void;
   generatingDraft: boolean;
   generationProgress?: HomeworkProgress | null;
   generationBlockedByQuota: boolean;
@@ -1418,6 +1419,7 @@ export function AssignmentStageSection({
   draftDirty,
   generationOptionsAvailable,
   onGenerateAssignment,
+  onRestoreDraft,
   generatingDraft,
   generationProgress,
   generationBlockedByQuota,
@@ -1523,11 +1525,26 @@ export function AssignmentStageSection({
           ) : null}
           {!readOnly && allowGenerate && !hasDraft ? (
             <div className="minimal-empty-draft-action">
+              {onRestoreDraft && (
+                <>
+                  <p>This assignment has a saved draft. Restoring it does not use AI.</p>
+                  <button
+                    type="button"
+                    className="minimal-primary"
+                    onClick={onRestoreDraft}
+                    disabled={assignmentBusy}
+                  >
+                    Restore saved draft
+                  </button>
+                </>
+              )}
               <button
                 ref={generateDraftButtonRef}
                 type="button"
                 className={
-                  generationError?.next === 'again' ? 'minimal-secondary' : 'minimal-primary'
+                  onRestoreDraft || generationError?.next === 'again'
+                    ? 'minimal-secondary'
+                    : 'minimal-primary'
                 }
                 onClick={onGenerateAssignment}
                 disabled={!canGenerateAssignment}

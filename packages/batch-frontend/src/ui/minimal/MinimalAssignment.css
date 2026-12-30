@@ -1242,10 +1242,17 @@
 .minimal-empty-draft-action {
   display: grid;
   min-height: 8rem;
+  gap: var(--space-2);
+  padding: var(--space-3);
   place-items: center;
+  align-content: center;
   border: 1px dashed var(--minimal-primary-border-strong);
   border-radius: var(--radius-md);
   background: var(--minimal-primary-tint-soft);
+}
+
+.minimal-empty-draft-action p {
+  margin: 0;
 }
 
 .minimal-empty-draft-action .minimal-primary,

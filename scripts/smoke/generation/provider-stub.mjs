@@ -2,6 +2,7 @@
 // synthetic. Every other non-loopback fetch is refused.
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, readFileSync } from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 
@@ -12,6 +13,30 @@ const dir = process.env['GENERATION_SMOKE_DIR'];
 const listen = net.Server.prototype.listen;
 net.Server.prototype.listen = function (options, ...rest) {
   return listen.call(this, options?.port ? { ...options, host: '127.0.0.1' } : options, ...rest);
+};
+
+// Lose the browser's connection to our API. The API keeps working, as it would after a real outage.
+// The fault is read when a request arrives and again when its answer leaves.
+const faults = {
+  offline: () => true,
+  draft: ({ method, url }) => method === 'POST' && /^\/prompt-packages\/[^/]+\/draft$/u.test(url),
+  link: ({ method, url }) =>
+    method === 'PATCH' && /^\/assignment-sessions\/[^/]+\/recovery$/u.test(url),
+};
+const lost = (request) =>
+  request.url !== '/health' &&
+  faults[readFileSync(path.join(dir, 'fault'), 'utf8').trim()]?.(request);
+const emit = http.Server.prototype.emit;
+http.Server.prototype.emit = function (event, request, response, ...rest) {
+  if (event === 'request') {
+    if (lost(request)) return request.socket.destroy();
+    const writeHead = response.writeHead;
+    response.writeHead = function (...args) {
+      if (lost(request)) request.socket.destroy();
+      return writeHead.apply(this, args);
+    };
+  }
+  return emit.call(this, event, request, response, ...rest);
 };
 
 const realFetch = globalThis.fetch;

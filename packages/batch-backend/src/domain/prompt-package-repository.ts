@@ -213,16 +213,8 @@ export async function getPromptPackageById(id: string): Promise<PromptPackageRec
   return row ? mapRowToPromptPackage(row) : null;
 }
 
-export async function isPromptPackageSourceCanonical(id: string): Promise<boolean> {
-  return withPgClient(async (client) => {
-    const result = await client.query(
-      `SELECT 1 FROM prompt_packages p
-       WHERE p.id = $1 AND (
-         (p.assignment_session_id IS NULL AND NOT EXISTS (
-           SELECT 1 FROM assignment_sessions linked
-           WHERE linked.prompt_package_id = p.id
-              OR linked.confirmed_snapshot #>> '{create,promptPackageId}' = p.id::text
-         )) OR EXISTS (
+/** For a package `p` of an assignment: its lesson is still the one the assignment confirmed. */
+export const assignmentPackageSourceSql = `EXISTS (
            SELECT 1 FROM assignment_source_bindings b
            JOIN assignment_sessions s ON s.id = b.assignment_session_id
            WHERE b.assignment_session_id = p.assignment_session_id
@@ -234,7 +226,18 @@ export async function isPromptPackageSourceCanonical(id: string): Promise<boolea
              AND s.confirmed_snapshot #>> '{source,sourceFingerprint}' = b.source_fingerprint
              AND (s.confirmed_snapshot #>> '{source,recordingId}')::uuid = b.recording_id
              AND (s.confirmed_snapshot #>> '{source,transcriptId}')::uuid = b.transcript_id
-         )
+         )`;
+
+export async function isPromptPackageSourceCanonical(id: string): Promise<boolean> {
+  return withPgClient(async (client) => {
+    const result = await client.query(
+      `SELECT 1 FROM prompt_packages p
+       WHERE p.id = $1 AND (
+         (p.assignment_session_id IS NULL AND NOT EXISTS (
+           SELECT 1 FROM assignment_sessions linked
+           WHERE linked.prompt_package_id = p.id
+              OR linked.confirmed_snapshot #>> '{create,promptPackageId}' = p.id::text
+         )) OR ${assignmentPackageSourceSql}
        )`,
       [id],
     );

@@ -207,6 +207,14 @@ export interface DraftGenerationStatus {
   result?: GenerateDraftResponse;
 }
 
+/** What a tab can safely do while an assignment has no draft attached. */
+export interface AssignmentGenerationRecovery {
+  /** Running, or answered but not attached. Rejoin it instead of paying for another. */
+  runId: string | null;
+  /** A saved draft of the same lesson and context. Offer it; never attach it unasked. */
+  draft: { id: string; promptPackageId: string } | null;
+}
+
 export interface GenerateDraftRequest {
   runId?: string;
   promptPackageId: string;
