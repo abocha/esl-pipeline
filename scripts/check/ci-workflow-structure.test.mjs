@@ -315,7 +315,7 @@ test('unit/component lanes keep a bounded worker budget and measurement evidence
   assert.match(packages, /UNIT_WORKSPACE_CONCURRENCY:\s*['"]2['"]/u);
   assert.match(packages, /UNIT_MAX_WORKERS:\s*['"]2['"]/u);
   assert.match(packages, /--workspace-concurrency="\$UNIT_WORKSPACE_CONCURRENCY"/u);
-  assert.match(frontend, /UNIT_MAX_WORKERS:\s*['"]3['"]/u);
+  assert.match(frontend, /UNIT_MAX_WORKERS:\s*['"]2['"]/u);
   for (const unit of [packages, frontend]) {
     assert.match(unit, /--maxWorkers="\$UNIT_MAX_WORKERS"/u);
     assert.match(unit, /nproc/u);
