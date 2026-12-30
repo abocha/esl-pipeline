@@ -1,4 +1,5 @@
 import './support/bootstrap-pg-test-env.js';
+import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -114,6 +115,7 @@ it('isolates two signed-in learners, including archived history, and rejects rev
       lessonIds: string[],
       text = pdf,
       plain = false,
+      key?: string,
     ) => {
       const form = new FormData();
       form.append('metadata', JSON.stringify({ title, category, lessonIds }));
@@ -126,7 +128,11 @@ it('isolates two signed-in learners, including archived history, and rejects rev
       return app.inject({
         method: 'POST',
         url: path,
-        headers: { ...headers, 'content-type': encoded.headers.get('content-type')! },
+        headers: {
+          ...headers,
+          'content-type': encoded.headers.get('content-type')!,
+          ...(key && { 'idempotency-key': key }),
+        },
         payload: Buffer.from(await encoded.arrayBuffer()),
       });
     };
@@ -138,8 +144,14 @@ it('isolates two signed-in learners, including archived history, and rejects rev
     expect((await upload('Wrong', 'other', [], '<html>')).statusCode).toBe(415);
     const memo = await upload('Reference', 'reference', [a.lesson]);
     expect(memo.statusCode).toBe(201);
-    const optional = await upload('Optional practice', 'practice', []);
+    const fileKey = randomUUID();
+    const practice = (bytes = pdf) =>
+      upload('Optional practice', 'practice', [], bytes, false, fileKey);
+    const [optional, simultaneous] = await Promise.all([practice(), practice()]);
     expect(optional.statusCode).toBe(201);
+    expect(simultaneous.statusCode).toBe(201);
+    expect(simultaneous.json()).toEqual(optional.json());
+    expect((await practice(samplePdf('Different bytes'))).statusCode).toBe(409);
     const teacherView = (await app.inject({ url: path, headers })).json();
     expect(teacherView.materials).toHaveLength(2);
     expect(teacherView.lessons.map((l: { id: string }) => l.id)).not.toContain(a.hidden);
@@ -152,6 +164,7 @@ it('isolates two signed-in learners, including archived history, and rejects rev
       });
     expect((await visit('home', alice)).json().materials[0].lessonIds).toEqual([]);
     expect((await relink([a.lesson, a.upcoming])).statusCode).toBe(200);
+    expect((await practice()).json()).toEqual(optional.json());
     expect((await relink([b.lesson])).statusCode).toBe(404);
     const own = (await visit('home', alice)).json();
     expect(own.materials.map((m: { lessonIds: string[] }) => m.lessonIds)).toEqual([
@@ -160,11 +173,12 @@ it('isolates two signed-in learners, including archived history, and rejects rev
     ]);
     expect(own.lessons[1].homework).toEqual([a.homework]);
     expect((await visit('home', boris)).json().materials).toEqual([]);
-    const link = (url: string) =>
+    const linkKey = randomUUID();
+    const link = (url: string, key = linkKey) =>
       app.inject({
         method: 'POST',
         url: path,
-        headers,
+        headers: { ...headers, 'idempotency-key': key },
         payload: { title: 'Dictionary', category: 'reference', lessonIds: [a.lesson], url },
       });
     for (const bad of [
@@ -176,8 +190,11 @@ it('isolates two signed-in learners, including archived history, and rejects rev
       expect((await link(bad)).statusCode).toBe(400);
     }
     const dictionary = 'https://dictionary.cambridge.org/';
+    expect((await link(dictionary, 'invalid')).statusCode).toBe(400);
     const added = await link(dictionary);
     expect(added.statusCode).toBe(201);
+    expect((await link(dictionary)).json()).toEqual(added.json());
+    expect((await link('https://example.org/')).statusCode).toBe(409);
     expect((await visit('materials/' + added.json().id + '/file', alice)).statusCode).toBe(404);
     const words = await upload('Word list', 'other', [], 'hello world', true);
     expect(words.statusCode).toBe(201);

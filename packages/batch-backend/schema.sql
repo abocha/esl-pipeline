@@ -2045,8 +2045,12 @@ CREATE TABLE public.student_materials (
     format text NOT NULL,
     content bytea,
     url text,
+    create_user_id uuid,
+    create_key uuid,
+    create_hash text,
     CONSTRAINT student_materials_category_check CHECK ((category = ANY (ARRAY['reference'::text, 'practice'::text, 'other'::text]))),
     CONSTRAINT student_materials_check CHECK ((((format = 'link'::text) AND (content IS NULL) AND (url IS NOT NULL) AND (url ~~ 'https://%'::text) AND (length(url) <= 2048)) OR ((format <> 'link'::text) AND (url IS NULL) AND (content IS NOT NULL) AND ((octet_length(content) >= 1) AND (octet_length(content) <= 5242880))))),
+    CONSTRAINT student_materials_create_identity CHECK ((num_nonnulls(create_user_id, create_key, create_hash) = ANY (ARRAY[0, 3]))),
     CONSTRAINT student_materials_format_check CHECK ((format = ANY (ARRAY['pdf'::text, 'txt'::text, 'md'::text, 'png'::text, 'jpg'::text, 'mp3'::text, 'link'::text]))),
     CONSTRAINT student_materials_title_check CHECK (((length(btrim(title)) >= 1) AND (length(btrim(title)) <= 160)))
 );
@@ -3226,6 +3230,8 @@ CREATE UNIQUE INDEX student_lessons_material_owner ON public.student_lessons USI
 CREATE INDEX student_material_lessons_by_lesson ON public.student_material_lessons USING btree (lesson_id);
 
 CREATE INDEX student_materials_by_owner ON public.student_materials USING btree (student_id, created_at DESC, id DESC);
+
+CREATE UNIQUE INDEX student_materials_create_key ON public.student_materials USING btree (workspace_id, student_id, create_user_id, create_key) WHERE (create_key IS NOT NULL);
 
 CREATE UNIQUE INDEX student_memory_snapshot_replay_key ON public.student_memory_snapshots USING btree (student_id, ((generation_notes ->> 'replayKey'::text))) WHERE (((generation_notes ->> 'replayKey'::text) IS NOT NULL) AND ((generation_notes ->> 'pendingEntryId'::text) IS NULL));
 

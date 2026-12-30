@@ -2,9 +2,11 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { isUtf8 } from 'node:buffer';
 import { fileTypeFromBuffer } from 'file-type';
+import { getAuthenticatedUser } from '../auth-middleware.js';
 import {
   fileTypes,
   type FileFormat,
+  type Upload,
   saveMaterial,
   teacherMaterials,
 } from '../../domain/student-materials.js';
@@ -72,18 +74,30 @@ export function registerStudentMaterials(
       : reply.code(404).send();
   });
   app.post<{ Params: { id: string } }>(path, { preHandler: guards }, async (req, reply) => {
+    const key = z.uuid().optional().safeParse(req.headers['idempotency-key']);
+    if (!key.success) return reply.code(400).send();
+    const user = getAuthenticatedUser(req);
+    if (!user) return reply.code(401).send();
+    const create = async (lessonIds: string[], upload: Upload) => {
+      const result = await saveMaterial(req.params.id, await workspaceFor(req), lessonIds, {
+        ...upload,
+        ...(key.data && { request: { key: key.data, userId: user.id } }),
+      });
+      if (!result) return reply.code(404).send();
+      if ('conflict' in result && result.conflict) return reply.code(409).send();
+      return reply.code(201).send({ id: result.id });
+    };
     if (!req.isMultipart()) {
       const parsed = external.safeParse(req.body);
       if (!parsed.success) return reply.code(400).send();
       const { title, category, lessonIds, url } = parsed.data;
-      const result = await saveMaterial(req.params.id, await workspaceFor(req), lessonIds, {
+      return create(lessonIds, {
         title,
         category,
         format: 'link',
         url: url.href,
         content: null,
       });
-      return result ? reply.code(201).send(result) : reply.code(404).send();
     }
     let content: Buffer | undefined;
     let format: FileFormat | null = null;
@@ -112,14 +126,13 @@ export function registerStudentMaterials(
     const parsed = metadata.safeParse(fields);
     if (!parsed.success || !format || !content) return reply.code(400).send();
     const { lessonIds, title, category } = parsed.data;
-    const result = await saveMaterial(req.params.id, await workspaceFor(req), lessonIds, {
+    return create(lessonIds, {
       title,
       category,
       format,
       content,
       url: null,
     });
-    return result ? reply.code(201).send(result) : reply.code(404).send();
   });
   app.put<{ Params: { id: string; materialId: string } }>(
     path + '/:materialId/lessons',
