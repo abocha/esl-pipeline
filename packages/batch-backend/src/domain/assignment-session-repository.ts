@@ -5,6 +5,7 @@ import type { PoolClient } from 'pg';
 import type {
   AssignmentConfirmedSnapshot,
   AssignmentConfirmedStep,
+  AssignmentGenerationRecovery,
   AssignmentInvalidatedArtifact,
   AssignmentMaterial,
   ConfirmAssignmentSessionStepRequest,
@@ -39,6 +40,7 @@ import {
 } from './assignment-session-model.js';
 import type { DraftRecord } from './draft-model.js';
 import { getDraftByIdForUpdate } from './draft-repository.js';
+import { findUnsettledHomeworkRun } from './homework-generations.js';
 import { CORRECTION_RESERVATION_MESSAGE } from './job-action-history-model.js';
 import { insertJobActionHistory } from './job-action-history-repository.js';
 import { JobActionType } from './job-actions.js';
@@ -54,6 +56,7 @@ import {
   reconcileInitialEnrichmentIntent,
   unansweredEnrichmentSql,
 } from './profile-initial-enrichment-repository.js';
+import { assignmentPackageSourceSql } from './prompt-package-repository.js';
 import { setStudentActivityActor } from './student-activity-recording.js';
 import { getTranscriptByIdForUpdateForUser } from './transcript-repository.js';
 
@@ -256,7 +259,9 @@ export class AssignmentSessionRepositoryError extends Error {
       | 'ASSIGNMENT_SESSION_NOT_FOUND'
       | 'ASSIGNMENT_SESSION_COMPLETED'
       | 'ASSIGNMENT_SESSION_SHARE_IN_PROGRESS'
-      | 'ASSIGNMENT_HOMEWORK_INTENT_CONFLICT',
+      | 'ASSIGNMENT_HOMEWORK_INTENT_CONFLICT'
+      | 'ASSIGNMENT_GENERATION_IN_PROGRESS'
+      | 'ASSIGNMENT_GENERATION_RESULT_WAITING',
   ) {
     super(code);
     this.name = 'AssignmentSessionRepositoryError';
@@ -980,17 +985,7 @@ async function confirmLockedCreate(
   if (draft.workingVersion !== request.draftWorkingVersion) {
     throw new ArtifactWorkingConflictError(draft);
   }
-  if (
-    packageRow.notes !==
-      (context.material
-        ? composeAssignmentMaterialNotes(context.material, context.teacherNotes)
-        : context.teacherNotes) ||
-    packageRow.resolved_profile_id !== (context.profileId ?? null) ||
-    packageRow.resolved_profile_revision_id !== context.profileRevisionId ||
-    (context.profileRevisionId === null
-      ? packageRow.resolved_profile_hash !== null
-      : packageRow.resolved_profile_revision_content_hash !== context.profileRevisionHash)
-  ) {
+  if (!packageMatchesContext(packageRow, context)) {
     throw new AssignmentSessionConfirmationError('ASSIGNMENT_STEP_LINEAGE_INVALID');
   }
   const reference = draftArtifact(draft);
@@ -1014,6 +1009,26 @@ async function confirmLockedCreate(
     columns: { prompt_package_id: request.promptPackageId, draft_id: request.draftId },
   });
   return { session: updated, invalidated: ['preview'], lessonMemoryIntent: null };
+}
+
+type PackageContextRow = Omit<AuthorizedCreatePackageRow, 'id'>;
+
+/** A draft made for another context cannot be confirmed. */
+function packageMatchesContext(
+  row: PackageContextRow,
+  context: NonNullable<AssignmentConfirmedSnapshot['context']>,
+): boolean {
+  return (
+    row.notes ===
+      (context.material
+        ? composeAssignmentMaterialNotes(context.material, context.teacherNotes)
+        : context.teacherNotes) &&
+    row.resolved_profile_id === (context.profileId ?? null) &&
+    row.resolved_profile_revision_id === context.profileRevisionId &&
+    (context.profileRevisionId === null
+      ? row.resolved_profile_hash === null
+      : row.resolved_profile_revision_content_hash === context.profileRevisionHash)
+  );
 }
 
 interface AuthorizedCreatePackageRow {
@@ -1118,6 +1133,32 @@ async function getAuthorizedCreateLineageForUpdate(
   };
 }
 
+/**
+ * A running generation returns to the package it started from, and a paid answer waits there until it
+ * is attached. Until then only a draft of that package may take the place, and the lesson that the
+ * package was built for stays linked.
+ */
+async function assertGenerationNotReplaced(
+  client: PoolClient,
+  current: AssignmentSessionRecord,
+  next: { promptPackageId?: string | null; draftId?: string | null; lessonId?: string | null },
+): Promise<void> {
+  const {
+    promptPackageId = current.promptPackageId,
+    draftId = current.draftId,
+    lessonId = current.lessonId,
+  } = next;
+  const samePackage = promptPackageId === current.promptPackageId && lessonId === current.lessonId;
+  if (samePackage && draftId === current.draftId) return;
+  const unsettled = await findUnsettledHomeworkRun(client, current.id);
+  if (!unsettled || (unsettled.answered && samePackage)) return;
+  throw new AssignmentSessionRepositoryError(
+    unsettled.answered
+      ? 'ASSIGNMENT_GENERATION_RESULT_WAITING'
+      : 'ASSIGNMENT_GENERATION_IN_PROGRESS',
+  );
+}
+
 async function updateConfirmedSession(
   client: PoolClient,
   current: AssignmentSessionRecord,
@@ -1127,6 +1168,10 @@ async function updateConfirmedSession(
     columns: Record<string, unknown>;
   },
 ): Promise<AssignmentSessionRecord> {
+  await assertGenerationNotReplaced(client, current, {
+    promptPackageId: values.columns.prompt_package_id as string | null | undefined,
+    draftId: values.columns.draft_id as string | null | undefined,
+  });
   const assignments = ['confirmed_step = $3', 'confirmed_snapshot = $4::jsonb'];
   const params: unknown[] = [
     current.id,
@@ -1733,6 +1778,7 @@ export async function updateAssignmentSessionRecovery(
       ) {
         throw new AssignmentSessionRepositoryError('ASSIGNMENT_HOMEWORK_INTENT_CONFLICT');
       }
+      await assertGenerationNotReplaced(client, current, params.patch);
       await assertRecoverySourceLineage(client, current, params.patch, params.userId);
       await assertRecoveryPromptDraftLineage(client, current, params.patch, params.userId);
       if (
@@ -2351,6 +2397,68 @@ export async function getAssignmentSessionByIdForUser(
 ): Promise<AssignmentSessionRecord | null> {
   const row = await withPgClient((client) => findOwnedById(client, id, userId));
   return row ? mapRow(row) : null;
+}
+
+/**
+ * What a tab can safely do while no draft is attached: rejoin the generation it may not know about,
+ * or offer a draft of the same lesson and context. This reads only; attaching goes through the
+ * revision-checked recovery update.
+ */
+export async function getAssignmentGenerationRecovery(
+  id: string,
+  userId: string,
+): Promise<AssignmentGenerationRecovery | null> {
+  return withPgClient(async (client) => {
+    const row = await findOwnedById(client, id, userId);
+    if (!row) return null;
+    const session = mapRow(row);
+    const context = session.confirmed.context;
+    if (
+      !context ||
+      !session.promptPackageId ||
+      session.draftId ||
+      session.shareJobId ||
+      session.confirmedStep === 'share' ||
+      session.homeworkIntent === 'none'
+    )
+      return { runId: null, draft: null };
+    const run = await findUnsettledHomeworkRun(client, id);
+    // Only the person who started a run may read it.
+    const runId = run?.userId === userId ? run.id : null;
+    if (run && !run.answered) return { runId, draft: null };
+    const drafts = await client.query<
+      PackageContextRow & { draft_id: string; prompt_package_id: string; updated_at: Date }
+    >(
+      `SELECT d.id AS draft_id, d.prompt_package_id, d.updated_at, p.notes, p.resolved_profile_id,
+         p.resolved_profile_revision_id, p.resolved_profile_hash,
+         pr.content_hash AS resolved_profile_revision_content_hash
+       FROM drafts d
+       JOIN prompt_packages p ON p.id = d.prompt_package_id
+       JOIN assignment_sessions a ON a.id = p.assignment_session_id
+       JOIN recordings r ON r.id = p.recording_id
+       JOIN workspace_memberships wm ON wm.workspace_id = r.workspace_id AND wm.user_id = a.user_id
+       LEFT JOIN student_profile_revisions pr
+         ON pr.student_id = p.student_id AND (pr.id = p.resolved_profile_revision_id OR pr.legacy_revision_id = p.resolved_profile_revision_id)
+       WHERE a.id = $1 AND d.format = 'assignment_v1'
+         AND r.student_id = a.student_id AND p.student_id = a.student_id AND d.student_id = a.student_id
+         AND p.recording_id = a.recording_id AND p.transcript_id = a.transcript_id
+         AND p.lesson_id IS NOT DISTINCT FROM a.lesson_id
+         AND d.lesson_id IS NOT DISTINCT FROM a.lesson_id
+         AND ${assignmentPackageSourceSql}
+       ORDER BY p.id = a.prompt_package_id DESC,
+         -- A tab whose Generate was refused keeps its older text under a package that never ran.
+         EXISTS (SELECT 1 FROM homework_generations g WHERE g.prompt_package_id = p.id) DESC,
+         d.updated_at DESC`,
+      [id],
+    );
+    const draft = drafts.rows.find((candidate) => packageMatchesContext(candidate, context));
+    // A stored answer comes first, unless it already became a draft that may hold later edits.
+    if (run && draft?.prompt_package_id !== session.promptPackageId) return { runId, draft: null };
+    return {
+      runId: null,
+      draft: draft ? { id: draft.draft_id, promptPackageId: draft.prompt_package_id } : null,
+    };
+  });
 }
 
 /** Recover a Source confirmation that waited for an older provider submission to settle. */

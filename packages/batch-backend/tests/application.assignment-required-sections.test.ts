@@ -124,7 +124,7 @@ describe('required assignment sections (ESL-174)', () => {
     const { fetchMock, operation } = generateFrom(assignment);
     const error = await rejection(operation);
     expect(error).toMatchObject({
-      category: 'provider_contract_error',
+      category: 'generation_output_unusable',
       providerRequestId: 'resp-assignment',
       finishReason: 'completed',
       usage: { totalTokens: 36 },

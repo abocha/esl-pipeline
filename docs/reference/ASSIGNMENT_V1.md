@@ -90,7 +90,8 @@ The schema cannot judge usefulness, so the domain validator still rejects blank 
 every cross-field rule. Runtime reads and the editor keep their existing shape and domain messages.
 A rejected draft logs `generation_draft_failed` with the request ID, prompt package, provider
 response ID, usage and validation codes/paths, without lesson text. The provider response ID matches
-`homework_generations.response_id`.
+`homework_generations.response_id`. The API reports it as `generation_output_unusable`, never as a
+provider rejection.
 
 Coordinate the v11 cutover with an admin. Bootstrap preserves an existing active v10 revision.
 Record the previous revision for rollback and pause new generation requests while switching

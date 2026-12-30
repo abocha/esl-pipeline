@@ -628,7 +628,7 @@ describe('AssignmentV1 authoring and historical access', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(14000);
     });
-    expect(offline.result.current.generationError).toContain('Refresh the page');
+    expect(offline.result.current.generationError?.next).toBe('check');
     offline.unmount();
     vi.mocked(api.fetchDraftGenerationStatus).mockResolvedValueOnce({
       status: 'running',
@@ -642,6 +642,49 @@ describe('AssignmentV1 authoring and historical access', () => {
     expect(resumed.result.current.generationProgress?.confirmedAt).toBeTruthy();
     expect(api.generateDraft).toHaveBeenCalledTimes(1);
     resumed.unmount();
+  });
+
+  it('keeps the replacement recoverable without autosaving the old draft during an outage', async () => {
+    const lost = new Error('offline');
+    lost.name = 'GenerationConnectionError';
+    vi.mocked(api.generateDraft).mockRejectedValueOnce(lost);
+    vi.mocked(api.fetchDraftGenerationStatus).mockRejectedValue(lost);
+    const { result, unmount } = setup({ ...draft(), promptPackageId: 'replaced-package' });
+    act(() => {
+      void result.current.generateDraft();
+    });
+    const { runId, promptPackageId } = vi.mocked(api.generateDraft).mock.lastCall![0];
+    expect(sessionStorage.getItem(`homework-run:${promptPackageId}::`)).toBe(runId);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(14000);
+    });
+    expect(result.current.generationError?.next).toBe('check');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(6000);
+    });
+    expect(api.createDraft).not.toHaveBeenCalled();
+    expect(api.updateDraft).not.toHaveBeenCalled();
+    const replacement = draft({ ...assignment, mission: { ...assignment.mission, goal: 'New goal' } });
+    vi.mocked(api.fetchDraftGenerationStatus).mockResolvedValueOnce({
+      status: 'succeeded',
+      durationMs: 18000,
+      result: {
+        text: replacement.text,
+        format: 'assignment_v1',
+        validationContext: context,
+        provider: 'openai',
+        model: 'test-model',
+        quota: { source: 'configured', lastUpdatedAt: '2026-10-17T00:00:00Z' },
+      },
+    });
+    vi.mocked(api.createDraft).mockResolvedValueOnce(replacement);
+    await act(async () => {
+      await result.current.checkGeneration();
+    });
+    expect(api.fetchDraftGenerationStatus).toHaveBeenLastCalledWith(runId, promptPackageId);
+    expect(api.createDraft).toHaveBeenCalledWith(promptPackageId, replacement.text?.trim());
+    expect(api.generateDraft).toHaveBeenCalledTimes(1);
+    unmount();
   });
 
   it('reports missing validation context for an existing editable draft', () => {
@@ -672,7 +715,9 @@ describe('AssignmentV1 authoring and historical access', () => {
       fail(new Error('Generation failed'));
       await generation;
     });
-    expect(result.current.generationError).toContain('Generation failed');
+    // The unexpected error's own text stays out of the page.
+    expect(result.current.generationError?.message).not.toContain('Generation failed');
+    expect(result.current.generationError?.message).toContain('may have been charged');
     expect(result.current.assignmentValidationError).toContain('syntax error');
     expect(result.current.draftText).toBe('{');
   });

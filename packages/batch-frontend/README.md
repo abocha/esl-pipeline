@@ -395,7 +395,17 @@ Create has one “Generate” action. The backend selects the model. The session
 link are saved before dispatch. Refresh in the same tab resumes by the run ID in session storage,
 scoped to the package and draft version. The timer uses server elapsed time on resume, and the
 long-running message after three minutes requires current server confirmation. Recovery does
-not resubmit the generation. A successful result follows the normal typed draft save path.
+not resubmit the generation. While a replacement is running or awaiting a status check, the
+previous draft cannot autosave into the new prompt.
+An assignment whose current prompt has no attached draft asks the server what is recoverable, so a
+refresh or a new tab needs no local record. A running or answered run is rejoined and its result is
+attached without another AI call. If the replacement failed or its result expired, Create offers
+**Restore saved draft**, which reattaches the last draft of the same student, lesson and context.
+It is never restored automatically.
+Failures state whether nothing was sent or the attempt may be charged, and carry the run reference shown in
+Administration → Homework. When the status cannot be read, the action becomes **Check status**,
+which rejoins the same run instead of starting another. Generate stops with a request to refresh when
+another tab is generating this assignment or has saved a draft that this tab never showed.
 
 Admins open Administration → Homework (`/admins`) for the global model switch, recent runs and
 organization quota. The prompt editor stays at `/admin/prompts`. The dev-only mock-auth scenario

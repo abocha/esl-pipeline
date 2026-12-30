@@ -77,13 +77,13 @@ export async function runHomeworkGeneration(
   config: ExtendedRoutesContext['config'],
 ) {
   const id = body.runId ?? randomUUID();
-  const model = await startHomeworkRun(
+  const start = await startHomeworkRun(
     id,
     userId,
     body.promptPackageId,
     config.generation.providers.openai.requestTimeoutMs,
   );
-  if (!model) return 'conflict';
+  if ('conflict' in start) return start;
   const heartbeat = setInterval(() => {
     void heartbeatHomeworkRun(id).catch(() =>
       logger.warn('Homework generation heartbeat failed', { id }),
@@ -97,7 +97,7 @@ export async function runHomeworkGeneration(
         promptPackageId: body.promptPackageId,
         maxOutputTokens: body.maxOutputTokens,
         provider: 'openai',
-        model,
+        model: start.model,
       },
       {
         config,

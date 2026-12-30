@@ -44,6 +44,7 @@ import { LoadingPlaceholder } from '../system/LoadingPlaceholder';
 import { ProductButton } from '../system/ProductButton';
 import { AssignmentEditor } from './AssignmentEditor';
 import { AssignmentMaterialForm } from './AssignmentMaterialForm';
+import type { GenerationFailure } from './generation-failure';
 import type { HomeworkProgress } from './homework-progress';
 import type { RecentAssignmentItem } from './MinimalAssignment.entry-state';
 import { getTranscriptUnexpectedCharacterWarnings } from './MinimalAssignment.transcript-warnings';
@@ -314,11 +315,12 @@ interface AssignmentStageSectionProps {
   draftDirty: boolean;
   generationOptionsAvailable: boolean;
   onGenerateAssignment: () => void;
+  onRestoreDraft?: () => void;
   generatingDraft: boolean;
   generationProgress?: HomeworkProgress | null;
   generationBlockedByQuota: boolean;
   generationQuotaBlockedReason: string | null;
-  generationError: string | null;
+  generationError: GenerationFailure | null;
   generationSuccess: string | null;
   draftText: string;
   onDraftTextChange: (value: string) => void;
@@ -1417,6 +1419,7 @@ export function AssignmentStageSection({
   draftDirty,
   generationOptionsAvailable,
   onGenerateAssignment,
+  onRestoreDraft,
   generatingDraft,
   generationProgress,
   generationBlockedByQuota,
@@ -1435,6 +1438,7 @@ export function AssignmentStageSection({
   const assignmentBusy = promptLoading || generatingDraft;
   const hasDraft = draftText.trim().length > 0;
   const studioV2 = useStudioV2();
+  const checkOnly = generationError?.next === 'check';
   const canGenerateAssignment =
     transcriptReady &&
     promptOptionsReady &&
@@ -1451,6 +1455,7 @@ export function AssignmentStageSection({
         className="minimal-secondary"
         onClick={() => {
           if (
+            checkOnly ||
             globalThis.confirm(
               'Replace this assignment with a newly generated assignment? Local edits and undo history will be replaced.',
             )
@@ -1459,7 +1464,13 @@ export function AssignmentStageSection({
         }}
         disabled={!canGenerateAssignment}
       >
-        {assignmentBusy ? 'Generating…' : studioV2 ? 'Generate again' : 'Generate'}
+        {assignmentBusy
+          ? 'Generating…'
+          : checkOnly
+            ? 'Check status'
+            : studioV2
+              ? 'Generate again'
+              : 'Generate'}
       </button>
     ) : null;
   return (
@@ -1504,21 +1515,48 @@ export function AssignmentStageSection({
             </p>
           ) : null}
           {promptError ? <p className="minimal-error">{promptError}</p> : null}
-          {generationError ? <p className="minimal-error">{generationError}</p> : null}
+          {generationError ? (
+            <p className="minimal-error" role="alert">
+              {generationError.message}
+            </p>
+          ) : null}
           {generationSuccess && hasDraft ? (
             <p className="minimal-success">{generationSuccess}</p>
           ) : null}
           {!readOnly && allowGenerate && !hasDraft ? (
             <div className="minimal-empty-draft-action">
+              {onRestoreDraft && (
+                <>
+                  <p>This assignment has a saved draft. Restoring it does not use AI.</p>
+                  <button
+                    type="button"
+                    className="minimal-primary"
+                    onClick={onRestoreDraft}
+                    disabled={assignmentBusy}
+                  >
+                    Restore saved draft
+                  </button>
+                </>
+              )}
               <button
                 ref={generateDraftButtonRef}
                 type="button"
-                className="minimal-primary"
+                className={
+                  onRestoreDraft || generationError?.next === 'again'
+                    ? 'minimal-secondary'
+                    : 'minimal-primary'
+                }
                 onClick={onGenerateAssignment}
                 disabled={!canGenerateAssignment}
                 aria-busy={assignmentBusy || undefined}
               >
-                {assignmentBusy ? 'Generating…' : 'Generate'}
+                {assignmentBusy
+                  ? 'Generating…'
+                  : checkOnly
+                    ? 'Check status'
+                    : generationError?.next === 'again'
+                      ? 'Generate again'
+                      : 'Generate'}
               </button>
             </div>
           ) : null}

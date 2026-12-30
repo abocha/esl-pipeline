@@ -37,6 +37,37 @@ export async function insertDraft(params: InsertDraftParams): Promise<DraftRecor
   const now = new Date();
 
   const row = await withPgClient(async (client: PoolClient) => {
+    await client.query('BEGIN');
+    try {
+      const saved = await insertOrReuse(client);
+      await client.query('COMMIT');
+      return saved;
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    }
+  });
+
+  async function insertOrReuse(client: PoolClient): Promise<DraftRow> {
+    // Two tabs, or a tab and its reload, can save the same answer. They must share one draft, or
+    // edits in the tab that attached second would go to a draft nobody opens again.
+    await client.query('SELECT 1 FROM prompt_packages WHERE id = $1 FOR NO KEY UPDATE', [
+      params.promptPackageId,
+    ]);
+    const existing = await client.query(
+      `SELECT id, prompt_package_id, student_id, lesson_id, format, storage_uri,
+              working_version, content_hash, created_by, created_at, updated_at
+       FROM drafts WHERE prompt_package_id = $1 AND content_hash = $2 AND working_version = 1
+         AND format = $3 AND created_by IS NOT DISTINCT FROM $4
+       ORDER BY created_at LIMIT 1`,
+      [
+        params.promptPackageId,
+        params.contentHash,
+        params.format ?? 'markdown',
+        params.createdBy ?? null,
+      ],
+    );
+    if (existing.rows[0]) return existing.rows[0];
     const result = await client.query(
       `
       INSERT INTO drafts (
@@ -81,9 +112,9 @@ export async function insertDraft(params: InsertDraftParams): Promise<DraftRecor
       ],
     );
     return result.rows[0];
-  });
+  }
 
-  logger.info('Draft inserted', { draftId: id });
+  logger.info('Draft inserted', { draftId: row.id });
   return mapRowToDraft(row);
 }
 

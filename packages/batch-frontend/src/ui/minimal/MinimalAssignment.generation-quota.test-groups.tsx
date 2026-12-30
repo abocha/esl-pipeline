@@ -35,7 +35,7 @@ export function registerGenerationDefaultsTests() {
     });
 
     it(
-      'rejoins the server run after reload, uses elapsed server time and saves without dispatching twice',
+      'rejoins the server run in a tab that has no record of it and saves without dispatching twice',
       async () => {
         const user = createMinimalUser();
         vi.mocked(api.generateDraft).mockImplementationOnce(() => new Promise(() => {}));
@@ -45,9 +45,12 @@ export function registerGenerationDefaultsTests() {
         const runId = vi.mocked(api.generateDraft).mock.calls[0]![0].runId;
         expect(location.search).toContain('sessionId=session-resumed');
         first.unmount();
+        // A new tab has no record of the run. The server names it.
+        sessionStorage.clear();
+        vi.mocked(api.fetchGenerationRecovery).mockResolvedValue({ runId: runId!, draft: null });
         vi.mocked(api.fetchDraftGenerationStatus)
           .mockResolvedValueOnce({ status: 'running', durationMs: 190000 })
-          .mockResolvedValueOnce({
+          .mockResolvedValue({
             status: 'succeeded',
             durationMs: 194000,
             result: {
@@ -66,13 +69,40 @@ export function registerGenerationDefaultsTests() {
         await waitFor(() =>
           expect(api.updateAssignmentSessionRecovery).toHaveBeenCalledWith(
             'session-resumed',
-            expect.objectContaining({
-              patch: expect.objectContaining({ draftId: 'draft-1', promptPackageId: 'pkg-1' }),
-            }),
+            expect.objectContaining({ patch: expect.objectContaining({ draftId: 'draft-1' }) }),
           ),
         );
         expect(api.generateDraft).toHaveBeenCalledTimes(1);
         expect(screen.queryByRole('timer')).toBeNull();
+      },
+      INTEGRATION_TEST_TIMEOUT_MS,
+    );
+
+    it(
+      'restores the replaced draft only when asked and without generating',
+      async () => {
+        const user = createMinimalUser();
+        const first = await renderResumedAssignment();
+        await user.click(screen.getByRole('button', { name: 'Generate' }));
+        await waitFor(() => expect(api.generateDraft).toHaveBeenCalledTimes(1));
+        first.unmount();
+        vi.mocked(api.generateDraft).mockClear();
+        vi.mocked(api.updateAssignmentSessionRecovery).mockClear();
+        vi.mocked(api.fetchGenerationRecovery).mockResolvedValue({
+          runId: null,
+          draft: { id: 'draft-old', promptPackageId: 'pkg-old' },
+        });
+        renderMinimalAssignment();
+        const restore = await screen.findByRole('button', { name: 'Restore saved draft' });
+        expect(api.updateAssignmentSessionRecovery).not.toHaveBeenCalled();
+        await user.click(restore);
+        await waitFor(() =>
+          expect(api.updateAssignmentSessionRecovery).toHaveBeenCalledWith('session-resumed', {
+            expectedRevision: expect.any(Number),
+            patch: { promptPackageId: 'pkg-old', draftId: 'draft-old' },
+          }),
+        );
+        expect(api.generateDraft).not.toHaveBeenCalled();
       },
       INTEGRATION_TEST_TIMEOUT_MS,
     );
@@ -98,6 +128,58 @@ export function registerGenerationDefaultsTests() {
             'pkg-1',
           );
           expect(api.generateDraft).not.toHaveBeenCalled();
+        } finally {
+          sessionStorage.removeItem(key);
+        }
+      },
+      INTEGRATION_TEST_TIMEOUT_MS,
+    );
+
+    it(
+      'does not generate over a draft that another tab saved and this one never showed',
+      async () => {
+        const { user } = await renderResumedAssignment();
+        const save = vi.mocked(api.updateAssignmentSessionRecovery).getMockImplementation()!;
+        vi.mocked(api.updateAssignmentSessionRecovery).mockImplementation(async (id, request) => ({
+          ...(await save(id, request)),
+          draftId: 'draft-from-another-tab',
+        }));
+        vi.mocked(api.confirmAssignmentSessionStep).mockClear();
+        await user.click(await screen.findByRole('button', { name: 'Generate' }));
+        await screen.findByText(/changed in another tab\. Nothing was sent to the AI/);
+        expect(api.confirmAssignmentSessionStep).not.toHaveBeenCalled();
+        expect(api.generateDraft).not.toHaveBeenCalled();
+      },
+      INTEGRATION_TEST_TIMEOUT_MS,
+    );
+
+    it(
+      'rechecks an unconfirmed run instead of paying for a second one',
+      async () => {
+        const first = await renderResumedAssignment();
+        first.unmount();
+        const key = 'homework-run:pkg-1::';
+        vi.mocked(api.fetchGenerationRecovery).mockResolvedValue({
+          runId: 'unconfirmed-run',
+          draft: null,
+        });
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        vi.mocked(api.fetchDraftGenerationStatus).mockRejectedValue(new Error('offline'));
+        try {
+          renderMinimalAssignment();
+          await vi.waitFor(() => expect(api.fetchDraftGenerationStatus).toHaveBeenCalled());
+          await vi.advanceTimersByTimeAsync(13000);
+          fireEvent.click(await screen.findByRole('button', { name: 'Check status' }));
+          vi.mocked(api.fetchDraftGenerationStatus).mockResolvedValue({
+            status: 'failed',
+            durationMs: 1000,
+            failureCode: 'generation_output_unusable',
+          });
+          await vi.advanceTimersByTimeAsync(5000);
+          await screen.findByText(/This attempt used AI tokens and may be charged/);
+          expect(screen.getByRole('button', { name: 'Generate again' })).toBeTruthy();
+          expect(api.generateDraft).not.toHaveBeenCalled();
+          expect(sessionStorage.getItem(key)).toBeNull();
         } finally {
           sessionStorage.removeItem(key);
         }
@@ -358,7 +440,7 @@ export function registerGenerationThrottleTests() {
     );
 
     it(
-      'shows mapped timeout generation errors with request id',
+      'warns that a timed-out generation may still be charged',
       async () => {
         const user = createMinimalUser();
         vi.mocked(api.generateDraft).mockRejectedValueOnce(
@@ -381,7 +463,7 @@ export function registerGenerationThrottleTests() {
         });
 
         await screen.findByText(
-          /Assignment generation timed out\. Retry shortly\. Request ID: req-timeout-1/i,
+          /failed or timed out before returning an assignment\. This attempt may still be charged/,
         );
       },
       INTEGRATION_TEST_TIMEOUT_MS,

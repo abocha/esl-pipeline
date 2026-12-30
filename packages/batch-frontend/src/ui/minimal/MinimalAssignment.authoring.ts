@@ -31,6 +31,7 @@ import {
 } from '../../utils/api';
 import { copyTextToClipboard } from '../../utils/clipboard';
 import { formatTutorTime } from '../../utils/tutor-time';
+import { describeGenerationFailure, type GenerationFailure } from './generation-failure';
 import {
   type HomeworkProgress,
   pendingRunKey,
@@ -140,7 +141,7 @@ export interface AuthoringState extends AuthoringHydrationSnapshot {
   promptLoading: boolean;
   promptCopyState: 'idle' | 'copied' | 'error';
   generatingDraft: boolean;
-  generationError: string | null;
+  generationError: GenerationFailure | null;
   generationSuccess: string | null;
   selectedGenerationProvider: string;
   selectedGenerationModel: string;
@@ -183,7 +184,7 @@ export type AuthoringAction =
         quotaWindowTickMs: number;
       };
     }
-  | { type: 'draft_generate_failed'; payload: { error: string } }
+  | { type: 'draft_generate_failed'; payload: { error: GenerationFailure } }
   | { type: 'draft_save_started' }
   | {
       type: 'draft_save_succeeded';
@@ -483,39 +484,6 @@ function authoringReducer(state: AuthoringState, action: AuthoringAction): Autho
   }
 }
 
-function mapGenerationError(error: unknown): string {
-  const candidate = error as { code?: unknown; requestId?: unknown };
-  const code = typeof candidate?.code === 'string' ? candidate.code : undefined;
-  const requestId = typeof candidate?.requestId === 'string' ? candidate.requestId : undefined;
-  const isMappedCategory =
-    code === 'provider_rate_limit' ||
-    code === 'provider_timeout' ||
-    code === 'provider_contract_error' ||
-    code === 'budget_exceeded';
-
-  if (error instanceof GenerationDraftApiError || isMappedCategory) {
-    const limitDetails =
-      error instanceof GenerationDraftApiError && error.limitType
-        ? ` Limit: ${error.used ?? '?'} / ${error.limit ?? '?'}` +
-          (error.window ? ` (${error.window} window).` : '.')
-        : '';
-    const baseMessage =
-      code === 'provider_rate_limit'
-        ? 'Assignment generation is busy. Try again shortly.'
-        : code === 'provider_timeout'
-          ? 'Assignment generation timed out. Retry shortly.'
-          : code === 'provider_contract_error'
-            ? 'Assignment generation failed because the service rejected the request. Retry or contact support.'
-            : code === 'budget_exceeded'
-              ? `Assignment generation is paused by the safety budget.${limitDetails} Try again after reset.`
-              : error instanceof Error
-                ? error.message
-                : 'Unable to generate draft.';
-    return requestId ? `${baseMessage} Request ID: ${requestId}` : baseMessage;
-  }
-  return error instanceof Error ? error.message : 'Unable to generate draft.';
-}
-
 interface UseMinimalAssignmentAuthoringControllerParams {
   recordingId: string | null;
   getAssignmentSessionId: () => string | null;
@@ -591,6 +559,9 @@ export interface AuthoringController extends AuthoringState {
     prepareGeneration: (id: string) => Promise<boolean>;
   }) => Promise<GenerateDraftResponse | null>;
   generateDraft: () => Promise<GenerateDraftResponse | null>;
+  checkGeneration: () => Promise<GenerateDraftResponse | null>;
+  resumeGeneration: (runId: string) => Promise<GenerateDraftResponse | null>;
+  failGeneration: (error: unknown) => void;
   runValidation: () => Promise<AssignmentValidationResponse>;
   saveDraft: () => Promise<DraftResponse | null>;
   flushDraftAutosave: () => Promise<DraftResponse | null>;
@@ -1143,7 +1114,10 @@ export function useMinimalAssignmentAuthoringController({
     [writeDraftText],
   );
 
+  // A new prompt makes the previous draft dirty. Never save it as the pending answer.
+  const awaitingGeneration = state.generatingDraft || state.generationError?.next === 'check';
   const saveDraft = useCallback(async (): Promise<DraftResponse | null> => {
+    if (awaitingGeneration) return null;
     if (draftConflictTextRef.current !== null) return null;
     if (!state.promptPackage?.id) {
       dispatch({
@@ -1178,7 +1152,14 @@ export function useMinimalAssignmentAuthoringController({
       dispatch({ type: 'draft_save_failed', payload: { error: message } });
       return null;
     }
-  }, [isCurrentDraftSaved, persistDraftText, runValidation, state.draftText, state.promptPackage]);
+  }, [
+    awaitingGeneration,
+    isCurrentDraftSaved,
+    persistDraftText,
+    runValidation,
+    state.draftText,
+    state.promptPackage,
+  ]);
 
   const flushDraftAutosave = useCallback(async (): Promise<DraftResponse | null> => {
     if (draftConflictTextRef.current !== null) return null;
@@ -1427,7 +1408,7 @@ export function useMinimalAssignmentAuthoringController({
       if (!promptPackageId) {
         dispatch({
           type: 'draft_generate_failed',
-          payload: { error: 'Generate the assignment first.' },
+          payload: { error: { message: 'Generate the assignment first.' } },
         });
         return null;
       }
@@ -1437,7 +1418,10 @@ export function useMinimalAssignmentAuthoringController({
 
       const controller = new AbortController();
       runController.current = controller;
-      const draft = acknowledgedDraftRef.current;
+      // A reload finds the new package without the draft it replaces, so an older draft is not part
+      // of the key.
+      const acknowledged = acknowledgedDraftRef.current;
+      const draft = acknowledged?.promptPackageId === promptPackageId ? acknowledged : null;
       const storageKey = pendingRunKey(promptPackageId, draft?.id, draft?.workingVersion);
       let clearRun = false;
       try {
@@ -1492,7 +1476,7 @@ export function useMinimalAssignmentAuthoringController({
         }
         dispatch({
           type: 'draft_generate_failed',
-          payload: { error: mapGenerationError(error) },
+          payload: { error: describeGenerationFailure(error, sessionStorage.getItem(storageKey)) },
         });
         clearRun = !(error instanceof StatusUnavailable);
         return null;
@@ -1510,9 +1494,10 @@ export function useMinimalAssignmentAuthoringController({
     if (!pendingHydration.current) return;
     pendingHydration.current = false;
     const id = state.promptPackage?.id;
-    if (!id || !structuredDraft || currentJobId) return;
+    // Without a draft the server knows which run to rejoin; see the recovery effect in the page.
+    if (!id || !state.draft || !structuredDraft || currentJobId) return;
     const runId = sessionStorage.getItem(
-      pendingRunKey(id, state.draft?.id, state.draft?.workingVersion),
+      pendingRunKey(id, state.draft.id, state.draft.workingVersion),
     );
     if (runId) void generateDraftForPromptPackageId(id, runId);
   }, [
@@ -1527,13 +1512,35 @@ export function useMinimalAssignmentAuthoringController({
     if (!state.promptPackage?.id) {
       dispatch({
         type: 'draft_generate_failed',
-        payload: { error: 'Generate the assignment first.' },
+        payload: { error: { message: 'Generate the assignment first.' } },
       });
       return null;
     }
     if (!structuredDraft) return null;
     return generateDraftForPromptPackageId(state.promptPackage.id);
   }, [generateDraftForPromptPackageId, state.promptPackage?.id, structuredDraft]);
+
+  // Reattach to the unconfirmed run instead of paying for a second one.
+  const resumeGeneration = useCallback(
+    async (runId: string) => {
+      const id = state.promptPackage?.id;
+      return id && structuredDraft ? generateDraftForPromptPackageId(id, runId) : null;
+    },
+    [generateDraftForPromptPackageId, state.promptPackage?.id, structuredDraft],
+  );
+
+  const checkGeneration = useCallback(async (): Promise<GenerateDraftResponse | null> => {
+    const id = state.promptPackage?.id;
+    const runId = state.generationError?.runId;
+    return id && runId ? generateDraftForPromptPackageId(id, runId) : null;
+  }, [generateDraftForPromptPackageId, state.generationError, state.promptPackage?.id]);
+
+  const failGeneration = useCallback((error: unknown) => {
+    dispatch({
+      type: 'draft_generate_failed',
+      payload: { error: describeGenerationFailure(error, null) },
+    });
+  }, []);
 
   const generateAssignment = useCallback(
     async (options: {
@@ -1548,18 +1555,27 @@ export function useMinimalAssignmentAuthoringController({
       if (!promptPackage?.id) return null;
       const version = generationRequestVersionRef.current;
       dispatch({ type: 'draft_generate_started' });
-      const ready = await options.prepareGeneration(promptPackage.id);
+      let ready = false;
+      try {
+        ready = await options.prepareGeneration(promptPackage.id);
+      } catch (error) {
+        if (generationRequestVersionRef.current === version) failGeneration(error);
+        return null;
+      }
       if (generationRequestVersionRef.current !== version) return null;
       if (!ready) {
-        dispatch({
-          type: 'draft_generate_failed',
-          payload: { error: 'Could not save the assignment. Try again.' },
-        });
+        failGeneration({ code: 'assignment_not_saved' });
         return null;
       }
       return generateDraftForPromptPackageId(promptPackage.id);
     },
-    [generateDraftForPromptPackageId, generatePrompt, state.promptPackage, structuredDraft],
+    [
+      failGeneration,
+      generateDraftForPromptPackageId,
+      generatePrompt,
+      state.promptPackage,
+      structuredDraft,
+    ],
   );
 
   const previewDraft = useCallback(async () => {
@@ -1712,7 +1728,13 @@ export function useMinimalAssignmentAuthoringController({
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: the token restarts autosave when a pending write settles without a content change.
   useEffect(() => {
-    if (!draftValid || !state.promptPackage?.id || !state.draftText.trim() || !draftDirty) {
+    if (
+      awaitingGeneration ||
+      !draftValid ||
+      !state.promptPackage?.id ||
+      !state.draftText.trim() ||
+      !draftDirty
+    ) {
       if (draftAutosaveTimeoutRef.current) {
         clearTimeout(draftAutosaveTimeoutRef.current);
         draftAutosaveTimeoutRef.current = null;
@@ -1750,6 +1772,7 @@ export function useMinimalAssignmentAuthoringController({
       }
     };
   }, [
+    awaitingGeneration,
     draftAutosaveRescheduleToken,
     draftRecoveryConflict,
     draftValid,
@@ -2032,6 +2055,9 @@ export function useMinimalAssignmentAuthoringController({
     copyPrompt,
     generateAssignment,
     generateDraft: generateDraftHandler,
+    checkGeneration,
+    resumeGeneration,
+    failGeneration,
     runValidation,
     saveDraft,
     flushDraftAutosave,

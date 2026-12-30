@@ -47,6 +47,9 @@ vi.mock('../../utils/api', () => ({
       this.name = 'AssignmentSessionConflictApiError';
     }
   },
+  AssignmentGenerationInProgressApiError: class AssignmentGenerationInProgressApiError extends Error {
+    readonly code = 'generation_in_progress';
+  },
   AssignmentSourceOwnershipApiError: class AssignmentSourceOwnershipApiError extends Error {
     constructor(public readonly canonicalSession: api.AssignmentSession) {
       super('This lesson already has an assignment. Reopening the saved assignment.');
@@ -82,6 +85,7 @@ vi.mock('../../utils/api', () => ({
   createPromptPackage: vi.fn(),
   fetchDraft: vi.fn(),
   fetchAssignmentSession: vi.fn(),
+  fetchGenerationRecovery: vi.fn(async () => ({ runId: null, draft: null })),
   fetchAssignmentLearnerContext: vi.fn(),
   fetchAssignmentMaterialTranscript: vi.fn(),
   fetchJobProvenance: vi.fn(),

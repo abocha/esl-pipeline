@@ -91,7 +91,7 @@ describe('AssignmentV1 rationale admission', () => {
         shape === 'teacher' || shape === 'null'
           ? { assignment: output }
           : {
-              category: 'provider_contract_error',
+              category: 'generation_output_unusable',
               message: expect.stringContaining('fresh-generation schema'),
             },
       );

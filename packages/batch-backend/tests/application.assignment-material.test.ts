@@ -97,7 +97,7 @@ describe('assignment material authority', () => {
         answer: 'First',
       });
       output.metadata.instructionLanguage = supportLanguage === 'ru' ? 'en' : 'ru';
-      await expect(generate()).rejects.toMatchObject({ category: 'provider_contract_error' });
+      await expect(generate()).rejects.toMatchObject({ category: 'generation_output_unusable' });
     },
   );
   it.each([

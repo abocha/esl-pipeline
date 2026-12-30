@@ -222,10 +222,8 @@ export function registerConfigRoutes(app: FastifyInstance, context: ExtendedRout
         if (!userId || !(await isPromptPackageAccessibleForUser(body.promptPackageId, userId)))
           return errorResponse(reply, 'not_found');
         const generated = await runHomeworkGeneration(body, userId, config);
-        if (generated === 'conflict')
-          return reply
-            .code(409)
-            .send({ error: 'conflict', message: 'Generation already started.' });
+        if (generated && 'conflict' in generated)
+          return reply.code(409).send({ error: 'conflict', code: generated.conflict });
 
         if (!generated) {
           logger.info('Draft generation skipped; prompt package missing', {
@@ -278,7 +276,11 @@ export function registerConfigRoutes(app: FastifyInstance, context: ExtendedRout
           return reply.code(error.statusCode).send({
             error: 'internal_error',
             code: error.category,
-            message: error.message,
+            // Validator and provider text can quote lesson content or provider payloads.
+            message:
+              error.category === 'budget_exceeded'
+                ? error.message
+                : 'Assignment generation failed.',
             provider: error.provider,
             model: error.model,
             ...(error.limitType

@@ -27,7 +27,8 @@
   outline: 2px solid #5792c2;
   outline-offset: 2px;
 }
-/* Above a filled editor the progress line has no panel padding of its own. */
+/* Above a filled editor the progress and error lines have no panel padding of their own. */
+.minimal-stage-panel:has(> .assignment-editor) > .minimal-error,
 .minimal-stage-panel:has(> .assignment-editor) > .assignment-generation-progress {
   margin: 0;
   padding: 12px 20px 0;

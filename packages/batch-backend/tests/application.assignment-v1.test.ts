@@ -373,7 +373,7 @@ describe('OpenAI assignment request and outcome admission', () => {
     if (outcome === 'extra-message') payload.output.push(payload.output[0]);
     const { operation, fetchMock } = await run(payload);
     await expect(operation).rejects.toMatchObject({
-      category: 'provider_contract_error',
+      category: 'generation_output_unusable',
       usage: { totalTokens: 36 },
       providerRequestId: 'resp-assignment',
       ...(outcome === 'incomplete' ? { finishReason: 'incomplete:max_output_tokens' } : {}),

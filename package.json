@@ -115,6 +115,7 @@
     "release:verify:contracts": "node scripts/release/verify-contract-version-consistency.mjs",
     "sandbox": "pnpm --filter @esl-pipeline/batch-frontend sandbox",
     "smoke:bootstrap-account": "node scripts/smoke/product-smoke.mjs bootstrap-account",
+    "smoke:generation": "node scripts/smoke/generation/harness.mjs",
     "smoke:invite": "node scripts/smoke/product-smoke.mjs invite",
     "smoke:prepare": "node scripts/smoke/product-smoke.mjs prepare",
     "smoke:reset": "node scripts/smoke/product-smoke.mjs reset",

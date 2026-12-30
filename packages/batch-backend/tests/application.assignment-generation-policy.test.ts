@@ -342,7 +342,7 @@ describe('AssignmentV1 generation policy boundary', () => {
           executors: { openai: execute },
         },
       ),
-    ).rejects.toMatchObject({ category: 'provider_contract_error' });
+    ).rejects.toMatchObject({ category: 'generation_output_unusable' });
     expect(execute).toHaveBeenCalledTimes(1);
   });
 });

@@ -11,6 +11,9 @@
 
 | Method | Path | Source |
 | --- | --- | --- |
+| GET | `/admin/homework` | `packages/batch-backend/src/transport/extended-routes/homework-routes.ts` |
+| PUT | `/admin/homework/model` | `packages/batch-backend/src/transport/extended-routes/homework-routes.ts` |
+| GET | `/admin/homework/quota` | `packages/batch-backend/src/transport/extended-routes/homework-routes.ts` |
 | GET | `/admin/jobs` | `packages/batch-backend/src/transport/extended-routes/auth-user-routes.ts` |
 | DELETE | `/admin/jobs/:jobId` | `packages/batch-backend/src/transport/extended-routes/auth-user-routes.ts` |
 | GET | `/admin/jobs/summary` | `packages/batch-backend/src/transport/extended-routes/auth-user-routes.ts` |
@@ -19,6 +22,7 @@
 | GET | `/assignment-sessions/:id` | `packages/batch-backend/src/transport/extended-routes/auth-user-routes.ts` |
 | POST | `/assignment-sessions/:id/${command}` | `packages/batch-backend/src/transport/extended-routes/auth-user-routes.ts` |
 | POST | `/assignment-sessions/:id/confirm` | `packages/batch-backend/src/transport/extended-routes/auth-user-routes.ts` |
+| GET | `/assignment-sessions/:id/generation-recovery` | `packages/batch-backend/src/transport/extended-routes/auth-user-routes.ts` |
 | GET | `/assignment-sessions/:id/learner-context` | `packages/batch-backend/src/transport/extended-routes/auth-user-routes.ts` |
 | POST | `/assignment-sessions/:id/material-transcript` | `packages/batch-backend/src/transport/extended-routes/auth-user-routes.ts` |
 | PATCH | `/assignment-sessions/:id/recovery` | `packages/batch-backend/src/transport/extended-routes/auth-user-routes.ts` |
@@ -41,6 +45,7 @@
 | POST | `/drafts/:draftId/materialize` | `packages/batch-backend/src/transport/extended-routes/recordings-routes.ts` |
 | PUT | `/drafts/:id` | `packages/batch-backend/src/transport/extended-routes/recordings-routes.ts` |
 | POST | `/generation/drafts` | `packages/batch-backend/src/transport/extended-routes/config-routes.ts` |
+| GET | `/generation/drafts/:runId` | `packages/batch-backend/src/transport/extended-routes/homework-routes.ts` |
 | GET | `/google/calendar/callback` | `packages/batch-backend/src/transport/extended-routes/google-calendar-connection-routes.ts` |
 | GET | `/health` | `packages/batch-backend/src/transport/core-routes.ts` |
 | POST | `/jobs` | `packages/batch-backend/src/transport/core-routes.ts` |

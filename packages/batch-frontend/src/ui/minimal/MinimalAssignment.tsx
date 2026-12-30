@@ -10,6 +10,7 @@ import {
 
 import { useWorkspaceSettings, useWorkspaceTimezone } from '../../context/WorkspaceTimezoneContext';
 import type {
+  AssignmentGenerationRecovery,
   AssignmentLearnerContext,
   AssignmentSession,
   ConfirmAssignmentSessionStepRequest,
@@ -27,6 +28,7 @@ import type {
 } from '../../utils/api';
 import {
   ArtifactWorkingConflictApiError,
+  AssignmentGenerationInProgressApiError,
   AssignmentLessonAlreadyActiveApiError,
   AssignmentLessonConflictApiError,
   AssignmentSessionConflictApiError,
@@ -37,6 +39,7 @@ import {
   confirmStudentAssignmentSession,
   fetchAssignmentLearnerContext,
   fetchAssignmentSession,
+  fetchGenerationRecovery,
   fetchJobOptions,
   fetchPromptOptions,
   finishTranscriptAssignmentSession,
@@ -540,6 +543,7 @@ export const MinimalAssignment: React.FC = () => {
     null,
   );
   const pendingSessionRecoveryDrainRef = useRef<Promise<boolean> | null>(null);
+  const rejoinedRunRef = useRef<string | null>(null);
   const assignmentSessionMilestoneRef = useRef({
     studentId: '',
     recordingId: '',
@@ -808,6 +812,8 @@ export const MinimalAssignment: React.FC = () => {
         resetSourceFlow({ preserveRecordingSettings: true });
       }
       hydrationIdRef.current += 1;
+      // Reopening stops a rejoined run, so it may be rejoined again.
+      rejoinedRunRef.current = null;
       setLessonAlreadyActive(null);
       assignmentSessionUserEditedRef.current = false;
       assignmentSessionPersistenceSuppressedRef.current = mode !== 'new';
@@ -1057,6 +1063,8 @@ export const MinimalAssignment: React.FC = () => {
     });
   }, []);
 
+  // Why the last session change was refused, for the Generate button to explain.
+  const sessionRefusalRef = useRef<unknown>(null);
   const saveAssignmentSessionProgress = useCallback(
     async (
       patch: UpdateAssignmentSessionRecoveryRequest['patch'],
@@ -1105,11 +1113,14 @@ export const MinimalAssignment: React.FC = () => {
             if (!(error instanceof AssignmentSessionConflictApiError)) throw error;
             const latest = error.latestSession;
             if (!setActiveAssignmentSession(latest)) return null;
-            const overlapsRemote = Object.keys(cleaned).some(
-              (key) =>
-                JSON.stringify(latest[key as keyof AssignmentSession]) !==
-                JSON.stringify(current[key as keyof AssignmentSession]),
-            );
+            // Another tab may have saved exactly this, for example the same generated draft.
+            const overlapsRemote = Object.entries(cleaned).some(([key, value]) => {
+              const remote = JSON.stringify(latest[key as keyof AssignmentSession]);
+              return (
+                remote !== JSON.stringify(current[key as keyof AssignmentSession]) &&
+                remote !== JSON.stringify(value)
+              );
+            });
             if (overlapsRemote || latest.shareJobId) throw error;
             saved = await updateAssignmentSessionRecovery(latest.id, {
               expectedRevision: latest.revision,
@@ -1188,9 +1199,18 @@ export const MinimalAssignment: React.FC = () => {
           return null;
         }
         console.warn('Unable to save assignment session progress', error);
+        sessionRefusalRef.current = error;
+        if (error instanceof AssignmentGenerationInProgressApiError && 'lessonId' in cleaned) {
+          const lessonId = activeAssignmentSessionRef.current?.lessonId ?? '';
+          setLinkedLessonId(lessonId);
+          assignmentSessionMilestoneRef.current.lessonId = lessonId;
+        }
         if (assignmentSessionMutationSequenceRef.current === mutationSequence) {
           setAssignmentSaveState(
-            error instanceof AssignmentSessionConflictApiError ? 'conflict' : 'error',
+            error instanceof AssignmentSessionConflictApiError ||
+              error instanceof AssignmentGenerationInProgressApiError
+              ? 'conflict'
+              : 'error',
           );
           setAssignmentRecoveryError(
             error instanceof Error
@@ -1292,7 +1312,11 @@ export const MinimalAssignment: React.FC = () => {
             response = await confirmAssignmentSessionStep(current.id, request);
           } catch (error) {
             if (!isCurrentMutation()) return null;
-            if (error instanceof AssignmentLessonAlreadyActiveApiError) throw error;
+            if (
+              error instanceof AssignmentLessonAlreadyActiveApiError ||
+              error instanceof AssignmentGenerationInProgressApiError
+            )
+              throw error;
             if (error instanceof AssignmentSpeakerRoleMappingRequiredApiError) {
               await reconcileRecordingAndTranscript();
               throw error;
@@ -1354,11 +1378,13 @@ export const MinimalAssignment: React.FC = () => {
           return null;
         }
         console.warn('Unable to confirm assignment step', error);
+        sessionRefusalRef.current = error;
         if (assignmentSessionMutationSequenceRef.current === mutationSequence) {
           const message = error instanceof Error ? error.message : 'Please try again.';
           setAssignmentConfirmationError(`Could not confirm this step: ${message}`);
           setAssignmentSaveState(
-            error instanceof AssignmentSessionConflictApiError
+            error instanceof AssignmentSessionConflictApiError ||
+              error instanceof AssignmentGenerationInProgressApiError
               ? 'conflict'
               : error instanceof ArtifactWorkingConflictApiError
                 ? 'conflict'
@@ -1380,6 +1406,19 @@ export const MinimalAssignment: React.FC = () => {
       setActiveAssignmentSession,
       setJobStatusState,
     ],
+  );
+
+  // Saving adopts another tab's newer session. Do not replace a draft this tab never showed.
+  const refuseUnseenDraft = useCallback(
+    (session: AssignmentSession | null, shownDraftId: string | undefined) => {
+      if (!session?.draftId || session.draftId === shownDraftId) return false;
+      const conflict = new AssignmentSessionConflictApiError(session);
+      sessionRefusalRef.current = conflict;
+      setAssignmentSaveState('conflict');
+      setAssignmentRecoveryError(conflict.message);
+      return true;
+    },
+    [],
   );
 
   const handleLinkedLessonSelection = useCallback(
@@ -1829,6 +1868,8 @@ export const MinimalAssignment: React.FC = () => {
           teacherNotes: teacherNotes.trim() || null,
           material,
         });
+        if (sessionRefusalRef.current instanceof AssignmentGenerationInProgressApiError)
+          throw sessionRefusalRef.current;
         if (saved?.promptPackageId !== promptPackageId) return false;
         assignmentSessionMilestoneRef.current.draftId = '';
       }
@@ -1852,8 +1893,11 @@ export const MinimalAssignment: React.FC = () => {
   useEffect(() => {
     const draftId = authoring.draft?.id ?? '';
     if (!draftId || assignmentSessionMilestoneRef.current.draftId === draftId) return;
-    assignmentSessionMilestoneRef.current.draftId = draftId;
     if (!assignmentSessionWritesAllowed()) return;
+    // Deduplicate attempts only. Replaying a refused patch against a refreshed revision
+    // could overwrite another tab's draft. Until the draft is attached, the server refuses a
+    // replacement and a reload offers the draft.
+    assignmentSessionMilestoneRef.current.draftId = draftId;
     void saveAssignmentSessionProgress({
       promptPackageId: authoring.draft?.promptPackageId,
       draftId,
@@ -2528,6 +2572,7 @@ export const MinimalAssignment: React.FC = () => {
 
     const saved = await saveAssignmentSessionProgress(committedRecovery);
     if (!saved || !isCurrentContext()) return null;
+    if (refuseUnseenDraft(saved, authoring.draft?.id)) return null;
 
     const hadDownstream = Boolean(saved.confirmed.create || saved.promptPackageId || saved.draftId);
     const confirmed = await confirmAssignmentStep((session) => ({
@@ -2556,14 +2601,83 @@ export const MinimalAssignment: React.FC = () => {
     committedTeacherNotesRef.current = normalizedTeacherNotes;
     return hadDownstream ? 'invalidated' : 'committed';
   }, [
+    authoring.draft?.id,
     confirmAssignmentStep,
     learnerContext,
     learnerContextReady,
     durableProfileLineage,
     refreshDebouncedRecoveryPendingState,
+    refuseUnseenDraft,
     saveAssignmentSessionProgress,
     teacherNotes,
     material,
+  ]);
+  // The assignment points at a generation that has no draft here: the page was reloaded, opened in
+  // another tab, or the attempt failed. Ask the server what can be opened without paying again.
+  const { resumeGeneration } = authoring;
+  const [savedDraft, setSavedDraft] = useState<AssignmentGenerationRecovery['draft']>(null);
+  const [restoringDraft, setRestoringDraft] = useState(false);
+  const recoverySessionId =
+    activeAssignmentSession?.promptPackageId &&
+    !activeAssignmentSession.draftId &&
+    !completedReferenceMode &&
+    !authoring.draftText.trim() &&
+    !authoringOperationBusy &&
+    authoring.generationError?.next !== 'check'
+      ? activeAssignmentSession.id
+      : null;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new failure asks again.
+  useEffect(() => {
+    setSavedDraft(null);
+    if (!recoverySessionId) return;
+    let current = true;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const ask = (retriesLeft: number) =>
+      void fetchGenerationRecovery(recoverySessionId).then(
+        ({ runId, draft }) => {
+          if (!current) return;
+          setSavedDraft(draft);
+          const shownPackageId = authoring.promptPackage?.id;
+          // A run that could not be read once is not retried in a loop.
+          if (!runId || !shownPackageId || rejoinedRunRef.current === runId) return;
+          // A refused attempt left its own prompt here. Reopen the one that the answer belongs to.
+          if (shownPackageId !== activeAssignmentSessionRef.current?.promptPackageId) {
+            void openAssignmentSession(recoverySessionId);
+            return;
+          }
+          rejoinedRunRef.current = runId;
+          void resumeGeneration(runId);
+        },
+        // Generate stays safe without this answer: the server refuses to replace a saved result.
+        () => {
+          if (current && retriesLeft > 0) retry = setTimeout(() => ask(retriesLeft - 1), 3000);
+        },
+      );
+    ask(3);
+    return () => {
+      current = false;
+      clearTimeout(retry);
+    };
+  }, [recoverySessionId, resumeGeneration, openAssignmentSession, authoring.generationError]);
+  const handleRestoreDraft = useCallback(async () => {
+    if (!savedDraft || restoringDraft) return;
+    markAssignmentUserEdit();
+    setRestoringDraft(true);
+    try {
+      const saved = await saveAssignmentSessionProgress({
+        promptPackageId: savedDraft.promptPackageId,
+        draftId: savedDraft.id,
+      });
+      if (saved?.draftId === savedDraft.id) await openAssignmentSession(saved.id);
+    } finally {
+      setRestoringDraft(false);
+    }
+  }, [
+    markAssignmentUserEdit,
+    openAssignmentSession,
+    restoringDraft,
+    saveAssignmentSessionProgress,
+    savedDraft,
   ]);
   const handleContinueWithoutAnalysis = useCallback(async () => {
     if (transcriptWorkflowBusy || authoringOperationBusy) return;
@@ -2571,11 +2685,24 @@ export const MinimalAssignment: React.FC = () => {
   }, [authoringOperationBusy, commitTeacherNotes, transcriptWorkflowBusy]);
   const handleGenerateAssignment = useCallback(async () => {
     if (completedReferenceMode || authoringOperationBusy) return;
+    if (authoring.generationError?.next === 'check') {
+      await authoring.checkGeneration();
+      return;
+    }
     markAssignmentUserEdit();
     setPreparingHomework(true);
+    sessionRefusalRef.current = null;
     try {
       const commitResult = await commitTeacherNotes();
-      if (!commitResult) return;
+      if (!commitResult) {
+        if (sessionRefusalRef.current instanceof AssignmentGenerationInProgressApiError)
+          authoring.failGeneration(sessionRefusalRef.current);
+        else if (sessionRefusalRef.current instanceof AssignmentSessionConflictApiError)
+          authoring.failGeneration({ code: 'generation_superseded' });
+        else if (sessionRefusalRef.current)
+          authoring.failGeneration({ code: 'assignment_not_saved' });
+        return;
+      }
       await authoring.generateAssignment({
         forceFreshPrompt: commitResult === 'invalidated',
         prepareGeneration,
@@ -2734,6 +2861,7 @@ export const MinimalAssignment: React.FC = () => {
       const promptPackageId = authoring.promptPackage?.id;
       const draft = await authoring.flushDraftAutosave();
       if (!promptPackageId || !draft?.id || !draft.workingVersion) return;
+      if (refuseUnseenDraft(activeAssignmentSessionRef.current, draft.id)) return;
       const confirmedContext = activeAssignmentSessionRef.current?.confirmed.context;
       const recovered = await saveAssignmentSessionProgress({
         ...(confirmedContext
@@ -2785,6 +2913,7 @@ export const MinimalAssignment: React.FC = () => {
     contextNeedsConfirmation,
     ensureAssignmentSourceAttached,
     linkedLessonId,
+    refuseUnseenDraft,
     saveAssignmentSessionProgress,
     source,
     mixedSpeakerRoles,
@@ -4235,7 +4364,8 @@ export const MinimalAssignment: React.FC = () => {
               draftDirty={authoring.draftDirty}
               generationOptionsAvailable={Boolean(generationOptions)}
               onGenerateAssignment={() => void handleGenerateAssignment()}
-              generatingDraft={authoringOperationBusy}
+              onRestoreDraft={savedDraft ? () => void handleRestoreDraft() : undefined}
+              generatingDraft={authoringOperationBusy || restoringDraft}
               generationProgress={authoring.generationProgress}
               generationBlockedByQuota={authoring.generationBlockedByQuota}
               generationQuotaBlockedReason={authoring.generationQuotaBlockedReason}

@@ -27,6 +27,7 @@ import type {
   ActionCapability,
   AddStudentPackageRequest,
   AdjustStudentCreditsRequest,
+  AssignmentGenerationRecovery,
   BusinessScheduleSurfaceResponse,
   BusinessSettingsDto,
   BusinessStatsSurfaceResponse,
@@ -195,6 +196,19 @@ export class ArtifactWorkingConflictApiError extends Error {
   constructor(public readonly latestArtifact: ContractArtifactWorkingContentDto) {
     super('Newer saved artifact content was found. Review it before confirming again.');
     this.name = 'ArtifactWorkingConflictApiError';
+  }
+}
+
+export class AssignmentGenerationInProgressApiError extends Error {
+  constructor(
+    readonly code: 'generation_in_progress' | 'generation_result_waiting' = 'generation_in_progress',
+  ) {
+    super(
+      code === 'generation_in_progress'
+        ? 'This assignment is being generated. Wait for it to finish, then refresh the page.'
+        : 'A generated assignment is waiting to be opened. Refresh the page to open it.',
+    );
+    this.name = 'AssignmentGenerationInProgressApiError';
   }
 }
 
@@ -1721,6 +1735,14 @@ function getArtifactWorkingConflict(
   return data?.code === 'artifact_working_conflict' && data.artifact ? data.artifact : null;
 }
 
+function unsettledGenerationCode(error: AxiosError | null) {
+  const { code } = (error?.response?.data ?? {}) as { code?: unknown };
+  return error?.response?.status === 409 &&
+    (code === 'generation_in_progress' || code === 'generation_result_waiting')
+    ? code
+    : null;
+}
+
 function isAssignmentSpeakerRoleMappingRequired(error: AxiosError | null): boolean {
   if (error?.response?.status !== 400) return false;
   const data = error.response.data as { code?: unknown } | undefined;
@@ -1739,7 +1761,7 @@ const parseGenerationDraftError = (error: AxiosError): GenerationDraftApiError |
     return null;
   }
 
-  const knownStatus = new Set([400, 404, 429, 500, 502, 504]);
+  const knownStatus = new Set([400, 404, 409, 429, 500, 502, 504]);
   if (!knownStatus.has(status)) {
     return null;
   }
@@ -3502,6 +3524,7 @@ export async function fetchAssignmentSession(sessionId: string): Promise<Assignm
 }
 
 export type AssignmentLearnerContext = ContractAssignmentLearnerContextDto;
+export type { AssignmentGenerationRecovery };
 
 export async function fetchAssignmentLearnerContext(
   sessionId: string,
@@ -3550,6 +3573,8 @@ export async function updateAssignmentSessionRecovery(
     return response.data;
   } catch (error: unknown) {
     const axiosError = toAxiosError(error);
+    const unsettled = unsettledGenerationCode(axiosError);
+    if (unsettled) throw new AssignmentGenerationInProgressApiError(unsettled);
     const lessonConflict = getAssignmentLessonConflict(axiosError);
     if (lessonConflict) throw new AssignmentLessonConflictApiError(lessonConflict);
     const active = getActiveLessonAssignment(axiosError);
@@ -3610,6 +3635,8 @@ export async function confirmAssignmentSessionStep(
     return response.data;
   } catch (error: unknown) {
     const axiosError = toAxiosError(error);
+    const unsettled = unsettledGenerationCode(axiosError);
+    if (unsettled) throw new AssignmentGenerationInProgressApiError(unsettled);
     const active = getActiveLessonAssignment(axiosError);
     if (active) throw new AssignmentLessonAlreadyActiveApiError(active);
     const conflict = getAssignmentSessionConflict(axiosError);
@@ -3722,6 +3749,19 @@ export async function updateHomeworkModel(model: HomeworkModel): Promise<void> {
 
 export async function fetchOrganizationQuota(): Promise<OrganizationQuota> {
   return (await apiClient.get(buildApiProxyPath('/admin/homework/quota'))).data;
+}
+
+export async function fetchGenerationRecovery(
+  sessionId: string,
+): Promise<AssignmentGenerationRecovery> {
+  return (
+    await apiClient.get(
+      buildApiProxyPath(
+        `/assignment-sessions/${encodeURIComponent(sessionId)}/generation-recovery`,
+      ),
+      { timeout: 8000 },
+    )
+  ).data;
 }
 
 export async function fetchDraftGenerationStatus(
