@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.24.6] - 2026-12-30
+
+### Changed
+
+- Automated release from PR #641: ESL-177: idempotent credit adjustment retry and balance reconciliation (https://github.com/abocha/esl-pipeline/pull/641)
+
 ## [25.24.5] - 2026-12-30
 
 ### Changed
