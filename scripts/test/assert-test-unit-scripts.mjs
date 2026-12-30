@@ -45,15 +45,18 @@ for (const packagePath of packages) {
   }
 
   const packageJson = JSON.parse(readFileSync(packageJsonPath, 'utf8'));
-  if (!packageJson.scripts?.['test:unit']) {
-    failures.push(path.relative(repoRoot, packageJsonPath));
+  // Hosted CI runs test:unit:prebuilt with --if-present, which silently skips packages without it.
+  for (const script of ['test:unit', 'test:unit:prebuilt']) {
+    if (!packageJson.scripts?.[script]) {
+      failures.push(`${path.relative(repoRoot, packageJsonPath)}: ${script}`);
+    }
   }
 }
 
 if (failures.length > 0) {
   console.error(
     [
-      'Packages with test files must define a "test:unit" script:',
+      'Packages with test files must define "test:unit" and "test:unit:prebuilt" scripts. Missing:',
       ...failures.map((failure) => `- ${failure}`),
     ].join('\n'),
   );

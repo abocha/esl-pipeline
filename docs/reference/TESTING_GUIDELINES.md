@@ -125,8 +125,11 @@ validation and records actionable logs/manifests. Reproduce the failing job dire
 - build and code quality: `pnpm build`, `pnpm typecheck`, or `pnpm lint`;
 - unit and component: the hosted recursive package command and its explicit workspace/Vitest
   resource settings from the job log;
+- frontend unit and component: `pnpm --filter "@esl-pipeline/batch-frontend^..." run build`, then
+  `pnpm --filter @esl-pipeline/batch-frontend run test:unit:prebuilt`;
 - deterministic integration: `pnpm test:integration`;
-- recording media: `pnpm --filter @esl-pipeline/batch-backend test:media`, with FFmpeg installed;
+- recording media: `pnpm --filter @esl-pipeline/batch-backend test:media` or
+  `pnpm audio-benchmark:test`, with FFmpeg installed;
 - backend DB and worker: isolated PostgreSQL 18 and Redis 8, explicit test URLs, the `_test`
   database safeguard, and the exact migration/PostgreSQL/worker commands from the job;
 - Telegram: `bash scripts/smoke/run-telegram-ops-compose-smoke.sh` plus the Telegram-specific
@@ -222,8 +225,8 @@ with the evidence route above; the workflow owns current job commands.
 
 Hosted CI selects evidence by changed risk surface using deterministic ownership rules in
 `scripts/check/workspace-change-scope.mjs`. The workspace graph and transitive dependents drive
-ordinary build/unit impact. Those two hosted jobs currently execute workspace-wide; package impact
-does not automatically select specialized evidence:
+ordinary build/unit impact. The build job and the two unit jobs together execute workspace-wide;
+package impact does not automatically select specialized evidence:
 
 - deterministic integration: HTTP/API transport boundaries, pipeline/provider packages and their
   owned support/tests;
@@ -271,6 +274,14 @@ and 198s observations (4 to 3 minutes), but not for 166s or 157s (3 to 3 minutes
 erase those estimated minute savings. Compare successive changed-source PR runs, not only identical-
 SHA reruns, before concluding that removing PR cache exports reduced billed minutes.
 
+### Unit and component lanes
+
+`batch-frontend` has its own unit job; `unit + component` runs every other package and therefore
+covers new packages by default. Each job builds only what its tests need, while `build + code quality`
+owns the complete build. A package with test files must declare `test:unit:prebuilt`, or the guard
+fails the job. Bound recursive runs with `--no-sort --stream --workspace-concurrency=N`: pnpm 12
+ignores the limit when `--parallel` is present.
+
 ### Recording-media job setup
 
 The `recording-media` job installs FFmpeg concurrently with frozen pnpm dependency installation
@@ -279,3 +290,6 @@ apt/install/build failures, and waits for apt during exit cleanup before media t
 Build/test logs and the required `CI gate` remain unchanged. Reduced wall time and rounded billed
 job-minutes are predictions until hosted CI measures them against the 61s/78s baseline; report the
 observed duration even if it remains above 60 seconds.
+
+The job also runs `pnpm audio-benchmark:test`, because `scripts/audio-benchmark/**` selects this lane
+and part of that suite calls `ffprobe`.

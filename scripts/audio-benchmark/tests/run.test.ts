@@ -56,7 +56,7 @@ describe('benchmark dry-run', () => {
     expect(plan.networkRequests).toBe(0);
     expect(plan.providerId).toBe('deepgram-nova-3');
     expect(plan.input.sha256).toBe('b'.repeat(64));
-    expect(plan.outputPaths.runDirectory).toContain('runs\\campaign-1');
+    expect(plan.outputPaths.runDirectory).toContain(path.join('runs', 'campaign-1'));
     expect(plan.requestIntent.steps[0]?.method).toBe('POST');
     expect(plan.requestIntent.steps[0]?.headers ?? {}).not.toHaveProperty('Authorization');
     await rm(root, { recursive: true, force: true });

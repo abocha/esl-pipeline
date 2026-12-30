@@ -14,6 +14,7 @@ test('PR CI exposes scoped evidence jobs and an always-running aggregate gate', 
   for (const [job, scope] of [
     ['build-code-quality', 'build_unit'],
     ['unit-component', 'build_unit'],
+    ['frontend-unit-component', 'build_unit'],
     ['deterministic-integration', 'integration'],
     ['recording-media', 'media'],
     ['backend-db-integration', 'backend_db_worker'],
@@ -85,6 +86,11 @@ for (const lane of [
     artifact: 'unit-component-logs',
   },
   {
+    job: 'frontend-unit-component',
+    directory: 'tmp/ci-logs/frontend-unit-component',
+    artifact: 'frontend-unit-component-logs',
+  },
+  {
     job: 'deterministic-integration',
     directory: 'tmp/ci-logs/deterministic-integration',
     artifact: 'deterministic-integration-logs',
@@ -137,6 +143,7 @@ test('aggregate gate evaluator accepts only successful selected lanes', () => {
     'repository-policy': 'success',
     'build-code-quality': 'success',
     'unit-component': 'success',
+    'frontend-unit-component': 'success',
     'deterministic-integration': 'success',
     'recording-media': 'success',
     'backend-db-integration': 'success',
@@ -196,7 +203,12 @@ test('aggregate gate evaluator accepts only successful selected lanes', () => {
   assert.equal(
     runEvaluator(
       evaluator,
-      { ...baseResults, 'build-code-quality': 'skipped', 'unit-component': 'skipped' },
+      {
+        ...baseResults,
+        'build-code-quality': 'skipped',
+        'unit-component': 'skipped',
+        'frontend-unit-component': 'skipped',
+      },
       { ...allSelected, build_unit: 'false' },
     ),
     0,
@@ -226,6 +238,7 @@ test('aggregate gate evaluator accepts only successful selected lanes', () => {
     ...baseResults,
     'build-code-quality': 'skipped',
     'unit-component': 'skipped',
+    'frontend-unit-component': 'skipped',
     'deterministic-integration': 'skipped',
     'recording-media': 'skipped',
     'telegram-compose-smoke': 'skipped',
@@ -273,6 +286,7 @@ test('aggregate gate evaluator accepts only successful selected lanes', () => {
     ...baseResults,
     'build-code-quality': 'skipped',
     'unit-component': 'skipped',
+    'frontend-unit-component': 'skipped',
     'deterministic-integration': 'skipped',
     'recording-media': 'skipped',
     'backend-db-integration': 'skipped',
@@ -295,16 +309,52 @@ test('aggregate gate evaluator accepts only successful selected lanes', () => {
   );
 });
 
-test('unit/component lane keeps a conservative worker budget and measurement evidence', () => {
-  const unit = jobBlock('unit-component');
-  assert.match(unit, /UNIT_WORKSPACE_CONCURRENCY:\s*['"]2['"]/u);
-  assert.match(unit, /UNIT_MAX_WORKERS:\s*['"]1['"]/u);
-  assert.match(unit, /--workspace-concurrency="\$UNIT_WORKSPACE_CONCURRENCY"/u);
-  assert.match(unit, /--maxWorkers="\$UNIT_MAX_WORKERS"/u);
-  assert.match(unit, /nproc/u);
-  assert.match(unit, /free -h/u);
-  assert.match(unit, /\/usr\/bin\/time -v/u);
-  assert.match(unit, /unit-resource-usage\.txt/u);
+test('unit/component lanes keep a bounded worker budget and measurement evidence', () => {
+  const packages = jobBlock('unit-component');
+  const frontend = jobBlock('frontend-unit-component');
+  assert.match(packages, /UNIT_WORKSPACE_CONCURRENCY:\s*['"]2['"]/u);
+  assert.match(packages, /UNIT_MAX_WORKERS:\s*['"]2['"]/u);
+  assert.match(packages, /--workspace-concurrency="\$UNIT_WORKSPACE_CONCURRENCY"/u);
+  assert.match(frontend, /UNIT_MAX_WORKERS:\s*['"]1['"]/u);
+  for (const unit of [packages, frontend]) {
+    assert.match(unit, /--maxWorkers="\$UNIT_MAX_WORKERS"/u);
+    assert.match(unit, /nproc/u);
+    assert.match(unit, /free -h/u);
+    assert.match(unit, /\/usr\/bin\/time -v/u);
+    assert.match(unit, /unit-resource-usage\.txt/u);
+  }
+
+  // pnpm 12 ignores --workspace-concurrency when --parallel is present.
+  const { scripts } = JSON.parse(
+    readFileSync(new URL('../../package.json', import.meta.url), 'utf8'),
+  );
+  for (const source of [ci, ...Object.values(scripts)]) {
+    assert.doesNotMatch(source, /pnpm [^\n]*--parallel/u);
+  }
+});
+
+test('unit/component lanes together run every package exactly once', () => {
+  const frontendName = '@esl-pipeline/batch-frontend';
+  const packages = namedStep(jobBlock('unit-component'), 'Unit and component tests');
+  const frontend = namedStep(
+    jobBlock('frontend-unit-component'),
+    'Frontend unit and component tests',
+  );
+  // The general lane selects everything and subtracts only the package owned by the other lane.
+  assert.match(packages, /node scripts\/test\/assert-test-unit-scripts\.mjs/u);
+  assert.deepEqual(
+    [...packages.matchAll(/--filter "([^"]+)"/gu)].map((match) => match[1]),
+    ['./packages/*', `!${frontendName}`],
+  );
+  assert.ok(frontend.includes(`pnpm --filter ${frontendName} run test:unit:prebuilt`));
+  assert.doesNotMatch(frontend, /--if-present/u);
+
+  // A filter that matches no package exits successfully, so the name itself must stay accurate.
+  const manifest = JSON.parse(
+    readFileSync(new URL('../../packages/batch-frontend/package.json', import.meta.url), 'utf8'),
+  );
+  assert.equal(manifest.name, frontendName);
+  assert.equal(typeof manifest.scripts['test:unit:prebuilt'], 'string');
 });
 
 test('media prerequisites overlap and complete before the independently selected media tests', () => {
@@ -321,6 +371,8 @@ test('media prerequisites overlap and complete before the independently selected
   assert.match(prerequisites, /pnpm --filter @esl-pipeline\/batch-backend\.\.\. run build/u);
   assert.match(prerequisites, /\bwait\b/u);
   assert.match(media, /pnpm --filter @esl-pipeline\/batch-backend test:media/u);
+  // scripts/audio-benchmark/** selects this lane, so its tests must actually run here.
+  assert.match(namedStep(media, 'Audio benchmark tests'), /pnpm audio-benchmark:test 2>&1/u);
   assert.doesNotMatch(media, /pnpm test:integration/u);
   assert.match(jobBlock('deterministic-integration'), /pnpm test:integration/u);
   assert.doesNotMatch(jobBlock('deterministic-integration'), /ffmpeg|test:media/u);
@@ -342,9 +394,16 @@ test('production backend packaging matches the release build path', () => {
   assert.doesNotMatch(packaging, /cache-from:|cache-to:/u);
 });
 
-test('build_unit lanes keep duplicated builds without sharding or matrix fanout', () => {
+test('build_unit lanes keep independent builds without sharding or matrix fanout', () => {
   assert.match(jobBlock('build-code-quality'), /pnpm build/u);
-  assert.match(jobBlock('unit-component'), /pnpm build/u);
+  assert.match(
+    jobBlock('unit-component'),
+    /pnpm -r --filter "\.\/packages\/\*" --filter "!@esl-pipeline\/batch-frontend" run build/u,
+  );
+  assert.match(
+    jobBlock('frontend-unit-component'),
+    /pnpm --filter "@esl-pipeline\/batch-frontend\^\.\.\." run build/u,
+  );
   assert.doesNotMatch(ci, /^\s+matrix:/mu);
   assert.doesNotMatch(ci, /--shard(?:=|\s)/u);
 });
@@ -559,6 +618,7 @@ test('aggregate gate treats each specialized lane independently', () => {
   const jobs = {
     'build-code-quality': 'build_unit',
     'unit-component': 'build_unit',
+    'frontend-unit-component': 'build_unit',
     'deterministic-integration': 'integration',
     'recording-media': 'media',
     'backend-db-integration': 'backend_db_worker',
