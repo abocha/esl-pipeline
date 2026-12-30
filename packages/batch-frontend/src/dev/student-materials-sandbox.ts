@@ -186,11 +186,14 @@ export function createStudentMaterialsSandbox({
   let saves = 0;
   let storeLate: (() => void) | undefined;
   let added = 0;
+  // Like the server, one create key stores one material and repeats its answer.
+  const created = new Map<string, string>();
 
   return async (
     method: string,
     path: string,
     body: unknown,
+    createKey?: string,
   ): Promise<StudentMaterialsSandboxResult | undefined> => {
     const route = /^\/students\/([^/]+)\/materials(?:\/([^/]+)\/lessons)?$/.exec(path);
     if (!route) return undefined;
@@ -230,6 +233,9 @@ export function createStudentMaterialsSandbox({
       };
       id = material.id;
     } else if (method === 'post' && !route[2]) {
+      const request = createKey && studentId + ' ' + createKey;
+      const earlier = request && created.get(request);
+      if (earlier) return { status: 201, data: { id: earlier } };
       let format: StudentMaterial['format'] | null = 'link';
       let url: string | null = null;
       if (file instanceof File) {
@@ -253,7 +259,12 @@ export function createStudentMaterialsSandbox({
         createdAt: new Date().toISOString(),
         lessonIds,
       };
-      store = () => library.materials.unshift(material);
+      const materialId = id;
+      store = () => {
+        if (request && created.has(request)) return;
+        if (request) created.set(request, materialId);
+        library.materials.unshift(material);
+      };
     } else return undefined;
 
     saves += 1;

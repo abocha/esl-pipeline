@@ -97,6 +97,7 @@
     "0094_acoustic_attempts": "compatible",
     "0095_share_attempt": "incompatible",
     "0096_homework_generation_luna_model": "compatible",
-    "0097_learner_enrollment_attestation": "incompatible"
+    "0097_learner_enrollment_attestation": "incompatible",
+    "0098_student_material_create": "compatible"
   }
 }

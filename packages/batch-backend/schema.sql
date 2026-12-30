@@ -2045,8 +2045,12 @@ CREATE TABLE public.student_materials (
     format text NOT NULL,
     content bytea,
     url text,
+    create_user_id uuid,
+    create_key uuid,
+    create_hash text,
     CONSTRAINT student_materials_category_check CHECK ((category = ANY (ARRAY['reference'::text, 'practice'::text, 'other'::text]))),
     CONSTRAINT student_materials_check CHECK ((((format = 'link'::text) AND (content IS NULL) AND (url IS NOT NULL) AND (url ~~ 'https://%'::text) AND (length(url) <= 2048)) OR ((format <> 'link'::text) AND (url IS NULL) AND (content IS NOT NULL) AND ((octet_length(content) >= 1) AND (octet_length(content) <= 5242880))))),
+    CONSTRAINT student_materials_create_identity CHECK ((num_nonnulls(create_user_id, create_key, create_hash) = ANY (ARRAY[0, 3]))),
     CONSTRAINT student_materials_format_check CHECK ((format = ANY (ARRAY['pdf'::text, 'txt'::text, 'md'::text, 'png'::text, 'jpg'::text, 'mp3'::text, 'link'::text]))),
     CONSTRAINT student_materials_title_check CHECK (((length(btrim(title)) >= 1) AND (length(btrim(title)) <= 160)))
 );
@@ -3227,6 +3231,8 @@ CREATE INDEX student_material_lessons_by_lesson ON public.student_material_lesso
 
 CREATE INDEX student_materials_by_owner ON public.student_materials USING btree (student_id, created_at DESC, id DESC);
 
+CREATE UNIQUE INDEX student_materials_create_key ON public.student_materials USING btree (workspace_id, student_id, create_user_id, create_key) WHERE (create_key IS NOT NULL);
+
 CREATE UNIQUE INDEX student_memory_snapshot_replay_key ON public.student_memory_snapshots USING btree (student_id, ((generation_notes ->> 'replayKey'::text))) WHERE (((generation_notes ->> 'replayKey'::text) IS NOT NULL) AND ((generation_notes ->> 'pendingEntryId'::text) IS NULL));
 
 CREATE UNIQUE INDEX student_payment_records_workspace_receipt_reference_idx ON public.student_payment_records USING btree (workspace_id, receipt_reference) WHERE (receipt_reference IS NOT NULL);
@@ -4145,5 +4151,6 @@ VALUES
   ('0094_acoustic_attempts', '5dbc6f5254638a880b4560d9d13116f3d3133929a5221d7ac786d9d90c872491', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0095_share_attempt', '64e1c54b7d09a0800578b6bd7d850a1c1b96451d46b798f40b8ee55a1dcb613b', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0096_homework_generation_luna_model', 'd132f041d5e014215992978053447a2008d0b29c5ace888a975b9bbe85080264', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
-  ('0097_learner_enrollment_attestation', '047d8e5834a7a1f47944aa7f66a9416b06e963766512c66629990c03ca53ac2c', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
+  ('0097_learner_enrollment_attestation', '047d8e5834a7a1f47944aa7f66a9416b06e963766512c66629990c03ca53ac2c', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
+  ('0098_student_material_create', '1b32dce7cce9cb515c6e6e9a7a308afed6e9cb373b15ea9ab61ca34b448b964f', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
 ON CONFLICT (id) DO NOTHING;

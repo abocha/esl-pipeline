@@ -1,4 +1,5 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+
 import { withPgClient, withPgClientSessionContext } from '../infrastructure/db.js';
 
 export const fileTypes = {
@@ -51,7 +52,7 @@ export function teacherMaterials(student: string, workspace: string) {
   );
 }
 
-type Upload = Pick<Material, 'title' | 'category'> &
+export type Upload = Pick<Material, 'title' | 'category'> &
   (
     | { format: FileFormat; content: Buffer; url: null }
     | { format: 'link'; content: null; url: string }
@@ -60,15 +61,45 @@ export function saveMaterial(
   student: string,
   workspace: string,
   lessonIds: string[],
-  input: Upload | string,
+  input: (Upload & { request?: { userId: string; key: string } }) | string,
 ) {
   const id = typeof input === 'string' ? input : randomUUID();
+  const request = typeof input === 'string' ? undefined : input.request;
+  const hash =
+    typeof input !== 'string' && request
+      ? createHash('sha256')
+          .update(
+            JSON.stringify([
+              input.title,
+              input.category,
+              input.format,
+              input.url,
+              lessonIds.map((lesson) => lesson.toLowerCase()).sort(),
+            ]),
+          )
+          .update(input.content ?? '')
+          .digest('hex')
+      : null;
   return withPgClientSessionContext({}, async (db) => {
     const owner = await db.query(
       'SELECT id FROM students WHERE id=$1 AND workspace_id=$2 FOR KEY SHARE',
       [student, workspace],
     );
     if (!owner.rowCount) return null;
+    if (request) {
+      // Wait for a concurrent creator before reading its committed result. A replay
+      // must never validate or rewrite the current (possibly edited) lesson links.
+      await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1::uuid::text, 0))', [
+        request.key,
+      ]);
+      const prior = await db.query<{ id: string; create_hash: string }>(
+        `SELECT id, create_hash FROM student_materials
+         WHERE workspace_id=$1 AND student_id=$2 AND create_user_id=$3 AND create_key=$4`,
+        [workspace, student, request.userId, request.key],
+      );
+      const saved = prior.rows[0];
+      if (saved) return { id: saved.id, conflict: saved.create_hash !== hash };
+    }
     // Serialize against calendar replacement and reject the whole request on one stale/foreign ID.
     const lessons = await db.query(
       `SELECT l.id FROM student_lessons l WHERE ${ownedLesson}
@@ -88,8 +119,9 @@ export function saveMaterial(
       );
     } else {
       await db.query(
-        `INSERT INTO student_materials(id,student_id,workspace_id,title,category,format,content,url)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+        `INSERT INTO student_materials(id,student_id,workspace_id,title,category,format,content,url,
+          create_user_id,create_key,create_hash)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
         [
           id,
           student,
@@ -99,6 +131,9 @@ export function saveMaterial(
           input.format,
           input.content,
           input.url,
+          request?.userId ?? null,
+          request?.key ?? null,
+          hash,
         ],
       );
     }

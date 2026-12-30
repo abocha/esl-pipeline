@@ -52,4 +52,9 @@ it('rehearses each failure once, in order', async () => {
   // Stored late, after the list has already been checked once.
   expect([await save(), await get(), await get()]).toEqual([0, seeded + 1, seeded + 2]);
   expect([await save(), await get(), await get()]).toEqual([201, 503, seeded + 3]);
+  // A repeated create with the same key answers again without adding another copy.
+  const keyed = () => sandbox('post', path, upload(new File(['y'], 'b.txt')), 'key');
+  const first = await keyed();
+  expect(await keyed()).toEqual(first);
+  expect(await get()).toBe(seeded + 4);
 });
