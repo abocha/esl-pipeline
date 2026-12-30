@@ -1,15 +1,16 @@
-import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { z } from 'zod';
 import { isUtf8 } from 'node:buffer';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { fileTypeFromBuffer } from 'file-type';
-import { getAuthenticatedUser } from '../auth-middleware.js';
+import { z } from 'zod';
+
 import {
-  fileTypes,
   type FileFormat,
-  type Upload,
+  fileTypes,
   saveMaterial,
   teacherMaterials,
+  type Upload,
 } from '../../domain/student-materials.js';
+import { getAuthenticatedUser } from '../auth-middleware.js';
 import type { AsyncPreHandler } from './context.js';
 
 const links = z.array(z.guid()).max(100);

@@ -2298,7 +2298,12 @@ export function createFrontendSandboxApiAdapter(
       await delaySandboxResponse();
     }
 
-    const materialsResult = await materialsSandbox?.(method, path, config.data);
+    const materialsResult = await materialsSandbox?.(
+      method,
+      path,
+      config.data,
+      config.headers?.['Idempotency-Key'] as string | undefined,
+    );
     if (materialsResult) {
       const { status, data } = materialsResult;
       if (status === 0)

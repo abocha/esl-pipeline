@@ -241,9 +241,10 @@ Canonical behavior and current status live in:
   - Open `http://localhost:5173/students/student-alex/materials` for a fictional loaded library.
     Search, add and lesson-link edits work in memory and follow the backend's file, link and lesson
     checks. `/students/student-cora/materials` is empty. Add `?sandboxScenario=materials-errors` to
-    rehearse, in order: a failed load; a save that is stored but whose response and follow-up check
-    are lost; a save that is stored only after the follow-up check; and a save followed by a failed
-    refresh. `step-one-slow` shows the loading state. The sandbox does not cover the learner portal
+    rehearse, in order: a failed load; a save that is stored but whose response and next list load
+    are lost; a save that gets no answer and is stored only after the next list load; and a save
+    followed by a failed refresh. A repeated add from the same dialog does not create a second copy.
+    `step-one-slow` shows the loading state. The sandbox does not cover the learner portal
     (use the separate portal preview below), storage or authorization.
   - Sandbox scenarios are allow-listed through `sandboxScenario`; unknown values use the default:
     - With `VITE_CALM_STUDIO_V2=true`, open `/day?sandboxScenario=lesson-workflow` to walk one
@@ -705,10 +706,14 @@ link immediately and edit its lesson links. Linked lesson times and date search 
 DD.MM.YYYY) use the workspace time zone. Tutors search by title, website or linked lesson date,
 with the same category, source and order filters as learners, and open external links from the list.
 Tutors cannot open an uploaded file, and nobody can rename or remove a material yet. When adding a
-material ends without a clear answer, the dialog shows what the list contains but never reports
-success or resends by itself. A matching title can be another file, and a missing one can still
-arrive, so the tutor decides whether to add it again. Ruling out duplicates needs an idempotency key
-in the API. Learners use /portal?tab=materials to search, sort and filter by category and source.
+material ends without a clear answer, the dialog keeps the draft unchanged and offers Try again; it
+never resends by itself. Every request from one open Add material dialog carries the same
+`Idempotency-Key`, so trying again stores the material at most once and reports the stored one. The
+key lives only in that dialog. After closing it, reloading or leaving the page, check the list before
+adding the item again; the browser asks before a reload while the outcome is unknown. This relies on
+a backend that honors the key, so deploy migration 0098 and the backend before this frontend, and do
+not roll the backend back underneath it. Learners use /portal?tab=materials to search, sort and
+filter by category and source.
 Each item links to its visible lessons. The synthetic preview gives Anna two lesson PDFs, a
 standalone word list and a dictionary link. Boris cannot access them.
 External sites control access to their own pages. Worksheets stay in Homework.

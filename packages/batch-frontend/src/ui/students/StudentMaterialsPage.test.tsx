@@ -111,12 +111,16 @@ it('adds a standalone PDF from a learner card and links it to two lessons withou
   await user.click(
     within(screen.getByRole('dialog')).getByRole('button', { name: 'Add material' }),
   );
-  expect(api.post).toHaveBeenLastCalledWith('/api/students/anna/materials', {
-    title: 'Dictionary',
-    category: 'reference',
-    lessonIds: [],
-    url: 'https://dictionary.cambridge.org/',
-  });
+  expect(api.post).toHaveBeenLastCalledWith(
+    '/api/students/anna/materials',
+    {
+      title: 'Dictionary',
+      category: 'reference',
+      lessonIds: [],
+      url: 'https://dictionary.cambridge.org/',
+    },
+    { headers: { 'Idempotency-Key': expect.any(String) } },
+  );
 });
 
 it.each([
@@ -235,10 +239,13 @@ describe('library and save recovery', () => {
   });
 
   describe('when adding ends without a clear answer', () => {
-    const stored = (title = 'Notes') => ({
-      data: { ...library, materials: [material('3', title), ...library.materials] },
-    });
     const lost = new AxiosError('lost', AxiosError.ERR_NETWORK);
+    const refused = (status: number) =>
+      new AxiosError('refused', AxiosError.ERR_BAD_REQUEST, undefined, undefined, {
+        status,
+      } as AxiosResponse);
+    const sentKeys = () =>
+      api.post.mock.calls.map((call) => call[2].headers['Idempotency-Key'] as string);
     async function addNotes(user: ReturnType<typeof userEvent.setup>) {
       await screen.findByText('Role cards');
       await user.click(screen.getByRole('button', { name: 'Add material' }));
@@ -251,63 +258,45 @@ describe('library and save recovery', () => {
       return dialog;
     }
 
-    it('never claims success from a matching title, which may be another file', async () => {
+    it('repeats the same request only when asked, and a new dialog is a new material', async () => {
       const user = userEvent.setup();
-      await screen.findByText('Role cards');
-      api.post.mockRejectedValueOnce(lost);
-      // Another tab added a different "Notes" file; this request was never stored.
-      api.get.mockResolvedValue(stored());
+      api.post.mockRejectedValueOnce(lost).mockResolvedValue({ data: { id: '3' } });
       const dialog = await addNotes(user);
-      expect((await dialog.findByRole('alert')).textContent).toContain('may be this one');
-      expect(screen.queryByText('Added “Notes”.')).toBeNull();
-      expect(dialog.queryByRole('button', { name: 'Add material' })).toBeNull();
-      await user.click(dialog.getByRole('button', { name: 'View list' }));
-      expect(screen.queryByRole('dialog')).toBeNull();
-      expect(screen.getByText(/“Notes” may already have been added/)).toBeTruthy();
-      expect(api.post).toHaveBeenCalledTimes(1);
-    });
-
-    it('stays uncertain when the material is missing, because it can arrive late', async () => {
-      const user = userEvent.setup();
-      await screen.findByText('Role cards');
-      api.post.mockRejectedValueOnce(
-        new AxiosError('timeout', AxiosError.ERR_BAD_RESPONSE, undefined, undefined, {
-          status: 504,
-        } as AxiosResponse),
-      );
-      const dialog = await addNotes(user);
-      expect((await dialog.findByRole('alert')).textContent).toContain('may still appear');
-      expect(dialog.queryByRole('button', { name: 'Add material' })).toBeNull();
-      api.get.mockResolvedValue(stored());
-      await user.click(dialog.getByRole('button', { name: 'Check again' }));
-      expect((await dialog.findByRole('alert')).textContent).toContain('may be this one');
-      expect(api.post).toHaveBeenCalledTimes(1);
-    });
-
-    it('only offers another check while the list is unavailable', async () => {
-      const user = userEvent.setup();
-      await screen.findByText('Role cards');
-      api.post.mockRejectedValueOnce(lost);
-      api.get.mockRejectedValueOnce(new Error('offline'));
-      const dialog = await addNotes(user);
-      const check = await dialog.findByRole('button', { name: 'Check again' });
-      expect(document.activeElement).toBe(check);
-      expect(dialog.queryByRole('button', { name: 'Add again' })).toBeNull();
+      expect((await dialog.findByRole('alert')).textContent).toContain('won’t be added twice');
       expect(dialog.getByLabelText('Title').matches(':disabled')).toBe(true);
+      expect(api.post).toHaveBeenCalledTimes(1);
+      await user.click(dialog.getByRole('button', { name: 'Try again' }));
+      expect(await screen.findByText('Added “Notes”.')).toBeTruthy();
+      await addNotes(user);
+      const [first, retry, next] = sentKeys();
+      expect(retry).toBe(first);
+      expect(next).not.toBe(first);
+      expect(api.post.mock.calls[1]?.[1].get('file')).toBe(api.post.mock.calls[0]?.[1].get('file'));
     });
 
-    it('keeps the draft and sends it again only after an explicit choice', async () => {
+    it('stays uncertain after a refusal that says nothing about the first attempt', async () => {
       const user = userEvent.setup();
-      await screen.findByText('Role cards');
-      api.post.mockRejectedValueOnce(lost).mockResolvedValueOnce({ data: { id: '4' } });
+      api.post.mockRejectedValueOnce(lost).mockRejectedValueOnce(refused(401));
       const dialog = await addNotes(user);
-      await user.click(await dialog.findByRole('button', { name: 'Add again' }));
-      expect(api.post).toHaveBeenCalledTimes(1);
-      expect(dialog.getByRole('alert').textContent).toContain('second copy');
-      expect((dialog.getByLabelText('Title') as HTMLInputElement).value).toBe('Notes');
+      await user.click(await dialog.findByRole('button', { name: 'Try again' }));
+      expect(dialog.getByRole('alert').textContent).toContain('couldn’t confirm');
+      await user.click(dialog.getByRole('button', { name: 'Close dialog' }));
+      expect(screen.getByText(/“Notes” may already have been added/)).toBeTruthy();
+    });
+
+    it('keeps the key when a refused draft is edited, so an earlier save still counts', async () => {
+      const user = userEvent.setup();
+      api.post
+        .mockRejectedValueOnce(lost)
+        .mockRejectedValueOnce(refused(404))
+        .mockRejectedValueOnce(refused(409));
+      const dialog = await addNotes(user);
+      await user.click(await dialog.findByRole('button', { name: 'Try again' }));
+      await user.type(dialog.getByLabelText('Title'), ' two');
       await user.click(dialog.getByRole('button', { name: 'Add material' }));
-      expect(await screen.findByText('Added “Notes”.')).toBeTruthy();
-      expect(api.post).toHaveBeenCalledTimes(2);
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(screen.getByText(/earlier version of this material/)).toBeTruthy();
+      expect(new Set(sentKeys()).size).toBe(1);
     });
   });
 

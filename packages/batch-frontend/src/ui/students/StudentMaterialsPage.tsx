@@ -238,7 +238,6 @@ function Materials({ studentId }: { studentId: string }) {
           lessons={lessons}
           fromLessonId={fromLesson?.id}
           editing={editing}
-          materials={data.materials}
           close={(recheck, message = '') => {
             setEditing(undefined);
             setNotice(message);
@@ -261,7 +260,6 @@ function Materials({ studentId }: { studentId: string }) {
 
 function Composer({
   editing,
-  materials,
   lessons,
   fromLessonId,
   path,
@@ -269,7 +267,6 @@ function Composer({
   saved,
 }: {
   editing: StudentMaterial | 'new';
-  materials: StudentMaterial[];
   lessons: ReadonlyMap<string, LessonChoice>;
   fromLessonId: string | undefined;
   path: string;
@@ -286,20 +283,29 @@ function Composer({
   const [file, setFile] = useState<File>();
   const [title, setTitle] = useState<string>();
   const [category, setCategory] = useState('reference');
-  const [saving, setSaving] = useState<'Saving…' | 'Checking…'>();
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   // The list on the page may no longer match the server after an unclear or stale save.
   const [recheck, setRecheck] = useState(false);
   const [discarding, setDiscarding] = useState(false);
-  // A create without a clear answer stays uncertain: a matching item can come from another tab, and
-  // a missing one can still arrive. The list only helps the tutor decide.
-  const [unclear, setUnclear] = useState<'unchecked' | 'missing' | 'match'>();
-  const timezone = useWorkspaceTimezone();
+  // One key for everything this dialog sends: the server stores at most one material for it.
+  const [createKey] = useState(() => crypto.randomUUID());
+  // A create without a clear answer may or may not be stored. Keep the draft unchanged until the
+  // same request gets an answer.
+  const [unclear, setUnclear] = useState(false);
   const lessonSearch = useRef<HTMLInputElement>(null);
   const submitButton = useRef<HTMLButtonElement>(null);
   const lastFocus = useRef<HTMLElement | null>(null);
   const restoreFocus = useRef(false);
-  const paused = Boolean(saving) || discarding;
+  const paused = saving || discarding;
+  // Reloading would lose the key that makes trying again safe.
+  const atRisk = editing === 'new' && (saving || unclear);
+  useEffect(() => {
+    if (!atRisk) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [atRisk]);
   useEffect(() => {
     // Saving and the discard prompt disable or replace the focused control.
     if (paused) restoreFocus.current = true;
@@ -352,67 +358,52 @@ function Composer({
       kind === 'link' ? linkProblem(url.trim()) : file ? fileProblem(file) : 'Choose a file.';
     return source || (name ? '' : 'Enter a title.');
   }
-  async function lookForMaterial() {
-    setSaving('Checking…');
-    try {
-      const { data } = await apiClient.get<Data>(path, { timeout: 15_000 });
-      const match = data.materials.find(
-        (m) =>
-          !materials.some(({ id }) => id === m.id) &&
-          m.title === name &&
-          m.category === category &&
-          m.url === linkHref,
-      );
-      setUnclear(match ? 'match' : 'missing');
-      setError(
-        match
-          ? `“${name}”, added ${formatTutorTime(match.createdAt, timezone, lessonDateOptions, 'en-GB')}, is in the list and may be this one.`
-          : `“${name}” isn’t in the list yet. It may still appear.`,
-      );
-    } catch {
-      setUnclear('unchecked');
-      setError('We couldn’t confirm whether this was added.');
-    }
-  }
   async function create() {
     const metadata = { title: name, category, lessonIds: selected };
-    try {
-      if (linkHref) await apiClient.post(path, { ...metadata, url: linkHref });
-      else {
-        const body = new FormData();
-        body.append('metadata', JSON.stringify(metadata));
-        body.append('file', file!);
-        await apiClient.post(path, body, { headers: { 'Content-Type': 'multipart/form-data' } });
-      }
-    } catch (cause) {
-      if (!outcomeUnknown(cause)) throw cause;
-      setRecheck(true);
-      await lookForMaterial();
-      return;
+    const headers = { 'Idempotency-Key': createKey };
+    if (linkHref) await apiClient.post(path, { ...metadata, url: linkHref }, { headers });
+    else {
+      const body = new FormData();
+      body.append('metadata', JSON.stringify(metadata));
+      body.append('file', file!);
+      await apiClient.post(path, body, {
+        headers: { ...headers, 'Content-Type': 'multipart/form-data' },
+      });
     }
     saved(`Added “${name}”.`);
   }
   async function save(event: FormEvent) {
     event.preventDefault();
     if (paused) return;
-    if (unclear === 'match') return requestClose();
     const problem = editing === 'new' ? newMaterialProblem() : '';
     setError(problem);
     if (problem) return;
-    setSaving('Saving…');
+    setSaving(true);
     try {
-      if (unclear) await lookForMaterial();
-      else if (editing === 'new') await create();
+      if (editing === 'new') await create();
       else {
         await apiClient.put(path + '/' + editing.id + '/lessons', { lessonIds: selected });
         saved('Lesson links saved.');
       }
     } catch (cause) {
       const status = isAxiosError(cause) ? cause.response?.status : undefined;
-      if (outcomeUnknown(cause)) {
-        // Replacing links with the same selection is safe to repeat.
+      // Only an answer about the material itself settles whether an earlier attempt was stored.
+      // A signed-out or throttled retry says nothing about it.
+      if (outcomeUnknown(cause) || (unclear && ![400, 404, 409, 413, 415].includes(status!))) {
+        // Repeating is safe: links are replaced as a whole, and a create keeps its key.
         setRecheck(true);
-        setError('The save wasn’t confirmed. Try again.');
+        setUnclear(editing === 'new');
+        setError(
+          editing === 'new'
+            ? `We couldn’t confirm that “${name}” was added. Try again: it won’t be added twice.`
+            : 'The save wasn’t confirmed. Try again.',
+        );
+        return;
+      }
+      setUnclear(false);
+      if (status === 409) {
+        // The draft changed after an attempt that did reach the server.
+        close(true, 'An earlier version of this material was already added. Check the list.');
       } else if (status === 404) {
         setRecheck(true);
         setError(
@@ -427,13 +418,13 @@ function Composer({
         setError('This file is damaged or doesn’t match its type. Choose another file.');
       else setError('Could not save. Check the material and selected lessons.');
     } finally {
-      setSaving(undefined);
+      setSaving(false);
     }
   }
   return (
     <StudioV2Dialog
       title={editing === 'new' ? 'Add material' : editing.title}
-      closeDisabled={Boolean(saving)}
+      closeDisabled={saving}
       onClose={requestClose}
     >
       <form
@@ -444,7 +435,7 @@ function Composer({
           if (!paused) lastFocus.current = event.target;
         }}
       >
-        <fieldset disabled={paused || Boolean(unclear)} className="sm-fields">
+        <fieldset disabled={paused || unclear} className="sm-fields">
           {editing === 'new' && (
             <>
               <div className="sm-source" role="group" aria-label="Source">
@@ -588,28 +579,14 @@ function Composer({
                     ? 'The learner sees this immediately. You can’t rename or remove it later.'
                     : 'Unlinked items stay in Materials.')}
               </small>
-              {(unclear === 'missing' || unclear === 'match') && !saving && (
-                <ProductButton
-                  type="button"
-                  variant="secondary"
-                  onClick={() => {
-                    submitButton.current?.focus();
-                    setUnclear(undefined);
-                    setError('Adding again may create a second copy that you can’t remove.');
-                  }}
-                >
-                  Add again
-                </ProductButton>
-              )}
-              <ProductButton ref={submitButton} type="submit" busy={Boolean(saving)}>
-                {saving ??
-                  (unclear
-                    ? unclear === 'match'
-                      ? 'View list'
-                      : 'Check again'
+              <ProductButton ref={submitButton} type="submit" busy={saving}>
+                {saving
+                  ? 'Saving…'
+                  : unclear
+                    ? 'Try again'
                     : editing === 'new'
                       ? 'Add material'
-                      : 'Save links')}
+                      : 'Save links'}
               </ProductButton>
             </>
           )}

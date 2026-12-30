@@ -1301,6 +1301,7 @@ of the same create. For the same authenticated tutor, workspace and student, rep
 201 and the original `{ id }` even after lesson edits. Changed title, category, original lesson set,
 format, normalized URL or file bytes return 409. Malformed keys return 400. Legacy requests
 without the header always create a new material. Apply migration 0098 before upgrading writers.
+The tutor frontend relies on replay to make its retry safe, so release it after the backend.
 PUT /students/:id/materials/:materialId/lessons replaces lesson links. Empty links mean
 standalone. Attachments are immediately visible. Lists do not contain file bytes.
 

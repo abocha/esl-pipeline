@@ -4151,5 +4151,6 @@ VALUES
   ('0094_acoustic_attempts', '5dbc6f5254638a880b4560d9d13116f3d3133929a5221d7ac786d9d90c872491', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0095_share_attempt', '64e1c54b7d09a0800578b6bd7d850a1c1b96451d46b798f40b8ee55a1dcb613b', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0096_homework_generation_luna_model', 'd132f041d5e014215992978053447a2008d0b29c5ace888a975b9bbe85080264', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
-  ('0097_learner_enrollment_attestation', '047d8e5834a7a1f47944aa7f66a9416b06e963766512c66629990c03ca53ac2c', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
+  ('0097_learner_enrollment_attestation', '047d8e5834a7a1f47944aa7f66a9416b06e963766512c66629990c03ca53ac2c', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
+  ('0098_student_material_create', '1b32dce7cce9cb515c6e6e9a7a308afed6e9cb373b15ea9ab61ca34b448b964f', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
 ON CONFLICT (id) DO NOTHING;
