@@ -567,12 +567,15 @@ describe('StudentScheduleBillingPage', () => {
     makeSurface({ creditSummary: { ...makeSurface().creditSummary, remaining } });
 
   it('retries a credit adjustment with the same identity until it succeeds', async () => {
+    // A gateway can fail with an empty response, even after the adjustment committed.
     apiMocks.adjustStudentCredits
-      .mockRejectedValueOnce(new Error('Network error'))
+      .mockRejectedValueOnce(new Error(''))
       .mockResolvedValue(withBalance(7));
     renderSplitPage('billing');
     const dialog = await startAdjustment('2');
-    await dialog.findByRole('alert');
+    expect((await dialog.findByRole('alert')).textContent).toContain(
+      'Could not confirm the adjustment',
+    );
     expect(dialog.getByText('Saving again will not apply this adjustment twice.')).toBeTruthy();
 
     // Back and Forward must not lose the identity of a save that may have gone through.

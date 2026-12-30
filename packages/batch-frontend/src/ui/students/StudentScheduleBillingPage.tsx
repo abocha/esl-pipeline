@@ -363,7 +363,15 @@ const StudentScheduleBillingContent: React.FC<{ split?: boolean }> = ({ split = 
       return true;
     } catch (actionError: unknown) {
       if (active.current && requestEpoch === epoch.current)
-        setFailureMessage(actionError instanceof Error ? actionError.message : 'Action failed.');
+        setFailureMessage(
+          actionError instanceof Error && actionError.message.trim()
+            ? actionError.message
+            : key === 'adjustment'
+              ? 'Could not confirm the adjustment. Retry the same adjustment or discard and refresh the balance.'
+              : key === 'refresh-billing'
+                ? 'Could not refresh the balance. Try again before discarding.'
+                : 'Action failed. Please try again.',
+        );
       return false;
     } finally {
       actionPending.current = null;

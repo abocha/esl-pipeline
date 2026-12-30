@@ -801,12 +801,7 @@ describeIfPg('application/student-schedule-billing', () => {
       () => undoLatestHiddenStudentReminder(alpha.workspaceId, betaStudentId, alpha.userId),
       () => addStudentPackage(alpha.workspaceId, betaStudentId, { lessons: 4 }, alpha.userId),
       () =>
-        adjustStudentCredits(
-          alpha.workspaceId,
-          betaStudentId,
-          { quantityDelta: 2 },
-          alpha.userId,
-        ),
+        adjustStudentCredits(alpha.workspaceId, betaStudentId, { quantityDelta: 2 }, alpha.userId),
       () =>
         recordStudentPayment(
           alpha.workspaceId,
@@ -2664,7 +2659,12 @@ describeIfPg('application/student-schedule-billing', () => {
          ORDER BY student_id`,
       );
       expect(events.rows).toHaveLength(2);
-      expect(events.rows.map((row) => Number(row.count))).toEqual([2, 1]);
+      expect(
+        Object.fromEntries(events.rows.map((row) => [row.student_id, Number(row.count)])),
+      ).toEqual({
+        [alphaStudentId]: 2,
+        [betaStudentId]: 1,
+      });
     });
   });
 
