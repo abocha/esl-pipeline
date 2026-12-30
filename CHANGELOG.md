@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.24.3] - 2026-12-30
+
+### Changed
+
+- Automated release from PR #637: ci: split bounded unit and component lanes (ESL-166) (https://github.com/abocha/esl-pipeline/pull/637)
+
 ## [25.24.2] - 2026-12-30
 
 ### Changed
