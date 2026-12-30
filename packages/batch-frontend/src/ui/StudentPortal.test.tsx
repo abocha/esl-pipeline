@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 
@@ -527,10 +527,14 @@ it('says a refused booking is not confirmed and lets the learner pick another ti
     fireEvent.click(await screen.findByText('22:00'));
     fireEvent.click(screen.getByText('Book this time'));
     await screen.findByText(/Request received/);
-    await vi.advanceTimersByTimeAsync(16_000);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(16_000);
+    });
     expect(await screen.findByText(/Booking for .* not confirmed/)).toBeTruthy();
     expect(screen.queryByText(/2025/)).toBeNull();
-    expect((screen.getByText('22:00') as HTMLButtonElement).disabled).toBe(false);
+    await waitFor(() =>
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: '22:00' }).disabled).toBe(false),
+    );
   } finally {
     vi.useRealTimers();
   }

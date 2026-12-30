@@ -225,6 +225,7 @@ export function registerStudentRoutes(
     payment: paymentSchema.nullable().optional(),
   });
   const creditAdjustmentBodySchema = z.object({
+    requestId: z.uuid().optional(),
     quantityDelta: z
       .number()
       .int()

@@ -339,6 +339,8 @@ Canonical behavior and current status live in:
   **Discard changes** (`ui/system/DiscardChangesPrompt`). Escape in that prompt keeps editing. A
   material whose save is unclear closes to the refreshed list with a warning instead. An unfinished
   billing entry is kept when its dialog closes; discarding it after an unclear save refreshes billing first.
+  A credit adjustment keeps one request ID from its first save until it succeeds or is discarded, so a
+  retry cannot apply it twice; discarding it after a save attempt also refreshes billing first.
   Suggestion edits and calendar scheduling drafts are kept when their drawer closes, without
   asking. Discarding profile edits after **Keep my edits** also restores their original version
   baseline, so an older profile cannot be saved over a newer one. `StudioV2Dialog` and

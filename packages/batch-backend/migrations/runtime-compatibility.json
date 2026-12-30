@@ -98,6 +98,7 @@
     "0095_share_attempt": "incompatible",
     "0096_homework_generation_luna_model": "compatible",
     "0097_learner_enrollment_attestation": "incompatible",
-    "0098_student_material_create": "compatible"
+    "0098_student_material_create": "compatible",
+    "0099_student_credit_adjustment_requests": "compatible"
   }
 }

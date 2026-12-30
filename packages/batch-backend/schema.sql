@@ -1971,6 +1971,14 @@ CREATE TABLE public.student_billing_requests (
     CONSTRAINT student_billing_requests_request_hash_check CHECK ((request_hash ~ '^[0-9a-f]{64}$'::text))
 );
 
+CREATE TABLE public.student_credit_adjustment_requests (
+    workspace_id uuid NOT NULL,
+    student_id uuid NOT NULL,
+    request_id uuid NOT NULL,
+    request_hash text NOT NULL,
+    CONSTRAINT student_credit_adjustment_requests_request_hash_check CHECK ((request_hash ~ '^[0-9a-f]{64}$'::text))
+);
+
 CREATE TABLE public.student_credit_events (
     id uuid NOT NULL,
     student_id uuid NOT NULL,
@@ -2773,6 +2781,9 @@ ALTER TABLE ONLY public.student_activity
 
 ALTER TABLE ONLY public.student_billing_requests
     ADD CONSTRAINT student_billing_requests_pkey PRIMARY KEY (student_id, request_id);
+
+ALTER TABLE ONLY public.student_credit_adjustment_requests
+    ADD CONSTRAINT student_credit_adjustment_requests_pkey PRIMARY KEY (workspace_id, student_id, request_id);
 
 ALTER TABLE ONLY public.student_credit_events
     ADD CONSTRAINT student_credit_events_pkey PRIMARY KEY (id);
@@ -3709,6 +3720,12 @@ ALTER TABLE ONLY public.student_activity
 ALTER TABLE ONLY public.student_billing_requests
     ADD CONSTRAINT student_billing_requests_student_id_fkey FOREIGN KEY (student_id) REFERENCES public.students(id) ON DELETE CASCADE;
 
+ALTER TABLE ONLY public.student_credit_adjustment_requests
+    ADD CONSTRAINT student_credit_adjustment_requests_student_id_fkey FOREIGN KEY (student_id) REFERENCES public.students(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.student_credit_adjustment_requests
+    ADD CONSTRAINT student_credit_adjustment_requests_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
+
 ALTER TABLE ONLY public.student_credit_events
     ADD CONSTRAINT student_credit_events_activity_id_fkey FOREIGN KEY (activity_id) REFERENCES public.student_activity(id) ON DELETE SET NULL;
 
@@ -4152,5 +4169,6 @@ VALUES
   ('0095_share_attempt', '64e1c54b7d09a0800578b6bd7d850a1c1b96451d46b798f40b8ee55a1dcb613b', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0096_homework_generation_luna_model', 'd132f041d5e014215992978053447a2008d0b29c5ace888a975b9bbe85080264', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0097_learner_enrollment_attestation', '047d8e5834a7a1f47944aa7f66a9416b06e963766512c66629990c03ca53ac2c', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
-  ('0098_student_material_create', '1b32dce7cce9cb515c6e6e9a7a308afed6e9cb373b15ea9ab61ca34b448b964f', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
+  ('0098_student_material_create', '1b32dce7cce9cb515c6e6e9a7a308afed6e9cb373b15ea9ab61ca34b448b964f', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
+  ('0099_student_credit_adjustment_requests', '98074b038686867cc67cf16f9b7960933f00681a59b5d126b7239fcb196a2319', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
 ON CONFLICT (id) DO NOTHING;

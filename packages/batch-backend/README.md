@@ -1227,6 +1227,14 @@ returns current billing state without posting again; changing its payload under 
 returns HTTP 409. This does not deduplicate separately entered payments. Migration 0079 is
 additive and compatible with old writers; clients without a request ID retain the old behavior.
 
+Modern manual credit adjustments can supply a UUID request ID. The adjustment identity is scoped
+to the workspace and student, and its payload hash is committed with the credit event in migration
+0099. Retrying the same identified request after a lost response returns the authoritative current
+billing surface without another event; reusing the ID for a different delta or note returns HTTP
+409. The same ID remains valid for a different student or workspace as a distinct operation.
+Legacy requests without an ID retain their prior behavior and are not safe to retry after an
+ambiguous response.
+
 Planned charge alone does not block same-identity Google timing changes or cancellation. Explicit
 tutor charge edits are recorded in lesson activity and retain the existing protection against
 replacing referenced occurrence identities, so a free choice is never silently assigned to a new

@@ -886,6 +886,7 @@ export interface AddStudentPackageRequest {
 }
 
 export interface AdjustStudentCreditsRequest {
+  requestId?: string;
   quantityDelta: number;
   note?: string | null;
 }

@@ -547,10 +547,76 @@ describe('StudentScheduleBillingPage', () => {
     expect(await table.findByText('Correct a duplicate top-up')).toBeTruthy();
     expect(table.getByText('−2')).toBeTruthy();
     expect(apiMocks.adjustStudentCredits).toHaveBeenCalledExactlyOnceWith('student-alex', {
+      requestId: expect.any(String),
       quantityDelta: -2,
       note: 'Correct a duplicate top-up',
     });
     expect(apiMocks.recordStudentPayment).not.toHaveBeenCalled();
+  });
+
+  const startAdjustment = async (credits: string) => {
+    fireEvent.click(await screen.findByRole('button', { name: 'Adjust credits' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Adjust lesson credits' }));
+    fireEvent.change(dialog.getByLabelText('Credits'), { target: { value: credits } });
+    fireEvent.change(dialog.getByLabelText('Reason'), { target: { value: 'Makeup lesson' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Save adjustment' }));
+    return dialog;
+  };
+  const sentAdjustments = () => apiMocks.adjustStudentCredits.mock.calls.map(([, body]) => body);
+  const withBalance = (remaining: number) =>
+    makeSurface({ creditSummary: { ...makeSurface().creditSummary, remaining } });
+
+  it('retries a credit adjustment with the same identity until it succeeds', async () => {
+    // A gateway can fail with an empty response, even after the adjustment committed.
+    apiMocks.adjustStudentCredits
+      .mockRejectedValueOnce(new Error(''))
+      .mockResolvedValue(withBalance(7));
+    renderSplitPage('billing');
+    const dialog = await startAdjustment('2');
+    expect((await dialog.findByRole('alert')).textContent).toContain(
+      'Could not confirm the adjustment',
+    );
+    expect(dialog.getByText('Saving again will not apply this adjustment twice.')).toBeTruthy();
+
+    // Back and Forward must not lose the identity of a save that may have gone through.
+    fireEvent.click(screen.getByRole('link', { name: 'Schedule tab' }));
+    expect(screen.queryByRole('dialog', { name: 'Adjust lesson credits' })).toBeNull();
+    fireEvent.click(screen.getByRole('link', { name: 'Billing tab' }));
+    const reopened = within(screen.getByRole('dialog', { name: 'Adjust lesson credits' }));
+    fireEvent.click(reopened.getByRole('button', { name: 'Save adjustment' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const [first, retry] = sentAdjustments();
+    expect(retry).toEqual(first);
+
+    // The same numbers again are a new, intentional adjustment.
+    await startAdjustment('2');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(sentAdjustments()[2]!.requestId).not.toBe(first!.requestId);
+  });
+
+  it('reads the balance before discarding a credit adjustment that may have been saved', async () => {
+    apiMocks.adjustStudentCredits.mockRejectedValue(new Error('Network error'));
+    renderSplitPage('billing');
+    const dialog = await startAdjustment('2');
+    await dialog.findByRole('alert');
+    // Emptied fields still belong to an attempt, so closing them asks and refreshes too.
+    fireEvent.change(dialog.getByLabelText('Credits'), { target: { value: '' } });
+    fireEvent.change(dialog.getByLabelText('Reason'), { target: { value: '' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
+
+    apiMocks.getStudentScheduleBillingSurface.mockRejectedValueOnce(new Error('Still offline'));
+    const discard = dialog.getByRole('button', { name: 'Discard and refresh balance' });
+    fireEvent.click(discard);
+    expect(await dialog.findByText('Still offline')).toBeTruthy();
+
+    apiMocks.getStudentScheduleBillingSurface.mockResolvedValueOnce(withBalance(7));
+    fireEvent.click(discard);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const credits = screen.getByRole('region', { name: 'Lesson credits' });
+    expect(within(credits).getByText('7')).toBeTruthy();
+
+    await startAdjustment('2');
+    expect(sentAdjustments()[1]!.requestId).not.toBe(sentAdjustments()[0]!.requestId);
   });
 
   it('keeps saved lesson defaults visible while editing and updates them after a successful save', async () => {

@@ -10,10 +10,12 @@ it('asks before dropping a typed adjustment, and never submits it while asking',
   const onSave = vi.fn(async () => {});
   render(
     <StudentCreditAdjustmentDialog
+      open
       balance={5}
       saving={false}
       error={null}
       onClose={onClose}
+      onDiscardAttempt={vi.fn()}
       onSave={onSave}
     />,
   );
@@ -39,10 +41,12 @@ it('closes an untouched adjustment without asking', async () => {
   const onClose = vi.fn();
   render(
     <StudentCreditAdjustmentDialog
+      open
       balance={5}
       saving={false}
       error={null}
       onClose={onClose}
+      onDiscardAttempt={vi.fn()}
       onSave={vi.fn()}
     />,
   );
