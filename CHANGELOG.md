@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.24.5] - 2026-12-30
+
+### Changed
+
+- Automated release from PR #640: ESL-180: actionable voice-separation errors and exact-audio recovery (https://github.com/abocha/esl-pipeline/pull/640)
+
 ## [25.24.4] - 2026-12-30
 
 ### Changed
