@@ -357,6 +357,10 @@
 .sm-footer > small + .product-button {
   margin-left: auto;
 }
+/* Two actions do not fit beside the message: give it the line, and keep them together. */
+.sm-footer > small:has(~ .product-button ~ .product-button) {
+  flex-basis: 100%;
+}
 
 @media (max-width: 1040px) {
   .sm-page .sp-material-filters {

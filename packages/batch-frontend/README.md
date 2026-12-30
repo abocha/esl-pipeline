@@ -708,11 +708,13 @@ with the same category, source and order filters as learners, and open external 
 Tutors cannot open an uploaded file, and nobody can rename or remove a material yet. When adding a
 material ends without a clear answer, the dialog keeps the draft unchanged and offers Try again; it
 never resends by itself. Every request from one open Add material dialog carries the same
-`Idempotency-Key`, so trying again stores the material at most once and reports the stored one. The
-key lives only in that dialog. After closing it, reloading or leaving the page, check the list before
-adding the item again; the browser asks before a reload while the outcome is unknown. This relies on
-a backend that honors the key, so deploy migration 0098 and the backend before this frontend, and do
-not roll the backend back underneath it. Learners use /portal?tab=materials to search, sort and
+`Idempotency-Key`, so trying again stores the material at most once and reports the stored one.
+Closing it while the outcome is unknown keeps the draft, file and key in page memory, and Add
+material reopens it; while the tutor stays on the page, only Start a new material, after a warning,
+replaces it. Leaving the student's Materials page inside the app asks first. Reloading or closing the tab also asks, but the key is never written to browser
+storage: if the tutor goes on, or signs out, check the list before adding the item again. This relies
+on a backend that honors the key, so deploy migration 0098 and the backend before this frontend, and
+do not roll the backend back underneath it. Learners use /portal?tab=materials to search, sort and
 filter by category and source.
 Each item links to its visible lessons. The synthetic preview gives Anna two lesson PDFs, a
 standalone word list and a dictionary link. Boris cannot access them.

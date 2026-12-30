@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { WorkspaceTimezoneProvider } from '../../context/WorkspaceTimezoneContext';
 import { StudentAreaShell } from './StudentAreaShell';
 import StudentMaterialsPage from './StudentMaterialsPage';
+import { type StudentEdits, StudentWorkspaceContext } from './StudentWorkspaceContext';
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn() }));
 const getBusinessSettings = vi.hoisted(() => vi.fn());
@@ -192,6 +193,18 @@ describe('library and save recovery', () => {
     ],
   };
 
+  // What the student workspace consults before it lets the tutor leave the page.
+  const pageEdits = new Map<object, StudentEdits>();
+  const workspace = {
+    version: 0,
+    refresh: () => {},
+    confirmLeave: async () => true,
+    registerEdits: (owner: object, edits: StudentEdits | null) => {
+      if (edits) pageEdits.set(owner, edits);
+      else pageEdits.delete(owner);
+    },
+  };
+
   beforeEach(() => {
     api.get.mockReset().mockResolvedValue({ data: library });
     api.post.mockReset();
@@ -202,9 +215,11 @@ describe('library and save recovery', () => {
       { initialEntries: ['/students/anna/materials'] },
     );
     render(
-      <WorkspaceTimezoneProvider onLogout={vi.fn()}>
-        <RouterProvider router={router} />
-      </WorkspaceTimezoneProvider>,
+      <StudentWorkspaceContext.Provider value={workspace}>
+        <WorkspaceTimezoneProvider onLogout={vi.fn()}>
+          <RouterProvider router={router} />
+        </WorkspaceTimezoneProvider>
+      </StudentWorkspaceContext.Provider>,
     );
   });
   const titles = () => screen.getAllByRole('listitem').map((row) => row.textContent);
@@ -272,6 +287,33 @@ describe('library and save recovery', () => {
       expect(retry).toBe(first);
       expect(next).not.toBe(first);
       expect(api.post.mock.calls[1]?.[1].get('file')).toBe(api.post.mock.calls[0]?.[1].get('file'));
+    });
+
+    it('keeps the unanswered create through closing until the tutor starts a new one', async () => {
+      const user = userEvent.setup();
+      api.post.mockRejectedValue(lost);
+      const dialog = await addNotes(user);
+      await dialog.findByRole('button', { name: 'Try again' });
+      await user.click(dialog.getByRole('button', { name: 'Close dialog' }));
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect([...pageEdits.values()].some((edits) => edits.dirty)).toBe(true);
+
+      await user.click(screen.getByRole('button', { name: 'Add material' }));
+      const reopened = within(screen.getByRole('dialog'));
+      await user.click(reopened.getByRole('button', { name: 'Try again' }));
+      await user.click(reopened.getByRole('button', { name: 'Start a new material' }));
+      await user.click(reopened.getByRole('button', { name: 'Keep this one' }));
+      await user.click(reopened.getByRole('button', { name: 'Try again' }));
+      await user.click(reopened.getByRole('button', { name: 'Start a new material' }));
+      await user.click(reopened.getByRole('button', { name: 'Start new' }));
+      expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('');
+      await user.click(screen.getByRole('button', { name: 'Close dialog' }));
+      await addNotes(user);
+
+      const [first, reopenedKey, kept, replaced] = sentKeys();
+      expect([reopenedKey, kept]).toEqual([first, first]);
+      expect(replaced).not.toBe(first);
+      expect(api.post.mock.calls[2]?.[1].get('file')).toBe(api.post.mock.calls[0]?.[1].get('file'));
     });
 
     it('stays uncertain after a refusal that says nothing about the first attempt', async () => {

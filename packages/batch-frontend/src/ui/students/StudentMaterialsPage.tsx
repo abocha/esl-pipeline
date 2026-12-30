@@ -15,6 +15,7 @@ import { StudioV2Dialog } from '../studio-v2/StudioV2Dialog';
 import { DiscardChangesPrompt } from '../system/DiscardChangesPrompt';
 import { LoadingPlaceholder } from '../system/LoadingPlaceholder';
 import { ProductButton } from '../system/ProductButton';
+import { useStudentPageEdits } from './StudentWorkspaceContext';
 import './StudentMaterialsPage.css';
 
 const categories = categoryNames(true);
@@ -30,6 +31,8 @@ const lessonDateOptions: Intl.DateTimeFormatOptions = {
   minute: '2-digit',
 };
 type LessonChoice = { id: string; label: string; status: string; dates: string; search: string };
+
+const mayBeAdded = (title: string) => `“${title}” may already have been added.`;
 
 function fileProblem(file: File): string {
   if (!/\.(pdf|txt|md|markdown|jpe?g|png|mp3)$/i.test(file.name))
@@ -74,7 +77,10 @@ function Materials({ studentId }: { studentId: string }) {
   const addButton = useRef<HTMLButtonElement>(null);
   const failure = useRef<HTMLDivElement>(null);
   const [data, setData] = useState<Data>();
-  const [editing, setEditing] = useState<StudentMaterial | 'new'>();
+  const [editing, setEditing] = useState<StudentMaterial>();
+  // The add dialog. Closed with an unanswered create, it stays mounted (`held` is its title): it
+  // alone has the key and the file that make trying again safe. `id` changes for a new material.
+  const [adding, setAdding] = useState<{ id: number; held?: string }>();
   const [query, setQuery] = useState(allMaterials);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState(false);
@@ -128,9 +134,24 @@ function Materials({ studentId }: { studentId: string }) {
   // aria-disabled keeps focus on the button the dialog returns to.
   const blocked = loading || error;
   function open(target: StudentMaterial | 'new') {
-    if (blocked) return;
+    // Trying an unanswered create again is safe even when the list is out of date.
+    const resume = target === 'new' && adding !== undefined;
+    if (blocked && !resume) return;
     setNotice('');
-    setEditing(target);
+    if (target === 'new') setAdding({ id: adding?.id ?? 0 });
+    else setEditing(target);
+  }
+  function closed(recheck: boolean, message = '') {
+    setNotice(message);
+    // The tutor is asked to look for the item, so do not leave it filtered out.
+    if (message) setQuery(allMaterials);
+    if (recheck) setLoading(true);
+  }
+  function saved(message: string) {
+    setNotice(message);
+    // A new material must not be hidden by filters left over from an earlier search.
+    if (!editing) setQuery(allMaterials);
+    setLoading(true);
   }
   const visible = queryMaterials(data?.materials ?? [], query, true, (m) =>
     m.lessonIds.map((id) => lessons.get(id)?.dates).join(' '),
@@ -142,7 +163,7 @@ function Materials({ studentId }: { studentId: string }) {
         <ProductButton
           ref={addButton}
           icon={<Plus />}
-          aria-disabled={blocked}
+          aria-disabled={blocked && !adding}
           onClick={() => open('new')}
         >
           Add material
@@ -163,7 +184,13 @@ function Materials({ studentId }: { studentId: string }) {
         </p>
       )}
       <p className="sm-notice" role="status">
-        {notice}
+        {[
+          notice,
+          adding?.held !== undefined &&
+            `${mayBeAdded(adding.held)} “Add material” reopens it so you can try again safely.`,
+        ]
+          .filter(Boolean)
+          .join(' ')}
       </p>
       {error && (
         <div className="sm-failure" role="alert" ref={failure}>
@@ -232,25 +259,45 @@ function Materials({ studentId }: { studentId: string }) {
           )}
         </>
       )}
+      {adding && data && (
+        <Composer
+          key={adding.id}
+          path={path}
+          lessons={lessons}
+          fromLessonId={fromLesson?.id}
+          editing="new"
+          hidden={adding.held !== undefined}
+          hold={(title) => {
+            setAdding({ id: adding.id, held: title });
+            closed(true);
+          }}
+          startOver={(title) => {
+            setAdding({ id: adding.id + 1 });
+            closed(true, `${mayBeAdded(title)} Look for it in the list.`);
+          }}
+          close={(recheck, message) => {
+            setAdding(undefined);
+            closed(recheck, message);
+          }}
+          saved={(message) => {
+            setAdding(undefined);
+            saved(message);
+          }}
+        />
+      )}
       {editing && data && (
         <Composer
           path={path}
           lessons={lessons}
           fromLessonId={fromLesson?.id}
           editing={editing}
-          close={(recheck, message = '') => {
+          close={(recheck, message) => {
             setEditing(undefined);
-            setNotice(message);
-            // The tutor is asked to look for the item, so do not leave it filtered out.
-            if (message) setQuery(allMaterials);
-            if (recheck) setLoading(true);
+            closed(recheck, message);
           }}
           saved={(message) => {
             setEditing(undefined);
-            setNotice(message);
-            // A new material must not be hidden by filters left over from an earlier search.
-            if (editing === 'new') setQuery(allMaterials);
-            setLoading(true);
+            saved(message);
           }}
         />
       )}
@@ -263,6 +310,9 @@ function Composer({
   lessons,
   fromLessonId,
   path,
+  hidden = false,
+  hold,
+  startOver,
   close,
   saved,
 }: {
@@ -270,6 +320,10 @@ function Composer({
   lessons: ReadonlyMap<string, LessonChoice>;
   fromLessonId: string | undefined;
   path: string;
+  /** Closed for now, keeping the unanswered create. */
+  hidden?: boolean;
+  hold?: (title: string) => void;
+  startOver?: (title: string) => void;
   close: (recheck: boolean, message?: string) => void;
   saved: (message: string) => void;
 }) {
@@ -288,6 +342,8 @@ function Composer({
   // The list on the page may no longer match the server after an unclear or stale save.
   const [recheck, setRecheck] = useState(false);
   const [discarding, setDiscarding] = useState(false);
+  // Asked before the draft of an unanswered create is replaced by a new material.
+  const [startingOver, setStartingOver] = useState(false);
   // One key for everything this dialog sends: the server stores at most one material for it.
   const [createKey] = useState(() => crypto.randomUUID());
   // A create without a clear answer may or may not be stored. Keep the draft unchanged until the
@@ -297,15 +353,7 @@ function Composer({
   const submitButton = useRef<HTMLButtonElement>(null);
   const lastFocus = useRef<HTMLElement | null>(null);
   const restoreFocus = useRef(false);
-  const paused = saving || discarding;
-  // Reloading would lose the key that makes trying again safe.
-  const atRisk = editing === 'new' && (saving || unclear);
-  useEffect(() => {
-    if (!atRisk) return;
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [atRisk]);
+  const paused = saving || discarding || startingOver;
   useEffect(() => {
     // Saving and the discard prompt disable or replace the focused control.
     if (paused) restoreFocus.current = true;
@@ -344,14 +392,32 @@ function Composer({
     category !== 'reference';
   function requestClose() {
     if (paused) return;
-    if (unclear)
-      close(
-        true,
-        `“${name}” may already have been added. Look for it in the list before adding it again.`,
-      );
+    if (unclear) hold?.(name);
     else if (changed) setDiscarding(true);
     else close(recheck);
   }
+  // Leaving the page loses the draft, and with it the key: ask first, also while it is closed.
+  const atRisk = saving || changed || unclear;
+  useStudentPageEdits({
+    dirty: changed || unclear,
+    busy: saving,
+    question: unclear
+      ? `${mayBeAdded(name)} If you leave, you can no longer try again safely.`
+      : editing === 'new'
+        ? 'The material has not been added yet. Cancel to go back and finish, or discard it.'
+        : 'The lesson links are not saved. Cancel to go back and finish, or discard the change.',
+    discard: () =>
+      close(
+        recheck || unclear,
+        unclear ? `${mayBeAdded(name)} Look for it in the list before adding it again.` : '',
+      ),
+  });
+  useEffect(() => {
+    if (!atRisk) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [atRisk]);
   const linkHref = kind === 'link' && URL.canParse(url.trim()) ? new URL(url.trim()).href : null;
   function newMaterialProblem() {
     const source =
@@ -421,6 +487,7 @@ function Composer({
       setSaving(false);
     }
   }
+  if (hidden) return null;
   return (
     <StudioV2Dialog
       title={editing === 'new' ? 'Add material' : editing.title}
@@ -565,7 +632,16 @@ function Composer({
           </fieldset>
         </fieldset>
         <div className="sm-footer">
-          {discarding ? (
+          {startingOver ? (
+            <DiscardChangesPrompt
+              label="Unconfirmed material"
+              question={`${mayBeAdded(name)} A new one can be a second copy that you can’t remove.`}
+              keepLabel="Keep this one"
+              discardLabel="Start new"
+              onKeepEditing={() => setStartingOver(false)}
+              onDiscard={() => startOver?.(name)}
+            />
+          ) : discarding ? (
             <DiscardChangesPrompt
               label="Unsaved material changes"
               onKeepEditing={() => setDiscarding(false)}
@@ -579,6 +655,11 @@ function Composer({
                     ? 'The learner sees this immediately. You can’t rename or remove it later.'
                     : 'Unlinked items stay in Materials.')}
               </small>
+              {unclear && !saving && (
+                <ProductButton type="button" variant="quiet" onClick={() => setStartingOver(true)}>
+                  Start a new material
+                </ProductButton>
+              )}
               <ProductButton ref={submitButton} type="submit" busy={saving}>
                 {saving
                   ? 'Saving…'

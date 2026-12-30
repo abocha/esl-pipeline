@@ -11,10 +11,16 @@ const FIELDS = 'input:not(:disabled), select:not(:disabled), textarea:not(:disab
  */
 export function DiscardChangesPrompt({
   label,
+  question = 'Discard unsaved changes?',
+  keepLabel = 'Keep editing',
+  discardLabel = 'Discard changes',
   onKeepEditing,
   onDiscard,
 }: {
   label: string;
+  question?: string;
+  keepLabel?: string;
+  discardLabel?: string;
   onKeepEditing: () => void;
   onDiscard: () => void;
 }) {
@@ -57,13 +63,13 @@ export function DiscardChangesPrompt({
         if (!event.repeat) keepEditing();
       }}
     >
-      <strong>Discard unsaved changes?</strong>
+      <strong>{question}</strong>
       <div className="discard-changes-prompt__actions">
         <ProductButton ref={keepEditingRef} type="button" variant="secondary" onClick={keepEditing}>
-          Keep editing
+          {keepLabel}
         </ProductButton>
         <ProductButton type="button" variant="danger" onClick={onDiscard}>
-          Discard changes
+          {discardLabel}
         </ProductButton>
       </div>
     </div>
