@@ -1,4 +1,10 @@
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+
+const manifestTypes = [
+  'application/vnd.docker.distribution.manifest.v2+json',
+  'application/vnd.oci.image.manifest.v1+json',
+];
 
 export function completeBundle(mode, env, run = execFileSync) {
   const { RELEASE_SHA: sha, RELEASE_TAG: version, PREVIOUS_TAG: previous } = env;
@@ -10,7 +16,7 @@ export function completeBundle(mode, env, run = execFileSync) {
   if (mode !== 'publish' && mode !== 'recover') throw new Error('Expected publish or recover');
 
   function lookup(repo, tag, optional = false) {
-    const { images, failures } = JSON.parse(
+    const { images = [], failures } = JSON.parse(
       run(
         'aws',
         [
@@ -20,18 +26,43 @@ export function completeBundle(mode, env, run = execFileSync) {
           repo,
           '--image-ids',
           `imageTag=${tag}`,
+          '--accepted-media-types',
+          ...manifestTypes,
           '--output',
           'json',
         ],
         { encoding: 'utf8' },
       ),
     );
-    if (optional && failures?.[0]?.failureCode === 'ImageNotFound' && !images?.length) return;
+    if (
+      optional &&
+      failures?.length === 1 &&
+      failures[0]?.failureCode === 'ImageNotFound' &&
+      Array.isArray(images) &&
+      images.length === 0
+    ) {
+      return;
+    }
     const image = images?.[0];
-    if (failures?.length || !/^sha256:[a-f0-9]{64}$/u.test(image?.imageId?.imageDigest)) {
+    if (
+      failures?.length ||
+      !Array.isArray(images) ||
+      images.length !== 1 ||
+      !image?.imageId?.imageDigest
+    ) {
       throw new Error(
-        `Cannot resolve ECR ${repo}:${tag} (${failures?.[0]?.failureCode ?? 'invalid digest'})`,
+        `Cannot resolve ECR ${repo}:${tag} (${failures?.[0]?.failureCode ?? 'invalid image'})`,
       );
+    }
+    // Tag lookups may negotiate a format. Only reuse the exact stored manifest bytes.
+    const { imageManifest: manifest, imageManifestMediaType: type } = image;
+    if (
+      typeof manifest !== 'string' ||
+      !manifest.trim() ||
+      (type !== undefined && !manifestTypes.includes(type)) ||
+      `sha256:${createHash('sha256').update(manifest).digest('hex')}` !== image.imageId.imageDigest
+    ) {
+      throw new Error(`Invalid ECR manifest or digest for ${repo}:${tag}`);
     }
     return image;
   }
@@ -87,6 +118,9 @@ export function completeBundle(mode, env, run = execFileSync) {
       source.imageId.imageDigest,
       '--image-manifest',
       source.imageManifest,
+      ...(source.imageManifestMediaType
+        ? ['--image-manifest-media-type', source.imageManifestMediaType]
+        : []),
     ]);
   }
   for (const [repo, digest] of expected) {

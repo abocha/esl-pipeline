@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
@@ -29,9 +30,14 @@ const sha = 'a'.repeat(40);
 const previousSha = 'b'.repeat(40);
 const version = 'v1.0.1';
 const previous = 'v1.0.0';
-const backend = `sha256:${'1'.repeat(64)}`;
-const frontend = `sha256:${'2'.repeat(64)}`;
-const bot = `sha256:${'3'.repeat(64)}`;
+const docker = 'application/vnd.docker.distribution.manifest.v2+json';
+const oci = 'application/vnd.oci.image.manifest.v1+json';
+const manifests = new Map();
+for (const name of ['backend', 'frontend', 'bot']) {
+  const manifest = `{ "schemaVersion": 2, "annotations": { "name": "${name}" } }\n`;
+  manifests.set(`sha256:${createHash('sha256').update(manifest).digest('hex')}`, manifest);
+}
+const [backend, frontend, bot] = manifests.keys();
 const env = {
   RELEASE_SHA: sha,
   RELEASE_TAG: version,
@@ -41,13 +47,18 @@ const env = {
   REUSE_TELEGRAM_OPS_BOT: 'true',
 };
 
-function fixture() {
+function fixture(mediaType) {
   const tags = {
     'batch-backend': { [sha]: backend, [version]: backend },
     'batch-frontend': { [sha]: frontend, [version]: frontend },
     'telegram-ops-bot': { [previous]: bot, [previousSha]: bot },
   };
   const writes = [];
+  const source = {
+    imageId: { imageDigest: bot },
+    imageManifest: manifests.get(bot),
+    imageManifestMediaType: mediaType,
+  };
   function run(command, args) {
     if (command === 'git') return previousSha;
     assert.equal(command, 'aws');
@@ -56,30 +67,64 @@ function fixture() {
     if (args[1] === 'put-image') {
       const tag = value('--image-tag');
       if (images[tag]) throw new Error('Immutable tag already exists');
-      if (value('--image-manifest') !== 'bot manifest') throw new Error('Unexpected manifest');
+      if (value('--image-manifest') !== manifests.get(bot) || value('--image-digest') !== bot)
+        throw new Error('Unexpected manifest or digest');
+      if (
+        mediaType
+          ? value('--image-manifest-media-type') !== mediaType
+          : args.includes('--image-manifest-media-type')
+      )
+        throw new Error('Unexpected manifest media type');
       writes.push(tag);
       images[tag] = value('--image-digest');
       return;
     }
     assert.equal(args[1], 'batch-get-image');
-    const digest = images[value('--image-ids').slice('imageTag='.length)];
-    return JSON.stringify(
-      digest
-        ? { images: [{ imageId: { imageDigest: digest }, imageManifest: 'bot manifest' }] }
-        : { images: [], failures: [{ failureCode: 'ImageNotFound' }] },
-    );
+    assert.deepEqual(args.slice(args.indexOf('--accepted-media-types'), args.indexOf('--output')), [
+      '--accepted-media-types',
+      docker,
+      oci,
+    ]);
+    const tag = value('--image-ids').slice('imageTag='.length);
+    const digest = images[tag];
+    if (!digest)
+      return JSON.stringify({ images: [], failures: [{ failureCode: 'ImageNotFound' }] });
+    const image =
+      tag === previous
+        ? source
+        : { imageId: { imageDigest: digest }, imageManifest: manifests.get(digest) };
+    return JSON.stringify({ images: [image] });
   }
-  return { tags, run, writes };
+  return { tags, run, writes, source };
 }
 
 test('publish checks build digests and recovery fills only missing immutable tags', () => {
-  const { tags, run, writes } = fixture();
-  completeBundle('publish', env, run);
-  assert.deepEqual(writes, [sha, version]);
-  assert.equal(tags['telegram-ops-bot'][sha], bot);
-  delete tags['telegram-ops-bot'][version];
-  completeBundle('recover', env, run);
-  assert.deepEqual(writes, [sha, version, version]);
+  for (const type of [oci, docker, undefined]) {
+    const { tags, run, writes } = fixture(type);
+    completeBundle('publish', env, run);
+    assert.deepEqual(writes, [sha, version]);
+    assert.equal(tags['telegram-ops-bot'][sha], bot);
+    delete tags['telegram-ops-bot'][version];
+    completeBundle('recover', env, run);
+    assert.deepEqual(writes, [sha, version, version]);
+  }
+});
+
+test('invalid source data fails before any immutable tags are written', () => {
+  for (const invalid of [
+    { imageId: undefined },
+    { imageId: { imageDigest: 'invalid' } },
+    { imageManifest: undefined },
+    { imageManifest: {} },
+    { imageManifest: '' },
+    { imageManifest: manifests.get(bot).trim() },
+    { imageManifestMediaType: 'application/vnd.oci.image.index.v1+json' },
+  ]) {
+    const { run, writes, source } = fixture(oci);
+    Object.assign(source, invalid);
+    assert.throws(() => completeBundle('recover', env, run), /ECR/u);
+    assert.deepEqual(writes, []);
+  }
 });
 
 test('missing or conflicting ECR refs block the bundle before any retagging', () => {

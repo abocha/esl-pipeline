@@ -359,7 +359,7 @@ pull_bundle() (
     fi
     image="$(image_ref "$repo")"
     echo "Pulling $image"
-    timeout 60s docker pull --quiet "$image"
+    timeout 300s docker pull --quiet "$image"
   done
 )
 

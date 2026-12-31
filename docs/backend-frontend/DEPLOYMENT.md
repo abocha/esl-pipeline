@@ -507,9 +507,13 @@ Merge` revalidates the release decision, creates the release commit and `vX.Y.Z`
    permits reuse of each missing image from the last complete release. Its Git tag must point
    to an ancestor of the target, and its ECR version and SHA digests must agree for each reused
    image. Dispatch `Recover Release Image Bundle` on protected `main` only for those unchanged
-   frontend or bot images. Stop if a changed image is missing or an existing tag conflicts. Recovery checks the
-   published backend version before filling missing tags. It verifies that the SHA and version
-   tags resolve to the same digest for each of the three images. For a missing unchanged bot:
+   frontend or bot images. Never retry a build over immutable tags. If a changed image has only
+   one tag, require separate approval to attach the missing tag to the same manifest after
+   matching its digest to the original build evidence. If that evidence or the image is missing,
+   or any tag conflicts, keep the known-good release in service and publish a new version that
+   rebuilds the affected images. Recovery checks the published backend version before filling
+   missing tags. Verify that both tags resolve to the same digest for each of the three images
+   before considering any repaired bundle complete. For a missing unchanged bot:
 
    ```bash
    gh workflow run recover-release-image-bundle.yml --ref main \
