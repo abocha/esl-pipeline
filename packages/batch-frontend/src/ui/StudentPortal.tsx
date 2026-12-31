@@ -557,7 +557,7 @@ export function StudentPortal() {
             <h1>{tabs.settings}</h1>
             <section className="sp-preferences">
               <label>
-                {copy('Язык интерфейса', 'Language')}
+                {copy('Язык интерфейса', 'Portal language')}
                 <select
                   value={en ? 'en' : 'ru'}
                   onChange={(e) => changeLanguage(e.target.value === 'en')}
@@ -567,7 +567,7 @@ export function StudentPortal() {
                 </select>
               </label>
               <label>
-                {copy('Часовой пояс', 'Time zone')}
+                {copy('Часовой пояс в кабинете', 'Portal time zone')}
                 <TimeZoneSelect en={en} value={zone} onChange={changeZone} />
               </label>
               <small>
@@ -591,7 +591,7 @@ export function StudentPortal() {
               leaving={busy || blocker.state === 'proceeding'}
               onSaveState={setNoticeSave}
             />
-            <LearnerNoticeContentSettings key={`${location.key} ${load.count}`} en={en} />
+            <LearnerNoticeContentSettings key={`content ${location.key} ${load.count}`} en={en} />
           </>
         );
       case 'payments':

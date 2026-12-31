@@ -158,7 +158,7 @@ it('applies the saved time zone to day filtering, preserves the filter on return
   fireEvent.change(await screen.findByRole('combobox', { name: /Язык интерфейса/ }), {
     target: { value: 'en' },
   });
-  fireEvent.change(screen.getByRole('combobox', { name: /Time zone/ }), {
+  fireEvent.change(screen.getByRole('combobox', { name: 'Portal time zone' }), {
     target: { value: 'Asia/Tokyo' },
   });
   expect(localStorage.getItem('portal-language')).toBe('en');
@@ -179,7 +179,7 @@ it('applies the saved time zone to day filtering, preserves the filter on return
     '2025-05-05',
   );
   fireEvent.click(screen.getByRole('link', { name: 'Settings' }));
-  fireEvent.change(await screen.findByRole('combobox', { name: /Time zone/ }), {
+  fireEvent.change(await screen.findByRole('combobox', { name: 'Portal time zone' }), {
     target: { value: '' },
   });
   expect(localStorage.getItem('portal-zone')).toBe('');

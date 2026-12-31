@@ -9,6 +9,7 @@ import { saveMaterial } from '../../src/domain/student-materials.js';
 import { withPgClient } from '../../src/infrastructure/db.js';
 import { closeMigrationPool, runMigrations } from '../../src/infrastructure/migrations.js';
 import { registerStudentPortal } from '../../src/transport/student-portal-routes.js';
+import { renderNoticeExample } from './learner-notice-preview.js';
 import { samplePdf, seedPortalPair } from './student-portal-fixture.js';
 
 const db = new URL(process.env.BATCH_BACKEND_TEST_PG ?? '');
@@ -29,6 +30,7 @@ Object.assign(process.env, {
   STUDENT_BOOKING_NOTICES_ENABLED: 'true',
   STUDENT_PAYMENT_NOTICES_ENABLED: 'true',
   STUDENT_LESSON_REMINDERS_ENABLED: 'true',
+  STUDENT_DETAILED_NOTICES_ENABLED: 'true',
   STUDENT_TELEGRAM_ENABLED: 'true',
   STUDENT_TELEGRAM_CLIENT_ID: '123',
   STUDENT_TELEGRAM_CLIENT_SECRET: 'synthetic',
@@ -95,9 +97,12 @@ app.addHook('onRequest', async (request, reply) => {
   reply.header('Cache-Control', 'no-store').header('Referrer-Policy', 'no-referrer');
   // Translate only this loopback preview's exact origin for the HTTPS origin check.
   if (
-    ['/api/student/logout', '/api/student/account', '/api/student/auth/telegram/remove'].includes(
-      request.url,
-    ) &&
+    [
+      '/api/student/logout',
+      '/api/student/account',
+      '/api/student/account/notice-content',
+      '/api/student/auth/telegram/remove',
+    ].includes(request.url) &&
     request.headers.origin === origin
   )
     request.headers.origin = 'https://' + host;
@@ -129,6 +134,17 @@ app.get('/profiles', async (req, reply) => {
       `<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>body{max-width:32rem;margin:12vh auto;font:18px system-ui;padding:1rem;color:#163f63}a{display:block;margin:1rem 0;padding:1rem;background:#e6eff6;border-radius:12px;color:inherit}</style><h1>Тестовый вход</h1><p>Локальная имитация Google · вымышленные профили</p><a href="${callback}anna">Анна · 7 занятий</a><a href="${callback}boris">Борис · архив · 2 занятия</a></html>`,
     );
 });
+app.get<{ Params: { language: string; example: string } }>(
+  '/notice-preview/:language/:example',
+  async ({ params }, reply) => {
+    const message = renderNoticeExample(params.language, params.example);
+    if (!message) return reply.code(404).send();
+    return reply
+      .header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+      .type('text/html')
+      .send(message.email.html);
+  },
+);
 app.get('/assets/:file', async (req, reply) => {
   const { file } = req.params as { file: string };
   if (!/^[\w.-]+\.(css|m?js)$/.test(file)) return reply.code(404).send();

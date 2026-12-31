@@ -297,6 +297,14 @@ Check his session and a fresh login after revocation. Restart the harness and si
 new pair. Stop it with Ctrl+C. For automated coverage, run the PostgreSQL project with
 `tests/transport.student-portal.postgres.test.ts` on a separate disposable test database.
 
+The same harness serves synthetic [Russian moved-lesson](http://127.0.0.1:43139/notice-preview/ru/moved)
+and [English payment](http://127.0.0.1:43139/notice-preview/en/payment) email previews. Generate all
+HTML, plaintext and Telegram examples without a server or database using an absolute output path.
+
+```sh
+pnpm --filter @esl-pipeline/batch-backend exec tsx tests/support/learner-notice-preview.ts /absolute/path/to/notice-examples
+```
+
 ### Homework publication email (ESL-129, disabled by default)
 
 Migration 0089 adds a PostgreSQL outbox and enrollment fields. No backfill. The batch worker
@@ -337,8 +345,9 @@ ESL-184 stores notice language and time zone on the enrollment. The authenticate
 `STUDENT_DETAILED_NOTICES_ENABLED` is off by default. When enabled, detailed delivery still
 requires a separate learner grant that matches from enqueue through every attempt. Email on
 either queue retains its rendered content while retrying and clears it on a terminal outcome.
-The payment balance is the committed ledger balance at first delivery preparation. Homework
-uses the protected lesson page. The assignment title is free text and stays inside the portal.
+The payment balance is the committed ledger balance at first delivery preparation. Detailed
+homework notices link to the protected lesson page and show its date when the lesson was
+completed. The assignment title stays inside the portal.
 
 To try locally, use the [validation prerequisites](#validation) and a fresh disposable
 `BATCH_BACKEND_TEST_PG` database ending in `_test`. The test supplies synthetic enrollments,

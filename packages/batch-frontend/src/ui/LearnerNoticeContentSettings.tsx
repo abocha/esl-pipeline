@@ -62,6 +62,12 @@ export function LearnerNoticeContentSettings({ en }: { en: boolean }) {
   return (
     <section aria-labelledby="notice-content-heading">
       <h2 id="notice-content-heading">{copy('Содержание уведомлений', 'Notification content')}</h2>
+      <small>
+        {copy(
+          'Язык и часовой пояс сообщений сохраняются в аккаунте.',
+          'Message language and time zone are saved to your account.',
+        )}
+      </small>
       {saved ? (
         <form
           onSubmit={(event) => {
@@ -102,8 +108,8 @@ export function LearnerNoticeContentSettings({ en }: { en: boolean }) {
                 </label>
                 <small id="notice-content-disclosure">
                   {copy(
-                    'Разрешаю отправлять через выбранные каналы (Telegram или email через Resend) даты, время и длительность уроков, ссылки на задания в кабинете, суммы и валюты оплат и остаток занятий.',
-                    'Allow my selected channels (Telegram or email via Resend) to receive lesson dates, times and durations, links to homework in the portal, payment amounts and currencies, and lesson balances.',
+                    'Разрешаю отправлять через выбранные каналы (Telegram или email через Resend) расписание с датами, временем и длительностью уроков, даты уроков и ссылки в уведомлениях о заданиях, суммы оплат с валютой и остаток занятий.',
+                    'Allow my selected channels (Telegram or email via Resend) to receive lesson dates, times and durations in schedule notices, lesson dates and portal links in homework notices, and payment amounts, currencies and lesson balances.',
                   )}
                 </small>
               </>

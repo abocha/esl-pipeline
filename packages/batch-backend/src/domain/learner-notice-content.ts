@@ -4,9 +4,15 @@ type Language = 'ru' | 'en';
 export type NoticeDetails =
   | { kind: 'lesson'; start: Date; previous?: Date; duration?: number }
   | { kind: 'payment'; amountMinor: number; currency: string; balance: string }
-  | { kind: 'homework'; lessonId: string };
+  | { kind: 'homework'; lessonId: string; lessonDate: Date | null };
 
-export type NoticeEmail = { subject: string; text: string; html?: string };
+export type NoticeEmail = {
+  subject: string;
+  text: string;
+  html?: string;
+  // Outbox metadata for rechecking the source of a frozen homework date.
+  homeworkLessonDate?: string;
+};
 export const detailedNoticesAvailable = () =>
   process.env.STUDENT_DETAILED_NOTICES_ENABLED === 'true';
 
@@ -18,8 +24,8 @@ const copy = {
       moved: 'Урок перенесён',
       canceled: 'Урок отменён',
       schedule: 'Расписание уроков изменилось',
-      payment: 'Преподаватель записал оплату',
-      reminder: 'Напоминание · до урока около суток',
+      payment: 'Оплата записана',
+      reminder: 'До урока около суток',
       reminder_soon: 'До урока около часа',
     },
     homework: 'Открыть задание',
@@ -31,9 +37,11 @@ const copy = {
     duration: 'Длительность',
     minutes: 'мин',
     amount: 'Оплата',
-    balance: 'Остаток занятий на момент подготовки уведомления',
-    timezone: 'Часовой пояс',
-    fallback: 'UTC (часовой пояс не выбран)',
+    balance: 'Остаток занятий',
+    asOf: 'на момент подготовки уведомления',
+    lessonDate: 'Дата урока',
+    fallback: 'Время в UTC · часовой пояс не выбран',
+    dateFallback: 'Дата в UTC · часовой пояс не выбран',
     footer: 'Настройки уведомлений',
   },
   en: {
@@ -44,8 +52,8 @@ const copy = {
       canceled: 'Lesson canceled',
       schedule: 'Lesson schedule updated',
       payment: 'Payment recorded',
-      reminder: 'Lesson reminder · about a day to go',
-      reminder_soon: 'Lesson reminder · about an hour to go',
+      reminder: 'About a day until your lesson',
+      reminder_soon: 'About an hour until your lesson',
     },
     homework: 'Open homework',
     schedule: 'View schedule',
@@ -56,9 +64,11 @@ const copy = {
     duration: 'Duration',
     minutes: 'min',
     amount: 'Payment',
-    balance: 'Lesson balance when this notice was prepared',
-    timezone: 'Time zone',
-    fallback: 'UTC (no time zone selected)',
+    balance: 'Lesson balance',
+    asOf: 'when this notice was prepared',
+    lessonDate: 'Lesson date',
+    fallback: 'Times in UTC · no time zone selected',
+    dateFallback: 'Date in UTC · no time zone selected',
     footer: 'Notification settings',
   },
 } as const;
@@ -117,7 +127,7 @@ export function renderLearnerNotice(
       day: 'numeric',
       hour: '2-digit',
       minute: '2-digit',
-      timeZoneName: 'shortOffset',
+      timeZoneName: timeZone ? 'shortOffset' : undefined,
       timeZone: timeZone ?? 'UTC',
     });
     if (details.previous) lines.push(labels.before + ': ' + format.format(details.previous));
@@ -126,7 +136,7 @@ export function renderLearnerNotice(
     );
     if (details.duration !== undefined)
       lines.push(labels.duration + ': ' + details.duration + ' ' + labels.minutes);
-    lines.push(labels.timezone + ': ' + (timeZone ?? labels.fallback));
+    if (!timeZone) lines.push(labels.fallback);
   } else if (details?.kind === 'payment') {
     // The ESL ledger uses hundredths for every currency, including JPY and older records.
     const amount = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(
@@ -134,13 +144,22 @@ export function renderLearnerNotice(
     );
     lines.push(labels.amount + ': ' + amount + ' ' + details.currency);
     lines.push(
-      labels.balance + ': ' + new Intl.NumberFormat(locale).format(BigInt(details.balance)),
+      `${labels.balance}: ${new Intl.NumberFormat(locale).format(BigInt(details.balance))} (${labels.asOf})`,
     );
+  } else if (details?.kind === 'homework' && details.lessonDate) {
+    const date = new Intl.DateTimeFormat(locale, {
+      dateStyle: 'long',
+      timeZone: timeZone ?? 'UTC',
+    }).format(details.lessonDate);
+    lines.push(`${labels.lessonDate}: ${date}`);
+    if (!timeZone) lines.push(labels.dateFallback);
   }
   const telegram = [subject, ...lines, '', action + ': ' + href].join('\n');
   const email: NoticeEmail = {
     subject,
     text: telegram + '\n\n' + labels.footer + ': ' + settings,
+    homeworkLessonDate:
+      details?.kind === 'homework' ? details.lessonDate?.toISOString() : undefined,
     html: `<!doctype html>
 <html lang="${language}" dir="ltr">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -160,7 +179,7 @@ export function renderLearnerNotice(
 <table role="presentation" class="card" width="100%" cellspacing="0" cellpadding="0"
  style="max-width:560px;background:#ffffff;color:#20302e;border:1px solid #c7d9d4;border-radius:16px;text-align:start">
 <tr><td style="padding:28px 24px;overflow-wrap:anywhere">
-<p class="accent" style="margin:0 0 18px;color:#24534d;font-weight:bold">Calm Studio</p>
+<p class="accent" style="margin:0 0 18px;color:#24534d;font-weight:bold">ESL Pipeline</p>
 <h1 style="margin:0 0 18px;font-size:26px;line-height:1.2">${escapeHtml(subject)}</h1>
 ${lines.map((line) => `<p style="margin:0 0 8px">${escapeHtml(line)}</p>`).join('\n')}
 <p style="margin:24px 0"><a class="action" href="${escapeHtml(href)}"

@@ -401,6 +401,50 @@ it('announces a recorded payment once, only after opt-in, without the amount', a
   expect(wire).toHaveBeenCalledTimes(1);
 });
 
+it.each(['email', 'both'])(
+  'uses the completed homework date and stops a stale retry (%s)',
+  async (delivery) => {
+    const { a, bot, draft, set, sql, deliver, wire } = await noticeFixture();
+    vi.stubEnv('STUDENT_DETAILED_NOTICES_ENABLED', 'true');
+    if (delivery === 'both') await bot();
+    await set(
+      `homework_email_enabled=true,notice_delivery='${delivery}',detailed_notice_grant=gen_random_uuid(),notice_language='en',notice_time_zone='Asia/Tokyo'`,
+    );
+    await sql("UPDATE student_lessons SET starts_at='2020-01-08T23:30:00Z' WHERE id=$1", [
+      a.lesson,
+    ]);
+    wire.mockImplementation(async (url) =>
+      String(url).includes('api.resend.com')
+        ? new Response(null, { status: 503 })
+        : Response.json({ ok: true }),
+    );
+    const work = await draft('b');
+    await work.publish();
+    await dispatchHomeworkEmail(resendHomeworkEmail('fake'));
+    await deliver();
+    const attempts = delivery === 'both' ? 2 : 1;
+    expect(wire).toHaveBeenCalledTimes(attempts);
+    for (const [, init] of wire.mock.calls) {
+      const { text, homeworkLessonDate } = JSON.parse(String(init?.body));
+      expect(text).toContain('Lesson date: 9 January 2020');
+      expect(text).toContain(`/portal/lessons/${a.lesson}?tab=homework`);
+      expect(text).not.toContain('https://homework.eslpipeline.com');
+      expect(homeworkLessonDate).toBeUndefined();
+    }
+    await sql("UPDATE student_lessons SET status='no_show' WHERE id=$1", [a.lesson]);
+    await sql(
+      "UPDATE homework_email_outbox SET due_at=now() WHERE job_id=$1 AND status='pending'",
+      [work.id],
+    );
+    await sql("UPDATE learner_notices SET due_at=now() WHERE job_id=$1 AND status='pending'", [
+      work.id,
+    ]);
+    await dispatchHomeworkEmail(resendHomeworkEmail('fake'));
+    await deliver();
+    expect(wire).toHaveBeenCalledTimes(attempts);
+  },
+);
+
 it('freezes payment details across account and ledger changes and honors a withdrawn grant', async () => {
   const { a, sql, set, notices, deliver, wire } = await noticeFixture();
   vi.stubEnv('STUDENT_DETAILED_NOTICES_ENABLED', 'true');
@@ -437,7 +481,7 @@ it('freezes payment details across account and ledger changes and honors a withd
     const attempted = String(wire.mock.calls[1]![1]?.body);
     expect(attempted).toContain('123.45 USD');
     expect(attempted).toContain(
-      'Lesson balance when this notice was prepared: ' + surface.creditSummary.remaining,
+      `Lesson balance: ${surface.creditSummary.remaining} (when this notice was prepared)`,
     );
 
     await change({ language: 'ru', timeZone: 'Asia/Tokyo' });

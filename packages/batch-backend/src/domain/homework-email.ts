@@ -14,7 +14,7 @@ import { portalPublications, worksheetPattern } from './student-portal-store.js'
 // $1 is the job. Resolve only its enrolled learner's visible lesson, both at
 // publication and again at dispatch. Never use the teacher's contact book.
 const eligible = `visible_lessons AS (
-  SELECT l.id, l.student_id, e.id AS enrollment_id, e.email,CASE WHEN e.telegram_messages AND e.notice_delivery<>'email' THEN e.telegram_chat_id::text END AS chat,
+  SELECT l.id, l.student_id, l.status, l.starts_at, e.id AS enrollment_id, e.email,CASE WHEN e.telegram_messages AND e.notice_delivery<>'email' THEN e.telegram_chat_id::text END AS chat,
     e.notice_delivery,e.detailed_notice_grant
   FROM jobs target JOIN student_lessons l
     ON l.id=target.lesson_id AND l.student_id=target.student_id
@@ -58,15 +58,19 @@ export async function homeworkNoticeLesson(
   enrollmentId: string,
   currentOnly: boolean,
 ) {
-  const { rows } = await db.query<{ id: string }>(
-    `WITH RECURSIVE ${eligible} SELECT l.id FROM visible_lessons l
+  const { rows } = await db.query<{ lessonId: string; lessonDate: Date | null }>(
+    `WITH RECURSIVE ${eligible}
+     SELECT l.id AS "lessonId",
+       CASE WHEN l.status='completed' AND isfinite(l.starts_at) AND l.starts_at<=now()
+         THEN l.starts_at END AS "lessonDate"
+     FROM visible_lessons l
      JOIN publications p ON p.lesson_id=l.id
      WHERE p.id=$1 AND p.publication_sequence>0 AND p.html_url ~ $2 AND l.enrollment_id=$3
        AND (NOT $4 OR NOT EXISTS (SELECT 1 FROM publications newer WHERE newer.root=p.root
          AND newer.publication_sequence>p.publication_sequence AND newer.html_url ~ $2))`,
     [jobId, worksheetPattern, enrollmentId, currentOnly],
   );
-  return rows[0]?.id;
+  return rows[0];
 }
 type Claim = { job_id: string; attempts: number };
 export type SendHomeworkEmail = (
@@ -130,7 +134,7 @@ export async function dispatchHomeworkEmail(send: SendHomeworkEmail) {
       )
     ).rows[0];
     if (!target) return;
-    const lessonId = target.detailed_notice_grant
+    const lesson = target.detailed_notice_grant
       ? await homeworkNoticeLesson(db, job_id, target.enrollment_id, true)
       : undefined;
     const allowed =
@@ -138,13 +142,15 @@ export async function dispatchHomeworkEmail(send: SendHomeworkEmail) {
       target.recipient_matches &&
       target.recipient &&
       permitted(target.student_id, target.email) &&
-      (!target.detailed_notice_grant || lessonId);
+      (!target.detailed_notice_grant || lesson) &&
+      (!target.email_content?.homeworkLessonDate ||
+        target.email_content.homeworkLessonDate === lesson?.lessonDate?.toISOString());
     const content = allowed
       ? renderLearnerNotice(
           'homework',
           target.notice_language,
           target.notice_time_zone,
-          lessonId ? { kind: 'homework', lessonId } : undefined,
+          lesson ? { kind: 'homework', ...lesson } : undefined,
         )
       : null;
     const email =

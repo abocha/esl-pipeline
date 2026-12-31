@@ -281,7 +281,7 @@ export async function dispatchLearnerNotice(key?: string): Promise<boolean> {
       )
     ).rows[0];
     if (!n) return;
-    const lessonId = n.job_id
+    const lesson = n.job_id
       ? await homeworkNoticeLesson(db, n.job_id, n.enrollment_id, !!n.detailed_notice_grant)
       : undefined;
     const allowed =
@@ -290,7 +290,9 @@ export async function dispatchLearnerNotice(key?: string): Promise<boolean> {
       n.recipient &&
       portalTokenHash(n.recipient) === n.recipient_hash &&
       (n.channel === 'telegram' || !!key) &&
-      (!n.job_id || !!lessonId);
+      (!n.job_id || !!lesson) &&
+      (!n.email_content?.homeworkLessonDate ||
+        n.email_content.homeworkLessonDate === lesson?.lessonDate?.toISOString());
     const details: NoticeDetails | undefined = n.detailed_notice_grant
       ? n.starts_at
         ? {
@@ -306,8 +308,8 @@ export async function dispatchLearnerNotice(key?: string): Promise<boolean> {
               currency: n.currency,
               balance: n.payment_balance,
             }
-          : lessonId
-            ? { kind: 'homework', lessonId }
+          : lesson
+            ? { kind: 'homework', ...lesson }
             : undefined
       : undefined;
     const content = allowed
