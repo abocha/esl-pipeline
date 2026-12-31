@@ -100,12 +100,13 @@ For `release:patch`, `release:minor`, or `release:major`, it then:
 3. Update root `package.json` version + prepend `CHANGELOG.md` entry.
 4. Create bot commit `chore(release): vX.Y.Z`.
 5. Create and push tag `vX.Y.Z`.
-6. Build and publish production `batch-backend`, `batch-frontend`, and `telegram-ops-bot` images to
-   GHCR for `linux/amd64`, tagged with both the 40-character release-commit SHA and `vX.Y.Z`.
+6. Publish production `batch-backend`, `batch-frontend`, and `telegram-ops-bot` images to private
+   Singapore ECR for `linux/amd64`. Verify that the 40-character release-commit SHA and `vX.Y.Z`
+   tags resolve to the same digest for each image.
 
 The backend image embeds the root package version on every release. The publication workflow runs
 `GET /meta/version` in the SHA-tagged image and checks that `repoVersion` matches the release tag
-without its leading `v`. The frontend and bot can reuse unchanged images from the previous release.
+without its leading `v`. Unchanged frontend and bot images retain the previous release's ECR digest.
 
 The release workflow publishes images but does not deploy them. Production deployment remains a
 separate operator action using the immutable release SHA.
@@ -115,7 +116,7 @@ release SHA and three SHA-tagged image references. Use that published SHA for de
 workflow event's PR head SHA. Deployment resolves the requested images through its existing preflight.
 
 Git history rewrites change descendant commit identities and tag targets without changing existing
-GHCR SHA tags. ESL-44's v21.0.0 mismatch came from the later ABO-50 rewrite: publication used
+image tags. ESL-44's v21.0.0 mismatch came from the later ABO-50 rewrite: publication used
 `f9f94cba5cde5db72e0c30b4c535376e0ca57ef4`, subsequently rewritten to
 `b094054b490b8d8a2d803e06bba656aa70d834cf` with the same tree. Tree equality does not make the
 rewritten SHA a published image identity. Preserve original publication evidence; historical

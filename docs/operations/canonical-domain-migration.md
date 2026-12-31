@@ -39,7 +39,7 @@ cd /opt/esl-pipeline
 The checkout's restricted `.env`, root-owned `/var/lib/esl-pipeline/deploy` state, Docker daemon,
 and backup paths require these privileges. Keep their existing ownership and permissions; do not
 grant `ubuntu` ownership or Docker-group membership to work around access failures. Confirm Docker,
-Node, GHCR pull credentials and, when the deploy plan requires database work, the existing AWS
+Node, the production ECR pull profile and, when the deploy plan requires database work, the existing AWS
 backup credentials are available in this root context. A sudo login shell does not inherit
 `ubuntu`'s exports or credentials: set the non-secret deployment variables below **after** entering
 it and use the host's existing root credential setup. Stop if that setup is unavailable; do not

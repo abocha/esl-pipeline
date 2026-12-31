@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import process from 'node:process';
 
-const shaTagPattern = /^[^:\s]+:[0-9a-f]{40}$/;
+const imagePattern =
+  /^(\d{12}\.dkr\.ecr\.ap-southeast-1\.amazonaws\.com)\/esl-pipeline\/([a-z-]+):([0-9a-f]{40})$/u;
 
 function isTruthy(value) {
   return /^(1|true|yes|on)$/i.test(value ?? '');
@@ -21,15 +22,22 @@ if (opsBotProfileEnabled()) {
 }
 
 const errors = [];
+let bundle;
 for (const name of required) {
-  const value = process.env[name]?.trim();
+  const value = process.env[name];
   if (!value) {
     errors.push(`${name} is required`);
     continue;
   }
-  if (!shaTagPattern.test(value)) {
-    errors.push(`${name} must be an image reference tagged with a full 40-character Git SHA`);
+  const match = imagePattern.exec(value);
+  const repo = name.slice(0, -'_IMAGE'.length).toLowerCase().replaceAll('_', '-');
+  if (!match || match[2] !== repo) {
+    errors.push(`${name} must reference esl-pipeline/${repo} in Singapore ECR with a full Git SHA`);
+    continue;
   }
+  const release = `${match[1]}:${match[3]}`;
+  bundle ??= release;
+  if (release !== bundle) errors.push(`${name} must use the same ECR registry and release SHA`);
 }
 
 if (errors.length > 0) {

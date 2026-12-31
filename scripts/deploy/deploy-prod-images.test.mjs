@@ -4,13 +4,6 @@ import test from 'node:test';
 
 const deployScript = readFileSync(new URL('./deploy-prod-images.sh', import.meta.url), 'utf8');
 
-test('production deploy resolves remote digests and locally aliases unchanged images', () => {
-  assert.match(deployScript, /remote_image_digest\(\)/);
-  assert.match(deployScript, /docker buildx imagetools inspect/);
-  assert.match(deployScript, /docker image tag "\$current_image" "\$requested_image"/);
-  assert.match(deployScript, /prepare_image\(\)/);
-});
-
 test('production deploy persists Caddy configuration state and uses the pure planner', () => {
   assert.match(deployScript, /deploy-prod-images-plan\.sh/);
   assert.match(deployScript, /CADDY_CONFIG_DIGEST/);

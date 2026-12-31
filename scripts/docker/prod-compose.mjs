@@ -3,13 +3,14 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
+
 import { assertProductionEnv, assertRuntimeSecrets } from '../deploy/production-paths.mjs';
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const composeFile = path.join(rootDir, 'docker-compose.prod.yml');
 const projectName = 'esl-pipeline-prod';
 const placeholderSha = '0000000000000000000000000000000000000000';
-const placeholderPrefix = 'ghcr.io/abocha/esl-pipeline';
+const placeholderPrefix = '000000000000.dkr.ecr.ap-southeast-1.amazonaws.com/esl-pipeline';
 
 const args = process.argv.slice(2);
 const placeholderIndex = args.indexOf('--placeholder-images');

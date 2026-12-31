@@ -9,11 +9,9 @@ COMPOSE_FILE="${COMPOSE_FILE:-${APP_DIR}/docker-compose.prod.yml}"
 PROJECT_NAME="${PROJECT_NAME:-esl-pipeline-prod}"
 export ESL_PRODUCTION_ENV_FILE="${ESL_PRODUCTION_ENV_FILE:-/etc/esl-pipeline/production.env}"
 DEPLOY_STATE_DIR="${DEPLOY_STATE_DIR:-/var/lib/esl-pipeline/deploy}"
-IMAGE_PREFIX_OVERRIDE="${ESL_IMAGE_PREFIX:-}"
-ESL_IMAGE_PREFIX="${IMAGE_PREFIX_OVERRIDE:-ghcr.io/abocha/esl-pipeline}"
+ESL_IMAGE_PREFIX="${ESL_IMAGE_PREFIX:-}"
 ESL_ECR_REGISTRY="${ESL_ECR_REGISTRY:-}"
 ECR_CREDENTIALS_FILE="${ESL_ECR_CREDENTIALS_FILE:-/etc/esl-pipeline/ecr-credentials}"
-ECR_BUNDLE_READY=false
 DEPLOY_MIN_FREE_MB="${DEPLOY_MIN_FREE_MB:-2048}"
 DEPLOY_INCLUDE_EDGE="${DEPLOY_INCLUDE_EDGE:-true}"
 DEPLOY_INCLUDE_OPS_BOT="${DEPLOY_INCLUDE_OPS_BOT:-false}"
@@ -47,7 +45,7 @@ Usage:
 Environment:
   COMPOSE_FILE            Defaults to $APP_DIR/docker-compose.prod.yml.
   DEPLOY_STATE_DIR        Defaults to /var/lib/esl-pipeline/deploy.
-  ESL_IMAGE_PREFIX        Explicit registry prefix, bypasses automatic ECR selection.
+  ESL_IMAGE_PREFIX        Reserved for the isolated esl-recovery rehearsal.
   ESL_ECR_REGISTRY        Optional override of /etc/esl-pipeline/ecr-registry (Singapore).
   ESL_ECR_CREDENTIALS_FILE  Defaults to /etc/esl-pipeline/ecr-credentials (profile esl-ecr).
   DEPLOY_MIN_FREE_MB      Defaults to 2048.
@@ -55,10 +53,10 @@ Environment:
   DEPLOY_INCLUDE_OPS_BOT  Defaults to false. Also enabled by COMPOSE_PROFILES=ops-bot.
 
 The script deploys a complete CI-published release bundle tagged with the supplied Git SHA.
-Unchanged image digests are aliased locally; database and restart work follows the computed plan.
+Unchanged image digests avoid unnecessary database and restart work.
 Application rollback and database restore are separate operations.
 --plan resolves images and reads schema state, but does not back up, migrate, or stop/recreate services.
-It may pull/alias images, run disposable validation containers, and write pending state and logs.
+It may pull images, run disposable validation containers, and write pending state and logs.
 --verbose prints captured command output after each step. Detailed logs are retained under DEPLOY_STATE_DIR.
 USAGE
 }
@@ -249,7 +247,7 @@ EOF
     cat >&2 <<EOF
 
 Application rollback instructions:
-  docker compose -p ${PROJECT_NAME} -f "${COMPOSE_FILE}" --env-file "${ESL_PRODUCTION_ENV_FILE}" --env-file "${PREVIOUS_ENV}" up -d --no-build
+  docker compose -p ${PROJECT_NAME} -f "${COMPOSE_FILE}" --env-file "${ESL_PRODUCTION_ENV_FILE}" --env-file "${PREVIOUS_ENV}" up -d --no-build --pull never
 
 Rollback warning:
   This only rolls application images back. It does not restore PostgreSQL.
@@ -339,88 +337,42 @@ image_ref() {
   printf '%s/%s:%s' "$ESL_IMAGE_PREFIX" "$name" "$SHA"
 }
 
-image_digest() {
-  local image="$1"
-  local digest
-  digest="$(docker image inspect --format '{{index .RepoDigests 0}}' "$image" 2>/dev/null || true)"
-  if [[ -z "$digest" || "$digest" == "<no value>" ]]; then
-    digest="$(docker image inspect --format '{{.Id}}' "$image")"
-  fi
-  printf '%s' "$digest"
-}
-
-remote_image_digest() {
-  local image="$1"
-  local descriptor digest repository
-  descriptor="$(docker buildx imagetools inspect "$image" --format '{{json .Manifest}}' 2>/dev/null || true)"
-  if [[ "$descriptor" =~ \"digest\"[[:space:]]*:[[:space:]]*\"(sha256:[0-9a-f]+)\" ]]; then
-    digest="${BASH_REMATCH[1]}"
-  else
-    return 1
-  fi
-  repository="${image%:*}"
-  printf '%s@%s' "$repository" "$digest"
-}
-
-# Try the entire enabled bundle before choosing ECR. Temporary Docker auth lives
-# in this subshell; GHCR auth and an in-progress deployment are never modified.
-try_ecr_bundle() (
+# Keep ECR credentials out of the host Docker configuration and later backup steps.
+pull_bundle() (
   umask 077
-  if [[ ! -r "$ECR_CREDENTIALS_FILE" ]] || ! command -v aws >/dev/null; then
-    exit 1
-  fi
-  local auth repo
-  auth="$(mktemp -d)" || exit 1
-  trap 'rm -f -- "$auth/config.json"; rmdir -- "$auth"' EXIT
-  export DOCKER_CONFIG="$auth"
-  export AWS_SHARED_CREDENTIALS_FILE="$ECR_CREDENTIALS_FILE"
-  if ! timeout 15s aws --profile esl-ecr ecr get-login-password --region ap-southeast-1 \
-      | timeout 15s docker login --username AWS --password-stdin "$ESL_ECR_REGISTRY" >/dev/null 2>&1; then
-    exit 1
+  local auth repo image
+  if [[ "$ESL_IMAGE_PREFIX" != localhost:15000/esl ]]; then
+    require_command aws
+    [[ -r "$ECR_CREDENTIALS_FILE" ]] || die "ECR pull credentials unavailable: $ECR_CREDENTIALS_FILE"
+    auth="$(mktemp -d)"
+    trap 'rm -f -- "$auth/config.json"; rmdir -- "$auth"' EXIT
+    export DOCKER_CONFIG="$auth"
+    export AWS_SHARED_CREDENTIALS_FILE="$ECR_CREDENTIALS_FILE"
+    if ! timeout 15s aws --profile esl-ecr ecr get-login-password --region ap-southeast-1 \
+        | timeout 15s docker login --username AWS --password-stdin "$ESL_ECR_REGISTRY" >/dev/null 2>&1; then
+      die "ECR authentication failed for $ESL_ECR_REGISTRY"
+    fi
   fi
   for repo in batch-backend batch-frontend telegram-ops-bot; do
-    if [[ "$repo" == telegram-ops-bot && -z "${1:-}" ]] && ! ops_bot_enabled; then
+    if [[ "$repo" == telegram-ops-bot && -z "$1" ]] && ! ops_bot_enabled; then
       continue
     fi
-    timeout 60s docker pull --quiet "${ESL_ECR_REGISTRY}/esl-pipeline/$repo:$SHA" || exit 1
+    image="$(image_ref "$repo")"
+    echo "Pulling $image"
+    timeout 60s docker pull --quiet "$image"
   done
 )
 
-PREPARED_IMAGE_DIGEST=""
-prepare_image() {
-  local requested_image="$1"
-  local current_image="$2"
-  local current_digest="$3"
-  local requested_digest image_name="${requested_image%:*}"
-  image_name="${image_name##*/}"
-
-  if [[ "$ECR_BUNDLE_READY" == true ]]; then
-    # The immutable SHA ref was fetched and verified by Docker during selection.
-    requested_digest="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$requested_image" \
-      | grep -F "${requested_image%:*}@sha256:" | head -n1)"
-    [[ "$requested_digest" =~ @sha256:[0-9a-f]{64}$ ]] || die "ECR image digest not found: $requested_image"
-    PREPARED_IMAGE_DIGEST="$requested_digest"
-    return 0
-  fi
-  requested_digest="$(remote_image_digest "$requested_image" || true)"
-  if [[ -n "$requested_digest" \
-    && "$requested_digest" == "$current_digest" \
-    && -n "$current_image" ]] \
-    && docker image inspect "$current_image" >/dev/null 2>&1; then
-    if [[ "$current_image" != "$requested_image" ]]; then
-      run_step "Reuse unchanged ${image_name} image (${SHORT_SHA})" docker image tag "$current_image" "$requested_image"
-    else
-      info "OK    ${image_name} image already available (${SHORT_SHA})"
+image_digest() {
+  local image="$1" digests digest
+  digests="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image")" || return 1
+  while IFS= read -r digest; do
+    if [[ "$digest" == "${image%:*}@"* && "$digest" =~ @sha256:[0-9a-f]{64}$ ]]; then
+      printf '%s' "$digest"
+      return 0
     fi
-    PREPARED_IMAGE_DIGEST="$requested_digest"
-    return 0
-  fi
-
-  if [[ -z "$requested_digest" ]]; then
-    info "Registry digest lookup unavailable for ${image_name}; verifying through Docker pull"
-  fi
-  run_step "Pull ${image_name} image (${SHORT_SHA})" docker pull "$requested_image"
-  PREPARED_IMAGE_DIGEST="${requested_digest:-$(image_digest "$requested_image")}"
+  done <<< "$digests"
+  die "Image digest not found: $image"
 }
 
 state_value() {
@@ -550,7 +502,7 @@ read_schema_compatibility_plan() {
   docker run --rm -i --network none --read-only --entrypoint node "$backend_image" \
     --input-type=module - inventory /app/migrations <"$helper" >"$requested_inventory"
   if [[ -n "$current_backend_image" ]]; then
-    docker run --rm -i --network none --read-only --entrypoint node "$current_backend_image" \
+    docker run --pull=never --rm -i --network none --read-only --entrypoint node "$current_backend_image" \
       --input-type=module - inventory /app/migrations <"$helper" >"$previous_inventory"
     previous_arg="$previous_inventory"
   fi
@@ -872,48 +824,41 @@ main() {
   check_disk_free "Docker data filesystem" "$docker_root"
 
   local backend_image frontend_image bot_image backend_digest frontend_digest bot_digest caddy_digest application_digest
-  local current_backend_image current_frontend_image current_bot_image
+  local current_backend_image
   local current_backend_digest current_frontend_digest current_bot_digest current_caddy_digest current_application_digest
-  if [[ -z "$IMAGE_PREFIX_OVERRIDE" && -z "$ESL_ECR_REGISTRY" && -e /etc/esl-pipeline/ecr-registry ]]; then
-    [[ -O /etc/esl-pipeline/ecr-registry && ! -L /etc/esl-pipeline/ecr-registry ]] \
-      || die "unsafe ECR registry configuration file"
-    ESL_ECR_REGISTRY="$(cat /etc/esl-pipeline/ecr-registry)"
-  fi
-  if [[ -z "$IMAGE_PREFIX_OVERRIDE" && -n "$ESL_ECR_REGISTRY" ]]; then
-    [[ "$ESL_ECR_REGISTRY" =~ ^[0-9]{12}\.dkr\.ecr\.ap-southeast-1\.amazonaws\.com$ ]] \
-      || die "ESL_ECR_REGISTRY must be an ECR registry in ap-southeast-1"
-    phase "Registry selection"
-    if try_ecr_bundle "$live_bot"; then
-      ESL_IMAGE_PREFIX="${ESL_ECR_REGISTRY}/esl-pipeline"
-      ECR_BUNDLE_READY=true
-      info "Using the verified ECR bundle for ${SHORT_SHA}"
-    else
-      warn "ECR authentication or image pull failed; using the complete GHCR bundle for ${SHORT_SHA}"
+  phase "Release images"
+  if [[ -n "$ESL_IMAGE_PREFIX" ]]; then
+    [[ "$PROJECT_NAME" == esl-recovery && "$ESL_IMAGE_PREFIX" == localhost:15000/esl ]] \
+      || die "ESL_IMAGE_PREFIX is reserved for the isolated esl-recovery rehearsal"
+  else
+    if [[ -z "$ESL_ECR_REGISTRY" && -e /etc/esl-pipeline/ecr-registry ]]; then
+      [[ -O /etc/esl-pipeline/ecr-registry && ! -L /etc/esl-pipeline/ecr-registry ]] \
+        || die "unsafe ECR registry configuration file"
+      ESL_ECR_REGISTRY="$(cat /etc/esl-pipeline/ecr-registry)"
     fi
+    [[ "$ESL_ECR_REGISTRY" =~ ^[0-9]{12}\.dkr\.ecr\.ap-southeast-1\.amazonaws\.com$ ]] \
+      || die "Set ESL_ECR_REGISTRY or /etc/esl-pipeline/ecr-registry to an ECR registry in ap-southeast-1"
+    ESL_IMAGE_PREFIX="${ESL_ECR_REGISTRY}/esl-pipeline"
   fi
+  # Ambient Compose overrides must not supersede the pulled bundle in pending state.
+  unset BATCH_BACKEND_IMAGE BATCH_FRONTEND_IMAGE TELEGRAM_OPS_BOT_IMAGE
+  run_step "Pull release bundle from ${ESL_IMAGE_PREFIX} (${SHORT_SHA})" pull_bundle "$live_bot"
   backend_image="$(image_ref batch-backend)"
   frontend_image="$(image_ref batch-frontend)"
   bot_image="$(image_ref telegram-ops-bot)"
 
   current_backend_image="$(state_value BATCH_BACKEND_IMAGE)"
-  current_frontend_image="$(state_value BATCH_FRONTEND_IMAGE)"
-  current_bot_image="$(state_value TELEGRAM_OPS_BOT_IMAGE)"
   current_backend_digest="$(state_value BATCH_BACKEND_DIGEST)"
   current_frontend_digest="$(state_value BATCH_FRONTEND_DIGEST)"
   current_bot_digest="$(state_value TELEGRAM_OPS_BOT_DIGEST)"
   current_caddy_digest="$(state_value CADDY_CONFIG_DIGEST)"
   current_application_digest="$(state_value APPLICATION_CONFIG_DIGEST)"
 
-  phase "Release images"
-  prepare_image "$backend_image" "$current_backend_image" "$current_backend_digest"
-  backend_digest="$PREPARED_IMAGE_DIGEST"
-  prepare_image "$frontend_image" "$current_frontend_image" "$current_frontend_digest"
-  frontend_digest="$PREPARED_IMAGE_DIGEST"
-  if ops_bot_enabled; then
-    prepare_image "$bot_image" "$current_bot_image" "$current_bot_digest"
-    bot_digest="$PREPARED_IMAGE_DIGEST"
-  else
-    bot_digest=""
+  backend_digest="$(image_digest "$backend_image")"
+  frontend_digest="$(image_digest "$frontend_image")"
+  bot_digest=""
+  if [[ -n "$live_bot" ]] || ops_bot_enabled; then
+    bot_digest="$(image_digest "$bot_image")"
   fi
 
   caddy_digest="$(caddy_config_digest)"
@@ -952,8 +897,6 @@ main() {
     # Enable recovery of a bot that will be stopped, without widening ordinary deploys.
     DEPLOY_INCLUDE_OPS_BOT=true
     include_bot=true
-    prepare_image "$bot_image" "$current_bot_image" "$current_bot_digest"
-    bot_digest="$PREPARED_IMAGE_DIGEST"
     write_pending_env "$backend_image" "$frontend_image" "$bot_image" "$backend_digest" "$frontend_digest" "$bot_digest" "$caddy_digest" "$application_digest"
     build_deployment_plan \
       "$current_backend_digest" "$current_frontend_digest" "$current_bot_digest" "$current_caddy_digest" \

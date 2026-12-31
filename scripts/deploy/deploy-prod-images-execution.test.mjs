@@ -17,7 +17,8 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 const sha = 'b'.repeat(40);
-const previousImage = `ghcr.io/abocha/esl-pipeline/batch-backend:${'a'.repeat(40)}`;
+const registry = '123456789012.dkr.ecr.ap-southeast-1.amazonaws.com';
+const previousImage = `${registry}/esl-pipeline/batch-backend:${'a'.repeat(40)}`;
 const old = { id: '0059_old', checksum: 'a'.repeat(64) };
 const boundary = { id: '0060_boundary', checksum: 'b'.repeat(64) };
 
@@ -90,7 +91,7 @@ if (scenario.healthFail || (scenario.healthRetry && attempts === 1)) {
     );
     writeFileSync(
       join(directory, 'state/current-images.env'),
-      `BATCH_BACKEND_IMAGE=${previousImage}\nBATCH_BACKEND_DIGEST=${scenario.aliasOnly ? `ghcr.io/abocha/esl-pipeline/batch-backend@sha256:${'b'.repeat(64)}` : 'old'}\nBATCH_FRONTEND_IMAGE=frontend-old\nBATCH_FRONTEND_DIGEST=${scenario.aliasOnly ? `ghcr.io/abocha/esl-pipeline/batch-frontend@sha256:${'b'.repeat(64)}` : 'old'}\nTELEGRAM_OPS_BOT_IMAGE=bot-old\nTELEGRAM_OPS_BOT_DIGEST=ghcr.io/abocha/esl-pipeline/telegram-ops-bot@sha256:${'b'.repeat(64)}\nCADDY_CONFIG_DIGEST=${scenario.caddyEnvChanged ? 'previous-edge-config' : caddyDigest}\nAPPLICATION_CONFIG_DIGEST=${scenario.applicationEnvChanged ? 'previous-application-config' : applicationDigest}\n`,
+      `BATCH_BACKEND_IMAGE=${previousImage}\nBATCH_BACKEND_DIGEST=${scenario.aliasOnly ? `${registry}/esl-pipeline/batch-backend@sha256:${'b'.repeat(64)}` : 'old'}\nBATCH_FRONTEND_IMAGE=frontend-old\nBATCH_FRONTEND_DIGEST=${scenario.aliasOnly ? `${registry}/esl-pipeline/batch-frontend@sha256:${'b'.repeat(64)}` : 'old'}\nTELEGRAM_OPS_BOT_IMAGE=bot-old\nTELEGRAM_OPS_BOT_DIGEST=${registry}/esl-pipeline/telegram-ops-bot@sha256:${'b'.repeat(64)}\nCADDY_CONFIG_DIGEST=${scenario.caddyEnvChanged ? 'previous-edge-config' : caddyDigest}\nAPPLICATION_CONFIG_DIGEST=${scenario.applicationEnvChanged ? 'previous-application-config' : applicationDigest}\n`,
     );
     writeFileSync(join(directory, 'scenario.json'), JSON.stringify({ ...scenario, previousImage }));
     writeFileSync(
@@ -167,8 +168,9 @@ echo schema > "\${prefix}_schema.sql"
           ...process.env,
           PATH: `${directory}/bin:${process.env.PATH}`,
           DEPLOY_TEST_DIR: directory,
-          ESL_IMAGE_PREFIX: '',
-          ESL_ECR_REGISTRY: scenario.ecr ? '123456789012.dkr.ecr.ap-southeast-1.amazonaws.com' : '',
+          PROJECT_NAME: 'esl-pipeline-prod',
+          ESL_IMAGE_PREFIX: scenario.prefix ?? '',
+          ESL_ECR_REGISTRY: scenario.registry ?? registry,
           ESL_ECR_CREDENTIALS_FILE: join(directory, 'ecr-credentials'),
           DEPLOY_STATE_DIR: join(directory, 'state'),
           ESL_PRODUCTION_ENV_FILE: join(directory, '.env'),
@@ -239,7 +241,7 @@ test('compatible migration follows backup, migrate, recreate, verify without sto
   assert.ok(index(result, (e) => e[0] === 'backup-verify') < index(result, migration));
   assert.ok(index(result, migration) < index(result, recreate));
   assert.match(result.output, /Application rollback instructions:/);
-  assert.match(result.output, /previous-images.env/);
+  assert.match(result.output, /previous-images\.env" up -d --no-build --pull never/);
 });
 
 test('compatible deployment preserves an omitted live bot profile', () => {
@@ -250,11 +252,24 @@ test('compatible deployment preserves an omitted live bot profile', () => {
     -1,
   );
   assert.equal(result.events.find(recreate).includes('telegram-ops-bot'), false);
+  assert.doesNotMatch(result.state, /TELEGRAM_OPS_BOT_/);
+  assert.ok(
+    result.events.some(
+      (e) => e[0] === 'pull' && e.at(-1) === `${registry}/esl-pipeline/telegram-ops-bot:${sha}`,
+    ),
+  );
 });
 
 test('alias-only deploy performs compatibility and existing verification without backup or restart', () => {
   const result = deploy({ aliasOnly: true });
   assert.equal(result.status, 0, result.output);
+  assert.deepEqual(
+    result.events.filter((e) => e[0] === 'pull').map((e) => e.at(-1)),
+    ['batch-backend', 'batch-frontend'].map((repo) => `${registry}/esl-pipeline/${repo}:${sha}`),
+  );
+  assert.ok(
+    result.state.includes(`BATCH_BACKEND_IMAGE=${registry}/esl-pipeline/batch-backend:${sha}`),
+  );
   assert.match(
     result.output,
     /Pending migrations: none[\s\S]*Incompatible schema boundaries: none[\s\S]*Previous runtime is schema-compatible/,
@@ -517,7 +532,7 @@ test('concise output retains warnings and diagnostics, while verbose output expo
 test('failed step preserves exit code, shows diagnostics and phase, and never reports completion', () => {
   const result = deploy({ plan: true, pullFail: true });
   assert.equal(result.status, 17, result.output);
-  assert.match(result.output, /FAILED\s+Release images \/ Pull batch-backend image/);
+  assert.match(result.output, /FAILED\s+Release images \/ Pull release bundle/);
   assert.match(result.output, /fixture registry unavailable/);
   assert.match(
     result.output,
@@ -547,22 +562,22 @@ test('health checks hide recoverable failures and bound each request; exhaustion
   }
 });
 
-test('registry-only ECR cutover uses the complete tested bundle without runtime changes', () => {
-  const result = deploy({ ecr: true, aliasOnly: true });
-  assert.equal(result.status, 0, result.output);
-  assert.match(result.state, /BATCH_BACKEND_IMAGE=123456789012\.dkr\.ecr\./u);
-  assert.equal(result.events.filter((e) => e[0] === 'pull').length, 2);
-  assert.ok(result.events.filter((e) => e[0] === 'pull').every((e) => e.at(-1).includes('.ecr.')));
-  assert.equal(result.events.some(migration), false);
-  assert.equal(result.events.some(recreate), false);
-});
-
-test('partial ECR download falls back to one complete GHCR bundle before deploy', () => {
-  const result = deploy({ ecr: true, ecrPullFail: true, aliasOnly: true });
-  assert.equal(result.status, 0, result.output);
-  assert.match(result.output, /using the complete GHCR bundle/u);
-  assert.match(result.state, /BATCH_BACKEND_IMAGE=ghcr\.io\//u);
-  assert.match(result.state, /BATCH_FRONTEND_IMAGE=ghcr\.io\//u);
-  assert.equal(result.events.some(migration), false);
-  assert.equal(result.events.some(recreate), false);
+test('invalid registry, failed ECR authentication or partial bundle leave state and services untouched', () => {
+  for (const [scenario, error, pulls] of [
+    [{ registry: 'registry.invalid' }, /Set ESL_ECR_REGISTRY/, 0],
+    [{ prefix: 'localhost:15000/esl' }, /reserved for the isolated/, 0],
+    [{ ecrLoginFail: true }, /ECR authentication failed/, 0],
+    [{ ecrPullFail: true, bot: true }, /fixture registry unavailable/, 2],
+  ]) {
+    const result = deploy(scenario);
+    assert.notEqual(result.status, 0, result.output);
+    assert.match(result.output, error);
+    assert.equal(result.events.filter((event) => event[0] === 'pull').length, pulls);
+    assert.equal(
+      result.events.some((event) => ['stop', 'backup', 'compose', 'run'].includes(event[0])),
+      false,
+    );
+    assert.equal(result.record, undefined);
+    assert.ok(result.state.startsWith(`BATCH_BACKEND_IMAGE=${previousImage}\n`));
+  }
 });

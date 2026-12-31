@@ -13,11 +13,11 @@ const release = readFileSync(
 
 function jobBlock(workflow, job) {
   const lines = workflow.split('\n');
-  const start = lines.findIndex((line) => line === `  ${job}:`);
+  const start = lines.indexOf(`  ${job}:`);
   assert.ok(start >= 0, `missing job ${job}`);
   let end = lines.length;
   for (let index = start + 1; index < lines.length; index += 1) {
-    if (/^  [a-zA-Z0-9_-]+:\s*$/u.test(lines[index])) {
+    if (/^ {2}[a-zA-Z0-9_-]+:\s*$/u.test(lines[index])) {
       end = index;
       break;
     }
@@ -37,7 +37,7 @@ function assertChangedFileCollection(workflowBlock) {
 }
 
 test('release label guard validates release:none against complete PR file records', () => {
-  assert.match(guard, /^  pull-requests: read$/mu);
+  assert.match(guard, /^ {2}pull-requests: read$/mu);
   const job = jobBlock(guard, 'validate-release-label');
   assertChangedFileCollection(job);
   assert.match(job, /--changed-files "\$\{RELEASE_CHANGED_FILES\}"/u);
@@ -72,19 +72,26 @@ test('production images remain coupled to a successful release job', () => {
 test('production images use pinned Docker actions and preserve a complete release bundle', () => {
   const images = jobBlock(release, 'publish-images');
   assert.match(images, /docker\/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c/u);
-  assert.match(images, /docker\/login-action@af1e73f918a031802d376d3c8bbc3fe56130a9b0/u);
+  assert.match(images, /environment: ecr-release/u);
+  assert.match(images, /id-token: write/u);
+  assert.doesNotMatch(release, /ghcr|packages: write/iu);
   assert.match(images, /docker\/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a/u);
   for (const target of ['batch-backend', 'batch-frontend', 'telegram-ops-bot']) {
     assert.match(images, new RegExp(`scope=${target}`, 'u'));
   }
-  assert.match(images, /docker buildx imagetools create/u);
-  assert.match(images, /docker buildx imagetools create\s+\\\s+--prefer-index=false/u);
+  assert.match(images, /complete-ecr-bundle\.mjs publish/u);
+  for (const step of ['backend', 'frontend', 'bot']) {
+    assert.ok(images.includes(`steps.${step}.outputs.digest`));
+  }
   assert.match(images, /PREVIOUS_TAG/u);
 });
 
 test('every release publishes a fresh backend and verifies its commit-addressed version', () => {
   const images = jobBlock(release, 'publish-images');
-  assert.match(images, /- name: Build and publish backend\n\s+uses: docker\/build-push-action@/u);
+  assert.match(
+    images,
+    /- name: Build and publish backend\n\s+id: backend\n\s+uses: docker\/build-push-action@/u,
+  );
   assert.doesNotMatch(images, /reuse_image batch-backend|BUILD_BACKEND/u);
   assert.match(
     images,
