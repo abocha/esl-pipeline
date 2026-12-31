@@ -63,7 +63,8 @@ export interface DraftVersionCursor {
  */
 const heldByRunSql = `g.status = 'succeeded' AND g.draft_id = d.id
   AND g.prompt_package_id = d.prompt_package_id AND d.format = 'assignment_v1'
-  AND d.working_version = CASE WHEN g.delivery = 'attached' THEN COALESCE(g.base_draft_version, 0) + 1 ELSE 1 END
+  AND d.working_version = CASE WHEN g.delivery = 'attached' AND g.base_draft_id = d.id
+    THEN g.base_draft_version + 1 ELSE 1 END
   AND NOT EXISTS (SELECT 1 FROM assignment_draft_versions kept WHERE kept.homework_generation_id = g.id)`;
 
 /**
@@ -106,7 +107,8 @@ const comparedSql = (history: string) => `
     p.lesson_id IS NOT DISTINCT FROM a.lesson_id AS same_lesson,
     confirmed.is_current AS source_confirmed,
     CASE
-      WHEN (p.student_id = a.student_id AND r.student_id = a.student_id
+      WHEN (p.assignment_session_id = a.id
+        AND p.student_id = a.student_id AND r.student_id = a.student_id
         AND p.recording_id = a.recording_id AND p.transcript_id = a.transcript_id
         AND ${assignmentPackageSourceSql}) IS NOT TRUE THEN 'different'
       WHEN p.transcript_content_hash = t.content_hash THEN 'same'
@@ -115,7 +117,7 @@ const comparedSql = (history: string) => `
     END AS source
   FROM history h
   JOIN assignment_sessions a ON a.id = $1 AND a.user_id = $2
-  JOIN prompt_packages p ON p.id = h.prompt_package_id AND p.assignment_session_id = a.id
+  JOIN prompt_packages p ON p.id = h.prompt_package_id
   JOIN recordings r ON r.id = p.recording_id
   JOIN workspace_memberships wm ON wm.workspace_id = r.workspace_id AND wm.user_id = a.user_id
   JOIN transcripts t ON t.id = p.transcript_id

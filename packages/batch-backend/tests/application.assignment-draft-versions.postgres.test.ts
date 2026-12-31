@@ -20,6 +20,7 @@ import { deliverGeneratedDraft } from '../src/application/deliver-generated-draf
 import { getDraft } from '../src/application/get-draft.js';
 import { stitchPromptEnvelope } from '../src/application/prompt-assembly.js';
 import { updateDraft } from '../src/application/update-draft.js';
+import { keepWorkingVersion } from '../src/domain/assignment-draft-versions.js';
 import {
   confirmAssignmentSessionStepPersistence,
   getAssignmentGenerationRecovery,
@@ -545,6 +546,27 @@ it('offers from before versions were stored only what it can prove', async () =>
   await forgetVersions(a.id);
   await a.edit('Edited');
   expect((await a.list()).map(({ available }) => available)).toEqual([false, false, false]);
+
+  // An edit is not taken for the answer of a run that was to replace another draft.
+  const other = await createAssignment();
+  const answered = await other.generate('Saved by its page');
+  await forgetVersions(other.id);
+  await ageRun(answered);
+  await sql('UPDATE homework_generations SET base_draft_version=1 WHERE id=$1', [answered]);
+  await other.edit('Edited afterwards');
+  expect(await other.list()).toMatchObject([{ id: answered, available: false, current: false }]);
+
+  // An old package without its assignment proves no lesson, but its kept draft is still named.
+  await sql(
+    `UPDATE prompt_packages SET assignment_session_id=NULL
+     WHERE id=(SELECT prompt_package_id FROM assignment_sessions WHERE id=$1)`,
+    [other.id],
+  );
+  const shown = (await other.working())!;
+  await withPgClient((client) => keepWorkingVersion(client, other.id, shown.id));
+  expect(await other.list()).toMatchObject([
+    { origin: 'saved', source: 'different', canPreview: false, action: null },
+  ]);
 });
 
 it('reaches every version page by page', async () => {
