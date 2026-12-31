@@ -1,40 +1,21 @@
 import { dispatchHomeworkEmail, type SendHomeworkEmail } from '../domain/homework-email.js';
+import { sendNoticeEmail } from '../infrastructure/learner-notice-email.js';
 import { logger } from '../infrastructure/logger.js';
 import { botAvailable } from '../infrastructure/student-telegram.js';
-import { dispatchBookingNotice } from './portal-notices.js';
+import { dispatchLearnerNotice, enabledNotices, planLessonReminders } from './portal-notices.js';
 
 export function resendHomeworkEmail(apiKey: string, request = fetch): SendHomeworkEmail {
-  return async (jobId, email) => {
-    const response = await request('https://api.resend.com/emails', {
-      method: 'POST',
-      redirect: 'error',
-      signal: AbortSignal.timeout(10000),
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-        'Idempotency-Key': `homework-published/${jobId}`,
-      },
-      body: JSON.stringify({
-        from: 'notifications@eslpipeline.com',
-        to: [email],
-        subject: 'Домашнее задание опубликовано',
-        text: 'Откройте задание в личном кабинете: https://learner.eslpipeline.com/portal',
-      }),
-    });
-    await response.body?.cancel();
-    if (response.ok) return 'accepted';
-    return response.status >= 500 || [408, 409, 429].includes(response.status) ? 'retry' : 'failed';
-  };
+  return (jobId, email, content) =>
+    sendNoticeEmail(apiKey, 'homework-published/' + jobId, email, content, request);
 }
 
 export function startHomeworkEmailDispatcher() {
-  if (process.env.STUDENT_PORTAL_ENABLED !== 'true') return;
-  const homework = process.env.STUDENT_HOMEWORK_EMAIL_ENABLED === 'true';
-  const schedule = process.env.STUDENT_BOOKING_NOTICES_ENABLED === 'true';
-  if (!homework && !schedule) return;
+  const kinds = enabledNotices();
+  if (!kinds.length) return;
+  const homework = kinds.includes('homework');
   const key = process.env.RESEND_API_KEY?.trim();
   if (!key && !botAvailable()) {
-    logger.warn('Homework email delivery paused because Resend is not configured');
+    logger.warn('Learner notices paused because neither Resend nor the learner bot is configured');
     return;
   }
   const send: SendHomeworkEmail = key ? resendHomeworkEmail(key) : async () => 'failed';
@@ -48,13 +29,17 @@ export function startHomeworkEmailDispatcher() {
           queue: 'homework',
         });
       });
-    if (schedule)
-      await dispatchBookingNotice(key).catch(() => {
-        logger.warn('Learner notification check failed', {
-          event: 'learner_notification_worker_failed',
-          queue: 'booking',
-        });
+    try {
+      await planLessonReminders();
+      // A group of reminders can fall due together. Leave the rest to the next check.
+      for (let sent = 0; sent < 20 && !closed; sent++)
+        if (!(await dispatchLearnerNotice(key))) break;
+    } catch {
+      logger.warn('Learner notification check failed', {
+        event: 'learner_notification_worker_failed',
+        queue: 'learner',
       });
+    }
     if (!closed)
       timer = setTimeout(() => {
         running = tick();

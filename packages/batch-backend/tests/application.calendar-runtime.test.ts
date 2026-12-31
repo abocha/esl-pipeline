@@ -34,7 +34,7 @@ import {
 import { defaultRules } from '../src/application/portal-availability.js';
 import { bookingView, submitBooking } from '../src/application/portal-booking.js';
 import { readPortalPolicy, savePortalPolicy } from '../src/application/portal-booking-settings.js';
-import { dispatchBookingNotice } from '../src/application/portal-notices.js';
+import { dispatchLearnerNotice } from '../src/application/portal-notices.js';
 import { dismissLearnerRequest, readLearnerRequests } from '../src/application/portal-requests.js';
 import { getStudentActivity } from '../src/application/student-activity.js';
 import {
@@ -235,6 +235,21 @@ async function project(
   });
 }
 
+const notices = async () =>
+  (
+    await q(
+      `SELECT n.kind FROM learner_notices n JOIN student_portal_enrollments e ON e.id=n.enrollment_id
+       WHERE e.workspace_id=$1 ORDER BY n.created_at,n.kind`,
+      [workspace],
+    )
+  ).rows.map((row) => row.kind as string);
+const settleNotices = () =>
+  q(
+    `UPDATE learner_notices n SET due_at=now() FROM student_portal_enrollments e
+     WHERE n.enrollment_id=e.id AND n.status='pending' AND e.workspace_id=$1`,
+    [workspace],
+  );
+
 describePg('Calendar durable runtime with PostgreSQL and a controlled provider', () => {
   beforeEach(async () => {
     process.env.GOOGLE_CALENDAR_ENABLED = 'true';
@@ -250,9 +265,8 @@ describePg('Calendar durable runtime with PostgreSQL and a controlled provider',
   afterEach(async () => {
     // The dispatcher is global, so no pending synthetic notice may leak into the next case.
     await q(
-      `UPDATE portal_booking_notices n SET status='suppressed'
-       FROM portal_booking_requests r JOIN calendar_operations o ON o.id=r.operation_id
-       WHERE n.request_id=r.id AND n.status='pending' AND o.workspace_id=$1`,
+      `UPDATE learner_notices n SET status='suppressed' FROM student_portal_enrollments e
+       WHERE n.enrollment_id=e.id AND n.status='pending' AND e.workspace_id=$1`,
       [workspace],
     );
     await q(
@@ -262,6 +276,257 @@ describePg('Calendar durable runtime with PostgreSQL and a controlled provider',
   });
   afterAll(async () => {
     await closePgPool();
+  });
+
+  describe('learner schedule notices', () => {
+    const email = 'enrolled@example.test';
+    const optIn = (delivery = 'auto') =>
+      q(
+        `INSERT INTO student_portal_enrollments
+           (student_id,workspace_id,email,verified_email,code_verified_at,schedule_notifications,notice_delivery)
+         VALUES($1,$2,$3,$3,now(),true,$4)`,
+        [student, workspace, student + email, delivery],
+      );
+    const at = (id: string, day: string, extra: Partial<GoogleCalendarEvent> = {}) =>
+      occurrence(id, {
+        originalStartTime: { dateTime: day + 'T04:00:00Z' },
+        start: { dateTime: day + 'T04:00:00Z', timeZone: 'Asia/Bangkok' },
+        end: { dateTime: day + 'T05:00:00Z', timeZone: 'Asia/Bangkok' },
+        ...extra,
+      });
+    const oneOff = (day: string, extra: Partial<GoogleCalendarEvent> = {}) =>
+      at('master', day, { recurringEventId: undefined, originalStartTime: undefined, ...extra });
+    beforeEach(() => {
+      vi.stubEnv('STUDENT_PORTAL_ENABLED', 'true');
+      vi.stubEnv('STUDENT_BOOKING_NOTICES_ENABLED', 'true');
+      // Notices about a teacher's own changes do not need learner booking.
+      vi.stubEnv('STUDENT_BOOKING_ENABLED', 'false');
+    });
+    afterEach(() => {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    });
+
+    it('announces a new weekly series once and stays quiet for extension and identity swaps', async () => {
+      await optIn();
+      const f = providerFixture(),
+        binding = await bindingFixture();
+      f.events.set('master', confirmed({ id: 'master', recurrence: ['RRULE:FREQ=WEEKLY'] }));
+      const weeks = [at('w1', '2030-01-07'), at('w2', '2030-01-14'), at('w3', '2030-01-21')];
+      const refresh = async (items: GoogleCalendarEvent[]) => {
+        // The fixture lives in 2030, beyond the real projection window.
+        await q(
+          "UPDATE calendar_schedule_bindings SET projected_until='2030-01-23T00:00:00Z' WHERE id=$1 AND projected_until IS NOT NULL",
+          [binding.id],
+        );
+        f.instances.mockResolvedValue({ items });
+        for (const item of items) f.events.set(item.id, item);
+        await processCalendarRefresh(
+          await operationFixture('refresh', { bindingId: binding.id }),
+          f.provider,
+        );
+      };
+      await refresh(weeks);
+      expect(await notices()).toEqual(['schedule']);
+
+      // The next day adds a lesson at the far end of an already announced series.
+      await refresh([...weeks, at('w4', '2030-01-28')]);
+      expect(await notices()).toEqual(['schedule']);
+
+      // Google can replace an occurrence without changing what the learner sees.
+      f.events.set('w2', { id: 'w2', status: 'cancelled' });
+      const swapped = at('w2-new', '2030-01-14', {
+        originalStartTime: { dateTime: '2030-01-14T03:00:00Z' },
+      });
+      await refresh([weeks[0]!, swapped, weeks[2]!, at('w4', '2030-01-28')]);
+      expect(await notices()).toEqual(['schedule']);
+
+      // One occurrence dragged in Google is one move.
+      await refresh([
+        weeks[0]!,
+        swapped,
+        at('w3', '2030-01-22', {
+          originalStartTime: weeks[2]!.originalStartTime,
+          etag: 'v2',
+          updated: '2029-01-02T00:00:00Z',
+        }),
+        at('w4', '2030-01-28'),
+      ]);
+      expect(await notices()).toEqual(['schedule', 'moved']);
+
+      // Several changes at once join the general message that is still waiting to go out.
+      await refresh([swapped, at('w5', '2030-01-10'), at('w6', '2030-01-11')]);
+      expect(await notices()).toEqual(['schedule', 'moved']);
+    });
+
+    it('reports moves from the last time the learner was told', async () => {
+      vi.stubEnv('STUDENT_DETAILED_NOTICES_ENABLED', 'true');
+      await optIn();
+      await q(
+        'UPDATE student_portal_enrollments SET detailed_notice_grant=gen_random_uuid() WHERE student_id=$1',
+        [student],
+      );
+      const f = providerFixture(),
+        binding = await bindingFixture('one_off');
+      let version = 0;
+      const show = async (day: string) => {
+        version += 1;
+        f.events.set(
+          'master',
+          oneOff(day, { etag: 'v' + version, updated: `2029-01-0${version}T00:00:00Z` }),
+        );
+        await processCalendarRefresh(
+          await operationFixture('refresh', { bindingId: binding.id }),
+          f.provider,
+        );
+      };
+      const mail = vi.fn<typeof fetch>().mockImplementation(async () => new Response('{}'));
+      vi.stubGlobal('fetch', mail);
+      const message = (index: number) =>
+        JSON.parse(String(mail.mock.calls[index]![1]?.body)) as { subject: string; text: string };
+      const deliver = async () => {
+        await settleNotices();
+        while (await dispatchLearnerNotice('fake'));
+      };
+
+      // The booking is dropped while the lesson is away, so coming back is not silent.
+      await show('2030-01-07');
+      await show('2030-01-08');
+      await q("UPDATE learner_notices SET due_at=now() WHERE kind='booked' AND status='pending'");
+      while (await dispatchLearnerNotice('fake'));
+      await show('2030-01-07');
+      await deliver();
+      expect(mail).toHaveBeenCalledTimes(1);
+      expect(message(0).text).not.toContain('января');
+
+      await show('2030-01-09');
+      await show('2030-01-10');
+      await deliver();
+      expect(mail).toHaveBeenCalledTimes(2);
+      expect(message(1).text).toMatch(/Было: .*7 января/);
+      expect(message(1).text).toContain('10 января');
+      expect(message(1).text).not.toContain('9 января');
+
+      // There and back before anything went out.
+      await show('2030-01-11');
+      await show('2030-01-10');
+      await deliver();
+      expect(mail).toHaveBeenCalledTimes(2);
+
+      // An attempted notice is left alone, and the next move starts from it.
+      mail.mockResolvedValueOnce(new Response(null, { status: 503 }));
+      await show('2030-01-14');
+      await deliver();
+      await show('2030-01-15');
+      expect(
+        (
+          await q(
+            "SELECT status FROM learner_notices WHERE first_attempt_at IS NOT NULL AND status='pending'",
+          )
+        ).rowCount,
+      ).toBe(1);
+      await deliver();
+      expect(mail).toHaveBeenCalledTimes(4);
+      expect(message(3).text).toMatch(/Было: .*14 января/);
+    });
+
+    it('sends only the last time of a lesson moved twice and tells about a teacher cancellation', async () => {
+      await optIn();
+      const f = providerFixture(),
+        binding = await bindingFixture('one_off');
+      const show = async (event: GoogleCalendarEvent) => {
+        f.events.set('master', event);
+        await processCalendarRefresh(
+          await operationFixture('refresh', { bindingId: binding.id }),
+          f.provider,
+        );
+      };
+      const mail = vi.fn<typeof fetch>().mockImplementation(async () => new Response('{}'));
+      vi.stubGlobal('fetch', mail);
+      const subjects = () =>
+        mail.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).subject);
+      const deliver = async () => {
+        await settleNotices();
+        while (await dispatchLearnerNotice('fake'));
+      };
+      await show(oneOff('2030-01-07'));
+      await show(oneOff('2030-01-08', { etag: 'v2', updated: '2029-01-02T00:00:00Z' }));
+      await show(oneOff('2030-01-09', { etag: 'v3', updated: '2029-01-03T00:00:00Z' }));
+      // A title edit is not a schedule change.
+      await show(
+        oneOff('2030-01-09', { etag: 'v4', summary: 'Edited', updated: '2029-01-04T00:00:00Z' }),
+      );
+      expect(await notices()).toEqual(['booked', 'moved', 'moved']);
+      expect(await dispatchLearnerNotice('fake')).toBe(false);
+      await deliver();
+      expect(subjects()).toEqual(['Урок перенесён']);
+
+      const lesson = (
+        await q('SELECT id,starts_at FROM student_lessons WHERE student_id=$1', [student])
+      ).rows[0];
+      await requestCalendarLessonCancellation(
+        workspace,
+        student,
+        lesson.id,
+        owner,
+        lesson.starts_at.toISOString(),
+      );
+      await q(
+        "UPDATE calendar_operations SET state='succeeded' WHERE workspace_id=$1 AND kind='refresh'",
+        [workspace],
+      );
+      await dispatchCalendarWork(f.provider, 1);
+      await deliver();
+      expect(subjects()).toEqual(['Урок перенесён', 'Урок отменён']);
+      // Verify notice content, not transport metadata or incidental CSS hex digits.
+      const { subject, text, html } = JSON.parse(String(mail.mock.calls[1]![1]?.body));
+      expect([subject, text, html].join('\n')).not.toMatch(/\b2030\b|Edited/);
+    });
+
+    it('leaves changes to Google only for the exact invited learner who kept one place', async () => {
+      const binding = await bindingFixture('one_off');
+      const f = providerFixture();
+      const show = async (day: string, version: number, guest?: string, unread = false) => {
+        f.events.set(
+          'master',
+          oneOff(day, {
+            etag: 'v' + version,
+            updated: `2029-01-0${version}T00:00:00Z`,
+            ...(guest && { attendees: [{ email: guest }] }),
+            ...(unread && { attendeesOmitted: true }),
+          }),
+        );
+        await processCalendarRefresh(
+          await operationFixture('refresh', { bindingId: binding.id }),
+          f.provider,
+        );
+      };
+      await optIn();
+      await show('2030-01-07', 1, 'parent@example.test');
+      expect(await notices()).toEqual(['booked']);
+      await show('2030-01-08', 2, (student + email).toUpperCase());
+      expect(await notices()).toEqual(['booked']);
+      // The invitation is remembered when Google reports a bare deletion.
+      f.events.set('master', { id: 'master', status: 'cancelled' });
+      await processCalendarRefresh(
+        await operationFixture('refresh', { bindingId: binding.id }),
+        f.provider,
+      );
+      expect(await notices()).toEqual(['booked']);
+      await q("UPDATE student_portal_enrollments SET notice_delivery='both' WHERE student_id=$1", [
+        student,
+      ]);
+      await show('2030-01-09', 3, student + email);
+      expect(await notices()).toEqual(['booked', 'booked']);
+      // An earlier invitation says nothing once Google withholds the guest list.
+      await q("UPDATE student_portal_enrollments SET notice_delivery='auto' WHERE student_id=$1", [
+        student,
+      ]);
+      await show('2030-01-10', 4, student + email);
+      expect(await notices()).toEqual(['booked', 'booked']);
+      await show('2030-01-11', 5, undefined, true);
+      expect(await notices()).toEqual(['booked', 'booked', 'moved']);
+    });
   });
 
   for (const scenario of ['cancelled', 'past', 'resized', 'impossible-date']) {
@@ -337,10 +602,7 @@ describePg('Calendar durable runtime with PostgreSQL and a controlled provider',
         workspace,
       ]);
       expect(bindings.rowCount).toBe(0);
-      const notices = await q('SELECT request_id FROM portal_booking_notices WHERE request_id=$1', [
-        request.id,
-      ]);
-      expect(notices.rowCount).toBe(0);
+      expect(await notices()).toEqual([]);
       if (scenario !== 'impossible-date') return;
 
       // The same recovery confirms once the provider reports real boundaries.
@@ -357,10 +619,7 @@ describePg('Calendar durable runtime with PostgreSQL and a controlled provider',
       await dispatchCalendarWork(provider, 1);
       expect(f.insert).toHaveBeenCalledTimes(1);
       expect((await submitBooking(token, action, provider)).state).toBe('succeeded');
-      const queued = await q('SELECT request_id FROM portal_booking_notices WHERE request_id=$1', [
-        request.id,
-      ]);
-      expect(queued.rowCount).toBe(1);
+      expect(await notices()).toEqual(['booked']);
     });
   }
 
@@ -458,27 +717,20 @@ describePg('Calendar durable runtime with PostgreSQL and a controlled provider',
     await dispatchCalendarWork(provider, 4);
     expect(move).toHaveBeenCalledTimes(1);
     expect((await bookingView(token, undefined, provider)).lessons[0]?.startsAt).toBe(to);
-    expect(
-      (
-        await q(
-          'SELECT n.request_id FROM portal_booking_notices n JOIN portal_booking_requests r ON r.id=n.request_id JOIN calendar_operations o ON o.id=r.operation_id WHERE o.workspace_id=$1',
-          [workspace],
-        )
-      ).rowCount,
-    ).toBe(2);
+    expect(await notices()).toEqual(['booked', 'moved']);
+    await settleNotices();
     const mail = vi.fn<typeof fetch>().mockImplementation(async () => new Response('{}'));
     vi.stubGlobal('fetch', mail);
     onTestFinished(() => {
       vi.unstubAllGlobals();
     });
 
-    await Promise.all([dispatchBookingNotice('fake'), dispatchBookingNotice('fake')]);
-    await dispatchBookingNotice('fake');
-    expect(mail).toHaveBeenCalledTimes(2);
-    expect(
-      new Set(mail.mock.calls.map(([, init]) => new Headers(init?.headers).get('Idempotency-Key')))
-        .size,
-    ).toBe(2);
+    await Promise.all([dispatchLearnerNotice('fake'), dispatchLearnerNotice('fake')]);
+    await dispatchLearnerNotice('fake');
+    // The first time was left before its notice went out, so only the current one is sent.
+    expect(mail.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).subject)).toEqual([
+      'Урок перенесён',
+    ]);
     await q('UPDATE portal_booking_rules SET rules=$1 WHERE workspace_id=$2', [
       { ...rules, cancel: 168 },
       workspace,
@@ -842,14 +1094,7 @@ describePg('Calendar durable runtime with PostgreSQL and a controlled provider',
     expect(
       (await q('SELECT id FROM student_lessons WHERE workspace_id=$1', [workspace])).rowCount,
     ).toBe(1);
-    expect(
-      (
-        await q(
-          'SELECT n.request_id FROM portal_booking_notices n JOIN portal_booking_requests r ON r.id=n.request_id JOIN calendar_operations o ON o.id=r.operation_id WHERE o.workspace_id=$1',
-          [workspace],
-        )
-      ).rowCount,
-    ).toBe(1);
+    expect(await notices()).toEqual(['booked']);
 
     // Owner retry and adopt of unwritten op A must fail closed with slot_unavailable (no cap bypass).
     await expect(retryCalendarOperation(workspace, owner, opAId)).rejects.toMatchObject({
@@ -1538,13 +1783,7 @@ describePg('Calendar durable runtime with PostgreSQL and a controlled provider',
     expect((await opFor(learnerOp2Id)).state).toBe('succeeded');
     expect((await opFor(confirmedSetup.operations[0]!.id)).state).toBe('succeeded');
     expect((await opFor(confirmedSetup.operations[1]!.id)).state).toBe('succeeded');
-    expect(
-      (
-        await q('SELECT request_id FROM portal_booking_notices WHERE request_id=ANY($1::uuid[])', [
-          [learnerReq.id, learnerReq2.id],
-        ])
-      ).rowCount,
-    ).toBe(2);
+    expect((await notices()).filter((kind) => kind === 'booked')).toHaveLength(2);
     expect(
       (
         await q(

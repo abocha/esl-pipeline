@@ -83,7 +83,7 @@ export function registerTelegram(portal: FastifyInstance, provider: Provider, pa
       const e = await getEnrollment(db, token);
       if (!e) return false;
       await db.query(
-        `UPDATE student_portal_enrollments SET telegram_messages=false,telegram_chat_id=NULL,
+        `UPDATE student_portal_enrollments SET telegram_messages=false,telegram_chat_id=NULL,notice_delivery='auto',
        telegram_subject=CASE WHEN $2 THEN telegram_subject END WHERE id=$1`,
         [e.id, body.data.messagesOnly],
       );

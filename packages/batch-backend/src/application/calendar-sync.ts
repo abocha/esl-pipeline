@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 
 import type { CalendarIssueDto } from '@esl-pipeline/contracts';
@@ -16,6 +16,7 @@ import type {
   GoogleCalendarEvent,
 } from '../infrastructure/google-calendar-client.js';
 import { GoogleCalendarError } from '../infrastructure/google-calendar-client.js';
+import { withScheduleNotice } from './portal-notices.js';
 
 const projectionWindowMs = 120 * 86_400_000;
 
@@ -42,6 +43,14 @@ export interface LessonBinding {
   provider_status: string;
   source_version: string | null;
   attention_code: string | null;
+  guest_hashes?: string[] | null;
+}
+/** Who Google can write to about this event. Null when Google left guests out of the reply. */
+function guestHashes(event: GoogleCalendarEvent): string[] | null {
+  if (event.attendeesOmitted) return null;
+  return (event.attendees ?? []).flatMap(({ email }) =>
+    email ? [createHash('sha256').update(email.trim().toLowerCase()).digest('hex')] : [],
+  );
 }
 export function calendarEventTiming(
   event: GoogleCalendarEvent,
@@ -167,8 +176,15 @@ export async function projectCalendarObservation(
     event.etag &&
     link.source_version === event.etag &&
     link.attention_code !== 'provider_event_missing'
-  )
+  ) {
+    // Lessons projected before guests were recorded learn them on the next routine refresh.
+    if (link.guest_hashes === null && event.status !== 'cancelled')
+      await client.query('UPDATE calendar_lesson_bindings SET guest_hashes=$2 WHERE lesson_id=$1', [
+        link.lesson_id,
+        guestHashes(event),
+      ]);
     return;
+  }
   if (event.status === 'cancelled') {
     if (link) await cancelCalendarLesson(client, binding, link, event, now);
     return;
@@ -230,8 +246,8 @@ export async function projectCalendarObservation(
       ],
     );
     await client.query(
-      `INSERT INTO calendar_lesson_bindings(lesson_id,schedule_binding_id,connection_id,provider_event_id,recurring_event_id,original_start_time,source_version,provider_updated_at,provider_status,event_url,attention_code)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+      `INSERT INTO calendar_lesson_bindings(lesson_id,schedule_binding_id,connection_id,provider_event_id,recurring_event_id,original_start_time,source_version,provider_updated_at,provider_status,event_url,attention_code,guest_hashes)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
       [
         lessonId,
         binding.id,
@@ -244,6 +260,7 @@ export async function projectCalendarObservation(
         event.status ?? 'confirmed',
         safeCalendarEventUrl(event.htmlLink),
         declined ? 'invitation_declined' : null,
+        guestHashes(event),
       ],
     );
     return;
@@ -304,7 +321,7 @@ export async function projectCalendarObservation(
     `UPDATE calendar_lesson_bindings SET provider_event_id=$2,source_version=$3,provider_updated_at=$4,
        provider_status=$5,canceled_by_calendar=false,event_url=$6,
        reviewed_attention=CASE WHEN attention_code=$7 AND attention_details IS NULL THEN reviewed_attention ELSE NULL END,
-       attention_code=$7,attention_details=NULL WHERE lesson_id=$1`,
+       attention_code=$7,attention_details=NULL,guest_hashes=$8 WHERE lesson_id=$1`,
     [
       link.lesson_id,
       event.id,
@@ -313,6 +330,7 @@ export async function projectCalendarObservation(
       event.status ?? 'confirmed',
       safeCalendarEventUrl(event.htmlLink),
       declined ? 'invitation_declined' : null,
+      guestHashes(event),
     ],
   );
 }
@@ -497,8 +515,11 @@ async function processCalendarBookingCheck(
         event.etag ?? null,
       ],
     );
-    if (rows[0])
-      await projectCalendarObservation(client, rows[0], event, now, current.calendar_timezone);
+    const binding = rows[0];
+    if (binding)
+      await withScheduleNotice(client, studentId, () =>
+        projectCalendarObservation(client, binding, event, now, current.calendar_timezone),
+      );
   });
 }
 
@@ -626,16 +647,20 @@ export async function processCalendarSync(
           );
           continue;
         }
+        const projectOne = () =>
+          withScheduleNotice(client, binding.student_id, () =>
+            projectCalendarObservation(
+              client,
+              binding,
+              event,
+              new Date(),
+              page.timeZone ?? current.calendar_timezone,
+            ),
+          );
         // Tombstones may no longer be readable through events.get. Apply their authoritative
         // evidence in the same commit as the page checkpoint, then retain refresh work.
         if (event.status === 'cancelled') {
-          await projectCalendarObservation(
-            client,
-            binding,
-            event,
-            new Date(),
-            page.timeZone ?? current.calendar_timezone,
-          );
+          await projectOne();
           if (event.id === binding.provider_event_id) {
             await client.query(
               "UPDATE calendar_schedule_bindings SET next_projection_at='infinity',source_version=$2 WHERE id=$1",
@@ -644,13 +669,7 @@ export async function processCalendarSync(
             continue;
           }
         } else if (event.id !== binding.provider_event_id || binding.kind === 'one_off')
-          await projectCalendarObservation(
-            client,
-            binding,
-            event,
-            new Date(),
-            page.timeZone ?? current.calendar_timezone,
-          );
+          await projectOne();
         await enqueueCalendarRefresh(client, current, id);
       }
       const marker = event.extendedProperties?.private?.eslAssociation;
@@ -784,14 +803,18 @@ export async function processCalendarRefresh(
           [binding.id],
         )
       ).rows;
-      for (const link of links)
-        await cancelCalendarLesson(client, binding, link, master, new Date());
+      await withScheduleNotice(client, binding.student_id, async () => {
+        for (const link of links)
+          await cancelCalendarLesson(client, binding, link, master, new Date());
+      });
     });
     return;
   }
   if (binding.kind === 'one_off') {
     await fencedProjection(op, async (client) => {
-      await projectCalendarObservation(client, binding, master);
+      await withScheduleNotice(client, binding.student_id, () =>
+        projectCalendarObservation(client, binding, master),
+      );
       await client.query(
         "UPDATE calendar_schedule_bindings SET attention_code=NULL WHERE id=$1 AND attention_code='provider_event_missing'",
         [binding.id],
@@ -936,28 +959,7 @@ async function projectCalendarSeriesFamily(
       throw new GoogleCalendarError('provider_unavailable', true);
     collections.push({ binding: item, master, events, missing, timezone });
   }
-  await fencedProjection(op, async (client, current) => {
-    if (current.sync_page_token) throw new GoogleCalendarError('provider_unavailable', true);
-    const latestFamily = (
-      await client.query<{ id: string }>(
-        `SELECT id FROM calendar_schedule_bindings WHERE connection_id=$1 AND kind='series'
-       AND (id=$2 OR ($3::uuid IS NOT NULL AND setup_operation_id=$3 AND student_id=$4)) ORDER BY id`,
-        [binding.connection_id, binding.id, binding.setup_operation_id, binding.student_id],
-      )
-    ).rows;
-    if (
-      latestFamily.map((item) => item.id).join(':') !==
-      snapshot.family.map((item) => item.id).join(':')
-    )
-      throw new GoogleCalendarError('provider_unavailable', true);
-    // Keep authoritative deletion evidence even when protected history pauses this batch.
-    // Later refreshes must not depend on an unfinished operation retaining its feed payload.
-    for (const collection of collections)
-      if (collection.master.status === 'cancelled')
-        await client.query(
-          "UPDATE calendar_schedule_bindings SET next_projection_at='infinity',source_version=$2 WHERE id=$1",
-          [collection.binding.id, collection.master.etag ?? null],
-        );
+  const publishFamily = async (client: PoolClient, current: CalendarConnection) => {
     const lost = snapshot.known.filter((link) => {
       // An earlier exact cancellation is part of lesson history, even when a sibling or
       // a new series occurrence is visible. Hidden replacement rows remain eligible to restore.
@@ -1055,6 +1057,39 @@ async function projectCalendarSeriesFamily(
         ],
       );
     }
+  };
+  await fencedProjection(op, async (client, current) => {
+    if (current.sync_page_token) throw new GoogleCalendarError('provider_unavailable', true);
+    const latestFamily = (
+      await client.query<{ id: string }>(
+        `SELECT id FROM calendar_schedule_bindings WHERE connection_id=$1 AND kind='series'
+       AND (id=$2 OR ($3::uuid IS NOT NULL AND setup_operation_id=$3 AND student_id=$4)) ORDER BY id`,
+        [binding.connection_id, binding.id, binding.setup_operation_id, binding.student_id],
+      )
+    ).rows;
+    if (
+      latestFamily.map((item) => item.id).join(':') !==
+      snapshot.family.map((item) => item.id).join(':')
+    )
+      throw new GoogleCalendarError('provider_unavailable', true);
+    // Keep authoritative deletion evidence even when protected history pauses this batch.
+    // Later refreshes must not depend on an unfinished operation retaining its feed payload.
+    for (const collection of collections)
+      if (collection.master.status === 'cancelled')
+        await client.query(
+          "UPDATE calendar_schedule_bindings SET next_projection_at='infinity',source_version=$2 WHERE id=$1",
+          [collection.binding.id, collection.master.etag ?? null],
+        );
+    // Extending an already projected series is routine. A new series is announced once.
+    const projected = snapshot.family.flatMap((item) =>
+      item.projected_until ? [item.projected_until.getTime()] : [],
+    );
+    await withScheduleNotice(
+      client,
+      binding.student_id,
+      () => publishFamily(client, current),
+      projected.length ? new Date(Math.max(...projected)) : null,
+    );
   });
 }
 
@@ -1088,12 +1123,12 @@ async function canReplaceCalendarProjection(
   ).rows[0];
   return Boolean(
     row &&
-    !row.protected &&
-    !row.consumes_credit &&
-    !row.credit_event_id &&
-    !row.completed_by &&
-    new Date(row.starts_at) >= now &&
-    (row.status === 'scheduled' || (row.status === 'canceled' && link.canceled_by_calendar)) &&
-    (!row.schedule_hidden_at || row.schedule_hidden_reason === 'calendar_projection_replaced'),
+      !row.protected &&
+      !row.consumes_credit &&
+      !row.credit_event_id &&
+      !row.completed_by &&
+      new Date(row.starts_at) >= now &&
+      (row.status === 'scheduled' || (row.status === 'canceled' && link.canceled_by_calendar)) &&
+      (!row.schedule_hidden_at || row.schedule_hidden_reason === 'calendar_projection_replaced'),
   );
 }

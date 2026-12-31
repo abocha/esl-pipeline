@@ -289,12 +289,21 @@ pnpm --filter @esl-pipeline/batch-backend exec tsx --tsconfig tsconfig.json test
 
 Open [the local pilot](http://127.0.0.1:43139/portal) and select Google sign-in. Only the test
 server substitutes a local chooser for Google, serves synthetic worksheet examples and adapts the
-loopback logout origin. No credentials or email delivery are required. Use separate browser profiles
+loopback origin of sign-out and Settings. No credentials are required and outside requests are
+blocked, so no notice is delivered. Anna also has a synthetic bot connection for the notice settings. Use separate browser profiles
 or sign out between learners. Anna has seven credits and Boris has two. Boris is archived.
 [Check access](http://127.0.0.1:43139/check) links to both lessons and revokes Boris for this pair.
 Check his session and a fresh login after revocation. Restart the harness and sign in again for a
 new pair. Stop it with Ctrl+C. For automated coverage, run the PostgreSQL project with
 `tests/transport.student-portal.postgres.test.ts` on a separate disposable test database.
+
+The same harness serves synthetic [Russian moved-lesson](http://127.0.0.1:43139/notice-preview/ru/moved)
+and [English payment](http://127.0.0.1:43139/notice-preview/en/payment) email previews. Generate all
+HTML, plaintext and Telegram examples without a server or database using an absolute output path.
+
+```sh
+pnpm --filter @esl-pipeline/batch-backend exec tsx tests/support/learner-notice-preview.ts /absolute/path/to/notice-examples
+```
 
 ### Homework publication email (ESL-129, disabled by default)
 
@@ -319,10 +328,31 @@ retries with backoff (1–64 minutes). After 23 hours from first claim, unresolv
 expire to avoid replay outside [Resend's 24-hour window](https://resend.com/docs/dashboard/emails/idempotency-keys).
 A row that has waited 23 hours without a first attempt also expires, so a long pause does not
 release old notices. Until the first attempt, `due_at` holds the time the row was queued.
-Booking notices follow both limits and are also dropped once the lesson time in the notice has
-passed; their terminal status is `suppressed`.
+`PUT /student/account` accepts a nonempty subset of the notification choices. It merges them under
+the enrollment row lock and returns the current account. Omitted choices survive edits on other
+devices. Turning off lesson reminders also clears the extra one-hour reminder.
+
+Schedule, payment and reminder notices live in `learner_notices` (0100), one row per event and place,
+with the same two limits. They are rechecked against the current schedule, payment and learner choices
+before sending; a stale one ends as `suppressed`. When a learner chose both places, the homework bot
+message stays in this outbox and its email copy is a `learner_notices` row. See
+[learner notices](../../docs/operations/learner-pilot.md#learner-notices-0100) for the rules and rollout.
 An uncertain outcome can therefore leave a message undelivered. Terminal rows remain while
 the job and enrollment exist. `accepted` means provider acceptance only.
+
+ESL-184 stores notice language and time zone on the enrollment. The authenticated
+`/api/student/account/notice-content` GET/PUT endpoint updates only the fields supplied.
+`STUDENT_DETAILED_NOTICES_ENABLED` is off by default. When enabled, detailed delivery still
+requires a separate learner grant. If that grant is withdrawn or replaced, or the flag is turned
+off, before the first attempt, the plain notice goes out instead. An attempted delivery goes out
+unchanged or not at all. A lesson moved again before its move notice was attempted is reported once,
+from the last time the learner was told; moving straight back is silent. Email on
+either queue retains its rendered content while retrying and clears it on a terminal outcome.
+The payment balance is the committed ledger balance at first delivery preparation. Detailed
+homework notices use the confirmed publication's title and existing icon, link to the protected
+lesson page, and show its date when the lesson was completed.
+Apply migrations 0101 and 0102 before first enabling detailed notices, so learners see the
+disclosure that covers titles and icons when they opt in.
 
 To try locally, use the [validation prerequisites](#validation) and a fresh disposable
 `BATCH_BACKEND_TEST_PG` database ending in `_test`. The test supplies synthetic enrollments,

@@ -13,7 +13,7 @@
 
 The maintainer approved the [Privacy Policy](../../deploy/landing/privacy/index.html) and
 [Terms of Service](../../deploy/landing/terms/index.html) for the small free, invite-only alpha,
-originally dated 20 October 2026. Both deployment files now carry **29 December 2026** as their effective date.
+originally dated 20 October 2026. Terms remain dated **29 December 2026**; the updated Privacy Policy is dated **31 December 2026**.
 
 [ABO-58](https://linear.app/abocha/issue/ABO-58) remains the legal/product decision record.
 The bounded PR/CI execution record is [ESL-65](https://linear.app/abocha/issue/ESL-65).
@@ -23,6 +23,13 @@ On 29 December 2026 the maintainer approved the exact learner revisions in the l
 ## Publication checklist
 
 For any revision, compare disclosures against [the implementation evidence](#where-each-statement-comes-from), obtain exact wording approval and check matching effective dates, no draft markers or noindex, and hosted CI. Deploy only under separate authorization. Signed out, check the actual public pages and links from learner sign-in. Verify grant enforcement on the released version before the [separate pilot gates](learner-pilot.md#4-before-opening-access-beyond-the-pilot).
+
+## Approved learner notices (0100-0102)
+
+On 31 December 2026 the maintainer approved the exact revised Privacy Policy in the
+[deployment source](../../deploy/landing/privacy/index.html), to publish with the combined
+ESL-183/184 release. Detailed notices remain learner-opt-in; verify the served policy before
+activation and follow the learner pilot rollout gates. Approval is not deployment evidence.
 
 ## Public URLs and hosting
 
@@ -155,7 +162,7 @@ Hosted PR CI remains the required merge gate; local evidence does not establish 
 | Bot chat identifier; name deleted on confirmation          | [`student-telegram-pairing.ts`](../../packages/batch-backend/src/transport/student-telegram-pairing.ts)  |
 | Unconfirmed name and chat identifier deleted after expiry  | [`worker-runner.ts`](../../packages/batch-backend/src/transport/worker-runner.ts)                        |
 | Homework message, stored hash and status                   | [`homework-email.ts`](../../packages/batch-backend/src/domain/homework-email.ts)                         |
-| Booking message, stored hash and status                    | [`portal-notices.ts`](../../packages/batch-backend/src/application/portal-notices.ts)                    |
+| Schedule, payment and reminder messages; hash and status   | [`portal-notices.ts`](../../packages/batch-backend/src/application/portal-notices.ts)                    |
 | Booking event title, no invitation                         | [`portal-booking.ts`](../../packages/batch-backend/src/application/portal-booking.ts)                    |
 | Calendars read for free times                              | [`portal-availability.ts`](../../packages/batch-backend/src/application/portal-availability.ts)          |
 

@@ -76,9 +76,9 @@ notify once. An unchanged republication, revoked account, or unverified address 
 Resend acceptance is not proof of receipt.
 
 Notices do not survive a long pause. Nothing is queued while the portal or the matching notice
-switch is off. A notice queued earlier is dropped after 23 hours without an attempt, and a booking
-notice also once its lesson time has passed. Anything newer is still sent on resume. After a first
-attempt, email retries have their own 23-hour limit.
+switch is off. A notice queued earlier is dropped after 23 hours without an attempt, and a schedule
+notice also once its lesson time has passed or the schedule changed again. Anything newer is still
+sent on resume. After a first attempt, email retries have their own 23-hour limit.
 
 ## 3. Calendar and Telegram
 
@@ -124,11 +124,10 @@ attempt, email retries have their own 23-hour limit.
   nonce, subject and audience match. A verified learner links an identity before Telegram login.
   Connect direct messages separately using [Telegram notification pairing](#telegram-notification-pairing-0093).
   An OIDC subject is not a bot chat ID.
-- Booking notices are separately gated; they apply to successful portal bookings, moves and
-  cancellations. Homework uses the existing publication outbox. Each event uses at most one channel.
-  Bot sends are not idempotent: persist an attempt before sending and do not retry or fall back
-  after an uncertain response. No live bots, Calendar writes or deliveries are tested by CI.
-  Payment alerts, general reminders and legacy bot retirement are separate work.
+- [Learner notices](#learner-notices-0100) cover homework, schedule changes, recorded payments and
+  lesson reminders. Bot sends are not idempotent: persist an attempt before sending and do not retry
+  or fall back after an uncertain response. No live bots, Calendar writes or deliveries are tested
+  by CI. Retiring the external legacy bot is separate work.
 
 ## Telegram OAuth consent diagnosis (v25.16.0)
 
@@ -157,7 +156,7 @@ Each item needs its own evidence or approval. None is implied by a merge or a pa
    ```sql
    SELECT 'homework' AS queue, count(*), min(due_at) FROM homework_email_outbox WHERE status='pending'
    UNION ALL
-   SELECT 'booking', count(*), min(due_at) FROM portal_booking_notices WHERE status='pending';
+   SELECT kind, count(*), min(due_at) FROM learner_notices WHERE status='pending' GROUP BY kind;
    ```
 
 4. Find out which address Caddy sees as `remote_host` for the learner host. Sign-in allows 30
@@ -165,7 +164,8 @@ Each item needs its own evidence or approval. None is implied by a merge or a pa
    learners share one address, they share these limits. Resolve this before inviting a group.
    Telegram status checks have a separate limit of 240 a minute, about 12 learners waiting at once.
 5. Two test learners pair Telegram from the same network while a third signs in with Google.
-6. Homework delivery, then booking notices, are turned on one at a time, each after a test send.
+6. Homework delivery, schedule notices, payment notices and lesson reminders are turned on one at a
+   time, each after a test send.
 
 ## Stop / roll back
 
@@ -174,6 +174,47 @@ changing worker versions. Revoke the pilot enrollment, stop the learner listener
 the recorded learner DNS target if still healthy. Do not reverse additive migrations by hand,
 re-expose an old session or downgrade a worker across unreviewed booking intents. Keep teacher
 login, Calendar OAuth, existing published links and the operations bot independent.
+
+## Learner notices (0100)
+
+Each kind has its own server switch and its own learner choice in Settings. New choices start off,
+and the migration keeps the homework and schedule choices made before it. Nothing recorded before a
+learner opts in is announced.
+
+| Notice                              | Switch                             | When                                            |
+| ----------------------------------- | ---------------------------------- | ----------------------------------------------- |
+| Homework published                  | `STUDENT_HOMEWORK_EMAIL_ENABLED`   | On publication                                  |
+| Lesson added, moved or canceled     | `STUDENT_BOOKING_NOTICES_ENABLED`  | Two minutes after the lesson list shows it      |
+| Payment recorded                    | `STUDENT_PAYMENT_NOTICES_ENABLED`  | When the teacher records it; no amount included |
+| Lesson in a day, optionally an hour | `STUDENT_LESSON_REMINDERS_ENABLED` | 22–24 hours ahead; 45–60 minutes ahead          |
+
+- **Place.** One by default: the connected bot, otherwise the verified email. With the bot connected,
+  the learner can choose email, or both. The choice applies to every kind. With both, each place has
+  its own row, and an unknown bot result never causes an extra email. Disconnecting the bot or
+  revoking access clears the choice.
+- **Schedule changes** include changes made by the teacher in ESL or Google. A new or moved weekly
+  series is one notice, and several series saved together join it. Routine extension is not announced.
+- **Google invitations.** Google may write to an invited guest itself, and ESL neither controls nor
+  sees that. ESL skips its schedule notice only when the learner's own verified email is a guest of
+  every changed lesson. Another guest does not count, an unread guest list does not count, and a
+  learner who chose both places still gets the ESL notice. Someone who edits an event in Google can
+  choose not to notify guests; then that learner hears from neither.
+- **Reminders** are read from the current schedule when due, so a move leaves no old reminder. They
+  need a connected calendar synced within the last hour, no open series problem and no unread Google
+  change to that series. A worker that was down past the window skips them. A learner told about the lesson time in the last hours before the window gets no day-ahead
+  reminder.
+
+Roll out in this order:
+
+1. Turn off every notice switch and wait for pending rows to settle. Rows still pending in
+   `portal_booking_notices` are not carried over and are not sent.
+2. Stop old workers, apply 0100, then start the new API and workers. An old worker ignores the place
+   a learner chose and could send twice.
+3. Before enabling reminders for a learner, turn off that learner's reminders in the external legacy
+   bot. Otherwise the same lesson is announced twice.
+4. Publish the approved [privacy wording](google-oauth-legal-readiness.md#approved-learner-notices-0100-0102)
+   before enabling payment notices, reminders or two places.
+5. Turn on one switch at a time after a test send.
 
 ## Telegram notification pairing (0093)
 

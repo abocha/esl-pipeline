@@ -452,7 +452,7 @@ it('pairs notifications through a private bot Start and explicit confirmation in
     async () => {},
   );
   const request = (
-    method: 'GET' | 'POST',
+    method: 'GET' | 'POST' | 'PUT',
     path: string,
     session = token,
     payload?: object,
@@ -535,10 +535,68 @@ it('pairs notifications through a private bot Start and explicit confirmation in
     expect((await request('GET', 'account')).json()).toMatchObject({
       linked: true,
       messages: true,
+      payments: false,
+      reminders: false,
+      soonReminder: false,
+      delivery: 'auto',
     });
+    const choose = async (change: object, session = token) => {
+      const response = await request('PUT', 'account', session, change);
+      expect(response.statusCode).toBe(200);
+      return response.json();
+    };
+    expect((await request('PUT', 'account', token, {})).statusCode).toBe(400);
+    expect(
+      await choose({ payments: true, reminders: true, soonReminder: true, delivery: 'both' }),
+    ).toMatchObject({ payments: true, reminders: true, soonReminder: true, delivery: 'both' });
+    // A tab from before these choices existed leaves them alone.
+    expect(await choose({ homework: true, schedule: true })).toMatchObject({
+      payments: true,
+      soonReminder: true,
+      delivery: 'both',
+    });
+    // The phone loaded the old choices before the learner withdrew consent elsewhere.
+    expect((await request('GET', 'account', sameLearnerOtherSession)).json()).toMatchObject({
+      homework: true,
+      schedule: true,
+    });
+    await choose({ homework: false });
+    expect(await choose({ payments: false }, sameLearnerOtherSession)).toMatchObject({
+      homework: false,
+      schedule: true,
+      payments: false,
+      delivery: 'both',
+    });
+    await Promise.all([
+      choose({ schedule: false }),
+      choose({ payments: true }, sameLearnerOtherSession),
+      choose({ reminders: false }),
+    ]);
+    expect((await request('GET', 'account')).json()).toMatchObject({
+      homework: false,
+      schedule: false,
+      payments: true,
+      reminders: false,
+      soonReminder: false,
+      delivery: 'both',
+    });
+    expect(await choose({ reminders: true })).toMatchObject({ soonReminder: false });
     expect(
       (await request('POST', 'auth/telegram/remove', token, { messagesOnly: true })).statusCode,
     ).toBe(204);
+    expect((await request('GET', 'account')).json()).toMatchObject({
+      payments: true,
+      delivery: 'auto',
+    });
+    expect(
+      (
+        await request('PUT', 'account', token, {
+          homework: true,
+          schedule: false,
+          delivery: 'both',
+        })
+      ).statusCode,
+    ).toBe(409);
     const expires = await issue();
     await withPgClient((db) =>
       db.query(
@@ -688,7 +746,7 @@ it('dismisses only a refused request that never reached Google, once, and leaves
       await sql(
         `SELECT (SELECT jsonb_agg(l ORDER BY l.id) FROM student_lessons l WHERE student_id=$1) AS lessons,
            (SELECT jsonb_agg(c ORDER BY c.id) FROM student_credit_events c WHERE student_id=$1) AS credits,
-           (SELECT count(*) FROM portal_booking_notices) AS notices`,
+           (SELECT count(*) FROM learner_notices) AS notices`,
         [a.student],
       )
     ).rows[0];

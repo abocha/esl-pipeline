@@ -16,14 +16,17 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Link,
   ScrollRestoration,
+  useBlocker,
   useLoaderData,
   useLocation,
+  useNavigate,
   useNavigation,
   useParams,
   useRevalidator,
   useSearchParams,
 } from 'react-router-dom';
 
+import { LearnerNoticeContentSettings } from './LearnerNoticeContentSettings';
 import { PortalBooking } from './PortalBooking';
 import { StudentAccount, StudentSignIn } from './PortalControls';
 import { LessonMaterials, PortalMaterials } from './PortalMaterials';
@@ -129,7 +132,26 @@ const sectionIcons = {
   settings: Settings,
 };
 type Section = keyof typeof sectionIcons;
+type SaveState = 'saving' | 'failed' | 'saved';
 const secondarySections: Section[] = ['materials', 'payments', 'progress'];
+
+const afterSignIn = 'portal-after-login';
+/**
+ * The screens notifications link to, rebuilt from checked parts so that nothing else is ever
+ * followed after sign-in. The server still decides what a learner may see there.
+ */
+function linkedScreen(pathname: string, search: string) {
+  const tab = new URLSearchParams(search).get('tab');
+  const lesson = /^\/portal\/lessons\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.exec(
+    pathname,
+  );
+  if (lesson) return `/portal/lessons/${lesson[1]}${tab === 'homework' ? '?tab=homework' : ''}`;
+  return pathname === '/portal' &&
+    tab &&
+    ['schedule', 'payments', 'settings', 'homework'].includes(tab)
+    ? '/portal?tab=' + tab
+    : null;
+}
 
 // Keep bookmarks from the first pilot, including the homework-only view.
 function portalSection(tab: string | null): Section {
@@ -207,6 +229,24 @@ export function StudentPortal() {
   const { revalidate, state: validation } = useRevalidator();
   const [en, setEn] = useState(() => localStorage.getItem('portal-language') === 'en');
   const [logoutState, setLogoutState] = useState<'idle' | 'pending' | 'error'>('idle');
+  const [noticeSave, setNoticeSave] = useState<SaveState>('saved');
+  const [contentSave, setContentSave] = useState<SaveState>('saved');
+  const [interrupted, setInterrupted] = useState(false);
+  const saving = noticeSave === 'saving' || contentSave === 'saving';
+  const saveFailed = noticeSave === 'failed' || contentSave === 'failed';
+  const blocker = useBlocker(saving);
+  useEffect(() => {
+    if (blocker.state !== 'blocked' || saving) return;
+    if (saveFailed || interrupted) blocker.reset();
+    else blocker.proceed();
+  }, [blocker, saving, saveFailed, interrupted]);
+  useEffect(() => {
+    if (!saving) return;
+    setInterrupted(false);
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [saving]);
   const busy =
     navigation.state === 'loading' || validation === 'loading' || logoutState === 'pending';
   // On returning to the tab, hide the screen until access is confirmed. A reload that follows the
@@ -252,17 +292,30 @@ export function StudentPortal() {
     settings: copy('Настройки', 'Settings'),
   };
   const [query, setQuery] = useSearchParams();
+  const navigate = useNavigate();
   const day = query.get('day') ?? '';
   const tab = query.get('tab') || 'home';
   const view = portalSection(tab);
   useEffect(() => {
-    if (state === 'signed-out' && view === 'schedule')
-      sessionStorage.setItem('portal-after-login', 'schedule');
-    if (typeof state === 'object' && sessionStorage.getItem('portal-after-login') === 'schedule') {
-      sessionStorage.removeItem('portal-after-login');
-      setQuery({ tab: 'schedule' }, { replace: true });
+    if (view !== 'settings') setInterrupted(false);
+  }, [view]);
+  useEffect(() => {
+    // Every way of signing in comes back to plain /portal, so keep the link that was opened.
+    if (state === 'signed-out') {
+      const opened = linkedScreen(location.pathname, location.search);
+      if (opened) sessionStorage.setItem(afterSignIn, opened);
+      return;
     }
-  }, [state, view, setQuery]);
+    if (typeof state !== 'object') return;
+    const wanted = sessionStorage.getItem(afterSignIn);
+    if (!wanted) return;
+    sessionStorage.removeItem(afterSignIn);
+    // A link opened by someone already signed in wins over an older one.
+    if (location.pathname !== '/portal' || location.search) return;
+    const [path = '', search = ''] = wanted.split('?');
+    const target = linkedScreen(path, search);
+    if (target) navigate(target, { replace: true });
+  }, [state, location.pathname, location.search, navigate]);
   const onlyHomework = tab === 'homework';
   function filterLessons(date: string, withHomework: boolean) {
     setQuery(
@@ -298,6 +351,11 @@ export function StudentPortal() {
     // Recheck a restored tab, including sign-out or a profile change in another tab.
     const check = () => {
       if (document.visibilityState === 'visible') {
+        if (noticeSave !== 'saved' || contentSave !== 'saved') {
+          setInterrupted(true);
+          setNoticeSave('failed');
+          setContentSave('saved');
+        }
         setReserved(contentRef.current?.offsetHeight ?? 0);
         setRechecking(true);
         void revalidate();
@@ -312,7 +370,7 @@ export function StudentPortal() {
       document.removeEventListener('visibilitychange', check);
       window.removeEventListener('pageshow', restore);
     };
-  }, [revalidate]);
+  }, [revalidate, noticeSave, contentSave]);
   async function logout() {
     setLogoutState('pending');
     try {
@@ -530,7 +588,7 @@ export function StudentPortal() {
             <h1>{tabs.settings}</h1>
             <section className="sp-preferences">
               <label>
-                {copy('Язык интерфейса', 'Language')}
+                {copy('Язык интерфейса', 'Portal language')}
                 <select
                   value={en ? 'en' : 'ru'}
                   onChange={(e) => changeLanguage(e.target.value === 'en')}
@@ -540,7 +598,7 @@ export function StudentPortal() {
                 </select>
               </label>
               <label>
-                {copy('Часовой пояс', 'Time zone')}
+                {copy('Часовой пояс в кабинете', 'Portal time zone')}
                 <TimeZoneSelect en={en} value={zone} onChange={changeZone} />
               </label>
               <small>
@@ -550,7 +608,26 @@ export function StudentPortal() {
                 )}
               </small>
             </section>
-            <StudentAccount key={`${location.key} ${load.count}`} en={en} />
+            {interrupted && (
+              <p role="alert">
+                {copy(
+                  'Сохранение прервано. Проверьте настройки уведомлений.',
+                  'Saving was interrupted. Check your notification settings.',
+                )}
+              </p>
+            )}
+            <StudentAccount
+              key={`${location.key} ${load.count}`}
+              en={en}
+              leaving={busy || blocker.state === 'proceeding'}
+              onSaveState={setNoticeSave}
+            />
+            <LearnerNoticeContentSettings
+              key={`content ${location.key} ${load.count}`}
+              en={en}
+              leaving={busy || blocker.state === 'proceeding'}
+              onSaveState={setContentSave}
+            />
           </>
         );
       case 'payments':
@@ -598,7 +675,7 @@ export function StudentPortal() {
       <header>
         <Link to="/portal">ESL Pipeline</Link>
         {typeof state === 'object' ? (
-          <button onClick={logout} disabled={logoutState === 'pending'}>
+          <button onClick={logout} disabled={logoutState === 'pending' || saving}>
             <LogOut size={17} aria-hidden="true" />
             {logoutState === 'pending'
               ? copy('Выходим…', 'Signing out…')

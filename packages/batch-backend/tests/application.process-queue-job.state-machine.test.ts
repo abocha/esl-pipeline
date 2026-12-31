@@ -112,6 +112,10 @@ describe('application/process-queue-job', () => {
       manifestPath: '/manifests/job-1.json',
       htmlUrl: 'https://cdn.example.com/job-1.html',
       publishedContentHash: makeJob().assignmentArtifact!.contentHash,
+      homeworkDisplay: {
+        title: assignmentFixture().metadata.title,
+        icon: assignmentFixture().metadata.icon,
+      },
       finishedAt: expect.any(Date),
     });
 
@@ -243,6 +247,10 @@ describe('application/process-queue-job', () => {
       manifestPath: '/manifests/job-1.json',
       htmlUrl: 'https://cdn.example.com/job-1.html',
       publishedContentHash: makeJob().assignmentArtifact!.contentHash,
+      homeworkDisplay: {
+        title: assignmentFixture().metadata.title,
+        icon: assignmentFixture().metadata.icon,
+      },
       finishedAt: expect.any(Date),
     });
     expect(publishJobEventSpy).toHaveBeenCalledTimes(1);

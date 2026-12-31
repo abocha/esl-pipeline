@@ -39,7 +39,7 @@ import {
   checkPortalDispatch,
 } from './portal-booking.js';
 import { processPortalMove } from './portal-move.js';
-import { enqueueBookingNotice } from './portal-notices.js';
+import { withScheduleNotice } from './portal-notices.js';
 
 async function mayWrite(client: PoolClient, op: CalendarOperation): Promise<void> {
   if (!op.student_id || !(op.adopted_by ?? op.initiating_user_id))
@@ -96,7 +96,11 @@ async function acceptCalendarCreate(
     await client.query(
       "SELECT set_config('app.calendar_sync','on',true),set_config('app.activity_actor_id','',true),set_config('app.user_id','',true)",
     );
-    if (binding.kind === 'one_off') await projectCalendarObservation(client, binding, event);
+    // A later failure rolls the notice back with the projection.
+    if (binding.kind === 'one_off')
+      await withScheduleNotice(client, op.student_id, () =>
+        projectCalendarObservation(client, binding, event),
+      );
     else
       await enqueueCalendarRefresh(
         client,
@@ -126,7 +130,6 @@ async function acceptCalendarCreate(
       "UPDATE calendar_operations SET state='succeeded',event_url=$3,error_code=NULL,lease_token=NULL,lease_expires_at=NULL,updated_at=now() WHERE id=$1 AND lease_token=$2",
       [op.id, op.lease_token, safeCalendarEventUrl(event.htmlLink)],
     );
-    await enqueueBookingNotice(client, op.id);
   });
 }
 export async function processCalendarCreate(

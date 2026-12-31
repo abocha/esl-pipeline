@@ -145,6 +145,10 @@ export type OfflineEnrollment = {
   booking: boolean;
   homework: boolean;
   schedule: boolean;
+  /** Absent means off, as in a sandbox saved before these choices. */
+  payments?: boolean;
+  reminders?: boolean;
+  soonReminder?: boolean;
 };
 export type OfflineBookingRequest = {
   id: string;

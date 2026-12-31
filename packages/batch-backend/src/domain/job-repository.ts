@@ -29,6 +29,7 @@ import {
   TtsProviderId,
   TtsStrategy,
 } from './job-model.js';
+import type { HomeworkNoticeDisplay } from './learner-notice-content.js';
 
 /**
  * PostgreSQL row structure for jobs table
@@ -947,6 +948,7 @@ export async function reconcileShareAttemptSuccess(args: {
   expectedUserId?: string | null;
   allowFailedAuthorized?: boolean;
   finishedAt?: Date;
+  homeworkDisplay?: HomeworkNoticeDisplay;
 }): Promise<JobRecord | null> {
   if (!args.htmlUrl.trim() || !args.manifestPath.trim() || !args.contentHash) {
     return null;
@@ -1002,7 +1004,13 @@ export async function reconcileShareAttemptSuccess(args: {
         await client.query('ROLLBACK');
         return null;
       }
-      await finalizePublishedJobEffects(client, args.id, published, publication);
+      await finalizePublishedJobEffects(
+        client,
+        args.id,
+        published,
+        publication,
+        args.homeworkDisplay,
+      );
       await client.query('COMMIT');
       return published;
     } catch (error) {
@@ -1116,6 +1124,7 @@ async function finalizePublishedJobEffects(
   id: string,
   published: Pick<JobRow, 'student_id' | 'assignment_artifact' | 'lesson_id'> | undefined,
   publication: { rootId: string; sequence: string } | null,
+  homeworkDisplay?: HomeworkNoticeDisplay,
 ): Promise<void> {
   if (publication && published?.student_id && published.assignment_artifact) {
     if (
@@ -1123,7 +1132,7 @@ async function finalizePublishedJobEffects(
       process.env.STUDENT_HOMEWORK_EMAIL_ENABLED === 'true' &&
       published.lesson_id
     ) {
-      await enqueueHomeworkEmail(client, id, publication.rootId);
+      await enqueueHomeworkEmail(client, id, publication.rootId, homeworkDisplay);
     }
     await recordHomeworkMemoryHandoff(client, {
       assignmentLineageKey: publication.rootId,
@@ -1652,6 +1661,7 @@ export async function updateJobStateAndResult(args: {
   manifestPath?: string | null;
   htmlUrl?: string | null;
   publishedContentHash?: string | null;
+  homeworkDisplay?: HomeworkNoticeDisplay;
   startedAt?: Date | null;
   finishedAt?: Date | null;
 }): Promise<(JobRecord & { shareAttempt?: string }) | null> {
@@ -1798,7 +1808,7 @@ export async function updateJobStateAndResult(args: {
         ],
       );
       const published = result.rows[0];
-      await finalizePublishedJobEffects(client, id, published, publication);
+      await finalizePublishedJobEffects(client, id, published, publication, args.homeworkDisplay);
       await client.query('COMMIT');
       return result.rows[0];
     } catch (error) {

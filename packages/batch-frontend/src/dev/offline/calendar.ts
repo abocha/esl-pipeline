@@ -142,19 +142,24 @@ export function newLesson(
 }
 
 const notices = {
-  book: 'Урок добавлен в расписание',
+  create: 'Урок добавлен в расписание',
   move: 'Урок перенесён',
   cancel: 'Урок отменён',
 };
 /**
- * The product emails a learner only about their own portal request, once Google has it, and links
- * to the schedule without naming the time. Other changes reach an event's guest through Google.
+ * The product emails a learner about a schedule change once Google has it, and links to the schedule
+ * without naming the time. It stays quiet when Google writes to that same address as a guest.
  */
 function notify(state: OfflineState, operation: OfflineOperation, event: OfflineEvent) {
-  const request = state.requests.find((item) => item.operationId === operation.id);
-  const enrollment = state.enrollments.find((item) => item.studentId === request?.studentId);
-  if (request && enrollment?.schedule && enrollment.verified)
-    addEffect(state, 'email', `To ${enrollment.email}: “${notices[request.action]}”`);
+  const { work } = operation;
+  const enrollment = state.enrollments.find((item) => item.studentId === operation.studentId);
+  if (
+    (work.type === 'create' || work.type === 'move' || work.type === 'cancel') &&
+    enrollment?.schedule &&
+    enrollment.verified &&
+    enrollment.email !== event.guest?.trim().toLowerCase()
+  )
+    addEffect(state, 'email', `To ${enrollment.email}: “${notices[work.type]}”`);
   if (event.guest && operation.work.type !== 'create') tellGuest(state, event);
 }
 /** Google's own message to a guest after the event changes. */

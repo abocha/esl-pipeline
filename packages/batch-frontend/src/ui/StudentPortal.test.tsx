@@ -158,7 +158,7 @@ it('applies the saved time zone to day filtering, preserves the filter on return
   fireEvent.change(await screen.findByRole('combobox', { name: /Язык интерфейса/ }), {
     target: { value: 'en' },
   });
-  fireEvent.change(screen.getByRole('combobox', { name: /Time zone/ }), {
+  fireEvent.change(screen.getByRole('combobox', { name: 'Portal time zone' }), {
     target: { value: 'Asia/Tokyo' },
   });
   expect(localStorage.getItem('portal-language')).toBe('en');
@@ -179,7 +179,7 @@ it('applies the saved time zone to day filtering, preserves the filter on return
     '2025-05-05',
   );
   fireEvent.click(screen.getByRole('link', { name: 'Settings' }));
-  fireEvent.change(await screen.findByRole('combobox', { name: /Time zone/ }), {
+  fireEvent.change(await screen.findByRole('combobox', { name: 'Portal time zone' }), {
     target: { value: '' },
   });
   expect(localStorage.getItem('portal-zone')).toBe('');
@@ -278,6 +278,133 @@ const schedule = {
 function returnToTab() {
   fireEvent(document, new Event('visibilitychange'));
 }
+
+it('finishes queued notification changes before leaving Settings and preserves a revoked choice on return', async () => {
+  let account = {
+    verified: true,
+    homeworkAvailable: true,
+    paymentsAvailable: true,
+    homework: true,
+    payments: false,
+  };
+  let release!: () => void;
+  const first = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const writes: unknown[] = [];
+  openPortal('/portal?tab=settings', async (path, init) => {
+    if (path.endsWith('/home')) return Response.json(home);
+    if (init?.method === 'PUT') {
+      const change = JSON.parse(String(init.body));
+      writes.push(change);
+      if (writes.length === 1) await first;
+      account = { ...account, ...change };
+    }
+    return Response.json(account);
+  });
+  fireEvent.click(await screen.findByLabelText('Преподаватель записал оплату'));
+  fireEvent.click(screen.getByLabelText('Новая домашняя работа'));
+  const leave = new Event('beforeunload', { cancelable: true });
+  window.dispatchEvent(leave);
+  expect(leave.defaultPrevented).toBe(true);
+  fireEvent.click(screen.getByRole('link', { name: 'Уроки' }));
+  expect(writes).toEqual([{ payments: true }]);
+  release();
+  await screen.findByRole('heading', { name: 'Уроки и домашние задания' });
+  expect(writes).toEqual([{ payments: true }, { homework: false }]);
+  fireEvent.click(screen.getByRole('link', { name: 'Настройки' }));
+  await screen.findByRole('checkbox', { name: 'Новая домашняя работа', checked: false });
+  expect(
+    screen.getByRole('checkbox', { name: 'Преподаватель записал оплату', checked: true }),
+  ).toBeTruthy();
+});
+
+it('prevents edits on the outgoing Settings screen while the next screen loads', async () => {
+  let release!: () => void;
+  const leaving = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let opened = false;
+  const request = openPortal('/portal?tab=settings', async (path) => {
+    if (path.endsWith('/home')) {
+      if (opened) await leaving;
+      return Response.json(home);
+    }
+    opened = true;
+    return Response.json({ verified: true, homeworkAvailable: true, homework: true });
+  });
+  const homework = await screen.findByLabelText('Новая домашняя работа');
+  fireEvent.click(screen.getByRole('link', { name: 'Уроки' }));
+  await waitFor(() => expect((homework as HTMLInputElement).disabled).toBe(true));
+  homework.click();
+  release();
+  await screen.findByRole('heading', { name: 'Уроки и домашние задания' });
+  expect(request.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(false);
+  expect((screen.getByRole('button', { name: 'Выйти' }) as HTMLButtonElement).disabled).toBe(false);
+});
+
+it.each(['queued', 'failed'])(
+  'reports a %s change on tab return without replaying consent after the session check',
+  async (outcome) => {
+    localStorage.setItem('portal-language', 'en');
+    const account = { verified: true, homeworkAvailable: true, homework: false };
+    let release!: () => void;
+    const first = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const request = openPortal('/portal?tab=settings', async (path, init) => {
+      if (path.endsWith('/home')) return Response.json(home);
+      if (init?.method === 'PUT') {
+        await first;
+        if (outcome === 'failed') throw new Error('offline');
+        return Response.json({ ...account, homework: true });
+      }
+      return Response.json(account);
+    });
+    const homework = await screen.findByLabelText('New homework');
+    fireEvent.click(homework);
+    if (outcome === 'queued') fireEvent.click(homework);
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    try {
+      await act(async () => release());
+    } finally {
+      hidden.mockRestore();
+    }
+    returnToTab();
+    await screen.findByRole('checkbox', { name: 'New homework', checked: false });
+    expect(screen.getByRole('alert')).toBeTruthy();
+    expect(request.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(1);
+  },
+);
+
+it('saves a detailed-notice withdrawal at once and says when it may not have been saved', async () => {
+  let content = { language: 'en', timeZone: null, detailed: true, detailsAvailable: true };
+  let offline = true;
+  const writes: unknown[] = [];
+  localStorage.setItem('portal-language', 'en');
+  openPortal('/portal?tab=settings', async (path, init) => {
+    if (path.endsWith('/home')) return Response.json(home);
+    if (!path.endsWith('/notice-content')) return Response.json({ verified: true });
+    if (init?.method === 'PUT') {
+      const change = JSON.parse(String(init.body));
+      writes.push(change);
+      if (offline) throw new Error('offline');
+      content = { ...content, ...change };
+    }
+    return Response.json(content);
+  });
+  const detailed = await screen.findByRole('checkbox', { name: 'Detailed notifications' });
+  fireEvent.click(detailed);
+  expect((await screen.findByRole('alert')).textContent).toContain('They may still be on.');
+  expect((detailed as HTMLInputElement).checked).toBe(true);
+  expect(writes).toEqual([{ detailed: false }]);
+  offline = false;
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  await screen.findByText('Settings saved.');
+  expect((detailed as HTMLInputElement).checked).toBe(false);
+  expect(content.detailed).toBe(false);
+});
+
 it('keeps the submitted request across a slow POST, tab return and navigation, then shows its receipt after revalidation', async () => {
   localStorage.setItem('portal-language', 'en');
   const writes: string[] = [];

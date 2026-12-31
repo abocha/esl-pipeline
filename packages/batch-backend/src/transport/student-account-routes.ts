@@ -100,7 +100,18 @@ export function registerStudentAccount(
         .send();
     });
   }
-  const changes = z.object({ homework: z.boolean(), schedule: z.boolean() }).strict();
+  // Older clients send homework and schedule together. New clients send just the edited choice.
+  const changes = z
+    .object({
+      homework: z.boolean().optional(),
+      schedule: z.boolean().optional(),
+      payments: z.boolean().optional(),
+      reminders: z.boolean().optional(),
+      soonReminder: z.boolean().optional(),
+      delivery: z.enum(['auto', 'email', 'both']).optional(),
+    })
+    .strict()
+    .refine((fields) => Object.keys(fields).length > 0);
   portal.route({
     method: ['GET', 'PUT'],
     url: '/account',
@@ -111,24 +122,48 @@ export function registerStudentAccount(
         const e = await getEnrollment(db, sessionToken(req));
         if (!e) return null;
         if (body) {
+          const { delivery = e.notice_delivery } = body.data;
           if (!e.verified && !e.telegram_messages) return false;
-          e.homework_email_enabled = body.data.homework;
-          e.schedule_notifications = body.data.schedule;
+          // There is a place to choose only while both are connected.
+          if (delivery !== 'auto' && !(e.verified && e.telegram_messages)) return false;
+          // getEnrollment holds the row lock until commit, including across different sessions.
+          e.homework_email_enabled = body.data.homework ?? e.homework_email_enabled;
+          e.schedule_notifications = body.data.schedule ?? e.schedule_notifications;
+          e.payment_notifications = body.data.payments ?? e.payment_notifications;
+          e.lesson_reminders = body.data.reminders ?? e.lesson_reminders;
+          e.soon_reminder = e.lesson_reminders && (body.data.soonReminder ?? e.soon_reminder);
+          e.notice_delivery = delivery;
           await db.query(
-            'UPDATE student_portal_enrollments SET homework_email_enabled=$2,schedule_notifications=$3 WHERE id=$1',
-            [e.id, body.data.homework, body.data.schedule],
+            `UPDATE student_portal_enrollments SET homework_email_enabled=$2,schedule_notifications=$3,
+               payment_notifications=$4,lesson_reminders=$5,soon_reminder=$6,notice_delivery=$7
+             WHERE id=$1`,
+            [
+              e.id,
+              e.homework_email_enabled,
+              e.schedule_notifications,
+              e.payment_notifications,
+              e.lesson_reminders,
+              e.soon_reminder,
+              e.notice_delivery,
+            ],
           );
         }
         return {
           verified: e.verified,
           homework: e.homework_email_enabled,
           schedule: e.schedule_notifications,
+          payments: e.payment_notifications,
+          reminders: e.lesson_reminders,
+          soonReminder: e.soon_reminder,
+          delivery: e.notice_delivery,
           telegram,
           linked: !!e.telegram_subject,
           messages: e.telegram_messages,
           canMessage: pairing,
           homeworkAvailable: process.env.STUDENT_HOMEWORK_EMAIL_ENABLED === 'true',
           scheduleAvailable: process.env.STUDENT_BOOKING_NOTICES_ENABLED === 'true',
+          paymentsAvailable: process.env.STUDENT_PAYMENT_NOTICES_ENABLED === 'true',
+          remindersAvailable: process.env.STUDENT_LESSON_REMINDERS_ENABLED === 'true',
         };
       });
       return result ? reply.send(result) : reply.code(result === false ? 409 : 401).send();

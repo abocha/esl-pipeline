@@ -306,17 +306,27 @@ export function answerLearner(
     if (method === 'PUT') {
       enrollment.homework = body.homework === true;
       enrollment.schedule = body.schedule === true;
+      if (typeof body.payments === 'boolean') enrollment.payments = body.payments;
+      if (typeof body.reminders === 'boolean') enrollment.reminders = body.reminders;
+      if (typeof body.soonReminder === 'boolean') enrollment.soonReminder = body.soonReminder;
+      enrollment.soonReminder &&= enrollment.reminders;
     }
     return ok({
       verified: enrollment.verified,
       homework: enrollment.homework,
       schedule: enrollment.schedule,
+      payments: enrollment.payments ?? false,
+      reminders: enrollment.reminders ?? false,
+      soonReminder: enrollment.soonReminder ?? false,
+      delivery: 'auto',
       telegram: false,
       linked: false,
       messages: false,
       canMessage: false,
       homeworkAvailable: true,
       scheduleAvailable: true,
+      paymentsAvailable: true,
+      remindersAvailable: true,
     });
   }
   const lessonId = /^\/lessons\/([^/]+)\/transcript$/.exec(path)?.[1];

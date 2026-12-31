@@ -7,7 +7,20 @@ import { portalTokenHash } from './student-portal-store.js';
 
 const enrollmentFields = `e.id, e.email, e.workspace_id, e.student_id,
   e.verified_email IS NOT NULL AS verified, e.booking_enabled, e.homework_email_enabled,
-  e.schedule_notifications, e.telegram_subject, e.telegram_messages, e.telegram_chat_id`;
+  e.schedule_notifications, e.payment_notifications, e.lesson_reminders, e.soon_reminder,
+  e.notice_delivery, e.telegram_subject, e.telegram_messages, e.telegram_chat_id`;
+
+/**
+ * Where enrollment `e` receives notices now. One place unless the learner chose both.
+ * `bot` is the parameter that says whether the learner bot is configured.
+ */
+export const noticeTargets = (bot: string) => `CROSS JOIN LATERAL (
+  SELECT 'telegram' AS channel, e.telegram_chat_id::text AS recipient
+  WHERE e.telegram_messages AND ${bot}::boolean AND e.notice_delivery<>'email'
+  UNION ALL
+  SELECT 'email', e.verified_email WHERE e.verified_email=e.email
+    AND (e.notice_delivery<>'auto' OR NOT (e.telegram_messages AND ${bot}::boolean))
+) t`;
 
 export interface Enrollment {
   id: string;
@@ -18,6 +31,10 @@ export interface Enrollment {
   booking_enabled: boolean;
   homework_email_enabled: boolean;
   schedule_notifications: boolean;
+  payment_notifications: boolean;
+  lesson_reminders: boolean;
+  soon_reminder: boolean;
+  notice_delivery: 'auto' | 'email' | 'both';
   telegram_subject: string | null;
   telegram_messages: boolean;
   telegram_chat_id: string | null;
@@ -40,7 +57,8 @@ export async function getEnrollment(db: PoolClient, token: string) {
   const result = await db.query<Enrollment>(
     `SELECT ${enrollmentFields} FROM student_portal_sessions p
    JOIN student_portal_enrollments e ON p.enrollment_id=e.id
-   WHERE p.token_hash=$1 AND p.expires_at>now() AND e.revoked_at IS NULL FOR UPDATE OF e`,
+   WHERE p.token_hash=$1 AND p.expires_at>now() AND e.revoked_at IS NULL
+   FOR NO KEY UPDATE OF e`,
     [portalTokenHash(token)],
   );
   const e = result.rows[0];
@@ -165,7 +183,9 @@ export async function manageEnrollment(
   if (change?.action === 'revoke') {
     const result = await db.query(
       `UPDATE student_portal_enrollments SET revoked_at=now(),homework_email_enabled=false,
-    booking_enabled=false,telegram_messages=false,schedule_notifications=false
+    booking_enabled=false,telegram_messages=false,schedule_notifications=false,
+    payment_notifications=false,lesson_reminders=false,soon_reminder=false,notice_delivery='auto',
+    detailed_notice_grant=NULL
     WHERE student_id=$1 AND workspace_id=$2 AND id=$3 AND revoked_at IS NULL`,
       [studentId, workspaceId, change.id],
     );
