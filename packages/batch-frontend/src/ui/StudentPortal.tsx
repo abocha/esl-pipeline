@@ -16,6 +16,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Link,
   ScrollRestoration,
+  useBlocker,
   useLoaderData,
   useLocation,
   useNavigation,
@@ -207,6 +208,22 @@ export function StudentPortal() {
   const { revalidate, state: validation } = useRevalidator();
   const [en, setEn] = useState(() => localStorage.getItem('portal-language') === 'en');
   const [logoutState, setLogoutState] = useState<'idle' | 'pending' | 'error'>('idle');
+  const [noticeSave, setNoticeSave] = useState<'saving' | 'failed' | 'saved'>('saved');
+  const [interrupted, setInterrupted] = useState(false);
+  const saving = noticeSave === 'saving';
+  const blocker = useBlocker(saving);
+  useEffect(() => {
+    if (blocker.state !== 'blocked' || saving) return;
+    if (noticeSave === 'failed' || interrupted) blocker.reset();
+    else blocker.proceed();
+  }, [blocker, saving, noticeSave, interrupted]);
+  useEffect(() => {
+    if (!saving) return;
+    setInterrupted(false);
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [saving]);
   const busy =
     navigation.state === 'loading' || validation === 'loading' || logoutState === 'pending';
   // On returning to the tab, hide the screen until access is confirmed. A reload that follows the
@@ -256,6 +273,9 @@ export function StudentPortal() {
   const tab = query.get('tab') || 'home';
   const view = portalSection(tab);
   useEffect(() => {
+    if (view !== 'settings') setInterrupted(false);
+  }, [view]);
+  useEffect(() => {
     // Notifications link to these two sections.
     if (state === 'signed-out' && (view === 'schedule' || view === 'payments'))
       sessionStorage.setItem('portal-after-login', view);
@@ -300,6 +320,10 @@ export function StudentPortal() {
     // Recheck a restored tab, including sign-out or a profile change in another tab.
     const check = () => {
       if (document.visibilityState === 'visible') {
+        if (noticeSave !== 'saved') {
+          setInterrupted(true);
+          setNoticeSave('failed');
+        }
         setReserved(contentRef.current?.offsetHeight ?? 0);
         setRechecking(true);
         void revalidate();
@@ -314,7 +338,7 @@ export function StudentPortal() {
       document.removeEventListener('visibilitychange', check);
       window.removeEventListener('pageshow', restore);
     };
-  }, [revalidate]);
+  }, [revalidate, noticeSave]);
   async function logout() {
     setLogoutState('pending');
     try {
@@ -552,7 +576,20 @@ export function StudentPortal() {
                 )}
               </small>
             </section>
-            <StudentAccount key={`${location.key} ${load.count}`} en={en} />
+            {interrupted && (
+              <p role="alert">
+                {copy(
+                  'Сохранение прервано. Проверьте настройки уведомлений.',
+                  'Saving was interrupted. Check your notification settings.',
+                )}
+              </p>
+            )}
+            <StudentAccount
+              key={`${location.key} ${load.count}`}
+              en={en}
+              leaving={busy || blocker.state === 'proceeding'}
+              onSaveState={setNoticeSave}
+            />
           </>
         );
       case 'payments':
@@ -600,7 +637,7 @@ export function StudentPortal() {
       <header>
         <Link to="/portal">ESL Pipeline</Link>
         {typeof state === 'object' ? (
-          <button onClick={logout} disabled={logoutState === 'pending'}>
+          <button onClick={logout} disabled={logoutState === 'pending' || saving}>
             <LogOut size={17} aria-hidden="true" />
             {logoutState === 'pending'
               ? copy('Выходим…', 'Signing out…')

@@ -540,20 +540,46 @@ it('pairs notifications through a private bot Start and explicit confirmation in
       soonReminder: false,
       delivery: 'auto',
     });
-    const choose = async (change: object) =>
-      (
-        await request('PUT', 'account', token, { homework: true, schedule: false, ...change })
-      ).json();
+    const choose = async (change: object, session = token) => {
+      const response = await request('PUT', 'account', session, change);
+      expect(response.statusCode).toBe(200);
+      return response.json();
+    };
+    expect((await request('PUT', 'account', token, {})).statusCode).toBe(400);
     expect(
       await choose({ payments: true, reminders: true, soonReminder: true, delivery: 'both' }),
     ).toMatchObject({ payments: true, reminders: true, soonReminder: true, delivery: 'both' });
     // A tab from before these choices existed leaves them alone.
-    expect(await choose({})).toMatchObject({
+    expect(await choose({ homework: true, schedule: true })).toMatchObject({
       payments: true,
       soonReminder: true,
       delivery: 'both',
     });
-    await choose({ reminders: false });
+    // The phone loaded the old choices before the learner withdrew consent elsewhere.
+    expect((await request('GET', 'account', sameLearnerOtherSession)).json()).toMatchObject({
+      homework: true,
+      schedule: true,
+    });
+    await choose({ homework: false });
+    expect(await choose({ payments: false }, sameLearnerOtherSession)).toMatchObject({
+      homework: false,
+      schedule: true,
+      payments: false,
+      delivery: 'both',
+    });
+    await Promise.all([
+      choose({ schedule: false }),
+      choose({ payments: true }, sameLearnerOtherSession),
+      choose({ reminders: false }),
+    ]);
+    expect((await request('GET', 'account')).json()).toMatchObject({
+      homework: false,
+      schedule: false,
+      payments: true,
+      reminders: false,
+      soonReminder: false,
+      delivery: 'both',
+    });
     expect(await choose({ reminders: true })).toMatchObject({ soonReminder: false });
     expect(
       (await request('POST', 'auth/telegram/remove', token, { messagesOnly: true })).statusCode,
