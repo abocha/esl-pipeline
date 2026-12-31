@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.24.7] - 2026-12-31
+
+### Changed
+
+- Automated release from PR #643: docs: make ESL Pipeline guidance agent-first (ESL-181) (https://github.com/abocha/esl-pipeline/pull/643)
+
 ## [25.24.6] - 2026-12-30
 
 ### Changed
