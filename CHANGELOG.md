@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.25.1] - 2026-12-31
+
+### Changed
+
+- Automated release from PR #655: fix(studio): stable work queue and reliable student search (ESL-190) (https://github.com/abocha/esl-pipeline/pull/655)
+
 ## [25.25.0] - 2026-12-31
 
 ### Changed

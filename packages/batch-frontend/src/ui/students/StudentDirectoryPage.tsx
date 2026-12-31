@@ -1,6 +1,13 @@
 import { ChevronRight, Plus, Search } from 'lucide-react';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useMatch, useNavigate, useSearchParams } from 'react-router-dom';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  Link,
+  useLocation,
+  useMatch,
+  useNavigate,
+  useNavigationType,
+  useSearchParams,
+} from 'react-router-dom';
 
 import { listStudents, restoreStudentProfile, type StudentProfile } from '../../utils/api';
 import { useStudioV2 } from '../studio-v2/StudioV2Context';
@@ -14,7 +21,15 @@ type StudentDirectoryStatus = 'active' | 'archived';
 
 const PAGE_SIZE = 200;
 
-export const StudentDirectoryPage: React.FC = () => {
+function searchParamsFor(params: URLSearchParams, query: string) {
+  const next = new URLSearchParams(params);
+  next.delete('offset');
+  if (query) next.set('q', query);
+  else next.delete('q');
+  return next;
+}
+
+export const StudentDirectoryPage: React.FC<{ decidingLeave?: boolean }> = ({ decidingLeave }) => {
   const studioV2 = useStudioV2();
   const navigate = useNavigate();
 
@@ -31,7 +46,20 @@ export const StudentDirectoryPage: React.FC = () => {
   const studentStatus: StudentDirectoryStatus =
     params.get('status') === 'archived' ? 'archived' : 'active';
 
-  const search = params.get('q')?.trim() ?? '';
+  const query = params.get('q') ?? '';
+  const search = query.trim();
+  const [input, setInput] = useState(query);
+  const location = useLocation();
+  const navigationType = useNavigationType();
+  const directoryReplace = useRef<string | null>(null);
+
+  useLayoutEffect(() => {
+    // A delayed replace can finish after the next keystroke. History navigation always wins.
+    if (navigationType !== 'REPLACE' || directoryReplace.current !== location.search) {
+      setInput(query);
+    }
+    directoryReplace.current = null;
+  }, [location, navigationType, query]);
 
   const rawOffset = Number(params.get('offset') ?? 0);
 
@@ -46,14 +74,34 @@ export const StudentDirectoryPage: React.FC = () => {
   const setParamsRef = useRef(setParams);
   setParamsRef.current = setParams;
 
-  const setOffset = useCallback((value: number) => {
-    const next = new URLSearchParams(paramsRef.current);
-
-    if (value) next.set('offset', String(value));
-    else next.delete('offset');
-
+  const replaceDirectory = useCallback((next: URLSearchParams) => {
+    directoryReplace.current = next.size ? `?${next}` : '';
     setParamsRef.current(next, { replace: true });
   }, []);
+
+  useEffect(() => {
+    // A search navigation must not supersede a blocked navigation awaiting the tutor's choice.
+    if (input === query || decidingLeave) return;
+    const timer = window.setTimeout(
+      () => {
+        replaceDirectory(searchParamsFor(params, input));
+      },
+      input ? 250 : 0,
+    );
+    return () => window.clearTimeout(timer);
+  }, [input, params, query, decidingLeave, replaceDirectory]);
+
+  const setOffset = useCallback(
+    (value: number) => {
+      const next = new URLSearchParams(paramsRef.current);
+
+      if (value) next.set('offset', String(value));
+      else next.delete('offset');
+
+      replaceDirectory(next);
+    },
+    [replaceDirectory],
+  );
 
   const studentHref = (id: string) => {
     const next = new URLSearchParams(params);
@@ -78,7 +126,8 @@ export const StudentDirectoryPage: React.FC = () => {
   const [studentsLoading, setStudentsLoading] = useState(true);
 
   const [failure, setFailure] = useState<{ key: string; message: string } | null>(null);
-  const studentsError = failure?.key === scopeKey ? failure.message : null;
+  const searchPending = input.trim() !== search;
+  const studentsError = !searchPending && failure?.key === scopeKey ? failure.message : null;
 
   const [studentActionError, setStudentActionError] = useState<string | null>(null);
 
@@ -94,6 +143,7 @@ export const StudentDirectoryPage: React.FC = () => {
   const latestStudentsRequestRef = useRef(0);
 
   const currentPage =
+    !searchPending &&
     studentPage?.status === studentStatus &&
     studentPage.search === search &&
     studentPage.offset === offset
@@ -104,10 +154,9 @@ export const StudentDirectoryPage: React.FC = () => {
   const rosterPending = !currentPage && !studentsError;
 
   const changeStatus = (status: StudentDirectoryStatus) => {
-    const next = new URLSearchParams(params);
+    const next = searchParamsFor(params, input);
     next.set('section', section);
 
-    next.delete('offset');
     next.delete('focus');
 
     if (status === 'archived') next.set('status', status);
@@ -298,16 +347,8 @@ export const StudentDirectoryPage: React.FC = () => {
           type="search"
           aria-label="Search students"
           placeholder={studioV2 ? 'Search students' : 'Search students by name'}
-          value={params.get('q') ?? ''}
-          onChange={(event) => {
-            const next = new URLSearchParams(params);
-            next.delete('offset');
-
-            if (event.target.value) next.set('q', event.target.value);
-            else next.delete('q');
-
-            setParams(next, { replace: true });
-          }}
+          value={input}
+          onChange={(event) => setInput(event.target.value)}
         />
       </label>
       <div className="roster-toolbar">

@@ -63,10 +63,43 @@ export function ContinueAssignments() {
       window.removeEventListener('focus', refresh);
     };
   }, [load]);
+  const empty = !error && items?.length === 0;
+  const renderItem = (item: RecentAssignmentItem) => {
+    const lesson = lessons.get(item.id);
+    return (
+      <li key={item.id}>
+        <Link to={`/?sessionId=${encodeURIComponent(item.id.slice('session:'.length))}`}>
+          {lesson ? (
+            <LessonSummary lesson={lesson} timezone={timezone} studentName={item.learnerName} />
+          ) : (
+            <span className="lesson-summary">
+              <span className="lesson-tile lesson-tile--work">
+                <BookOpen size={20} aria-hidden="true" />
+              </span>
+              <span className="lesson-summary__text">
+                <strong>{item.learnerName}</strong>
+                <span>{item.timeLabel}</span>
+              </span>
+            </span>
+          )}
+          <span className="studio-v2-continue__step">
+            {item.activityLabel}
+            <ArrowRight size={16} aria-hidden="true" />
+          </span>
+        </Link>
+      </li>
+    );
+  };
   return (
     <section className="studio-v2-continue" aria-labelledby="continue-assignments-title">
       <header>
-        <h2 id="continue-assignments-title">Continue working</h2>
+        {empty ? (
+          <span id="continue-assignments-title" className="business-muted">
+            No unfinished assignments.
+          </span>
+        ) : (
+          <h2 id="continue-assignments-title">Continue working</h2>
+        )}
         <Link to="/">
           All assignments <ArrowRight size={16} aria-hidden="true" />
         </Link>
@@ -79,40 +112,14 @@ export function ContinueAssignments() {
           </button>
         </p>
       )}
-      {!items && !error && <LoadingPlaceholder label="Loading assignments" count={2} />}
-      {items?.length === 0 && <p>No unfinished assignments.</p>}
-      <ul>
-        {items?.map((item) => {
-          const lesson = lessons.get(item.id);
-          return (
-            <li key={item.id}>
-              <Link to={`/?sessionId=${encodeURIComponent(item.id.slice('session:'.length))}`}>
-                {lesson ? (
-                  <LessonSummary
-                    lesson={lesson}
-                    timezone={timezone}
-                    studentName={item.learnerName}
-                  />
-                ) : (
-                  <span className="lesson-summary">
-                    <span className="lesson-tile lesson-tile--work">
-                      <BookOpen size={20} aria-hidden="true" />
-                    </span>
-                    <span className="lesson-summary__text">
-                      <strong>{item.learnerName}</strong>
-                      <span>{item.timeLabel}</span>
-                    </span>
-                  </span>
-                )}
-                <span className="studio-v2-continue__step">
-                  {item.activityLabel}
-                  <ArrowRight size={16} aria-hidden="true" />
-                </span>
-              </Link>
-            </li>
-          );
-        })}
-      </ul>
+      {!items && !error && <LoadingPlaceholder label="Loading assignments" kind="work" count={1} />}
+      {items?.[0] && <ul>{renderItem(items[0])}</ul>}
+      {items && items.length > 1 && (
+        <details>
+          <summary>Older assignments ({items.length - 1})</summary>
+          <ul>{items.slice(1).map(renderItem)}</ul>
+        </details>
+      )}
     </section>
   );
 }
