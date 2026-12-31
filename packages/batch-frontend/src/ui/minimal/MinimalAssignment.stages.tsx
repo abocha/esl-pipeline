@@ -315,7 +315,9 @@ interface AssignmentStageSectionProps {
   draftDirty: boolean;
   generationOptionsAvailable: boolean;
   onGenerateAssignment: () => void;
-  onRestoreDraft?: () => void;
+  onOpenHistory?: () => void;
+  hasSavedAlternative?: boolean;
+  restoringVersion?: boolean;
   generatingDraft: boolean;
   generationProgress?: HomeworkProgress | null;
   generationBlockedByQuota: boolean;
@@ -1428,7 +1430,9 @@ export function AssignmentStageSection({
   draftDirty,
   generationOptionsAvailable,
   onGenerateAssignment,
-  onRestoreDraft,
+  onOpenHistory,
+  hasSavedAlternative,
+  restoringVersion,
   generatingDraft,
   generationProgress,
   generationBlockedByQuota,
@@ -1454,35 +1458,51 @@ export function AssignmentStageSection({
     !savingDraft &&
     !draftConflict &&
     (checkOnly ||
-      (transcriptReady &&
+      (!draftDirty &&
+        transcriptReady &&
         promptOptionsReady &&
         generationOptionsAvailable &&
         !generationBlockedByQuota));
+  const historyAction = onOpenHistory && (
+    <button
+      type="button"
+      className="minimal-secondary"
+      onClick={onOpenHistory}
+      aria-haspopup="dialog"
+    >
+      History
+    </button>
+  );
   const regenerateAction =
     !readOnly && allowGenerate && hasDraft ? (
-      <button
-        ref={generateDraftButtonRef}
-        type="button"
-        className="minimal-secondary"
-        onClick={() => {
-          if (
-            checkOnly ||
-            globalThis.confirm(
-              'Replace this assignment with a newly generated assignment? Local edits and undo history will be replaced.',
+      <>
+        {historyAction}
+        <button
+          ref={generateDraftButtonRef}
+          type="button"
+          className="minimal-secondary"
+          onClick={() => {
+            if (
+              checkOnly ||
+              globalThis.confirm(
+                'Generate a new assignment? Your saved draft will stay in History. Undo history will reset.',
+              )
             )
-          )
-            onGenerateAssignment();
-        }}
-        disabled={!canGenerateAssignment}
-      >
-        {assignmentBusy
-          ? 'Generating…'
-          : checkOnly
-            ? 'Check status'
-            : studioV2
-              ? 'Generate again'
-              : 'Generate'}
-      </button>
+              onGenerateAssignment();
+          }}
+          disabled={!canGenerateAssignment}
+        >
+          {restoringVersion
+            ? 'Restoring…'
+            : assignmentBusy
+              ? 'Generating…'
+              : checkOnly
+                ? 'Check status'
+                : studioV2
+                  ? 'Generate again'
+                  : 'Generate'}
+        </button>
+      </>
     ) : null;
   return (
     <StageSection stage={stage} sectionRef={sectionRef} headingRef={headingRef}>
@@ -1513,7 +1533,7 @@ export function AssignmentStageSection({
               )}
             </div>
           </div>
-          {assignmentBusy && <GenerationTimer progress={generationProgress} />}
+          {assignmentBusy && !restoringVersion && <GenerationTimer progress={generationProgress} />}
           {!generationOptionsAvailable ? (
             <p className="minimal-muted">
               Assignment setup is still loading. It will refresh automatically.
@@ -1534,43 +1554,22 @@ export function AssignmentStageSection({
           {generationSuccess && hasDraft ? (
             <p className="minimal-success">{generationSuccess}</p>
           ) : null}
-          {!readOnly && allowGenerate && hasDraft && onRestoreDraft ? (
+          {onOpenHistory && hasSavedAlternative && hasDraft ? (
             <div className="minimal-alert warning">
-              <strong>Two versions are saved.</strong>
-              <p>
-                The draft was edited while a new version was being generated, so both were kept. You
-                can switch between them until you continue to Review.
-              </p>
-              <button
-                type="button"
-                className="minimal-secondary"
-                onClick={onRestoreDraft}
-                disabled={assignmentBusy || draftDirty || savingDraft}
-              >
-                Open the other version
-              </button>
+              Another draft was saved during generation. Open History to compare versions.
             </div>
           ) : null}
           {!readOnly && allowGenerate && !hasDraft ? (
             <div className="minimal-empty-draft-action">
-              {onRestoreDraft && (
-                <>
-                  <p>This assignment has a saved draft. Restoring it does not use AI.</p>
-                  <button
-                    type="button"
-                    className="minimal-primary"
-                    onClick={onRestoreDraft}
-                    disabled={assignmentBusy}
-                  >
-                    Restore saved draft
-                  </button>
-                </>
+              {hasSavedAlternative && (
+                <p>Open History to check saved versions. Restoring a draft doesn’t use AI.</p>
               )}
+              {historyAction}
               <button
                 ref={generateDraftButtonRef}
                 type="button"
                 className={
-                  onRestoreDraft || generationError?.next === 'again'
+                  hasSavedAlternative || generationError?.next === 'again'
                     ? 'minimal-secondary'
                     : 'minimal-primary'
                 }
@@ -1578,13 +1577,15 @@ export function AssignmentStageSection({
                 disabled={!canGenerateAssignment}
                 aria-busy={assignmentBusy || undefined}
               >
-                {assignmentBusy
-                  ? 'Generating…'
-                  : checkOnly
-                    ? 'Check status'
-                    : generationError?.next === 'again'
-                      ? 'Generate again'
-                      : 'Generate'}
+                {restoringVersion
+                  ? 'Restoring…'
+                  : assignmentBusy
+                    ? 'Generating…'
+                    : checkOnly
+                      ? 'Check status'
+                      : generationError?.next === 'again'
+                        ? 'Generate again'
+                        : 'Generate'}
               </button>
             </div>
           ) : null}

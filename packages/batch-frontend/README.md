@@ -57,9 +57,12 @@ not resubmit the generation. While a replacement is running or awaiting a status
 previous draft cannot autosave into the new prompt.
 An assignment whose current prompt has no attached draft asks the server what is recoverable, so a
 refresh or a new tab needs no local record. A running or answered run is rejoined and its result is
-attached without another AI call. If the replacement failed or its result expired, Create offers
-**Restore saved draft**, which reattaches the last draft of the same student, lesson and context.
-It is never restored automatically.
+attached without another AI call. **History** in Create lists earlier generations and displaced
+saved drafts. Opening a preview never changes the assignment. Only an explicit choice restores an
+editable copy and clears Create confirmation. Changed teaching context requires **Use as basis for
+current notes** and may need a fresh prompt package. This does not run generation or share the draft.
+Restore uses the displayed session revision and draft version. Pending generation, unsaved edits
+and conflicts block replacement. The server decides which versions can be previewed and restored.
 Failures state whether nothing was sent or the attempt may be charged, and carry the run reference shown in
 Administration → Homework. When the status cannot be read, the action becomes **Check status**,
 which rejoins the same run instead of starting another. Generate stops with a request to refresh when

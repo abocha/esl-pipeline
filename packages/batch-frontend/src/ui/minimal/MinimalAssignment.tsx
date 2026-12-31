@@ -10,7 +10,6 @@ import {
 
 import { useWorkspaceSettings, useWorkspaceTimezone } from '../../context/WorkspaceTimezoneContext';
 import type {
-  AssignmentGenerationRecovery,
   AssignmentLearnerContext,
   AssignmentSession,
   ConfirmAssignmentSessionStepRequest,
@@ -81,6 +80,7 @@ import { useStudioV2 } from '../studio-v2/StudioV2Context';
 import { PageLoading } from '../system/LoadingPlaceholder';
 import { ProductButton } from '../system/ProductButton';
 import { ProductNotice } from '../system/ProductNotice';
+import { AssignmentHistory } from './AssignmentHistory';
 import { assignmentMaterialErrors } from './AssignmentMaterialForm.validation';
 import { type LessonAlreadyActive, LessonAlreadyActiveNotice } from './LessonAlreadyActiveNotice';
 import {
@@ -782,7 +782,7 @@ export const MinimalAssignment: React.FC = () => {
         if (opened.destination === 'source' || opened.destination === 'context') {
           setActiveStep(opened.destination);
           setAssignmentRecoveryNotice(
-            'The lesson changed while the assignment was being generated, so the new draft was not used.',
+            'The lesson changed while the assignment was being generated, so the new draft was not used. Check History in Create after confirming the lesson.',
           );
         } else if (!activeAssignmentSessionRef.current?.draftId) {
           authoring.failGeneration({ code: 'generation_not_used' });
@@ -2601,8 +2601,13 @@ export const MinimalAssignment: React.FC = () => {
     if (previewOnReview) void previewDraft();
   }, [previewOnReview, previewDraft]);
   const [preparingHomework, setPreparingHomework] = useState(false);
+  const [restoringVersion, setRestoringVersion] = useState(false);
   const authoringOperationBusy =
-    preparingHomework || openingGeneration || authoring.promptLoading || authoring.generatingDraft;
+    preparingHomework ||
+    openingGeneration ||
+    restoringVersion ||
+    authoring.promptLoading ||
+    authoring.generatingDraft;
   // The page reopens the assignment when the run it follows ends.
   const followingGeneration = authoring.generatingDraft || openingGeneration;
   // A confirmed Context during an analysis means that the tutor chose not to wait for it.
@@ -2611,88 +2616,93 @@ export const MinimalAssignment: React.FC = () => {
       (learnerContext.confirmationAvailable ||
         (learnerContext.state === 'preparing' && activeAssignmentSession?.confirmed.context)),
   );
-  const commitTeacherNotes = useCallback(async (withoutAnalysis?: boolean) => {
-    if (!learnerContext || (!learnerContextReady && !withoutAnalysis)) return null;
-    const contextHydrationId = hydrationIdRef.current;
-    const contextSessionId = activeAssignmentSessionRef.current?.id;
-    const isCurrentContext = () =>
-      hydrationIdRef.current === contextHydrationId &&
-      activeAssignmentSessionRef.current?.id === contextSessionId;
-    setMaterialAttempted(true);
-    const materialErrors = assignmentMaterialErrors(material);
-    if (Object.keys(materialErrors).length) {
-      document
-        .getElementById(
-          materialErrors.sourceUrl ? 'assignment-material-url' : 'assignment-material-text',
-        )
-        ?.focus();
-      return null;
-    }
-    setMaterialFetchEpoch((value) => value + 1);
-    const normalizedTeacherNotes = teacherNotes.trim();
-    const committedRecovery = {
-      teacherNotes: normalizedTeacherNotes || null,
-      material,
-      ...durableProfileLineage,
-    };
-    const committedRecoveryKey = JSON.stringify(committedRecovery);
-    if (assignmentContextRecoveryTimeoutRef.current) {
-      clearTimeout(assignmentContextRecoveryTimeoutRef.current);
-      assignmentContextRecoveryTimeoutRef.current = null;
-    }
-    // Confirmation persists this exact Context snapshot through the mutation queue.
-    // An older debounce entry must not replay after Create and make recovery dirty again.
-    pendingContextRecoveryRef.current = null;
-    refreshDebouncedRecoveryPendingState();
-
-    const saved = await saveAssignmentSessionProgress(committedRecovery);
-    if (!saved || !isCurrentContext()) return null;
-    if (refuseUnseenDraft(saved, authoring.draft?.id)) return null;
-
-    const hadDownstream = Boolean(saved.confirmed.create || saved.promptPackageId || saved.draftId);
-    const confirmed = await confirmAssignmentStep((session) => ({
-      step: 'context',
-      expectedRevision: session.revision,
-      teacherNotes: normalizedTeacherNotes || null,
-      material,
-      profileRevisionId: durableProfileLineage.selectedProfileRevisionId,
-      profileRevisionHash: durableProfileLineage.selectedProfileRevisionHash,
-      ...(withoutAnalysis ? { continueWithoutAnalysis: true as const } : {}),
-    }));
-    if (!confirmed || !isCurrentContext()) return null;
-    if (
-      JSON.stringify(materialRef.current) !== JSON.stringify(material) ||
-      teacherNotesRef.current.trim() !== normalizedTeacherNotes
-    )
-      return null;
-    const pendingAfterConfirmation = pendingContextRecoveryRef.current as {
-      key: string;
-      patch: UpdateAssignmentSessionRecoveryRequest['patch'];
-    } | null;
-    if (pendingAfterConfirmation?.key === committedRecoveryKey) {
+  const commitTeacherNotes = useCallback(
+    async (withoutAnalysis?: boolean) => {
+      if (!learnerContext || (!learnerContextReady && !withoutAnalysis)) return null;
+      const contextHydrationId = hydrationIdRef.current;
+      const contextSessionId = activeAssignmentSessionRef.current?.id;
+      const isCurrentContext = () =>
+        hydrationIdRef.current === contextHydrationId &&
+        activeAssignmentSessionRef.current?.id === contextSessionId;
+      setMaterialAttempted(true);
+      const materialErrors = assignmentMaterialErrors(material);
+      if (Object.keys(materialErrors).length) {
+        document
+          .getElementById(
+            materialErrors.sourceUrl ? 'assignment-material-url' : 'assignment-material-text',
+          )
+          ?.focus();
+        return null;
+      }
+      setMaterialFetchEpoch((value) => value + 1);
+      const normalizedTeacherNotes = teacherNotes.trim();
+      const committedRecovery = {
+        teacherNotes: normalizedTeacherNotes || null,
+        material,
+        ...durableProfileLineage,
+      };
+      const committedRecoveryKey = JSON.stringify(committedRecovery);
+      if (assignmentContextRecoveryTimeoutRef.current) {
+        clearTimeout(assignmentContextRecoveryTimeoutRef.current);
+        assignmentContextRecoveryTimeoutRef.current = null;
+      }
+      // Confirmation persists this exact Context snapshot through the mutation queue.
+      // An older debounce entry must not replay after Create and make recovery dirty again.
       pendingContextRecoveryRef.current = null;
       refreshDebouncedRecoveryPendingState();
-    }
-    committedTeacherNotesRef.current = normalizedTeacherNotes;
-    return hadDownstream ? 'invalidated' : 'committed';
-  }, [
-    authoring.draft?.id,
-    confirmAssignmentStep,
-    learnerContext,
-    learnerContextReady,
-    durableProfileLineage,
-    refreshDebouncedRecoveryPendingState,
-    refuseUnseenDraft,
-    saveAssignmentSessionProgress,
-    teacherNotes,
-    material,
-  ]);
+
+      const saved = await saveAssignmentSessionProgress(committedRecovery);
+      if (!saved || !isCurrentContext()) return null;
+      if (refuseUnseenDraft(saved, authoring.draft?.id)) return null;
+
+      const hadDownstream = Boolean(
+        saved.confirmed.create || saved.promptPackageId || saved.draftId,
+      );
+      const confirmed = await confirmAssignmentStep((session) => ({
+        step: 'context',
+        expectedRevision: session.revision,
+        teacherNotes: normalizedTeacherNotes || null,
+        material,
+        profileRevisionId: durableProfileLineage.selectedProfileRevisionId,
+        profileRevisionHash: durableProfileLineage.selectedProfileRevisionHash,
+        ...(withoutAnalysis ? { continueWithoutAnalysis: true as const } : {}),
+      }));
+      if (!confirmed || !isCurrentContext()) return null;
+      if (
+        JSON.stringify(materialRef.current) !== JSON.stringify(material) ||
+        teacherNotesRef.current.trim() !== normalizedTeacherNotes
+      )
+        return null;
+      const pendingAfterConfirmation = pendingContextRecoveryRef.current as {
+        key: string;
+        patch: UpdateAssignmentSessionRecoveryRequest['patch'];
+      } | null;
+      if (pendingAfterConfirmation?.key === committedRecoveryKey) {
+        pendingContextRecoveryRef.current = null;
+        refreshDebouncedRecoveryPendingState();
+      }
+      committedTeacherNotesRef.current = normalizedTeacherNotes;
+      return hadDownstream ? 'invalidated' : 'committed';
+    },
+    [
+      authoring.draft?.id,
+      confirmAssignmentStep,
+      learnerContext,
+      learnerContextReady,
+      durableProfileLineage,
+      refreshDebouncedRecoveryPendingState,
+      refuseUnseenDraft,
+      saveAssignmentSessionProgress,
+      teacherNotes,
+      material,
+    ],
+  );
   // The assignment has a generation that this page did not follow to its end: the page was reloaded,
   // opened in another tab, or the attempt failed. Ask the server what can be opened without paying
   // again. A saved draft stays usable, so only an unfinished or set-aside version asks then.
   const { resumeGeneration } = authoring;
-  const [savedDraft, setSavedDraft] = useState<AssignmentGenerationRecovery['draft']>(null);
-  const [restoringDraft, setRestoringDraft] = useState(false);
+  const [hasSavedAlternative, setHasSavedAlternative] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const generation = activeAssignmentSession?.generation ?? null;
   const followsGeneration = Boolean(generation && generation.status !== 'set_aside');
   const draftDirtyRef = useRef(false);
@@ -2710,7 +2720,7 @@ export const MinimalAssignment: React.FC = () => {
       : null;
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new failure asks again.
   useEffect(() => {
-    setSavedDraft(null);
+    setHasSavedAlternative(false);
     if (!recoverySessionId) return;
     let current = true;
     let retry: ReturnType<typeof setTimeout> | undefined;
@@ -2718,7 +2728,7 @@ export const MinimalAssignment: React.FC = () => {
       void fetchGenerationRecovery(recoverySessionId).then(
         ({ runId, runPromptPackageId, draft }) => {
           if (!current) return;
-          setSavedDraft(draft);
+          setHasSavedAlternative(Boolean(draft));
           // Empty after the lesson or context changed. An unsettled run is followed even then.
           const shownPackageId = authoring.promptPackage?.id;
           // Following a run that already failed shows why. A run that ended here is not followed again.
@@ -2760,26 +2770,6 @@ export const MinimalAssignment: React.FC = () => {
     resumeGeneration,
     openAssignmentSession,
     authoring.generationError,
-  ]);
-  const handleRestoreDraft = useCallback(async () => {
-    if (!savedDraft || restoringDraft) return;
-    markAssignmentUserEdit();
-    setRestoringDraft(true);
-    try {
-      const saved = await saveAssignmentSessionProgress({
-        promptPackageId: savedDraft.promptPackageId,
-        draftId: savedDraft.id,
-      });
-      if (saved?.draftId === savedDraft.id) await openAssignmentSession(saved.id);
-    } finally {
-      setRestoringDraft(false);
-    }
-  }, [
-    markAssignmentUserEdit,
-    openAssignmentSession,
-    restoringDraft,
-    saveAssignmentSessionProgress,
-    savedDraft,
   ]);
   const handleContinueWithoutAnalysis = useCallback(async () => {
     if (transcriptWorkflowBusy || authoringOperationBusy) return;
@@ -2826,11 +2816,13 @@ export const MinimalAssignment: React.FC = () => {
   // Confirming a newer profile discards the draft. A profile can change by itself, for example when
   // a slow lesson analysis ends, so with a draft only the tutor's own edits count here. Generating
   // again takes the newer profile.
-  const contextNeedsConfirmation =
+  const notesNeedConfirmation =
     !confirmedContext ||
     teacherNotes.trim() !== (confirmedContext.teacherNotes ?? '').trim() ||
     JSON.stringify(effectiveAssignmentMaterial(material)) !==
-      JSON.stringify(confirmedContext.material ?? emptyAssignmentMaterial()) ||
+      JSON.stringify(confirmedContext.material ?? emptyAssignmentMaterial());
+  const contextNeedsConfirmation =
+    notesNeedConfirmation ||
     (!activeAssignmentSession?.draftId &&
       (context.selectedProfileRevisionId !== confirmedContext.profileRevisionId ||
         context.selectedProfileRevisionHash !== confirmedContext.profileRevisionHash));
@@ -3430,6 +3422,48 @@ export const MinimalAssignment: React.FC = () => {
     mutation: assignmentSaveState === 'ambiguous' ? 'ambiguous' : 'settled',
   });
   const sourceTranscriptDirty = source.transcriptDirty;
+  const historySession =
+    activeStep === 'assignment' &&
+    !completedReferenceMode &&
+    !noHomework &&
+    activeAssignmentSession?.studentId === source.selectedStudentId &&
+    !activeAssignmentSession?.shareJobId
+      ? activeAssignmentSession
+      : null;
+  // A focus refresh or a finishing generation can replace the work behind the dialog.
+  // Discard the preview and its consent whenever that happens.
+  const historyKey =
+    historySession &&
+    JSON.stringify([
+      historySession.id,
+      historySession.revision,
+      historySession.draftId,
+      authoring.draft?.id,
+      authoring.draft?.workingVersion,
+      source.recording?.recordingId,
+      source.transcript?.transcriptId,
+      source.transcript?.workingVersion,
+    ]);
+  useEffect(() => {
+    if (!historySession) setHistoryOpen(false);
+  }, [historySession]);
+  const restoreBlocked =
+    authoringOperationBusy ||
+    isRunningGeneration(generation) ||
+    authoring.generationError?.next === 'check'
+      ? 'Wait for generation to finish or check its status before restoring.'
+      : authoring.draftRecoveryConflict ||
+          source.transcriptRecoveryConflict ||
+          isUnsafeAssignmentSaveState(assignmentSaveState)
+        ? 'Resolve the save problem before restoring.'
+        : guardAssignmentExit || authoring.savingDraft || transcriptWorkflowBusy
+          ? 'Save pending changes before restoring.'
+          : notesNeedConfirmation || !transcriptReady
+            ? 'Confirm the source and teaching context before restoring.'
+            : historySession?.draftId !== (authoring.draft?.id ?? null) ||
+                (historyOpen && authoring.draft && !authoring.isCurrentDraftSaved(authoring.draft))
+              ? 'Refresh to check the current saved draft before restoring.'
+              : null;
   const saveTranscript = source.handleSaveTranscript;
   const draftDirty = authoring.draftDirty;
   const transcriptRecoveryConflict = source.transcriptRecoveryConflict;
@@ -3624,6 +3658,7 @@ export const MinimalAssignment: React.FC = () => {
   }, [guardAssignmentExit]);
 
   const flushAssignmentRecoveryForNavigation = useCallback(async (): Promise<boolean> => {
+    if (restoringVersion) return false;
     const saveState = assignmentSaveStateRef.current;
     if (
       studioV2 &&
@@ -3654,6 +3689,7 @@ export const MinimalAssignment: React.FC = () => {
     return !isUnsafeAssignmentSaveState(assignmentSaveStateRef.current);
   }, [
     draftDirty,
+    restoringVersion,
     draftRecoveryConflict,
     entryView,
     studioV2,
@@ -3690,6 +3726,8 @@ export const MinimalAssignment: React.FC = () => {
 
   useEffect(() => {
     const handleFocus = () => {
+      // A focus read can see a committed restore before its response arrives.
+      if (restoringVersion) return;
       void resumeLoadResumeJobs();
       void loadStudentOptions();
       void (async () => {
@@ -3790,6 +3828,7 @@ export const MinimalAssignment: React.FC = () => {
     return () => globalThis.removeEventListener('focus', handleFocus);
   }, [
     applyContextHydration,
+    restoringVersion,
     loadCompletedShareJob,
     handleShareAssignment,
     loadStudentOptions,
@@ -4472,8 +4511,10 @@ export const MinimalAssignment: React.FC = () => {
               draftDirty={authoring.draftDirty}
               generationOptionsAvailable={Boolean(generationOptions)}
               onGenerateAssignment={() => void handleGenerateAssignment()}
-              onRestoreDraft={savedDraft ? () => void handleRestoreDraft() : undefined}
-              generatingDraft={authoringOperationBusy || restoringDraft}
+              onOpenHistory={historySession ? () => setHistoryOpen(true) : undefined}
+              hasSavedAlternative={hasSavedAlternative || generation?.status === 'set_aside'}
+              restoringVersion={restoringVersion}
+              generatingDraft={authoringOperationBusy}
               generationProgress={authoring.generationProgress}
               generationBlockedByQuota={authoring.generationBlockedByQuota}
               generationQuotaBlockedReason={authoring.generationQuotaBlockedReason}
@@ -4491,6 +4532,46 @@ export const MinimalAssignment: React.FC = () => {
               readOnly={completedReferenceMode && !correctionMode}
               allowGenerate={!completedReferenceMode}
             />
+            {historySession && historyOpen && (
+              <AssignmentHistory
+                key={historyKey}
+                sessionId={historySession.id}
+                recordingId={historySession.recordingId}
+                templateId={selectedTemplateId}
+                busy={restoringVersion}
+                setBusy={setRestoringVersion}
+                blocked={restoreBlocked}
+                base={{
+                  expectedRevision: historySession.revision,
+                  expectedDraft: authoring.draft
+                    ? { id: authoring.draft.id, workingVersion: authoring.draft.workingVersion }
+                    : null,
+                }}
+                onClose={() => setHistoryOpen(false)}
+                onRestored={async (result) => {
+                  if (
+                    activeAssignmentSessionRef.current?.id !== historySession.id ||
+                    result.session.id !== historySession.id ||
+                    result.session.draftId !== result.draft.id
+                  )
+                    return;
+                  setHistoryOpen(false);
+                  const opening = openAssignmentSession(historySession.id, result);
+                  const hydrationId = hydrationIdRef.current;
+                  const opened = await opening;
+                  if (hydrationIdRef.current !== hydrationId) return;
+                  if (!opened.ok) {
+                    setAssignmentSaveState('conflict');
+                    setAssignmentRecoveryError(
+                      'Draft restored. Refresh to open the saved version.',
+                    );
+                  } else {
+                    setActiveStep(opened.destination);
+                    setAssignmentRecoveryNotice('Draft restored. Review it before confirming.');
+                  }
+                }}
+              />
+            )}
           </CreateAssignmentStep>
         </div>
 

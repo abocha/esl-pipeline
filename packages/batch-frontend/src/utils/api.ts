@@ -27,6 +27,8 @@ import type {
   ActionCapability,
   AddStudentPackageRequest,
   AdjustStudentCreditsRequest,
+  AssignmentDraftVersionPage,
+  AssignmentDraftVersionPreview,
   AssignmentGenerationRecovery,
   BusinessScheduleSurfaceResponse,
   BusinessSettingsDto,
@@ -96,6 +98,8 @@ import type {
   PublishTarget,
   RecordingErrorCode,
   RecordStudentPaymentRequest,
+  RestoreAssignmentDraftVersionRequest,
+  RestoreAssignmentDraftVersionResponse,
   StreamEventMessage,
   StudentLessonDto,
   StudentLessonPageResponse,
@@ -3824,6 +3828,42 @@ export async function updateHomeworkModel(model: HomeworkModel): Promise<void> {
 
 export async function fetchOrganizationQuota(): Promise<OrganizationQuota> {
   return (await apiClient.get(buildApiProxyPath('/admin/homework/quota'))).data;
+}
+
+function draftVersionsPath(sessionId: string) {
+  return buildApiProxyPath(`/assignment-sessions/${encodeURIComponent(sessionId)}/draft-versions`);
+}
+
+export async function fetchDraftVersions(sessionId: string, cursor?: string) {
+  return (
+    await apiClient.get<AssignmentDraftVersionPage>(draftVersionsPath(sessionId), {
+      params: { cursor },
+      timeout: 8000,
+    })
+  ).data;
+}
+
+export async function fetchDraftVersion(sessionId: string, versionId: string) {
+  return (
+    await apiClient.get<AssignmentDraftVersionPreview>(
+      `${draftVersionsPath(sessionId)}/${encodeURIComponent(versionId)}`,
+      { timeout: 8000 },
+    )
+  ).data;
+}
+
+export async function restoreDraftVersion(
+  sessionId: string,
+  versionId: string,
+  request: RestoreAssignmentDraftVersionRequest,
+) {
+  return (
+    await apiClient.post<RestoreAssignmentDraftVersionResponse & { draft: DraftResponse }>(
+      `${draftVersionsPath(sessionId)}/${encodeURIComponent(versionId)}/restore`,
+      request,
+      { timeout: 20000 },
+    )
+  ).data;
 }
 
 export async function fetchGenerationRecovery(

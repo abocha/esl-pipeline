@@ -8,6 +8,7 @@ import {
 
 import type {
   AssignmentSession,
+  DraftResponse,
   JobOptionsResponse,
   JobStatus,
   RecordingListItem,
@@ -738,6 +739,7 @@ export function useMinimalAssignmentResume({
       sessionId: string,
       knownSessions?: AssignmentSession[],
       isInitialHydration = false,
+      restored?: { session: AssignmentSession; draft: DraftResponse },
     ): Promise<ResumeOpenResult> => {
       if (!sessionId) return { ok: false };
 
@@ -752,13 +754,14 @@ export function useMinimalAssignmentResume({
         // conflict handoffs re-fetch so the backend can return canonical assignment authority.
         // So does a source or a generated draft that may have arrived since the list was read.
         const session =
-          cachedSession?.transcriptId &&
+          restored?.session ??
+          (cachedSession?.transcriptId &&
           !cachedSession.pendingSourceUploadId &&
           !hasUploadedForAssignment(sessionId) &&
           !isUnsettledGeneration(cachedSession.generation) &&
           !needsCanonicalSourceResolution(cachedSession)
             ? cachedSession
-            : await fetchAssignmentSession(sessionId);
+            : await fetchAssignmentSession(sessionId));
         if (session.confirmedStep === 'share') {
           if (!session.shareJobId) throw new Error('Shared assignment is missing its linked job.');
           return hydrateFromJob(session.shareJobId, undefined, isInitialHydration, session);
@@ -844,7 +847,7 @@ export function useMinimalAssignmentResume({
 
         if (session.draftId) {
           try {
-            const resumedDraft = await fetchDraft(session.draftId);
+            const resumedDraft = restored?.draft ?? (await fetchDraft(session.draftId));
             if (
               resumedDraft.promptPackageId &&
               session.promptPackageId &&
@@ -990,7 +993,8 @@ export function useMinimalAssignmentResume({
   }, [hydrateFromJob, hydrateFromSession, loadResumeJobs]);
 
   const openAssignmentSession = useCallback(
-    (sessionId: string) => hydrateFromSession(sessionId),
+    (sessionId: string, restored?: { session: AssignmentSession; draft: DraftResponse }) =>
+      hydrateFromSession(sessionId, undefined, false, restored),
     [hydrateFromSession],
   );
 
