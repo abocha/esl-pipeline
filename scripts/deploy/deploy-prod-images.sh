@@ -340,7 +340,9 @@ image_ref() {
 # Keep ECR credentials out of the host Docker configuration and later backup steps.
 pull_bundle() (
   umask 077
-  local auth repo image
+  # The EXIT trap also runs after function locals have gone out of scope.
+  # Keep the auth path in the isolated subshell instead.
+  local repo image
   if [[ "$ESL_IMAGE_PREFIX" != localhost:15000/esl ]]; then
     require_command aws
     [[ -r "$ECR_CREDENTIALS_FILE" ]] || die "ECR pull credentials unavailable: $ECR_CREDENTIALS_FILE"
