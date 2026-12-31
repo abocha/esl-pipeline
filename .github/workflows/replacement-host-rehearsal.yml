@@ -4,12 +4,17 @@ on:
   pull_request:
     branches: [main]
     paths:
+      # Recovery and deploy inputs; self-tests it never runs are excluded. See the runbook.
       - .github/workflows/replacement-host-rehearsal.yml
       - scripts/recovery/**
       - scripts/deploy/**
+      - '!scripts/deploy/**/*.test.mjs'
+      - '!scripts/deploy/fixtures/**'
+      - '!scripts/deploy/test-bootstrap-prod-host.sh'
       - scripts/docker/postgres-backup*.sh
+      - scripts/docker/postgres-ops-common.sh
+      - scripts/docker/postgres-prod-backup-s3.sh
       - docker-compose.prod.yml
-      - docs/operations/replacement-host-recovery.md
   workflow_dispatch:
     inputs:
       revision:

@@ -163,6 +163,16 @@ same command on disposable Ubuntu 24.04 compute for relevant pull requests and m
 It has read-only repository access, no production environment or credentials, and retains
 `replacement-host-recovery-evidence` for 14 days even on failure. Pull requests recover the pinned
 base revision; manual runs accept a full SHA or default to `origin/main`.
+
+A pull request runs it when its diff touches the workflow itself, `scripts/recovery/`, deploy and
+bootstrap scripts, backup scripts or production Compose. Deploy self-tests and their fixtures, this
+runbook, application code and migrations alone do not.
+
+On a pull request only `scripts/recovery/` and the workflow come from the proposed change. Everything
+else, including deploy scripts, backup scripts and Compose, is read from the base revision, so a green
+run does not test edits to those files. To rehearse them, dispatch the workflow with the pushed
+candidate's full SHA as `revision`.
+
 The public repository's standard GitHub-hosted Ubuntu runner supplies disposable compute without
 requiring a new Google Cloud allocation. If that runner is unavailable or unsuitable, the recorded
 Compute Engine alternative on ESL-15 still requires current cost/credit verification, an authorized
