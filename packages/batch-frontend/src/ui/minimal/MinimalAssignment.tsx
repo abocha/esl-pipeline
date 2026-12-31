@@ -108,7 +108,7 @@ import {
   isTerminalAssignmentShareFailure,
   isValidAssignmentPublicationParent,
 } from './MinimalAssignment.correction';
-import type { AssignmentEntryView } from './MinimalAssignment.entry-state';
+import { type AssignmentEntryView, isRunningGeneration } from './MinimalAssignment.entry-state';
 import {
   isTranscriptFinishApplied,
   isTranscriptOnlyCompleted,
@@ -774,12 +774,13 @@ export const MinimalAssignment: React.FC = () => {
         const hydrationId = hydrationIdRef.current;
         const opened = await opening;
         if (!opened.ok) return hydrationIdRef.current !== hydrationId;
-        if (!activeAssignmentSessionRef.current?.draftId) {
-          if (opened.destination === 'source' || opened.destination === 'context')
-            setActiveStep(opened.destination);
+        if (opened.destination === 'source' || opened.destination === 'context') {
+          setActiveStep(opened.destination);
           setAssignmentRecoveryNotice(
             'The lesson changed while the assignment was being generated, so the new draft was not used.',
           );
+        } else if (!activeAssignmentSessionRef.current?.draftId) {
+          authoring.failGeneration({ code: 'generation_not_used' });
         }
         return true;
       } finally {
@@ -2666,7 +2667,8 @@ export const MinimalAssignment: React.FC = () => {
   const draftDirtyRef = useRef(false);
   draftDirtyRef.current = authoring.draftDirty;
   const recoverySessionId =
-    activeAssignmentSession?.promptPackageId &&
+    (activeAssignmentSession?.promptPackageId ||
+      (activeAssignmentSession && isRunningGeneration(generation))) &&
     !completedReferenceMode &&
     (activeAssignmentSession.draftId || authoring.draftText.trim()
       ? generation && !(followsGeneration && authoring.draftDirty)
@@ -2686,22 +2688,27 @@ export const MinimalAssignment: React.FC = () => {
         ({ runId, runPromptPackageId, draft }) => {
           if (!current) return;
           setSavedDraft(draft);
+          // Empty after the lesson or context changed. An unsettled run is followed even then.
           const shownPackageId = authoring.promptPackage?.id;
           // Following a run that already failed shows why. A run that ended here is not followed again.
           const followed =
             runId ?? (followsGeneration && !authoring.generationError ? generation?.runId : null);
-          if (!followed || !shownPackageId || rejoinedRunRef.current === followed) return;
+          if (!followed || rejoinedRunRef.current === followed) return;
           // Following locks the editor and then opens the saved version. Saving asks again.
           if (draftDirtyRef.current && activeAssignmentSessionRef.current?.draftId) return;
           // A refused attempt left its own prompt here. Reopen the one that the answer belongs to.
-          if (shownPackageId !== activeAssignmentSessionRef.current?.promptPackageId) {
+          if (
+            shownPackageId &&
+            shownPackageId !== activeAssignmentSessionRef.current?.promptPackageId
+          ) {
             void openAssignmentSession(recoverySessionId);
             return;
           }
-          rejoinedRunRef.current = followed;
           const followedPackageId =
             runPromptPackageId ??
             (followed === generation?.runId ? generation.promptPackageId : shownPackageId);
+          if (!followedPackageId) return;
+          rejoinedRunRef.current = followed;
           void resumeGeneration(followed, followedPackageId);
         },
         // Generate stays safe without this answer: the server refuses to replace a saved result.
@@ -3365,6 +3372,7 @@ export const MinimalAssignment: React.FC = () => {
   ]);
   const continueDisabled =
     transcriptWorkflowBusy ||
+    authoringOperationBusy ||
     (activeStep === 'student'
       ? !hasStartedFlow || !source.selectedStudentId
       : activeStep === 'source'
@@ -3374,10 +3382,7 @@ export const MinimalAssignment: React.FC = () => {
         : activeStep === 'context'
           ? !learnerContextReady
           : activeStep === 'assignment'
-            ? !hasAssignmentContent ||
-              !authoring.draftValid ||
-              authoring.draftRecoveryConflict ||
-              authoringOperationBusy
+            ? !hasAssignmentContent || !authoring.draftValid || authoring.draftRecoveryConflict
             : false);
   const guardAssignmentExit = shouldGuardAssignmentExit({
     recovery:
@@ -4079,7 +4084,9 @@ export const MinimalAssignment: React.FC = () => {
                     : 'Confirm and continue',
               continueDisabled,
               continueFeedback:
-                activeStep === 'context' && !learnerContextReady ? (
+                authoring.generatingDraft && activeStep !== 'assignment' ? (
+                  <span role="status">You can continue when the current generation finishes.</span>
+                ) : activeStep === 'context' && !learnerContextReady ? (
                   <span role="status">
                     {learnerContextError
                       ? 'Learner context is unavailable.'

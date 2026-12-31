@@ -134,6 +134,7 @@ test('0067 quiesces old grant writers before profile backfill and blocks old-ima
 for (const [boundaryId, writers] of [
   ['0095_share_attempt', 'Share writers'],
   ['0103_recording_upload_assignment', 'source writers that would leave stale selections pending'],
+  ['0104_generated_draft_delivery', 'generation writers that would clear waiting paid answers'],
 ]) {
   test(`${boundaryId} fences old ${writers} even on retry and rejects a downgrade after commit`, () => {
     const inventory = migrationInventory(

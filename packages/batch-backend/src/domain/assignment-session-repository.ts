@@ -2052,6 +2052,8 @@ async function assertRecoveryPromptDraftLineage(
   patch: AssignmentSessionRecoveryPatch,
   userId: string,
 ): Promise<void> {
+  // Another source keeps the old prompt until it is confirmed. That must not block other saves.
+  if (patch.promptPackageId === undefined && patch.draftId === undefined) return;
   const promptPackageId =
     patch.promptPackageId === undefined ? current.promptPackageId : patch.promptPackageId;
   const draftId = patch.draftId === undefined ? current.draftId : patch.draftId;
@@ -2533,9 +2535,10 @@ export async function getAssignmentSessionByIdForUser(
 }
 
 /**
- * What a tab can safely do while no draft is attached: rejoin the generation it may not know about,
- * or offer a draft of the same lesson and context. This reads only; attaching goes through the
- * revision-checked recovery update.
+ * What a tab can safely do: rejoin the generation it may not know about, or offer a draft of the same
+ * lesson and context. A run that the server has to settle is named even when the lesson or context has
+ * changed since, because it blocks the assignment until then. This reads only; attaching goes through
+ * the revision-checked recovery update.
  */
 export async function getAssignmentGenerationRecovery(
   id: string,
@@ -2547,8 +2550,6 @@ export async function getAssignmentGenerationRecovery(
     const session = mapRow(row);
     const context = session.confirmed.context;
     if (
-      !context ||
-      !session.promptPackageId ||
       session.shareJobId ||
       session.confirmedStep === 'share' ||
       session.homeworkIntent === 'none'
@@ -2558,25 +2559,9 @@ export async function getAssignmentGenerationRecovery(
     // Only the person who started a run may read it.
     const runId = run?.userId === userId ? run.id : null;
     const runPromptPackageId = runId ? run?.promptPackageId : undefined;
+    if (run?.serverOwned) return { runId, runPromptPackageId, draft: null };
+    if (!context || !session.promptPackageId) return { runId: null, draft: null };
     if (run && !run.answered) return { runId, runPromptPackageId, draft: null };
-    if (session.draftId) {
-      // Either version can be opened again until one is confirmed.
-      const other =
-        session.generation?.status === 'set_aside'
-          ? await client.query<{ id: string; prompt_package_id: string }>(
-              `SELECT d.id, d.prompt_package_id FROM homework_generations g
-               JOIN drafts d ON d.id = CASE WHEN g.draft_id = $2 THEN g.base_draft_id ELSE g.draft_id END
-               WHERE g.id = $1`,
-              [session.generation.runId, session.draftId],
-            )
-          : null;
-      const version = other?.rows[0];
-      return {
-        runId,
-        runPromptPackageId,
-        draft: version ? { id: version.id, promptPackageId: version.prompt_package_id } : null,
-      };
-    }
     const drafts = await client.query<
       PackageContextRow & { draft_id: string; prompt_package_id: string; updated_at: Date }
     >(
@@ -2596,15 +2581,24 @@ export async function getAssignmentGenerationRecovery(
          AND p.lesson_id IS NOT DISTINCT FROM a.lesson_id
          AND d.lesson_id IS NOT DISTINCT FROM a.lesson_id
          AND ${assignmentPackageSourceSql}
+         -- Also after an edit in place: the confirmed transcript is still the current one.
+         AND EXISTS (SELECT 1 FROM transcripts t WHERE t.id = p.transcript_id
+           AND t.content_hash IS NOT DISTINCT FROM a.confirmed_snapshot #>> '{source,transcriptHash}'
+           AND t.working_version::text
+             IS NOT DISTINCT FROM a.confirmed_snapshot #>> '{source,transcriptWorkingVersion}')
+         -- With a draft attached, only the version that a generation set aside next to it.
+         AND (a.draft_id IS NULL OR d.id = (
+           SELECT CASE WHEN g.draft_id = a.draft_id THEN g.base_draft_id ELSE g.draft_id END
+           FROM homework_generations g WHERE g.id = $2))
        ORDER BY p.id = a.prompt_package_id DESC,
          -- A tab whose Generate was refused keeps its older text under a package that never ran.
          EXISTS (SELECT 1 FROM homework_generations g WHERE g.prompt_package_id = p.id) DESC,
          d.updated_at DESC`,
-      [id],
+      [id, session.generation?.status === 'set_aside' ? session.generation.runId : null],
     );
     const draft = drafts.rows.find((candidate) => packageMatchesContext(candidate, context));
     // A stored answer comes first, unless it already became a draft that may hold later edits.
-    if (run && draft?.prompt_package_id !== session.promptPackageId)
+    if (run && !session.draftId && draft?.prompt_package_id !== session.promptPackageId)
       return { runId, runPromptPackageId, draft: null };
     return {
       runId: null,

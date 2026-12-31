@@ -9,6 +9,7 @@ import {
   matchesAcceptedDraft,
 } from '../src/application/deliver-generated-draft.js';
 import {
+  confirmAssignmentSessionStepPersistence,
   getAssignmentGenerationRecovery,
   getAssignmentSessionByIdForUser,
   lockGenerationTarget,
@@ -130,7 +131,7 @@ async function createAssignment() {
     });
   const start = (promptPackageId: string, run = randomUUID()) =>
     startHomeworkRun(run, user, promptPackageId, 240000);
-  return { id, user, student, transcript, prompt, other, save, start };
+  return { id, user, workspace, student, transcript, prompt, other, save, start };
 }
 
 it('pins the global choice per run, guards concurrent dispatch and restricts recovered content to the current owner', async () => {
@@ -458,6 +459,14 @@ const ageRuns = (run: string) =>
     ),
   );
 
+const editTranscript = (transcript: string) =>
+  withPgClient((c) =>
+    c.query('UPDATE transcripts SET working_version=2, content_hash=$2 WHERE id=$1', [
+      transcript,
+      'd'.repeat(64),
+    ]),
+  );
+
 it('attaches a generated draft once, without its page, and keeps it past the answer retention', async () => {
   const { user, prompt, generate, finish, session } = await createServerOwnedAssignment();
   const run = randomUUID();
@@ -495,7 +504,7 @@ it('attaches a generated draft once, without its page, and keeps it past the ans
 });
 
 it('replaces only the draft version that the tutor agreed to replace', async () => {
-  const { id, user, prompt, other, generate, finish, session, edit, first, save } =
+  const { id, user, transcript, prompt, other, generate, finish, session, edit, first, save } =
     await createServerOwnedAssignment();
   const { draftId } = await first();
 
@@ -547,18 +556,16 @@ it('replaces only the draft version that the tutor agreed to replace', async () 
     runId: null,
     draft: { id: draftId, promptPackageId: other },
   });
+  // Neither is offered for a lesson that has been edited since.
+  await editTranscript(transcript);
+  expect(await recovery()).toEqual({ runId: null, draft: null });
 });
 
 it('does not attach a draft of a lesson that was edited while it was generated', async () => {
   const { transcript, generate, finish, session } = await createServerOwnedAssignment();
   const run = randomUUID();
   await generate(null, run);
-  await withPgClient((c) =>
-    c.query('UPDATE transcripts SET working_version=2, content_hash=$2 WHERE id=$1', [
-      transcript,
-      'd'.repeat(64),
-    ]),
-  );
+  await editTranscript(transcript);
   await finish(run, 'Outdated');
   expect(await deliverGeneratedDraft(run, storage)).toEqual({ state: 'set_aside', draftId: run });
   expect((await session()).draftId).toBeNull();
@@ -583,6 +590,135 @@ it('keeps a paid answer until storage accepts it and refuses to pay again meanwh
     status: 'answered',
   });
   expect(await deliverGeneratedDraft(run, storage)).toEqual({ state: 'attached', draftId: run });
+});
+
+it.each([
+  'another lesson source',
+  'another lesson source under an attached draft',
+  'another teaching context',
+])('finds and settles a waiting answer after %s, then generates again', async (change) => {
+  const { id, user, workspace, student, prompt, other, generate, finish, session, first, save } =
+    await createServerOwnedAssignment();
+  const replaced = change.endsWith('attached draft') ? (await first()).draftId : null;
+  const confirm = async (step: 'source' | 'context') => {
+    const { revision: expectedRevision, recordingId, transcriptId } = await session();
+    return confirmAssignmentSessionStepPersistence({
+      id,
+      userId: user,
+      lessonMemory: {
+        schemaVersion: 'test',
+        provider: 'openai',
+        model: 'test-model',
+        requestedAt: new Date(),
+      },
+      request:
+        step === 'source'
+          ? {
+              step,
+              expectedRevision,
+              lessonId: null,
+              recordingId: recordingId!,
+              transcriptId: transcriptId!,
+              transcriptWorkingVersion: 1,
+            }
+          : {
+              step,
+              expectedRevision,
+              teacherNotes: 'New focus',
+              profileRevisionId: null,
+              profileRevisionHash: null,
+              continueWithoutAnalysis: true,
+            },
+    });
+  };
+  const run = randomUUID();
+  const runPackage = replaced ? other : prompt;
+  await generate(replaced ? { draftId: replaced, workingVersion: 1 } : null, run);
+  if (change === 'another teaching context') {
+    // Only a run that looks dead lets the tutor move on. Its answer can still arrive.
+    await ageRuns(run);
+    await confirm('context');
+    expect((await session()).generation).toBeNull();
+  } else {
+    const [recordingId, transcriptId] = [randomUUID(), randomUUID()];
+    await withPgClient(async (c) => {
+      await c.query(
+        `INSERT INTO recordings(id,student_id,workspace_id,source,storage_uri,bytes,status,
+           source_identity_kind,source_fingerprint_scheme,source_fingerprint)
+         VALUES ($1,$2,$3,'manual_transcript','memory://new',12,'transcribed','manual_transcript','test',$4)`,
+        [recordingId, student, workspace, hashOf(recordingId)],
+      );
+      await c.query(
+        "INSERT INTO transcripts(id,recording_id,storage_uri,working_version,content_hash) VALUES ($1,$2,'memory://new',1,$3)",
+        [transcriptId, recordingId, 'e'.repeat(64)],
+      );
+    });
+    await save({ recordingId, transcriptId });
+    // The run is still visible while it works.
+    expect((await session()).generation).toMatchObject({ runId: run, status: 'running' });
+  }
+  await finish(run, 'Outdated');
+  await expect(deliverGeneratedDraft(run, brokenStorage)).rejects.toThrow('storage offline');
+
+  // It blocks this assignment, so its owner can find it wherever the assignment points now.
+  const before = await session();
+  expect(before.generation).toEqual({
+    runId: run,
+    promptPackageId: runPackage,
+    status: 'answered',
+  });
+  await expect(
+    change === 'another teaching context'
+      ? save({ promptPackageId: other, draftId: null })
+      : confirm('source'),
+  ).rejects.toMatchObject({ code: 'ASSIGNMENT_GENERATION_RESULT_WAITING' });
+  expect(await getAssignmentGenerationRecovery(id, user)).toEqual({
+    runId: run,
+    runPromptPackageId: runPackage,
+    draft: null,
+  });
+  expect(await getAssignmentGenerationRecovery(id, randomUUID())).toBeNull();
+  expect(await readHomeworkRun(run, randomUUID(), runPackage)).toBeNull();
+
+  expect(await deliverGeneratedDraft(run, storage)).toEqual({ state: 'set_aside', draftId: run });
+  expect(await session()).toMatchObject({
+    revision: before.revision,
+    recordingId: before.recordingId,
+    promptPackageId: before.promptPackageId,
+    draftId: replaced,
+  });
+  // The outdated answer is not offered, and the next click may pay for a new one.
+  expect(await getAssignmentGenerationRecovery(id, user)).toEqual({ runId: null, draft: null });
+  if (change !== 'another teaching context') {
+    // The page saves its lesson first, while the session still names the old source's prompt.
+    await save({ lessonId: null });
+    await confirm('source');
+  }
+  await confirm('context');
+  const next = randomUUID();
+  await withPgClient((c) =>
+    c.query(
+      `INSERT INTO prompt_packages(id,assignment_session_id,student_id,recording_id,transcript_id,notes,
+         template_version,storage_uri,request_envelope)
+       SELECT $1,id,student_id,recording_id,transcript_id,'New focus','v1','memory://next',
+         '{"promptVersion":"assignment_v1"}' FROM assignment_sessions WHERE id=$2`,
+      [next, id],
+    ),
+  );
+  await save({ promptPackageId: next, draftId: null });
+  expect(await generate(null, randomUUID(), next)).toHaveProperty('model');
+});
+
+it('does not bring back an outdated answer that its page has to save', async () => {
+  const { id, user, prompt, other, save, start, session } = await createServerOwnedAssignment();
+  const run = randomUUID();
+  await start(prompt, run);
+  await ageRuns(run);
+  await save({ promptPackageId: other, draftId: null });
+  await finishHomeworkRun(run, answer('Late'), undefined);
+  expect((await session()).generation).toBeNull();
+  expect(await getAssignmentGenerationRecovery(id, user)).toEqual({ runId: null, draft: null });
+  expect(await start(other)).toHaveProperty('model');
 });
 
 it('stops waiting for an answer that an older release cleared', async () => {

@@ -41,9 +41,17 @@ export function setHomeworkModel(model: HomeworkModel) {
 export async function findUnsettledHomeworkRun(
   client: PoolClient,
   assignmentSessionId: string,
-): Promise<{ id: string; userId: string; promptPackageId: string; answered: boolean } | null> {
+): Promise<{
+  id: string;
+  userId: string;
+  promptPackageId: string;
+  answered: boolean;
+  /** The server saves the draft, so this run settles even when its lesson or context has changed. */
+  serverOwned: boolean;
+} | null> {
   const found = await client.query(
-    `SELECT g.id, g.user_id AS "userId", p.id AS "promptPackageId", g.status='succeeded' AS answered
+    `SELECT g.id, g.user_id AS "userId", p.id AS "promptPackageId", g.status='succeeded' AS answered,
+        g.delivery IS NOT NULL AS "serverOwned"
       FROM homework_generations g JOIN prompt_packages p ON p.id=g.prompt_package_id
       JOIN assignment_sessions a ON a.id=p.assignment_session_id
       WHERE a.id=$1 AND ((g.status='running'
@@ -190,12 +198,18 @@ export function finishHomeworkRun(
   });
 }
 
+// Matches the server-owned runs that findUnsettledHomeworkRun waits for. They block the assignment
+// whatever it points at now, so every page has to see them.
+const unsettledDelivery = `(g.delivery = 'pending' AND assignment_sessions.share_job_id IS NULL
+    AND (g.status = 'succeeded' OR (g.status = 'running'
+      AND NOT (g.reclaim_after < now() AND g.heartbeat_at < now() - interval '45 seconds'))))`;
+
 const liveStatus = `CASE WHEN g.status='running' AND g.heartbeat_at < now() - interval '45 seconds'
     THEN CASE WHEN g.reclaim_after < now() THEN 'interrupted' ELSE 'checking' END ELSE g.status END`;
 
 /**
- * The newest generation for an `assignment_sessions` row's current prompt or draft, while the tutor
- * still has to know about it. A failure stops mattering when the draft is saved again. Two versions stop
+ * The generation of an `assignment_sessions` row that the tutor still has to know about: one that the
+ * server has to settle, or else the newest one for the current prompt or draft. A failure stops mattering when the draft is saved again. Two versions stop
  * mattering when the tutor confirms one.
  */
 export const assignmentGenerationSql = `(SELECT CASE
@@ -215,12 +229,12 @@ export const assignmentGenerationSql = `(SELECT CASE
       g.result IS NOT NULL AND g.finished_at >= now() - interval '1 hour' AS has_result,
       coalesce(g.finished_at, g.heartbeat_at) AS ended_at
     FROM homework_generations g JOIN prompt_packages p ON p.id = g.prompt_package_id
-    WHERE p.recording_id = assignment_sessions.recording_id
-      AND p.assignment_session_id = assignment_sessions.id
-      AND (g.prompt_package_id = assignment_sessions.prompt_package_id
-        OR assignment_sessions.draft_id IN (g.base_draft_id, g.draft_id))
+    WHERE p.assignment_session_id = assignment_sessions.id
       AND g.user_id = assignment_sessions.user_id
-    ORDER BY g.started_at DESC LIMIT 1) run)`;
+      AND (${unsettledDelivery} OR (p.recording_id = assignment_sessions.recording_id
+        AND (g.prompt_package_id = assignment_sessions.prompt_package_id
+          OR assignment_sessions.draft_id IN (g.base_draft_id, g.draft_id))))
+    ORDER BY ${unsettledDelivery} DESC, g.started_at DESC LIMIT 1) run)`;
 
 // Provider metadata is recorded only after an answer arrives, so it separates a received but
 // unusable result from a failure where nothing came back.

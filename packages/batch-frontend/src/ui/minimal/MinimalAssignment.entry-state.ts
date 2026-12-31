@@ -176,7 +176,10 @@ export function getSessionRecentAssignmentPresentation(
     statusLabel: 'Unfinished',
     statusTone: 'progress',
     actionLabel: 'Continue assignment',
-    ...(session.generation && (destination === 'assignment' || destination === 'review')
+    ...(session.generation &&
+    (destination === 'assignment' ||
+      destination === 'review' ||
+      isRunningGeneration(session.generation))
       ? describeGeneration(session.generation, Boolean(session.draftId))
       : {}),
     destination,

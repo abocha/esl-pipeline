@@ -220,10 +220,13 @@ export interface GeneratedDraftDelivery {
   draftId: string | null;
 }
 
-/** The newest generation of an assignment's current prompt while it still needs attention. */
+/**
+ * A generation that still needs attention: one that the server has to settle, whatever the assignment
+ * points at now, or else the newest one of its current prompt or draft.
+ */
 export interface AssignmentGenerationSummary {
   runId: string;
-  /** The prompt of this run. It differs from the assignment's while a draft is being replaced. */
+  /** The prompt of this run. It can differ from the assignment's current one. */
   promptPackageId: string;
   /** `answered` has a stored answer that is not attached yet; rejoin the run to attach it. */
   status: 'running' | 'checking' | 'answered' | 'set_aside' | 'failed' | 'interrupted';

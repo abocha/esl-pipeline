@@ -62,6 +62,11 @@ export function describeGenerationFailure(error: unknown, runId: string | null):
         message:
           'The AI already answered for this assignment. Nothing new was sent to the AI. If the saved result is not shown here, refresh the page.',
       };
+    case 'generation_not_used':
+      return {
+        message:
+          'The assignment changed while this draft was being generated, so the new draft was not used. You can generate again.',
+      };
     case 'assignment_not_saved':
       return {
         message:

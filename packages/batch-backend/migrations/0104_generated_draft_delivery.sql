@@ -1,6 +1,8 @@
 -- Lets the server attach a generated draft to its assignment without the page that started it.
--- delivery is empty for a generation whose client saves the draft itself, which is all that writers
--- without this migration create, so both can run together.
+-- delivery is empty for a generation whose client saves the draft itself.
+-- Writers without this migration clear every answer an hour after it finished and do not see one that
+-- still waits to replace a draft, so they could lose it or pay for it again. It is declared
+-- incompatible: they must stop before it runs.
 ALTER TABLE homework_generations
   ADD COLUMN delivery text NULL,
   -- The draft that the tutor agreed to replace, exactly as they saw it.

@@ -104,6 +104,6 @@
     "0101_detailed_learner_notices": "incompatible",
     "0102_homework_notice_display": "incompatible",
     "0103_recording_upload_assignment": "incompatible",
-    "0104_generated_draft_delivery": "compatible"
+    "0104_generated_draft_delivery": "incompatible"
   }
 }

@@ -904,12 +904,12 @@ export function useMinimalAssignmentResume({
         if (typeof destination !== 'string') {
           throw new Error('Active assignment unexpectedly resolved to a completed job.');
         }
-        // A confirmed draft normally resumes in Review. Keep its unsettled replacement in Create.
+        // A confirmed draft normally resumes in Review. Create shows what became of its replacement.
         const replacingDraft =
           destination === 'review' &&
           !session.historicalReadOnly &&
           session.confirmedStep === 'create' &&
-          isUnsettledGeneration(session.generation);
+          Boolean(session.generation);
         const result: ResumeOpenSuccess = {
           ok: true,
           itemId: `session:${session.id}`,
