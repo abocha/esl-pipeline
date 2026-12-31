@@ -238,16 +238,27 @@ export function StudentAccount({
     // A hidden portal rechecks the session and remounts Settings on return.
     if (!nextChoice || document.hidden) return;
     const c = new AbortController();
-    const signal = AbortSignal.any([c.signal, AbortSignal.timeout(15000)]);
-    void portalRequest<Account>('account', 'PUT', nextChoice, signal)
-      .then(setAccount)
+    // AbortSignal.any/timeout are newer than the portal's supported browser targets.
+    let disposed = false;
+    const timeout = window.setTimeout(() => c.abort(), 15000);
+    void portalRequest<Account>('account', 'PUT', nextChoice, c.signal)
+      .then((account) => {
+        if (!disposed) setAccount(account);
+      })
       .catch((err: unknown) => {
-        if (c.signal.aborted) return;
+        if (disposed) return;
         if (err instanceof Error && err.message === '401') setQueue([]);
         setSaveError(nextChoice.delivery ? 'delivery' : 'topics');
       })
-      .finally(() => setQueue((choices) => choices.slice(1)));
-    return () => c.abort();
+      .finally(() => {
+        window.clearTimeout(timeout);
+        if (!disposed) setQueue((choices) => choices.slice(1));
+      });
+    return () => {
+      disposed = true;
+      window.clearTimeout(timeout);
+      c.abort();
+    };
   }, [nextChoice]);
   async function update(mode: 'link' | 'messages' | 'confirm' | 'unlink' | 'mute') {
     if (!account || pending) return;

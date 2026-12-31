@@ -207,6 +207,32 @@ it('shows rapid choices immediately and saves them in order without resending st
   expect(screen.getAllByRole('checkbox', { checked: true })).toHaveLength(3);
 });
 
+it('saves a notification choice without the newer AbortSignal static methods', async () => {
+  const user = userEvent.setup();
+  const any = Object.getOwnPropertyDescriptor(AbortSignal, 'any');
+  const timeout = Object.getOwnPropertyDescriptor(AbortSignal, 'timeout');
+  Object.defineProperty(AbortSignal, 'any', { configurable: true, value: undefined });
+  Object.defineProperty(AbortSignal, 'timeout', { configurable: true, value: undefined });
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(connected))
+    .mockResolvedValueOnce(Response.json({ ...connected, payments: true }));
+  vi.stubGlobal('fetch', fetcher);
+  try {
+    render(<StudentAccount en />);
+    await user.click(await screen.findByLabelText('Payment recorded'));
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByText('Saving…')).toBeNull());
+    expect(screen.getByRole('checkbox', { name: 'Payment recorded', checked: true })).toBeTruthy();
+    expect(JSON.parse(fetcher.mock.calls[1]![1].body)).toEqual({ payments: true });
+  } finally {
+    if (any) Object.defineProperty(AbortSignal, 'any', any);
+    else Reflect.deleteProperty(AbortSignal, 'any');
+    if (timeout) Object.defineProperty(AbortSignal, 'timeout', timeout);
+    else Reflect.deleteProperty(AbortSignal, 'timeout');
+  }
+});
+
 it('rolls back a failed channel change, keeps the next edit and reports the failure beside the channels', async () => {
   const user = userEvent.setup();
   let rejectSave!: () => void;
