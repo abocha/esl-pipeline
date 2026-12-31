@@ -7,6 +7,8 @@ export interface StudentAreaContextValue {
   studentId: string;
   studentLoading: boolean;
   studentError: string | null;
+  // Counts reloads asked for through refreshStudent, so data read beside the student is read again.
+  studentReload: number;
   refreshStudent: () => Promise<void>;
 }
 

@@ -384,7 +384,8 @@ function StudentOverviewPendingCanvas({
 
 export const StudentOverviewPage: React.FC = () => {
   const studioV2 = useStudioV2();
-  const { student, studentId, studentLoading, studentError } = useStudentAreaContext();
+  const { student, studentId, studentLoading, studentError, studentReload, refreshStudent } =
+    useStudentAreaContext();
   const [overviewData, setOverviewData] = useState<OverviewData>(EMPTY_OVERVIEW_DATA);
   const workspaceTimezone = useWorkspaceTimezone();
   const { reconcileTimezone, settings } = useWorkspaceSettings();
@@ -402,15 +403,10 @@ export const StudentOverviewPage: React.FC = () => {
   const latestOverviewRequestRef = useRef(0);
   const currentOverviewKey = createOverviewKey(studentId);
 
+  // Read beside the shell's student check instead of after it. The body waits for both.
   useEffect(() => {
     const requestId = latestOverviewRequestRef.current + 1;
     latestOverviewRequestRef.current = requestId;
-
-    if (studentLoading) {
-      setOverviewLoading(true);
-      setOverviewError(null);
-      return undefined;
-    }
 
     if (!studentId) {
       setOverviewData(EMPTY_OVERVIEW_DATA);
@@ -427,6 +423,9 @@ export const StudentOverviewPage: React.FC = () => {
     const loadOverview = async () => {
       try {
         const surface = await getStudentOverviewSurface(studentId);
+        if (latestOverviewRequestRef.current !== requestId) {
+          return;
+        }
         await reconcileTimezone(surface.scheduleBilling?.lessonWindows?.timezone);
 
         if (latestOverviewRequestRef.current !== requestId) {
@@ -463,9 +462,14 @@ export const StudentOverviewPage: React.FC = () => {
     return () => {
       latestOverviewRequestRef.current += 1;
     };
-  }, [overviewRetryCount, studentId, studentLoading, workspaceTimezone, reconcileTimezone]);
+  }, [overviewRetryCount, studentId, studentReload, workspaceTimezone, reconcileTimezone]);
 
-  const overviewReady = loadedOverviewKey === currentOverviewKey && !overviewLoading;
+  // `student` is set only once this learner's own check has succeeded.
+  const overviewReady =
+    !studentLoading &&
+    student !== null &&
+    loadedOverviewKey === currentOverviewKey &&
+    !overviewLoading;
   const shellLoading = studentLoading || !overviewReady;
   const studentAreaPath = (
     section: 'learning' | 'history' | 'schedule-billing' | 'schedule' | 'billing',
@@ -473,11 +477,16 @@ export const StudentOverviewPage: React.FC = () => {
     `/students/${encodeURIComponent(studentId)}/${studioV2 && section === 'schedule-billing' ? 'schedule' : section}`;
 
   if (!overviewReady) {
-    if (studioV2 && !studentError && !overviewError) return <PageLoading page="overview" />;
+    // An overview failure waits for the student check, which names the more basic problem.
+    const errorMessage = studentLoading ? null : (studentError ?? overviewError);
+    if (studioV2 && !errorMessage) return <PageLoading page="overview" />;
     return (
       <StudentOverviewPendingCanvas
-        errorMessage={studentError ?? overviewError}
-        onRetry={() => setOverviewRetryCount((current) => current + 1)}
+        errorMessage={errorMessage}
+        onRetry={() => {
+          if (studentError) void refreshStudent();
+          else setOverviewRetryCount((current) => current + 1);
+        }}
       />
     );
   }

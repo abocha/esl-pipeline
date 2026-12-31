@@ -135,6 +135,7 @@ export const StudentAreaShell: React.FC = () => {
   const [studentError, setStudentError] = useState<string | null>(null);
 
   const latestStudentRequestRef = useRef(0);
+  const [studentReload, setStudentReload] = useState(0);
 
   const activePage = getActivePage(location.pathname);
 
@@ -201,6 +202,11 @@ export const StudentAreaShell: React.FC = () => {
       }
     }
   }, [studentId, studioV2]);
+
+  const refreshStudent = useCallback(() => {
+    setStudentReload((current) => current + 1);
+    return loadStudent();
+  }, [loadStudent]);
 
   useEffect(() => {
     void loadStudent();
@@ -375,7 +381,7 @@ export const StudentAreaShell: React.FC = () => {
       {studentError && (
         <div className="student-workspace-error" role="alert">
           {studentError}
-          <button type="button" onClick={() => void loadStudent()}>
+          <button type="button" onClick={() => void refreshStudent()}>
             Retry student
           </button>
         </div>
@@ -387,11 +393,13 @@ export const StudentAreaShell: React.FC = () => {
       >
         <Outlet
           context={{
-            student: student?.id === studentId ? student : null,
+            // The server answers in lower case even when the address was typed in capitals.
+            student: student?.id.toLowerCase() === studentId.toLowerCase() ? student : null,
             studentId,
             studentLoading,
             studentError,
-            refreshStudent: loadStudent,
+            studentReload,
+            refreshStudent,
           }}
         />
       </div>
