@@ -24,20 +24,32 @@ On 29 December 2026 the maintainer approved the exact learner revisions in the l
 
 For any revision, compare disclosures against [the implementation evidence](#where-each-statement-comes-from), obtain exact wording approval and check matching effective dates, no draft markers or noindex, and hosted CI. Deploy only under separate authorization. Signed out, check the actual public pages and links from learner sign-in. Verify grant enforcement on the released version before the [separate pilot gates](learner-pilot.md#4-before-opening-access-beyond-the-pilot).
 
-## Draft: learner notices (0100)
+## Draft: learner notices (0100–0102)
 
 **Not approved and not published.** The live policy describes homework and booking notices sent to one
-place. Recorded payments, lesson reminders and a second place need this wording approved first, with
-a new effective date. Proposed replacement for the first paragraph under Notifications:
+place. Recorded payments, lesson reminders, a second place and detailed notices need this wording
+approved first, with a new effective date. Proposed replacement for the first paragraph under Notifications:
 
-> Notifications about homework, schedule changes, recorded payments and upcoming lessons, where
-> offered, are off until the learner turns them on. They go to one place: the confirmed email through
-> Resend or, if the learner connects our bot, Telegram. A learner who connects the bot can choose
-> email instead, or both. Each message says what kind of event it is about and links to the portal,
-> without names, exact lesson times, payment amounts or homework content. The provider receives the
-> destination and the message. If a lesson in Google Calendar has invited guests, we keep a hash of
-> their email addresses so that we do not repeat a message Google sends to the learner. Google
-> Calendar invitations are sent by Google and are not controlled by these settings.
+> Homework, schedule, payment and reminder notifications are optional where offered. We send them to your
+> confirmed email through Resend or to your connected Telegram bot, according to your delivery settings.
+> You can choose both. The provider receives the destination and the message.
+>
+> Standard notices identify the event and link to your portal. If you enable Detailed notifications, your
+> selected channels may receive dates, times and durations in schedule notices, the published homework
+> title and existing icon with the completed lesson date and signed-in portal link in homework notices,
+> and payment amounts, currencies and lesson balances. The balance reflects the time the notice was
+> prepared. Notices use the notification language and time zone saved to your account. If you have not
+> selected a time zone, notices label any dates and times in UTC. We do not include separately stored
+> names, homework text, private notes or transcripts.
+>
+> If a lesson in Google Calendar has invited guests, we keep a hash of their email addresses so that we
+> do not repeat a message Google sends to the learner. Google Calendar invitations are sent by Google
+> and are not controlled by these settings.
+
+Under Retention and your choices, add:
+
+> Turning off Detailed notifications stops pending detailed deliveries. Messages already sent may still
+> be available through your provider.
 
 ## Public URLs and hosting
 
