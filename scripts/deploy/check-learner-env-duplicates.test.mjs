@@ -18,8 +18,11 @@ test('finds duplicate pilot keys without matching comments or multiline values',
     '"',
     'STUDENT_PORTAL_PILOT_EMAIL=do-not-print@example.test',
     'STUDENT_PORTAL_PILOT_EMAIL=also-private@example.test',
+    'STUDENT_DETAILED_NOTICES_ENABLED=true',
+    'STUDENT_DETAILED_NOTICES_ENABLED=false',
   ].join('\r\n');
   assert.deepEqual(duplicateLearnerFlags(data), [
+    'STUDENT_DETAILED_NOTICES_ENABLED',
     'STUDENT_PORTAL_ENABLED',
     'STUDENT_PORTAL_PILOT_EMAIL',
   ]);

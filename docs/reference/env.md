@@ -393,7 +393,8 @@ All feature switches are opt-in (literal `true`). See [controlled rollout](../op
 - `STUDENT_EMAIL_CODE_ENABLED` and `RESEND_API_KEY` for sign-in codes. `STUDENT_HOMEWORK_EMAIL_ENABLED`
   controls homework notification creation and dispatch; `STUDENT_BOOKING_NOTICES_ENABLED` controls notices about any
   schedule change; `STUDENT_PAYMENT_NOTICES_ENABLED` about recorded payments; `STUDENT_LESSON_REMINDERS_ENABLED` lesson
-  reminders. Set the same values on API and workers. All still require
+  reminders. `STUDENT_DETAILED_NOTICES_ENABLED` enables the separate opt-in to detailed notice content.
+  Set the same values on API and workers. All still require
   [learner opt-in](../operations/learner-pilot.md#learner-notices-0100). Keep secrets outside version control.
 - `STUDENT_BOOKING_ENABLED` requires a connected selected lesson calendar, workspace rules and a learner-specific opt-in. Additional conflict calendars are selected in Calendar settings, not inferred from OAuth or env. Disabling the portal stops learner notices from being queued or sent. Notices that waited 23 hours without an attempt are dropped when delivery resumes.
 - `STUDENT_TELEGRAM_ENABLED` requires dedicated `STUDENT_TELEGRAM_CLIENT_ID` and `STUDENT_TELEGRAM_CLIENT_SECRET`.

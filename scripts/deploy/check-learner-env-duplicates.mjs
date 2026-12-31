@@ -14,6 +14,7 @@ const flags = new Set([
   'STUDENT_BOOKING_NOTICES_ENABLED',
   'STUDENT_PAYMENT_NOTICES_ENABLED',
   'STUDENT_LESSON_REMINDERS_ENABLED',
+  'STUDENT_DETAILED_NOTICES_ENABLED',
 ]);
 
 /** Only these feature keys can appear in diagnostics. Values never leave this process. */

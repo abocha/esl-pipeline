@@ -407,7 +407,9 @@ describePg('Calendar durable runtime with PostgreSQL and a controlled provider',
       await dispatchCalendarWork(f.provider, 1);
       await deliver();
       expect(subjects()).toEqual(['Урок перенесён', 'Урок отменён']);
-      expect(String(mail.mock.calls[1]![1]?.body)).not.toMatch(/2030|Edited/);
+      // Verify notice content, not transport metadata or incidental CSS hex digits.
+      const { subject, text, html } = JSON.parse(String(mail.mock.calls[1]![1]?.body));
+      expect([subject, text, html].join('\n')).not.toMatch(/\b2030\b|Edited/);
     });
 
     it('leaves changes to Google only for the exact invited learner who kept one place', async () => {
