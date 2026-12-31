@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.25.4] - 2026-12-31
+
+### Changed
+
+- Automated release from PR #660: perf(studio): parallelize authorized student overview reads (ESL-190) (https://github.com/abocha/esl-pipeline/pull/660)
+
 ## [25.25.3] - 2026-12-31
 
 ### Changed
