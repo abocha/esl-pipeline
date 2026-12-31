@@ -60,8 +60,8 @@ const copy = {
       canceled: 'Урок отменён',
       schedule: 'Расписание уроков изменилось',
       payment: 'Оплата записана',
-      reminder: 'До урока около суток',
-      reminder_soon: 'До урока около часа',
+      reminder: 'Напоминание об уроке',
+      reminder_soon: 'Скоро урок',
     },
     homework: 'Открыть задание',
     schedule: 'Открыть расписание',
@@ -87,8 +87,8 @@ const copy = {
       canceled: 'Lesson canceled',
       schedule: 'Lesson schedule updated',
       payment: 'Payment recorded',
-      reminder: 'About a day until your lesson',
-      reminder_soon: 'About an hour until your lesson',
+      reminder: 'Lesson reminder',
+      reminder_soon: 'Your lesson starts soon',
     },
     homework: 'Open homework',
     schedule: 'View schedule',
@@ -119,8 +119,8 @@ const legacyText: Record<NoticeKind, readonly [string, string]> = {
     'Преподаватель записал оплату',
     'История оплат и остаток занятий: ' + portal + '?tab=payments',
   ],
-  reminder: ['Напоминание: до урока около суток', 'Точное время: ' + portal + '?tab=schedule'],
-  reminder_soon: ['Напоминание: до урока около часа', 'Точное время: ' + portal + '?tab=schedule'],
+  reminder: ['Напоминание об уроке', 'Точное время: ' + portal + '?tab=schedule'],
+  reminder_soon: ['Скоро урок', 'Точное время: ' + portal + '?tab=schedule'],
 };
 
 export function legacyLearnerNotice(kind: NoticeKind): NoticeEmail {
