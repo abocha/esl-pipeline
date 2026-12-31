@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type {
   AssignmentConfirmedSnapshot,
   AssignmentConfirmedStep,
+  AssignmentGenerationSummary,
   AssignmentMaterial,
   GenerationProvider,
   PublishTarget,
@@ -99,6 +100,7 @@ export interface AssignmentSessionRecord {
   shareJobId: string | null;
   /** Client identity of the newest upload selected for this assignment and not attached yet. */
   pendingSourceUploadId?: string | null;
+  generation?: AssignmentGenerationSummary | null;
   createdAt: Date;
   updatedAt: Date;
 }

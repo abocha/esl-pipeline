@@ -177,6 +177,7 @@ export function toAssignmentSessionDto(session: AssignmentSessionRecord): Assign
     selectedProfileRevisionHash: session.selectedProfileRevisionHash,
     shareJobId: session.shareJobId,
     pendingSourceUploadId: session.pendingSourceUploadId ?? null,
+    generation: session.generation ?? null,
     createdAt: session.createdAt.toISOString(),
     updatedAt: session.updatedAt.toISOString(),
   };

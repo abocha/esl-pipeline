@@ -1472,6 +1472,11 @@ CREATE TABLE public.homework_generations (
     finished_at timestamp with time zone,
     status text DEFAULT 'running'::text NOT NULL,
     result jsonb,
+    delivery text,
+    base_draft_id uuid,
+    base_draft_version integer,
+    draft_id uuid,
+    CONSTRAINT homework_generations_delivery_check CHECK (((delivery IS NULL) OR (delivery = ANY (ARRAY['pending'::text, 'attached'::text, 'set_aside'::text])))),
     CONSTRAINT homework_generations_status_check CHECK ((status = ANY (ARRAY['running'::text, 'failed'::text, 'succeeded'::text, 'interrupted'::text]))),
     CONSTRAINT homework_generations_tokens_check CHECK ((tokens >= 0))
 );
@@ -3032,6 +3037,8 @@ CREATE INDEX idx_homework_generation_recent ON public.homework_generations USING
 
 CREATE UNIQUE INDEX idx_homework_generation_running ON public.homework_generations USING btree (user_id, prompt_package_id) WHERE (status = 'running'::text);
 
+CREATE INDEX idx_homework_generations_prompt_package ON public.homework_generations USING btree (prompt_package_id);
+
 CREATE INDEX idx_homework_memory_entries_job_generated_at ON public.homework_memory_entries USING btree (job_id, generated_at DESC, id DESC);
 
 CREATE INDEX idx_homework_memory_entries_lesson_ready_generated ON public.homework_memory_entries USING btree (lesson_id, generated_at DESC, created_at DESC, id DESC) WHERE ((lesson_id IS NOT NULL) AND (status = 'ready'::text));
@@ -3580,6 +3587,12 @@ ALTER TABLE ONLY public.homework_email_outbox
 
 ALTER TABLE ONLY public.homework_email_outbox
     ADD CONSTRAINT homework_email_outbox_job_id_fkey FOREIGN KEY (job_id) REFERENCES public.jobs(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.homework_generations
+    ADD CONSTRAINT homework_generations_base_draft_id_fkey FOREIGN KEY (base_draft_id) REFERENCES public.drafts(id) ON DELETE SET NULL;
+
+ALTER TABLE ONLY public.homework_generations
+    ADD CONSTRAINT homework_generations_draft_id_fkey FOREIGN KEY (draft_id) REFERENCES public.drafts(id) ON DELETE SET NULL;
 
 ALTER TABLE ONLY public.homework_generations
     ADD CONSTRAINT homework_generations_prompt_package_id_fkey FOREIGN KEY (prompt_package_id) REFERENCES public.prompt_packages(id) ON DELETE CASCADE;
@@ -4242,5 +4255,6 @@ VALUES
   ('0100_learner_notices', '1b8edd1a4e1ee1d8b6fffa06355e2d603c3e1eb8f2d8757633290cf5dc4638ab', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0101_detailed_learner_notices', '1d3d185a79a469629a846ce46fd84530fc33ab1d38d9bebc11579344ceaebba1', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0102_homework_notice_display', 'b2567c15b60db57149c0c018357bd18171a17647808c0abe2cbd6da427e97c50', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
-  ('0103_recording_upload_assignment', 'b5b05274256dd3782f609c1f5459e9c144eae39e4b6f47ca26d1c744b0525a86', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
+  ('0103_recording_upload_assignment', 'b5b05274256dd3782f609c1f5459e9c144eae39e4b6f47ca26d1c744b0525a86', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
+  ('0104_generated_draft_delivery', '0a2d14ed67e3685b97ee86b582299bf32c8aac9b6222570a2eceb218a18851cc', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
 ON CONFLICT (id) DO NOTHING;

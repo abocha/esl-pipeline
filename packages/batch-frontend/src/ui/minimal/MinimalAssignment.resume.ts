@@ -26,12 +26,12 @@ import {
   listUserJobs,
 } from '../../utils/api';
 import { getRecordingErrorAction } from '../../utils/recording-state';
-import { pendingRunKey } from './homework-progress';
 import type { AuthoringHydrationSnapshot } from './MinimalAssignment.authoring';
 import { deriveResumeDestination } from './MinimalAssignment.confirmation';
 import {
   getJobRecentAssignmentPresentation,
   getSessionRecentAssignmentPresentation,
+  isUnsettledGeneration,
   type RecentAssignmentState,
 } from './MinimalAssignment.entry-state';
 import {
@@ -750,11 +750,12 @@ export function useMinimalAssignmentResume({
         const cachedSession = knownSessions?.find((session) => session.id === sessionId);
         // Normal resume uses the coherent list snapshot. Partial source shells and explicit
         // conflict handoffs re-fetch so the backend can return canonical assignment authority.
-        // So does a source that may have arrived since the list was read.
+        // So does a source or a generated draft that may have arrived since the list was read.
         const session =
           cachedSession?.transcriptId &&
           !cachedSession.pendingSourceUploadId &&
           !hasUploadedForAssignment(sessionId) &&
+          !isUnsettledGeneration(cachedSession.generation) &&
           !needsCanonicalSourceResolution(cachedSession)
             ? cachedSession
             : await fetchAssignmentSession(sessionId);
@@ -844,6 +845,16 @@ export function useMinimalAssignmentResume({
         if (session.draftId) {
           try {
             const resumedDraft = await fetchDraft(session.draftId);
+            if (
+              resumedDraft.promptPackageId &&
+              session.promptPackageId &&
+              resumedDraft.promptPackageId !== session.promptPackageId &&
+              isCurrentHydration(hydration) &&
+              (await fetchAssignmentSession(sessionId)).revision !== session.revision &&
+              isCurrentHydration(hydration)
+            )
+              // A generated version was attached between these reads. Read the assignment as a whole.
+              return hydrateFromSession(sessionId, undefined, isInitialHydration);
             snapshot.authoring.draft = resumedDraft;
             snapshot.authoring.draftText = resumedDraft.text ?? '';
             snapshot.rerunTargetPronunciationMode =
@@ -893,15 +904,12 @@ export function useMinimalAssignmentResume({
         if (typeof destination !== 'string') {
           throw new Error('Active assignment unexpectedly resolved to a completed job.');
         }
-        // A confirmed draft normally resumes in Review. Keep its replacement visible in Create.
-        const { draft, promptPackage } = snapshot.authoring;
+        // A confirmed draft normally resumes in Review. Create shows what became of its replacement.
         const replacingDraft =
           destination === 'review' &&
           !session.historicalReadOnly &&
           session.confirmedStep === 'create' &&
-          draft?.format === 'assignment_v1' &&
-          promptPackage?.requestEnvelope?.promptVersion === 'assignment_v1' &&
-          sessionStorage.getItem(pendingRunKey(promptPackage.id, draft.id, draft.workingVersion));
+          Boolean(session.generation);
         const result: ResumeOpenSuccess = {
           ok: true,
           itemId: `session:${session.id}`,

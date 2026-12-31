@@ -108,29 +108,182 @@ export function registerGenerationDefaultsTests() {
     );
 
     it(
-      'shows a pending replacement on reload even when the saved draft is confirmed',
+      'follows a pending replacement on reload and opens what the server saved once',
       async () => {
         const first = await renderResumedAssignment({
           draftText: makeAssignmentText('# Original'),
         });
         first.unmount();
-        const key = 'homework-run:pkg-1:draft-1:1';
-        sessionStorage.setItem(key, 'pending-replacement');
+        const saved = await api.fetchAssignmentSession('session-resumed');
+        const generation = {
+          runId: 'pending-replacement',
+          promptPackageId: 'pkg-replacement',
+          status: 'running' as const,
+        };
+        vi.mocked(api.listAssignmentSessions).mockResolvedValue({
+          sessions: [{ ...saved, generation }],
+          total: 1,
+          limit: 20,
+        });
+        vi.mocked(api.fetchAssignmentSession).mockResolvedValue({ ...saved, generation });
+        vi.mocked(api.fetchGenerationRecovery).mockResolvedValue({
+          runId: 'pending-replacement',
+          runPromptPackageId: 'pkg-replacement',
+          draft: null,
+        });
         vi.mocked(api.fetchDraftGenerationStatus).mockResolvedValueOnce({
           status: 'running',
           durationMs: 190000,
         });
-        try {
-          renderMinimalAssignment();
-          await screen.findByText('Taking longer than usual. Still generating');
-          expect(api.fetchDraftGenerationStatus).toHaveBeenCalledWith(
-            'pending-replacement',
-            'pkg-1',
+        renderMinimalAssignment();
+        await screen.findByText('Taking longer than usual. Still generating');
+        expect(api.fetchDraftGenerationStatus).toHaveBeenCalledWith(
+          'pending-replacement',
+          'pkg-replacement',
+        );
+        // The page keeps the old assignment until the saved one is read. It must not rejoin the
+        // ended run meanwhile, and a failed read waits for the tutor.
+        vi.mocked(api.fetchDraftGenerationStatus).mockClear();
+        vi.mocked(api.fetchDraftGenerationStatus).mockResolvedValue({
+          status: 'succeeded',
+          durationMs: 194000,
+          delivery: { state: 'attached', draftId: 'draft-1' },
+        });
+        vi.mocked(api.fetchAssignmentSession).mockImplementation(
+          () =>
+            new Promise((_, reject) => {
+              setTimeout(() => reject(new Error('offline')), 300);
+            }),
+        );
+        const check = await screen.findByRole(
+          'button',
+          { name: 'Check status' },
+          { timeout: 7000 },
+        );
+        expect(api.fetchDraftGenerationStatus).toHaveBeenCalledTimes(1);
+        vi.mocked(api.fetchAssignmentSession).mockResolvedValue({
+          ...saved,
+          revision: saved.revision + 10,
+          generation: null,
+        });
+        const oldDraft = await api.fetchDraft('draft-1');
+        vi.mocked(api.fetchDraft).mockResolvedValue({
+          ...oldDraft,
+          ...typedDraftFields(makeAssignmentText('# Replacement')),
+          text: makeAssignmentText('# Replacement'),
+          workingVersion: 2,
+        });
+        await waitFor(() => expect(check).toHaveProperty('disabled', false));
+        fireEvent.click(check);
+        await screen.findByText('Replacement');
+        expect(api.fetchDraftGenerationStatus).toHaveBeenCalledTimes(2);
+        expect(api.generateDraft).not.toHaveBeenCalled();
+      },
+      INTEGRATION_TEST_TIMEOUT_MS,
+    );
+
+    it.each([
+      { step: 'transcript', saves: true },
+      { step: 'transcript', saves: false },
+      { step: 'guidance', saves: true },
+      { step: 'guidance', saves: false },
+    ])(
+      'keeps a $step edit when a followed generation ends before its autosave (save works: $saves)',
+      async ({ step, saves }) => {
+        const first = await renderResumedAssignment();
+        first.unmount();
+        const inSource = step === 'transcript';
+        const settled = await api.fetchAssignmentSession('session-resumed');
+        const material = {
+          mode: 'generated' as const,
+          sourceUrl: '',
+          sourceText: '',
+          sourceTextUrl: '',
+        };
+        // The server's copy. Reopening reads it, so an unsaved edit would disappear.
+        let session = {
+          ...settled,
+          promptPackageId: null,
+          material,
+          confirmedStep: inSource ? ('student' as const) : ('source' as const),
+          confirmed: {
+            ...settled.confirmed,
+            source: inSource ? null : settled.confirmed.source,
+            context: null,
+          },
+          generation: { runId: 'old-run', promptPackageId: 'pkg-old', status: 'running' as const },
+        } as typeof settled;
+        let transcript = await api.fetchRecordingTranscript('rec-1');
+        vi.mocked(api.listAssignmentSessions).mockImplementation(async () => ({
+          sessions: [session],
+          total: 1,
+          limit: 20,
+        }));
+        vi.mocked(api.fetchAssignmentSession).mockImplementation(async () => session);
+        vi.mocked(api.fetchRecordingTranscript).mockImplementation(async () => transcript);
+        vi.mocked(api.updateRecordingTranscript).mockImplementation(async (_id, text) => {
+          if (!saves) throw new Error('offline');
+          transcript = { ...transcript, text, workingVersion: transcript.workingVersion! + 1 };
+          return transcript;
+        });
+        vi.mocked(api.updateAssignmentSessionRecovery).mockImplementation(async (_id, request) => {
+          if (!saves) throw new Error('offline');
+          session = {
+            ...session,
+            ...request.patch,
+            revision: session.revision + 1,
+          } as typeof session;
+          return session;
+        });
+        let follow = (_: Awaited<ReturnType<typeof api.fetchGenerationRecovery>>) => {};
+        vi.mocked(api.fetchGenerationRecovery)
+          .mockResolvedValue({ runId: null, draft: null })
+          .mockImplementationOnce(
+            () =>
+              new Promise((resolve) => {
+                follow = resolve;
+              }),
           );
-          expect(api.generateDraft).not.toHaveBeenCalled();
-        } finally {
-          sessionStorage.removeItem(key);
+        let settle = (_: Awaited<ReturnType<typeof api.fetchDraftGenerationStatus>>) => {};
+        vi.mocked(api.fetchDraftGenerationStatus).mockImplementation(
+          () =>
+            new Promise((resolve) => {
+              settle = resolve;
+            }),
+        );
+        renderMinimalAssignment();
+        const field = () =>
+          screen.getByRole<HTMLTextAreaElement>('textbox', {
+            name: inSource ? 'Transcript text' : /Lesson guidance/i,
+          });
+        await waitFor(() => expect(field().readOnly).toBe(false));
+        await waitFor(() => expect(api.fetchGenerationRecovery).toHaveBeenCalled());
+
+        // Typed just before the page starts to follow the run, and not saved when the run ends.
+        fireEvent.change(field(), { target: { value: 'My unsaved edit' } });
+        await act(async () =>
+          follow({ runId: 'old-run', runPromptPackageId: 'pkg-old', draft: null }),
+        );
+        await waitFor(() => expect(api.fetchDraftGenerationStatus).toHaveBeenCalled());
+        expect(field().readOnly).toBe(true);
+        vi.mocked(api.fetchAssignmentSession).mockClear();
+        session = { ...session, generation: null };
+        await act(async () =>
+          settle({
+            status: 'succeeded',
+            durationMs: 1000,
+            delivery: { state: 'set_aside', draftId: 'draft-old' },
+          }),
+        );
+
+        if (saves) {
+          await screen.findByText(/so the new draft was not used/);
+          expect(inSource ? transcript.text : session.teacherNotes).toBe('My unsaved edit');
         }
+        await waitFor(() => expect(field().readOnly).toBe(false));
+        expect(field().value).toBe('My unsaved edit');
+        expect(api.fetchAssignmentSession).toHaveBeenCalledTimes(saves ? 1 : 0);
+        expect(api.generateDraft).not.toHaveBeenCalled();
       },
       INTEGRATION_TEST_TIMEOUT_MS,
     );
@@ -158,31 +311,25 @@ export function registerGenerationDefaultsTests() {
       async () => {
         const first = await renderResumedAssignment();
         first.unmount();
-        const key = 'homework-run:pkg-1::';
         vi.mocked(api.fetchGenerationRecovery).mockResolvedValue({
           runId: 'unconfirmed-run',
           draft: null,
         });
         vi.useFakeTimers({ shouldAdvanceTime: true });
         vi.mocked(api.fetchDraftGenerationStatus).mockRejectedValue(new Error('offline'));
-        try {
-          renderMinimalAssignment();
-          await vi.waitFor(() => expect(api.fetchDraftGenerationStatus).toHaveBeenCalled());
-          await vi.advanceTimersByTimeAsync(13000);
-          fireEvent.click(await screen.findByRole('button', { name: 'Check status' }));
-          vi.mocked(api.fetchDraftGenerationStatus).mockResolvedValue({
-            status: 'failed',
-            durationMs: 1000,
-            failureCode: 'generation_output_unusable',
-          });
-          await vi.advanceTimersByTimeAsync(5000);
-          await screen.findByText(/This attempt used AI tokens and may be charged/);
-          expect(screen.getByRole('button', { name: 'Generate again' })).toBeTruthy();
-          expect(api.generateDraft).not.toHaveBeenCalled();
-          expect(sessionStorage.getItem(key)).toBeNull();
-        } finally {
-          sessionStorage.removeItem(key);
-        }
+        renderMinimalAssignment();
+        await vi.waitFor(() => expect(api.fetchDraftGenerationStatus).toHaveBeenCalled());
+        await vi.advanceTimersByTimeAsync(13000);
+        fireEvent.click(await screen.findByRole('button', { name: 'Check status' }));
+        vi.mocked(api.fetchDraftGenerationStatus).mockResolvedValue({
+          status: 'failed',
+          durationMs: 1000,
+          failureCode: 'generation_output_unusable',
+        });
+        await vi.advanceTimersByTimeAsync(5000);
+        await screen.findByText(/This attempt used AI tokens and may be charged/);
+        expect(screen.getByRole('button', { name: 'Generate again' })).toBeTruthy();
+        expect(api.generateDraft).not.toHaveBeenCalled();
       },
       INTEGRATION_TEST_TIMEOUT_MS,
     );
@@ -208,6 +355,10 @@ export function registerGenerationDefaultsTests() {
         expect(api.generateDraft).toHaveBeenCalledWith({
           promptPackageId: 'pkg-1',
           runId: expect.any(String),
+          assignment: {
+            sessionId: expect.any(String),
+            replaces: { draftId: 'draft-1', workingVersion: 1 },
+          },
         });
       });
       expect(await screen.findByText('Generated assignment draft')).toBeTruthy();
@@ -244,6 +395,10 @@ export function registerGenerationDefaultsTests() {
           expect(api.generateDraft).toHaveBeenCalledWith({
             promptPackageId: 'pkg-1',
             runId: expect.any(String),
+            assignment: {
+              sessionId: expect.any(String),
+              replaces: { draftId: 'draft-1', workingVersion: 1 },
+            },
           });
         });
         expect(await screen.findByText('Generated assignment draft')).toBeTruthy();
@@ -459,6 +614,10 @@ export function registerGenerationThrottleTests() {
           expect(api.generateDraft).toHaveBeenCalledWith({
             promptPackageId: 'pkg-1',
             runId: expect.any(String),
+            assignment: {
+              sessionId: expect.any(String),
+              replaces: { draftId: 'draft-1', workingVersion: 1 },
+            },
           });
         });
 
@@ -510,6 +669,10 @@ export function registerGenerationThrottleTests() {
           expect(api.generateDraft).toHaveBeenCalledWith({
             promptPackageId: 'pkg-1',
             runId: expect.any(String),
+            assignment: {
+              sessionId: expect.any(String),
+              replaces: { draftId: 'draft-1', workingVersion: 2 },
+            },
           });
           expect(screen.getByText('Generated assignment draft')).toBeTruthy();
         });
@@ -552,6 +715,7 @@ export function registerGenerationThrottleTests() {
           expect(api.generateDraft).toHaveBeenCalledWith({
             promptPackageId: 'pkg-1',
             runId: expect.any(String),
+            assignment: { sessionId: expect.any(String), replaces: null },
           });
         });
 

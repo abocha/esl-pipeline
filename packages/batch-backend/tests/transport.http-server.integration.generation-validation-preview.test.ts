@@ -21,6 +21,7 @@ describeHttpServerIntegrationSuite(
     beforeEach(() => {
       vi.spyOn(runs, 'startHomeworkRun').mockResolvedValue({ model: 'gpt-6.3-astra' });
       vi.spyOn(runs, 'finishHomeworkRun').mockResolvedValue(undefined);
+      vi.spyOn(runs, 'pendingGenerationDeliveries').mockResolvedValue([]);
       vi.spyOn(promptRepository, 'isPromptPackageAccessibleForUser').mockResolvedValue(true);
       vi.spyOn(draftRepository, 'getDraftById').mockResolvedValue({
         id: 'draft-1',

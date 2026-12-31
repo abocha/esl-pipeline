@@ -23,7 +23,6 @@ import {
   createDraft,
   createPromptPackage,
   fetchDraft,
-  GenerationDraftApiError,
   getJobStatus,
   materializeDraft,
   renderHtmlPreview,
@@ -32,12 +31,7 @@ import {
 import { copyTextToClipboard } from '../../utils/clipboard';
 import { formatTutorTime } from '../../utils/tutor-time';
 import { describeGenerationFailure, type GenerationFailure } from './generation-failure';
-import {
-  type HomeworkProgress,
-  pendingRunKey,
-  StatusUnavailable,
-  trackHomework,
-} from './homework-progress';
+import { type HomeworkProgress, StatusUnavailable, trackHomework } from './homework-progress';
 import {
   buildPublishJobOverrides,
   getDraftPreviewGate,
@@ -376,6 +370,17 @@ function authoringReducer(state: AuthoringState, action: AuthoringAction): Autho
       return {
         ...state,
         savingDraft: false,
+        // Another tab replaced this draft with a generated one, which has its own prompt.
+        ...(state.promptPackage &&
+        state.draft?.id === action.payload.draft.id &&
+        state.draft.promptPackageId !== action.payload.draft.promptPackageId
+          ? {
+              promptPackage: {
+                ...state.promptPackage,
+                id: action.payload.draft.promptPackageId,
+              },
+            }
+          : {}),
         draft: action.payload.draft,
         draftText: action.payload.preserveCurrentText
           ? state.draftText
@@ -508,6 +513,8 @@ interface UseMinimalAssignmentAuthoringControllerParams {
   configuredTtsStrategies: readonly UiPublishTtsStrategy[];
   onDraftPronunciationModeDetected: (mode: PronunciationMode | null) => void;
   onTeacherNotesResolved: (value: string) => void;
+  /** The server saved a generated draft. Show the saved assignment; false when it cannot be read. */
+  openSavedGeneration?: () => Promise<boolean>;
 }
 
 export interface AuthoringController extends AuthoringState {
@@ -556,11 +563,15 @@ export interface AuthoringController extends AuthoringState {
   copyPrompt: () => Promise<void>;
   generateAssignment: (options: {
     forceFreshPrompt?: boolean;
-    prepareGeneration: (id: string) => Promise<boolean>;
+    replacesDraft?: boolean;
+    prepareGeneration: (id: string) => Promise<string | null>;
   }) => Promise<GenerateDraftResponse | null>;
   generateDraft: () => Promise<GenerateDraftResponse | null>;
   checkGeneration: () => Promise<GenerateDraftResponse | null>;
-  resumeGeneration: (runId: string) => Promise<GenerateDraftResponse | null>;
+  resumeGeneration: (
+    runId: string,
+    promptPackageId: string,
+  ) => Promise<GenerateDraftResponse | null>;
   failGeneration: (error: unknown) => void;
   runValidation: () => Promise<AssignmentValidationResponse>;
   saveDraft: () => Promise<DraftResponse | null>;
@@ -598,6 +609,7 @@ export function useMinimalAssignmentAuthoringController({
   configuredTtsStrategies,
   onDraftPronunciationModeDetected,
   onTeacherNotesResolved,
+  openSavedGeneration,
 }: UseMinimalAssignmentAuthoringControllerParams): AuthoringController {
   const timezone = useWorkspaceTimezone();
   const [state, dispatch] = useReducer(authoringReducer, undefined, () =>
@@ -606,7 +618,6 @@ export function useMinimalAssignmentAuthoringController({
   const generationRequestVersionRef = useRef(0);
   const [generationProgress, setGenerationProgress] = useState<HomeworkProgress | null>(null);
   const runController = useRef<AbortController | null>(null);
-  const pendingHydration = useRef(false);
   useEffect(
     () => () => {
       generationRequestVersionRef.current++;
@@ -908,7 +919,6 @@ export function useMinimalAssignmentAuthoringController({
   const applyHydrationSnapshot = useCallback(
     (snapshot: AuthoringHydrationSnapshot) => {
       invalidatePendingGeneration();
-      pendingHydration.current = Boolean(snapshot.promptPackage && !snapshot.draftError);
       invalidateDraftPersistence();
       acknowledgedDraftRef.current = snapshot.draft;
       if (promptCopyResetTimeoutRef.current) {
@@ -1114,8 +1124,12 @@ export function useMinimalAssignmentAuthoringController({
     [writeDraftText],
   );
 
-  // A new prompt makes the previous draft dirty. Never save it as the pending answer.
-  const awaitingGeneration = state.generatingDraft || state.generationError?.next === 'check';
+  // A new prompt makes the previous draft dirty. Never save it as the pending answer. A draft that
+  // still has its own prompt can be edited while the outcome is unknown.
+  const awaitingGeneration =
+    state.generatingDraft ||
+    (state.generationError?.next === 'check' &&
+      (!state.draft || state.draft.promptPackageId !== state.promptPackage?.id));
   const saveDraft = useCallback(async (): Promise<DraftResponse | null> => {
     if (awaitingGeneration) return null;
     if (draftConflictTextRef.current !== null) return null;
@@ -1319,70 +1333,81 @@ export function useMinimalAssignmentAuthoringController({
     [state.draft, isCurrentDraftValid, persistDraftText, setDraftText],
   );
 
-  const generatePrompt = useCallback(async (): Promise<PromptPackageResponse | null> => {
-    if (!recordingId) {
-      dispatch({ type: 'prompt_generate_failed', payload: { error: 'Upload a recording first.' } });
-      return null;
-    }
-    if (!selectedTemplateId) {
-      dispatch({
-        type: 'prompt_generate_failed',
-        payload: {
-          error: 'Assignment defaults are missing. Check settings before generating.',
-        },
-      });
-      return null;
-    }
-    if (transcriptStatus !== 'ready') {
-      dispatch({
-        type: 'prompt_generate_failed',
-        payload: { error: 'Transcript is not ready yet.' },
-      });
-      return null;
-    }
-    const assignmentSessionId = getAssignmentSessionId();
-    if (!assignmentSessionId) {
-      dispatch({
-        type: 'prompt_generate_failed',
-        payload: { error: 'Confirm the assignment context before generating.' },
-      });
-      return null;
-    }
+  const generatePrompt = useCallback(
+    async (options?: {
+      /** The current draft stays open with its own prompt until its replacement is ready. */
+      keepCurrent?: boolean;
+    }): Promise<PromptPackageResponse | null> => {
+      if (!recordingId) {
+        dispatch({
+          type: 'prompt_generate_failed',
+          payload: { error: 'Upload a recording first.' },
+        });
+        return null;
+      }
+      if (!selectedTemplateId) {
+        dispatch({
+          type: 'prompt_generate_failed',
+          payload: {
+            error: 'Assignment defaults are missing. Check settings before generating.',
+          },
+        });
+        return null;
+      }
+      if (transcriptStatus !== 'ready') {
+        dispatch({
+          type: 'prompt_generate_failed',
+          payload: { error: 'Transcript is not ready yet.' },
+        });
+        return null;
+      }
+      const assignmentSessionId = getAssignmentSessionId();
+      if (!assignmentSessionId) {
+        dispatch({
+          type: 'prompt_generate_failed',
+          payload: { error: 'Confirm the assignment context before generating.' },
+        });
+        return null;
+      }
 
-    invalidatePendingGeneration();
-    const version = generationRequestVersionRef.current;
-    dispatch({ type: 'prompt_generate_started' });
-    try {
-      const normalizedTeacherNotes = teacherNotes.trim();
-      const response = await createPromptPackage(recordingId, {
-        assignmentSessionId,
-        templateId: selectedTemplateId,
-      });
-      if (version !== generationRequestVersionRef.current) return null;
-      onTeacherNotesResolved(response.notes ?? normalizedTeacherNotes);
-      dispatch({
-        type: 'prompt_generate_succeeded',
-        payload: {
-          promptPackage: response,
-          promptText: response.text ?? '',
-        },
-      });
-      return response;
-    } catch (error) {
-      if (version !== generationRequestVersionRef.current) return null;
-      const message = error instanceof Error ? error.message : 'Unable to generate prompt.';
-      dispatch({ type: 'prompt_generate_failed', payload: { error: message } });
-      return null;
-    }
-  }, [
-    invalidatePendingGeneration,
-    getAssignmentSessionId,
-    onTeacherNotesResolved,
-    recordingId,
-    selectedTemplateId,
-    teacherNotes,
-    transcriptStatus,
-  ]);
+      invalidatePendingGeneration();
+      const version = generationRequestVersionRef.current;
+      dispatch({ type: 'prompt_generate_started' });
+      try {
+        const normalizedTeacherNotes = teacherNotes.trim();
+        const response = await createPromptPackage(recordingId, {
+          assignmentSessionId,
+          templateId: selectedTemplateId,
+        });
+        if (version !== generationRequestVersionRef.current) return null;
+        onTeacherNotesResolved(response.notes ?? normalizedTeacherNotes);
+        dispatch({
+          type: 'prompt_generate_succeeded',
+          payload: {
+            promptPackage: (options?.keepCurrent && state.promptPackage) || response,
+            promptText: options?.keepCurrent ? state.promptText : (response.text ?? ''),
+          },
+        });
+        return response;
+      } catch (error) {
+        if (version !== generationRequestVersionRef.current) return null;
+        const message = error instanceof Error ? error.message : 'Unable to generate prompt.';
+        dispatch({ type: 'prompt_generate_failed', payload: { error: message } });
+        return null;
+      }
+    },
+    [
+      invalidatePendingGeneration,
+      getAssignmentSessionId,
+      onTeacherNotesResolved,
+      recordingId,
+      selectedTemplateId,
+      state.promptPackage,
+      state.promptText,
+      teacherNotes,
+      transcriptStatus,
+    ],
+  );
 
   const copyPrompt = useCallback(async () => {
     if (!state.promptText.trim()) return;
@@ -1400,39 +1425,71 @@ export function useMinimalAssignmentAuthoringController({
     }, 2000);
   }, [state.promptText]);
 
+  const failGeneration = useCallback((error: unknown) => {
+    dispatch({
+      type: 'draft_generate_failed',
+      payload: { error: describeGenerationFailure(error, null) },
+    });
+  }, []);
+
+  const followedRunRef = useRef<{ runId: string; promptPackageId: string } | null>(null);
+  const openSavedGenerationRef = useRef(openSavedGeneration);
+  openSavedGenerationRef.current = openSavedGeneration;
+
   const generateDraftForPromptPackageId = useCallback(
     async (
-      promptPackageId: string | null | undefined,
-      resumeId?: string,
+      promptPackageId: string,
+      from: { resumeId: string } | { assignmentSessionId: string | null; replacesDraft: boolean },
     ): Promise<GenerateDraftResponse | null> => {
-      if (!promptPackageId) {
-        dispatch({
-          type: 'draft_generate_failed',
-          payload: { error: { message: 'Generate the assignment first.' } },
-        });
-        return null;
-      }
       dispatch({ type: 'draft_generate_started' });
       const requestVersion = generationRequestVersionRef.current + 1;
       generationRequestVersionRef.current = requestVersion;
 
       const controller = new AbortController();
       runController.current = controller;
-      // A reload finds the new package without the draft it replaces, so an older draft is not part
-      // of the key.
-      const acknowledged = acknowledgedDraftRef.current;
-      const draft = acknowledged?.promptPackageId === promptPackageId ? acknowledged : null;
-      const storageKey = pendingRunKey(promptPackageId, draft?.id, draft?.workingVersion);
-      let clearRun = false;
+      const runId = 'resumeId' in from ? from.resumeId : crypto.randomUUID();
+      followedRunRef.current = { runId, promptPackageId };
       try {
-        const generated = await trackHomework({
+        let start: Parameters<typeof trackHomework>[0]['start'];
+        if ('assignmentSessionId' in from) {
+          // The server replaces only the version named here, so an autosave has to settle first.
+          if (draftAutosaveInFlightPromiseRef.current)
+            await draftAutosaveInFlightPromiseRef.current;
+          if (generationRequestVersionRef.current !== requestVersion) return null;
+          if (draftConflictTextRef.current !== null) {
+            failGeneration({ code: 'generation_superseded' });
+            return null;
+          }
+          const replaced = from.replacesDraft ? acknowledgedDraftRef.current : null;
+          start = from.assignmentSessionId
+            ? {
+                assignment: {
+                  sessionId: from.assignmentSessionId,
+                  replaces: replaced?.workingVersion
+                    ? { draftId: replaced.id, workingVersion: replaced.workingVersion }
+                    : null,
+                },
+              }
+            : {};
+        }
+        const { generated, saved } = await trackHomework({
           promptPackageId,
-          resumeId,
-          storageKey,
+          runId,
+          start,
           signal: controller.signal,
           update: setGenerationProgress,
         });
         if (generationRequestVersionRef.current !== requestVersion) {
+          return null;
+        }
+        if (saved || !generated) {
+          // The saved assignment decides what is shown: another tab may have changed it meanwhile.
+          if (await openSavedGenerationRef.current?.()) return generated;
+          // Opening ends this request's turn, so its failure is reported here.
+          dispatch({
+            type: 'draft_generate_failed',
+            payload: { error: describeGenerationFailure(new StatusUnavailable(), runId) },
+          });
           return null;
         }
         const generatedText = generated.text ?? '';
@@ -1454,12 +1511,11 @@ export function useMinimalAssignmentAuthoringController({
         });
         if (generated.text?.trim()) {
           try {
-            const saved = await persistDraftText(generated.text, {
+            await persistDraftText(generated.text, {
               promptPackageId,
               format: generated.format,
               validationContext: generated.validationContext,
             });
-            clearRun = Boolean(saved);
             draftAutosaveLastSavedAtRef.current = Date.now();
           } catch (error) {
             const message =
@@ -1476,37 +1532,15 @@ export function useMinimalAssignmentAuthoringController({
         }
         dispatch({
           type: 'draft_generate_failed',
-          payload: { error: describeGenerationFailure(error, sessionStorage.getItem(storageKey)) },
+          payload: { error: describeGenerationFailure(error, runId) },
         });
-        clearRun = !(error instanceof StatusUnavailable);
         return null;
       } finally {
-        if (!controller.signal.aborted) {
-          if (clearRun) sessionStorage.removeItem(storageKey);
-          setGenerationProgress(null);
-        }
+        if (!controller.signal.aborted) setGenerationProgress(null);
       }
     },
-    [persistDraftText],
+    [failGeneration, persistDraftText],
   );
-
-  useEffect(() => {
-    if (!pendingHydration.current) return;
-    pendingHydration.current = false;
-    const id = state.promptPackage?.id;
-    // Without a draft the server knows which run to rejoin; see the recovery effect in the page.
-    if (!id || !state.draft || !structuredDraft || currentJobId) return;
-    const runId = sessionStorage.getItem(
-      pendingRunKey(id, state.draft.id, state.draft.workingVersion),
-    );
-    if (runId) void generateDraftForPromptPackageId(id, runId);
-  }, [
-    currentJobId,
-    generateDraftForPromptPackageId,
-    state.draft,
-    state.promptPackage,
-    structuredDraft,
-  ]);
 
   const generateDraftHandler = useCallback(async (): Promise<GenerateDraftResponse | null> => {
     if (!state.promptPackage?.id) {
@@ -1517,57 +1551,69 @@ export function useMinimalAssignmentAuthoringController({
       return null;
     }
     if (!structuredDraft) return null;
-    return generateDraftForPromptPackageId(state.promptPackage.id);
+    return generateDraftForPromptPackageId(state.promptPackage.id, {
+      assignmentSessionId: null,
+      replacesDraft: false,
+    });
   }, [generateDraftForPromptPackageId, state.promptPackage?.id, structuredDraft]);
 
   // Reattach to the unconfirmed run instead of paying for a second one.
   const resumeGeneration = useCallback(
-    async (runId: string) => {
-      const id = state.promptPackage?.id;
-      return id && structuredDraft ? generateDraftForPromptPackageId(id, runId) : null;
-    },
-    [generateDraftForPromptPackageId, state.promptPackage?.id, structuredDraft],
+    async (runId: string, promptPackageId: string) =>
+      structuredDraft
+        ? generateDraftForPromptPackageId(promptPackageId, { resumeId: runId })
+        : null,
+    [generateDraftForPromptPackageId, structuredDraft],
   );
 
   const checkGeneration = useCallback(async (): Promise<GenerateDraftResponse | null> => {
-    const id = state.promptPackage?.id;
-    const runId = state.generationError?.runId;
-    return id && runId ? generateDraftForPromptPackageId(id, runId) : null;
-  }, [generateDraftForPromptPackageId, state.generationError, state.promptPackage?.id]);
-
-  const failGeneration = useCallback((error: unknown) => {
-    dispatch({
-      type: 'draft_generate_failed',
-      payload: { error: describeGenerationFailure(error, null) },
-    });
-  }, []);
+    const followed = followedRunRef.current;
+    // The saved assignment is shown when the run has ended, so edits made meanwhile are saved first.
+    if (!awaitingGeneration && draftDirty && !(await flushDraftAutosave())) return null;
+    return followed && state.generationError?.runId === followed.runId
+      ? generateDraftForPromptPackageId(followed.promptPackageId, { resumeId: followed.runId })
+      : null;
+  }, [
+    awaitingGeneration,
+    draftDirty,
+    flushDraftAutosave,
+    generateDraftForPromptPackageId,
+    state.generationError,
+  ]);
 
   const generateAssignment = useCallback(
     async (options: {
       forceFreshPrompt?: boolean;
-      prepareGeneration: (id: string) => Promise<boolean>;
+      /** The assignment still has the draft shown here, which the new one replaces when ready. */
+      replacesDraft?: boolean;
+      /** Resolves to the assignment that is ready for this prompt, or null when it was not saved. */
+      prepareGeneration: (id: string) => Promise<string | null>;
     }): Promise<GenerateDraftResponse | null> => {
       if (!structuredDraft) return null;
+      const replacesDraft = Boolean(options.replacesDraft);
       const promptPackage =
-        !options?.forceFreshPrompt && state.promptPackage?.id
+        !options.forceFreshPrompt && !replacesDraft && state.promptPackage?.id
           ? state.promptPackage
-          : await generatePrompt();
+          : await generatePrompt({ keepCurrent: replacesDraft });
       if (!promptPackage?.id) return null;
       const version = generationRequestVersionRef.current;
       dispatch({ type: 'draft_generate_started' });
-      let ready = false;
+      let assignmentSessionId: string | null = null;
       try {
-        ready = await options.prepareGeneration(promptPackage.id);
+        assignmentSessionId = await options.prepareGeneration(promptPackage.id);
       } catch (error) {
         if (generationRequestVersionRef.current === version) failGeneration(error);
         return null;
       }
       if (generationRequestVersionRef.current !== version) return null;
-      if (!ready) {
+      if (!assignmentSessionId) {
         failGeneration({ code: 'assignment_not_saved' });
         return null;
       }
-      return generateDraftForPromptPackageId(promptPackage.id);
+      return generateDraftForPromptPackageId(promptPackage.id, {
+        assignmentSessionId,
+        replacesDraft,
+      });
     },
     [
       failGeneration,

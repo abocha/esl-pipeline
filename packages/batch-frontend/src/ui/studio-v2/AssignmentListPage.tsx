@@ -17,6 +17,7 @@ import {
   buildRecentAssignmentLineages,
   formatResumeTimeLabel,
 } from '../minimal/MinimalAssignment.resume-presentation';
+import { useGenerationRefresh } from '../minimal/use-generation-refresh';
 import '../lessons/Lessons.css';
 import { LoadingPlaceholder } from '../system/LoadingPlaceholder';
 import { ProductButton } from '../system/ProductButton';
@@ -110,6 +111,9 @@ export default function AssignmentListPage() {
       window.removeEventListener('focus', refresh);
     };
   }, [load]);
+
+  // A reload returns to the first page, so it does not run by itself after older work was loaded.
+  useGenerationRefresh(data && data.activeOffset <= PAGE_SIZE ? data.active : null, load);
 
   const loadMore = async () => {
     if (!data || loading || morePending.current !== null) return;

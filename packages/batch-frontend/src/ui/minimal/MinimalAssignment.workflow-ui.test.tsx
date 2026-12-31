@@ -1614,6 +1614,7 @@ describe('MinimalAssignment - staged workflow UI', () => {
         expect(api.generateDraft).toHaveBeenCalledWith({
           promptPackageId: 'pkg-1',
           runId: expect.any(String),
+          assignment: { sessionId: expect.any(String), replaces: null },
         });
       });
       expect(await screen.findByText('Generated assignment draft')).toBeTruthy();

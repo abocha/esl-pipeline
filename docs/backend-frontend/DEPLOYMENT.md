@@ -583,7 +583,7 @@ Before cutover or lifecycle changes, compare ECR tags and digests against `curre
 and preview for expiry of these digests and the last complete release used for reuse. Confirm
 the VPS pull profile can fetch those SHA tags independently of the publishing role. Keep local
 rollback images available. A retained digest does not override schema compatibility, including
-the [0103 writer fence](#0103-recording-selection).
+the [0103](#0103-recording-selection) and [0104](#0104-generated-draft-delivery) writer fences.
 
 The compatibility check reads the current backend locally. The printed rollback command also
 uses retained local images only. If a required image was evicted, use the isolated ECR pull
@@ -735,6 +735,22 @@ before starting the new image. Tutors then choose those files again:
 ```sql
 UPDATE recording_upload_operations SET source_selection = 'superseded', updated_at = now()
 WHERE source_selection IN ('pending', 'withdrawn');
+```
+
+#### 0104 Generated draft delivery
+
+`0104_generated_draft_delivery` is incompatible although it only adds nullable columns and an index.
+Earlier code clears every paid answer one hour after it finished, never attaches a waiting one and
+does not see a waiting replacement, so it could lose the answer or pay for it again. The standard
+script therefore stops old writers before the migration and refuses a previous image after it.
+
+Recovery is forward only, with an image that contains this migration. Opening an assignment retries
+its waiting answer. Any exception is a separate operator decision that needs a validated compatible
+recovery, every new writer stopped first, and then no waiting work, including runs without an answer:
+
+```sql
+SELECT count(*) FROM homework_generations
+WHERE delivery = 'pending' AND status IN ('running', 'succeeded');
 ```
 
 #### Schema deployment plan and recovery

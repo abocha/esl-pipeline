@@ -94,7 +94,7 @@ describe('assignment entry state presentation', () => {
   it.each([
     ['student', 'Lesson source in progress', 'source'],
     ['source', 'Teaching context in progress', 'context'],
-    ['context', 'Draft in progress', 'assignment'],
+    ['context', 'Ready to generate', 'assignment'],
     ['create', 'Ready to preview or share', 'review'],
   ] as const)(
     'derives a %s-confirmed session presentation',

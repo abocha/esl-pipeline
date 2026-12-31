@@ -108,7 +108,7 @@ import {
   isTerminalAssignmentShareFailure,
   isValidAssignmentPublicationParent,
 } from './MinimalAssignment.correction';
-import type { AssignmentEntryView } from './MinimalAssignment.entry-state';
+import { type AssignmentEntryView, isRunningGeneration } from './MinimalAssignment.entry-state';
 import {
   isTranscriptFinishApplied,
   isTranscriptOnlyCompleted,
@@ -544,6 +544,7 @@ export const MinimalAssignment: React.FC = () => {
   );
   const pendingSessionRecoveryDrainRef = useRef<Promise<boolean> | null>(null);
   const rejoinedRunRef = useRef<string | null>(null);
+  const [openingGeneration, setOpeningGeneration] = useState(false);
   const assignmentSessionMilestoneRef = useRef({
     studentId: '',
     recordingId: '',
@@ -557,6 +558,7 @@ export const MinimalAssignment: React.FC = () => {
   /** Reopening writes nothing by itself, except the source the tutor had already chosen. */
   const followsResumedUploadRef = useRef(false);
   const assignmentSessionUserEditedRef = useRef(false);
+  const contextEditedRef = useRef(false);
   const committedTeacherNotesRef = useRef('');
 
   const generationOptions = jobOptions?.generation ?? null;
@@ -763,6 +765,33 @@ export const MinimalAssignment: React.FC = () => {
     onTeacherNotesResolved: (value) => {
       if (!activeAssignmentSessionRef.current?.confirmed.context?.material) setTeacherNotes(value);
     },
+    openSavedGeneration: async () => {
+      const sessionId = activeAssignmentSessionRef.current?.id;
+      if (!sessionId) return false;
+      // The page still holds the assignment as it was during the run, so nothing may act on it yet.
+      setOpeningGeneration(true);
+      try {
+        const editedHydrationId = hydrationIdRef.current;
+        const editsSaved = await saveStepEdits();
+        if (hydrationIdRef.current !== editedHydrationId) return true;
+        if (!editsSaved) return false;
+        const opening = openAssignmentSession(sessionId);
+        const hydrationId = hydrationIdRef.current;
+        const opened = await opening;
+        if (!opened.ok) return hydrationIdRef.current !== hydrationId;
+        if (opened.destination === 'source' || opened.destination === 'context') {
+          setActiveStep(opened.destination);
+          setAssignmentRecoveryNotice(
+            'The lesson changed while the assignment was being generated, so the new draft was not used.',
+          );
+        } else if (!activeAssignmentSessionRef.current?.draftId) {
+          authoring.failGeneration({ code: 'generation_not_used' });
+        }
+        return true;
+      } finally {
+        setOpeningGeneration(false);
+      }
+    },
   });
   const {
     invalidatePendingGeneration: invalidateAuthoringGeneration,
@@ -819,6 +848,7 @@ export const MinimalAssignment: React.FC = () => {
       rejoinedRunRef.current = null;
       setLessonAlreadyActive(null);
       assignmentSessionUserEditedRef.current = false;
+      contextEditedRef.current = false;
       assignmentSessionPersistenceSuppressedRef.current = mode !== 'new';
       followsResumedUploadRef.current = false;
       resetPendingSessionRecovery();
@@ -1302,6 +1332,29 @@ export const MinimalAssignment: React.FC = () => {
     pendingSessionRecoveryDrainRef.current = drain;
     return drain;
   }, [drainPendingSessionRecovery]);
+
+  /** Reopening resets the source and context editors. False keeps the page, with its unsaved text. */
+  const saveStepEdits = async (): Promise<boolean> => {
+    if (source.transcriptDirty) {
+      // Saving over a transcript that changed elsewhere is the tutor's choice.
+      if (source.transcriptRecoveryConflict) return false;
+      if (!(await source.handleSaveTranscript().catch(() => null))) return false;
+    }
+    if (!contextEditedRef.current) return true;
+    await assignmentSessionMutationQueueRef.current.catch(() => null);
+    if (!(await flushPendingSessionRecovery())) return false;
+    const session = activeAssignmentSessionRef.current;
+    // An autosave that failed or never started leaves nothing pending.
+    if (
+      !session ||
+      (teacherNotes.trim() === (session.teacherNotes ?? '').trim() &&
+        JSON.stringify(material) === JSON.stringify(session.material ?? emptyAssignmentMaterial()))
+    )
+      return true;
+    return Boolean(
+      await saveAssignmentSessionProgress({ teacherNotes: teacherNotes.trim() || null, material }),
+    );
+  };
 
   const confirmAssignmentStep = useCallback(
     async (
@@ -1875,8 +1928,9 @@ export const MinimalAssignment: React.FC = () => {
   const prepareGeneration = useCallback(
     async (promptPackageId: string) => {
       const current = activeAssignmentSessionRef.current;
-      if (!current || !assignmentSessionWritesAllowed()) return false;
-      if (current.promptPackageId !== promptPackageId) {
+      if (!current || !assignmentSessionWritesAllowed()) return null;
+      // A draft that is being replaced stays attached, with its prompt, until the new one is ready.
+      if (!current.draftId && current.promptPackageId !== promptPackageId) {
         const saved = await saveAssignmentSessionProgress({
           promptPackageId,
           draftId: null,
@@ -1886,12 +1940,12 @@ export const MinimalAssignment: React.FC = () => {
         });
         if (sessionRefusalRef.current instanceof AssignmentGenerationInProgressApiError)
           throw sessionRefusalRef.current;
-        if (saved?.promptPackageId !== promptPackageId) return false;
+        if (saved?.promptPackageId !== promptPackageId) return null;
         assignmentSessionMilestoneRef.current.draftId = '';
       }
-      if (activeAssignmentSessionRef.current?.id !== current.id) return false;
+      if (activeAssignmentSessionRef.current?.id !== current.id) return null;
       writeResumeTargetToQuery({ sessionId: current.id });
-      return true;
+      return current.id;
     },
     [
       assignmentSessionWritesAllowed,
@@ -1903,8 +1957,11 @@ export const MinimalAssignment: React.FC = () => {
   );
 
   useEffect(() => {
-    if (authoring.generatingDraft) markAssignmentUserEdit();
-  }, [authoring.generatingDraft, markAssignmentUserEdit]);
+    if (!authoring.generatingDraft || correctionModeRef.current) return;
+    // Following a run may still have to save its draft, but nothing here is unsaved yet.
+    assignmentSessionUserEditedRef.current = true;
+    assignmentSessionPersistenceSuppressedRef.current = false;
+  }, [authoring.generatingDraft]);
 
   useEffect(() => {
     const draftId = authoring.draft?.id ?? '';
@@ -2545,7 +2602,9 @@ export const MinimalAssignment: React.FC = () => {
   }, [previewOnReview, previewDraft]);
   const [preparingHomework, setPreparingHomework] = useState(false);
   const authoringOperationBusy =
-    preparingHomework || authoring.promptLoading || authoring.generatingDraft;
+    preparingHomework || openingGeneration || authoring.promptLoading || authoring.generatingDraft;
+  // The page reopens the assignment when the run it follows ends.
+  const followingGeneration = authoring.generatingDraft || openingGeneration;
   // A confirmed Context during an analysis means that the tutor chose not to wait for it.
   const learnerContextReady = Boolean(
     learnerContext &&
@@ -2628,16 +2687,23 @@ export const MinimalAssignment: React.FC = () => {
     teacherNotes,
     material,
   ]);
-  // The assignment points at a generation that has no draft here: the page was reloaded, opened in
-  // another tab, or the attempt failed. Ask the server what can be opened without paying again.
+  // The assignment has a generation that this page did not follow to its end: the page was reloaded,
+  // opened in another tab, or the attempt failed. Ask the server what can be opened without paying
+  // again. A saved draft stays usable, so only an unfinished or set-aside version asks then.
   const { resumeGeneration } = authoring;
   const [savedDraft, setSavedDraft] = useState<AssignmentGenerationRecovery['draft']>(null);
   const [restoringDraft, setRestoringDraft] = useState(false);
+  const generation = activeAssignmentSession?.generation ?? null;
+  const followsGeneration = Boolean(generation && generation.status !== 'set_aside');
+  const draftDirtyRef = useRef(false);
+  draftDirtyRef.current = authoring.draftDirty;
   const recoverySessionId =
-    activeAssignmentSession?.promptPackageId &&
-    !activeAssignmentSession.draftId &&
+    (activeAssignmentSession?.promptPackageId ||
+      (activeAssignmentSession && isRunningGeneration(generation))) &&
     !completedReferenceMode &&
-    !authoring.draftText.trim() &&
+    (activeAssignmentSession.draftId || authoring.draftText.trim()
+      ? generation && !(followsGeneration && authoring.draftDirty)
+      : true) &&
     !authoringOperationBusy &&
     authoring.generationError?.next !== 'check'
       ? activeAssignmentSession.id
@@ -2650,19 +2716,31 @@ export const MinimalAssignment: React.FC = () => {
     let retry: ReturnType<typeof setTimeout> | undefined;
     const ask = (retriesLeft: number) =>
       void fetchGenerationRecovery(recoverySessionId).then(
-        ({ runId, draft }) => {
+        ({ runId, runPromptPackageId, draft }) => {
           if (!current) return;
           setSavedDraft(draft);
+          // Empty after the lesson or context changed. An unsettled run is followed even then.
           const shownPackageId = authoring.promptPackage?.id;
-          // A run that could not be read once is not retried in a loop.
-          if (!runId || !shownPackageId || rejoinedRunRef.current === runId) return;
+          // Following a run that already failed shows why. A run that ended here is not followed again.
+          const followed =
+            runId ?? (followsGeneration && !authoring.generationError ? generation?.runId : null);
+          if (!followed || rejoinedRunRef.current === followed) return;
+          // Following locks the editor and then opens the saved version. Saving asks again.
+          if (draftDirtyRef.current && activeAssignmentSessionRef.current?.draftId) return;
           // A refused attempt left its own prompt here. Reopen the one that the answer belongs to.
-          if (shownPackageId !== activeAssignmentSessionRef.current?.promptPackageId) {
+          if (
+            shownPackageId &&
+            shownPackageId !== activeAssignmentSessionRef.current?.promptPackageId
+          ) {
             void openAssignmentSession(recoverySessionId);
             return;
           }
-          rejoinedRunRef.current = runId;
-          void resumeGeneration(runId);
+          const followedPackageId =
+            runPromptPackageId ??
+            (followed === generation?.runId ? generation.promptPackageId : shownPackageId);
+          if (!followedPackageId) return;
+          rejoinedRunRef.current = followed;
+          void resumeGeneration(followed, followedPackageId);
         },
         // Generate stays safe without this answer: the server refuses to replace a saved result.
         () => {
@@ -2674,7 +2752,15 @@ export const MinimalAssignment: React.FC = () => {
       current = false;
       clearTimeout(retry);
     };
-  }, [recoverySessionId, resumeGeneration, openAssignmentSession, authoring.generationError]);
+  }, [
+    recoverySessionId,
+    generation?.runId,
+    generation?.promptPackageId,
+    generation?.status,
+    resumeGeneration,
+    openAssignmentSession,
+    authoring.generationError,
+  ]);
   const handleRestoreDraft = useCallback(async () => {
     if (!savedDraft || restoringDraft) return;
     markAssignmentUserEdit();
@@ -2721,6 +2807,8 @@ export const MinimalAssignment: React.FC = () => {
       }
       await authoring.generateAssignment({
         forceFreshPrompt: commitResult === 'invalidated',
+        // Changed teaching context has already discarded the draft on the server.
+        replacesDraft: Boolean(activeAssignmentSessionRef.current?.draftId),
         prepareGeneration,
       });
     } finally {
@@ -3315,6 +3403,7 @@ export const MinimalAssignment: React.FC = () => {
   ]);
   const continueDisabled =
     transcriptWorkflowBusy ||
+    authoringOperationBusy ||
     (activeStep === 'student'
       ? !hasStartedFlow || !source.selectedStudentId
       : activeStep === 'source'
@@ -3324,10 +3413,7 @@ export const MinimalAssignment: React.FC = () => {
         : activeStep === 'context'
           ? !learnerContextReady
           : activeStep === 'assignment'
-            ? !hasAssignmentContent ||
-              !authoring.draftValid ||
-              authoring.draftRecoveryConflict ||
-              authoringOperationBusy
+            ? !hasAssignmentContent || !authoring.draftValid || authoring.draftRecoveryConflict
             : false);
   const guardAssignmentExit = shouldGuardAssignmentExit({
     recovery:
@@ -4029,7 +4115,9 @@ export const MinimalAssignment: React.FC = () => {
                     : 'Confirm and continue',
               continueDisabled,
               continueFeedback:
-                activeStep === 'context' && !learnerContextReady ? (
+                followingGeneration && activeStep !== 'assignment' ? (
+                  <span role="status">You can continue when the current generation finishes.</span>
+                ) : activeStep === 'context' && !learnerContextReady ? (
                   <span role="status">
                     {learnerContextError
                       ? 'Learner context is unavailable.'
@@ -4294,7 +4382,7 @@ export const MinimalAssignment: React.FC = () => {
               onMixedSpeakerRoleChange={(speaker, role) =>
                 setMixedSpeakerRoleSelections((current) => ({ ...current, [speaker]: role }))
               }
-              readOnly={completedReferenceMode || transcriptWorkflowBusy}
+              readOnly={completedReferenceMode || transcriptWorkflowBusy || followingGeneration}
             />
           </LessonSourceStep>
         </div>
@@ -4334,11 +4422,13 @@ export const MinimalAssignment: React.FC = () => {
               onContinueWithoutAnalysis={() => void handleContinueWithoutAnalysis()}
               onMaterialChange={(value) => {
                 markAssignmentUserEdit();
+                contextEditedRef.current = true;
                 setMaterial(value);
               }}
-              readOnly={completedReferenceMode}
+              readOnly={completedReferenceMode || followingGeneration}
               onTeacherNotesChange={(value) => {
                 markAssignmentUserEdit();
+                contextEditedRef.current = true;
                 setTeacherNotes(value);
               }}
             />
