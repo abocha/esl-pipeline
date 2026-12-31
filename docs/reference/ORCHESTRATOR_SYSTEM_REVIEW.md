@@ -1,49 +1,13 @@
 # Orchestrator System Review (Current State)
 
-## Meta
-
-- Audience: maintainers and AI agents planning orchestrator refactors.
-- Read Time: 10 minutes.
-- Authority Level: reference map + implementation baseline.
-- Last Verified Against: 2026-08-12 repo state.
-- Owner: orchestrator + batch-backend maintainers.
-- Review Cadence: monthly and before major refactor slices.
-- Status: `active`.
-
-## Purpose
-
-- Provide a concrete current-state map for `@esl-pipeline/orchestrator`.
-- Identify overlap and boundary seams with `@esl-pipeline/batch-backend`.
-- Support long-term refactor decisions without assuming orchestrator should own every behavior.
+Use [the package guide](../../packages/orchestrator/README.md) for API usage, [the pipeline](../../packages/orchestrator/src/index.ts) for stage events and [the planner](../../packages/orchestrator/src/rerun-planner.ts) for reuse. Preserve observability names and [manifest compatibility](pipeline-manifest.md).
 
 ## Current-State Architecture Map
 
-### Primary Entry Points
-
-- `packages/orchestrator/src/index.ts`
-  - Canonical pipeline runtime (`newAssignment`, `rerunAssignment`, `getAssignmentStatus`, `planRerunAssignment`).
-  - Stage semantics and manifest lifecycle are implemented here.
-- `packages/orchestrator/src/pipeline.ts`
-  - Pipeline construction and dependency wiring (`createPipeline`, config/manifest adapter selection).
-- CLI/wizard/path-picker surfaces were retired in Stage 7.
-
-### Core Runtime Modules (post-refactor seam extraction)
-
-- `packages/orchestrator/src/runtime/stage-reporter.ts`
-  - Stage event logging/metrics/callback emission.
-- `packages/orchestrator/src/runtime/audio-artifacts.ts`
-  - Native manifest artifact normalization and deterministic audio key generation.
-- `packages/orchestrator/src/runtime/publish-utils.ts`
-  - Heading-theme resolution through shared infrastructure.
-- `packages/orchestrator/src/runtime/tts-telemetry.ts`
-  - TTS spend summary, provider error categorization, voice telemetry helpers.
-- `packages/orchestrator/src/runtime/voice-preferences.ts`
-  - Voice/accent preference token resolution and cached voice-catalog lookup.
-
 ### Stage Flow (Canonical)
 
-- `validate` -> `import` -> `colorize` -> `voice-plan` -> `speech-plan` -> `tts` -> `upload` ->
-  `add-audio` -> `manifest`
+- Stage events include historical names. Native import performs no remote fetch and colorization is skipped for static HTML. Do not interpret these markers as text transformations.
+
 - `voice-plan` resolves provider-scoped voice assignments and `speech-plan` resolves the speech
   performance plan before `tts` synthesizes audio. Both stages can be skipped when TTS is disabled
   or the relevant audio family is not requested.
@@ -66,48 +30,12 @@
   executable schema-6 manifest and reuses its selected audio artifacts while rebuilding publication.
   Historical Markdown manifests remain read-only and cannot be rerun or republished.
 
-### Stable Contracts
-
-- Public API surface remains centered on `createPipeline` and orchestrator runtime methods.
-- Voice/accent preference resolution is provider-scoped when a provider is known; reruns must not resolve Google voices from ElevenLabs catalogs or vice versa.
-- Additive API v2 surface is available for explicit DTO/result envelopes:
-  - `executeNewAssignmentV2`
-  - `executeRerunAssignmentV2`
-  - `executeGetAssignmentStatusV2`
-  - `executePlanRerunAssignmentV2`
-- Transitional `*ViaV2` compatibility wrapper exports are retired in Stage 8.
-- Manifest schema and additive evolution rules are defined in `docs/reference/pipeline-manifest.md`.
-- Observability event naming for pipeline and stage lifecycle remains contract-sensitive.
-
 ## Orchestrator <-> Batch-Backend Overlap Map
 
-### Direct Integration Boundary
-
-- `batch-backend` depends on orchestrator as the pipeline engine via `createPipeline` and runtime methods.
-- Backend worker execution is standardized on orchestrator API v2 execution envelopes.
-- Batch worker lifecycle, process isolation, cancellation relay, and fallback behavior live in batch-backend worker infrastructure.
-
-### Confirmed Overlaps / Seams
-
-- Config path resolution is consumed in batch-backend for profile/config surfaces and by orchestrator itself.
-- Observability concerns are split: orchestrator emits stage telemetry; batch-backend maps those events into service logger/metrics systems.
-
-### Boundary Health Snapshot
-
-- Good boundary: canonical stage behavior remains in orchestrator.
-- Good boundary: structured AssignmentV1 is rendered by `html-publisher` and `learner-handout`; the orchestrator only supplies native execution data and heading-theme inputs.
-- Good boundary: worker orchestration concerns are better placed in batch-backend, not orchestrator.
+The [backend worker](../../packages/batch-backend/README.md#share-recovery) owns process isolation, attempts, cancellation relay, publication leases and persistence. The library owns pipeline execution and emits stage telemetry. Use typed v2 execution envelopes. Keep transitional `*ViaV2` wrappers retired. The [publisher](../../packages/html-publisher/README.md) owns artifact identity and uploads, while [learner-handout](../../packages/learner-handout/README.md) renders the learner document.
 
 ## Refactor Constraints
 
 - Preserve orchestrator stage semantics unless an explicit major contract migration is approved.
 - Keep orchestrator as a library-only runtime surface (no CLI/wizard/path-picker reintroduction).
 - Prefer ownership-driven placement over centralization for its own sake.
-
-## Related
-
-- `packages/orchestrator/README.md` for current public API and package usage
-- `docs/reference/agents-ssot.md` for cross-package ownership invariants
-- `docs/reference/pipeline-manifest.md`
-- `packages/orchestrator/src`
-- `packages/batch-backend/src`

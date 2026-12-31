@@ -156,9 +156,7 @@ record the latest tested tooling revision, pinned application revision, hosted r
 artifact. A successful claim requires `recovery-result.json`, `source-destroyed.json`, verified
 restored product/readiness/queue evidence and successful `cleanup.json`; source bootstrap or green
 application CI alone is insufficient. This runbook describes the procedure and acceptance criteria.
-The [2026-10-02 failure report](replacement-host-recovery-evidence-2026-10-02.md) is historical: that
-attempt stopped before backup because the media handoff lacked `recordingId`, and did not prove
-replacement recovery.
+A previous rehearsal stopped before backup because the media handoff lacked `recordingId`. Check the handoff before claiming replacement recovery.
 
 The [hosted rehearsal workflow](../../.github/workflows/replacement-host-rehearsal.yml) executes the
 same command on disposable Ubuntu 24.04 compute for relevant pull requests and manual dispatches.

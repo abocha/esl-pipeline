@@ -1,24 +1,13 @@
 # Agent Handbook
 
-## Meta
-
-- Audience: AI agents and maintainers.
-- Authority Level: router + compact operating contract.
-- Last Verified Against: 2026-10-01 repository/workflow state.
-- Owner: founder-maintainer + automation agents.
-- Review Cadence: biweekly or after major workflow/tooling changes.
-- Status: `router`.
-
 ## Start here
 
 Start with the request and read any linked execution issue in full. For ordinary work, go straight to
-the owning package README, code and tests. Use [docs/README.md](docs/README.md) to find an owner
-and [the IA map](docs/reference/DOCS_IA_MAP.md) only if the route is unclear.
+the owning package README, code and tests. Use [docs/README.md](docs/README.md) when the owner is unclear.
 Current code, configuration and live checks supersede dated plans and archived evidence.
 
 For contracts, persistence, auth, validation policy, production or repository administration,
-read the relevant [SSOT](docs/reference/agents-ssot.md) section. It wins product and runtime
-conflicts. Preserve orchestrator ownership of pipeline behavior. Make changes to DTOs, manifests,
+read the relevant [SSOT](docs/reference/agents-ssot.md) section. It owns cross-package invariants. Surface any conflict with approved intent or running code before changing either. Preserve orchestrator ownership of pipeline behavior. Make changes to DTOs, manifests,
 environment or durable data explicit. Never hardcode secrets.
 
 ## Everyday implementation

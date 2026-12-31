@@ -65,11 +65,7 @@ again. Do not point ordinary applications at smoke ports.
 | Frontend              | Host Vite           | `http://127.0.0.1:15173`, proxy to smoke API                       |
 
 The fixed Compose project/file prevents inherited `COMPOSE_PROJECT_NAME` from selecting ordinary
-dev state. No source bind mount or Node image build is involved. On this laptop, Node 24.20.0,
-pnpm 11.10.0, Docker Desktop 4.93.0, and Compose 5.5.1 worked from `D:\code\esl-pipeline`;
-Ubuntu 24.04 WSL2 was available but unnecessary. Host-native Node avoids the costly Windows source
-bind-mount path. For the full containerized fallback, a checkout in the WSL Linux filesystem can
-reduce bind-mount cost; moving or duplicating this checkout is not required for the hybrid path.
+dev state. No source bind mount or Node image build is involved. Use the toolchain pinned in [package.json](../../package.json). Host-native Node avoids the Windows source bind mount. A checkout in the WSL Linux filesystem can reduce bind-mount cost for the containerized fallback.
 
 Startup checks host ports, reuses installed dependencies, and builds supporting workspace packages
 only when their source/config or root dependency/build inputs change. API and frontend execute their
@@ -92,7 +88,7 @@ placeholders. No transcription, batch publishing, Telegram, or other unrelated w
 ## Browser rehearsal
 
 1. Register/login locally. In **Students → Create Student**, create a synthetic learner named
-   **Alex** (matching the checked-in AssignmentV1 fixture's `metadata.student`). Expand
+   **Alex**. Expand
    **Starter profile** and add a level, goals, interests, and teacher notes. Check the saved active
    profile in **Learning**; manual edits require no provider.
 2. In **Assignments → Start new assignment**, choose that learner and continue.
@@ -102,16 +98,9 @@ placeholders. No transcription, batch publishing, Telegram, or other unrelated w
    enrichment path. In default no-spend mode, provider enrichment fails/blocks deliberately; wait
    for the UI to allow continuing with available manual context. Check **All changes saved**, then
    confirm and continue.
-5. Create a **fresh prompt package** from the current confirmed source/context. Inspect the pinned
-   learner revision and prompt. Reload/resume the session to verify saved context and source.
-6. Select **Generate assignment** (the Generate Draft action). It creates a fresh prompt package
-   before generation. Default mode must stop at the provider boundary with an unavailable-provider
-   result. This is a successful no-spend boundary, not successful generation.
-7. After the expected provider-unavailable result, use the manual **Assignment JSON** editor
-   to exercise validated draft autosave and **Preview** with the existing repository fixture below.
-   A provider failure is not a successful generation; if the current UI does not allow manually
-   creating or saving a typed draft at this boundary, record the blocker instead of claiming a
-   successful Preview. Publishing/audio is outside this rehearsal.
+5. Reload the session. Check that the learner, transcript and teaching context still match the confirmed inputs.
+6. Select **Generate** once. The client creates the prompt package before dispatch. Check the pinned source and learner revision. Default mode should reach the unavailable-provider boundary.
+7. Stop at the expected refusal. Without a generated draft there is no workbook to edit. Record any unexpected request or progression. This run gives no preview, publication or audio evidence.
 
 ```text
 Teacher: What did you do last weekend?
@@ -121,21 +110,7 @@ Learner: I cooked with my sister. Next weekend I want to visit a museum.
 Teacher: Practise past simple questions and talking about future plans.
 ```
 
-For the typed-editor check, copy the **existing read-compatible AssignmentV1 JSON fixture** used
-by the frontend sandbox (not the legacy Markdown fixture, and not a fresh-generation v8 example):
-
-```powershell
-Get-Content -Raw packages/batch-frontend/src/dev/assignment-fixture.json | Set-Clipboard
-```
-
-With **Alex** as the selected learner and **Use an existing transcript** as the source path, paste
-it into **Assignment JSON**. This fixture has `metadata.student: "Alex"`, `input.kind: "generate"`
-and no external URLs; its metadata and source kind must match the session validation context.
-Wait for a valid autosave, then continue to **Review & share** and open **Preview assignment**.
-An invalid JSON buffer is browser-local and cannot be saved or previewed. The old
-`scripts/smoke/product-assignment.md` is Markdown with YAML frontmatter and must **not** be pasted
-into the new AssignmentV1 editor. This check exercises the read-compatible manual edit/Preview
-path; it does not prove that current v8 generation or a provider call succeeded.
+For separate workbook interaction evidence use the [offline rehearsal](../../packages/batch-frontend/README.md#local-rehearsal). Start from a synthetic draft, edit a field, inspect validation and compare Learner view with teacher notes. Simulated saves do not exercise API persistence.
 
 ## Deliberate real generation
 
@@ -143,14 +118,14 @@ Default startup removes live provider credentials. It keeps a one-request config
 budget so the Create action can assemble a fresh prompt package; the provider adapter rejects the
 missing key before any network request. Other providers have zero daily request limits.
 It never copies provider credentials from ordinary `.env`, even when they are available there.
-For a generation-boundary change that needs real provider evidence, stop smoke, then in PowerShell:
+Only with explicit approval for the paid request, stop smoke and start the live variant in PowerShell.
 
 ```powershell
 $env:SMOKE_OPENAI_API_KEY = Read-Host 'Local OpenAI API key' -MaskInput
 pnpm smoke:start --live
 ```
 
-Use an already-prepared session/manual learner context and click Generate Draft once. Live mode
+Use an already-prepared session/manual learner context and select Generate once. Live mode
 starts API/frontend only, leaving the student-memory worker stopped so queued enrichment cannot
 spend the key. It uses the normal assignment provider/model contract, configured quota mode, a
 one-request daily budget, and zero retries. This is an operator-controlled foreground test, not a

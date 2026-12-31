@@ -13,24 +13,16 @@
 
 The maintainer approved the [Privacy Policy](../../deploy/landing/privacy/index.html) and
 [Terms of Service](../../deploy/landing/terms/index.html) for the small free, invite-only alpha,
-with **20 October 2026** as the intended effective date. The pages carry that date, ordinary
-publication metadata, and no draft notice or `noindex`. No acceptance mechanism is invented.
+originally dated 20 October 2026. Both deployment files now carry **29 December 2026** as their effective date.
+
 [ABO-58](https://linear.app/abocha/issue/ABO-58) remains the legal/product decision record.
 The bounded PR/CI execution record is [ESL-65](https://linear.app/abocha/issue/ESL-65).
 
-The repository implementation is publication-ready. This does not establish live deployment,
-Google branding publication, audience publication or scope verification. The authorized Git
-handoff includes commit, push, PR and merge after required CI passes; deployment and Google Cloud
-mutations remain outside this task.
+On 29 December 2026 the maintainer approved the exact learner revisions in the linked deployment sources. Verify the served revision separately. Text approval establishes neither deployment nor Google approval nor permission to expand access.
 
-The maintainer approved the exact learner portal revisions of both pages on 29 December 2026
-after reviewing the final drafts in the private operator conversation. The candidate carries
-29 December 2026 as intended effective date (adjust if deployment occurs later). The approved
-[Privacy Policy](../../deploy/landing/privacy/index.html) and
-[Terms of Service](../../deploy/landing/terms/index.html) are staged for the next separately
-authorized release; they are not yet publicly deployed. Approval of text is not approval of
-production changes or broad learner access. See the [learner rollout gates](learner-pilot.md).
-No legal sufficiency claim or acceptance mechanism is invented.
+## Publication checklist
+
+For any revision, compare disclosures against [the implementation evidence](#where-each-statement-comes-from), obtain exact wording approval and check matching effective dates, no draft markers or noindex, and hosted CI. Deploy only under separate authorization. Signed out, check the actual public pages and links from learner sign-in. Verify grant enforcement on the released version before the [separate pilot gates](learner-pilot.md#4-before-opening-access-beyond-the-pilot).
 
 ## Public URLs and hosting
 
@@ -56,7 +48,7 @@ and Disconnect behavior before the user proceeds to Google consent. See
 
 - ESL Pipeline is an independent unregistered project operated by an individual, using the public
   brand and `hello@eslpipeline.com`. No company, address or governing jurisdiction is invented.
-- The free invite-only alpha is for 3–5 tutors in Russia and Vietnam, without EU targeting.
+- The original cohort plan was 3–5 tutors in Russia and Vietnam, without EU targeting. Confirm actual participation separately. The free alpha remains invite-only for participating tutors and individually approved learners.
 - Tutors authorize submitted learner data and recordings and obtain necessary student/guardian
   permissions. ESL remains responsible for its own processing and safeguards.
 - Tutors retain material rights and permit only the processing/sharing needed to operate the
@@ -150,3 +142,21 @@ Caddy GET/HEAD checks confirmed the served legal copy, effective date, canonical
 links and stylesheet, with no draft notice, `noindex` or session requirement. Existing warning-only
 Vite configuration/chunk-size, Calendar effect-dependency and documentation-age findings remain.
 Hosted PR CI remains the required merge gate; local evidence does not establish live deployment.
+
+## Where each statement comes from
+
+| Statement                                                  | Source                                                                                                   |
+| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Access by approval; ending access; what remains; code hash | [`portal-access.ts`](../../packages/batch-backend/src/domain/portal-access.ts)                           |
+| Data shown in the portal; first Google sign-in             | [`student-portal-store.ts`](../../packages/batch-backend/src/domain/student-portal-store.ts)             |
+| Google scopes; Gmail or Workspace address; no kept tokens  | [`student-google-sign-in.ts`](../../packages/batch-backend/src/infrastructure/student-google-sign-in.ts) |
+| Email code through Resend; session length; settings        | [`student-account-routes.ts`](../../packages/batch-backend/src/transport/student-account-routes.ts)      |
+| Telegram linking and disconnecting                         | [`student-telegram-routes.ts`](../../packages/batch-backend/src/transport/student-telegram-routes.ts)    |
+| Bot chat identifier; name deleted on confirmation          | [`student-telegram-pairing.ts`](../../packages/batch-backend/src/transport/student-telegram-pairing.ts)  |
+| Unconfirmed name and chat identifier deleted after expiry  | [`worker-runner.ts`](../../packages/batch-backend/src/transport/worker-runner.ts)                        |
+| Homework message, stored hash and status                   | [`homework-email.ts`](../../packages/batch-backend/src/domain/homework-email.ts)                         |
+| Booking message, stored hash and status                    | [`portal-notices.ts`](../../packages/batch-backend/src/application/portal-notices.ts)                    |
+| Booking event title, no invitation                         | [`portal-booking.ts`](../../packages/batch-backend/src/application/portal-booking.ts)                    |
+| Calendars read for free times                              | [`portal-availability.ts`](../../packages/batch-backend/src/application/portal-availability.ts)          |
+
+Revocation ends access. It does not establish a deletion deadline for enrollment emails, Google/Telegram links, booking requests or delivery evidence. What retention period should apply? Treat hashes of short identifiers as potentially identifiable. Recheck guest notifications if invited-event policy changes. The operator's offline browser and PostgreSQL proof at `02109b0a` covered the declaration and preserved legacy grants only.

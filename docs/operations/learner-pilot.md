@@ -45,7 +45,9 @@ authorize opening access to real learners or sending messages. No automatic enro
 Only workspace owners and admins grant or revoke. For each new grant, including a re-grant,
 the owner or admin must confirm that the learner is an adult or that their parent or guardian
 has given permission for portal access. If neither condition can be confirmed, leave access
-off. The grant does not send an invitation.
+off. The grant does not send an invitation. If guardian permission is withdrawn, revoke access. Archiving the student does not revoke it. Handle [unlisted links](homework-share-links.md) separately.
+
+Check [server admission](../../packages/batch-backend/src/domain/portal-access.ts) and [PostgreSQL cases](../../packages/batch-backend/tests/portal-access.postgres.test.ts) for rejection, actor provenance and session invalidation.
 
 Migration 0097 adds nullable attestation time and actor ID to the enrollment. The API records
 both when it creates the grant, and the actor ID is cleared if that user is deleted. The
@@ -99,8 +101,7 @@ attempt, email retries have their own 23-hour limit.
   Cancellation of an existing eligible lesson does not need these reads. Changing the writable
   calendar requires reviewing saved conflict selections. Use test calendars only for the closed pilot.
 - A request key, a connection lock and pending reservations serialize learner claims. Keep the
-  pilot closed. A teacher setup can still overlap a learner booking, including later occurrences
-  of a new weekly series. Check pending requests and booked lessons before creating a setup.
+  pilot closed. For teacher setup, check [overlap warnings](../reference/SCHEDULE_BILLING_PRODUCT_DECISIONS.md#credit-replay-and-private-booking). Use **Schedule anyway** only after explicit review. A changed conflict requires fresh confirmation. This leaves the learner booking intact. Check later occurrences of a new weekly series too.
   Google remains an external calendar: its event insertion is not atomic with a free/busy query.
   Check availability at acceptance and again before the write. Unconfirmed work is shown as pending;
   do not create another event to repair a lost response. Reconcile using the operation ID, provider
@@ -145,7 +146,7 @@ without printing any values.
 
 Each item needs its own evidence or approval. None is implied by a merge or a passing test.
 
-1. The [publication checklist](../drafts/learner-privacy/README.md#publication-checklist) for the
+1. The [publication checklist](google-oauth-legal-readiness.md#publication-checklist) for the
    Privacy Policy and Terms is complete, including the check of the adult-or-guardian-permission
    declaration on the released commit. The live policy opens from the learner sign-in screen.
 2. The API and every worker run the release with notice expiry **before** any notice switch is

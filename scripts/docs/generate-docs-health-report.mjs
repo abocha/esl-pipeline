@@ -10,7 +10,6 @@ const to = readOption('--to');
 const changedFiles = prScoped ? readChangedFiles({ repoRoot, from, to }) : undefined;
 const report = buildDocsHealthReport({
   repoRoot,
-  freshnessMode: prScoped ? 'pr' : 'full',
   changedFiles,
 });
 const artifacts = writeDocsHealthReportArtifacts(report, { repoRoot });

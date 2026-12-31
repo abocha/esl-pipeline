@@ -5,28 +5,29 @@
 ## Purpose
 
 - Provide a fast inventory of package-level README surfaces and whether they are part of the current docs enforcement scope.
-- Package names come from `packages/*/package.json`; enforcement scope comes from `scripts/docs/docs-check.config.json`.
+- Workspace discovery follows `pnpm-workspace.yaml`. Enforced means included in `scripts/docs/docs-check.config.json`.
 
 ## Packages
 
-| Package | README Title | Enforced | Path |
-| --- | --- | --- | --- |
-| `@esl-pipeline/batch-backend` | @esl-pipeline/batch-backend | yes | `packages/batch-backend/README.md` |
-| `@esl-pipeline/batch-frontend` | @esl-pipeline/batch-frontend | yes | `packages/batch-frontend/README.md` |
-| `@esl-pipeline/contracts` | @esl-pipeline/contracts | no | `packages/contracts/README.md` |
-| `@esl-pipeline/html-publisher` | @esl-pipeline/html-publisher | no | `packages/html-publisher/README.md` |
-| `@esl-pipeline/learner-handout` | @esl-pipeline/learner-handout | no | `packages/learner-handout/README.md` |
-| `@esl-pipeline/orchestrator` | @esl-pipeline/orchestrator | yes | `packages/orchestrator/README.md` |
-| `@esl-pipeline/provider-runtime` | @esl-pipeline/provider-runtime | yes | `packages/provider-runtime/README.md` |
-| `@esl-pipeline/shared-infrastructure` | @esl-pipeline/shared-infrastructure | no | `packages/shared-infrastructure/README.md` |
-| `@esl-pipeline/storage-uploader` | @esl-pipeline/storage-uploader | no | `packages/storage-uploader/README.md` |
-| `@esl-pipeline/stt-core` | @esl-pipeline/stt-core | no | `packages/stt-core/README.md` |
-| `@esl-pipeline/stt-provider-deepgram` | @esl-pipeline/stt-provider-deepgram | no | `packages/stt-provider-deepgram/README.md` |
-| `@esl-pipeline/stt-provider-elevenlabs` | @esl-pipeline/stt-provider-elevenlabs | no | `packages/stt-provider-elevenlabs/README.md` |
-| `@esl-pipeline/stt-provider-google` | @esl-pipeline/stt-provider-google | no | `packages/stt-provider-google/README.md` |
-| `@esl-pipeline/telegram-ops-bot` | @esl-pipeline/telegram-ops-bot | yes | `packages/telegram-ops-bot/README.md` |
-| `@esl-pipeline/tts-core` | @esl-pipeline/tts-core | no | `packages/tts-core/README.md` |
-| `@esl-pipeline/tts-provider-elevenlabs` | @esl-pipeline/tts-provider-elevenlabs | no | `packages/tts-provider-elevenlabs/README.md` |
-| `@esl-pipeline/tts-provider-gemini` | @esl-pipeline/tts-provider-gemini | no | `packages/tts-provider-gemini/README.md` |
-| `@esl-pipeline/tts-provider-google` | @esl-pipeline/tts-provider-google | no | `packages/tts-provider-google/README.md` |
-| `@esl-pipeline/tts-provider-inworld` | @esl-pipeline/tts-provider-inworld | no | `packages/tts-provider-inworld/README.md` |
+| Package README | Enforced |
+| --- | --- |
+| [`@esl-pipeline/batch-backend`](../../packages/batch-backend/README.md) | yes |
+| [`@esl-pipeline/batch-frontend`](../../packages/batch-frontend/README.md) | yes |
+| [`@esl-pipeline/contracts`](../../packages/contracts/README.md) | no |
+| [`@esl-pipeline/html-publisher`](../../packages/html-publisher/README.md) | no |
+| [`@esl-pipeline/learner-handout`](../../packages/learner-handout/README.md) | no |
+| [`@esl-pipeline/orchestrator`](../../packages/orchestrator/README.md) | yes |
+| [`@esl-pipeline/orchestrator-service-example`](../../packages/orchestrator/examples/service/README.md) | no |
+| [`@esl-pipeline/provider-runtime`](../../packages/provider-runtime/README.md) | yes |
+| [`@esl-pipeline/shared-infrastructure`](../../packages/shared-infrastructure/README.md) | no |
+| [`@esl-pipeline/storage-uploader`](../../packages/storage-uploader/README.md) | no |
+| [`@esl-pipeline/stt-core`](../../packages/stt-core/README.md) | no |
+| [`@esl-pipeline/stt-provider-deepgram`](../../packages/stt-provider-deepgram/README.md) | no |
+| [`@esl-pipeline/stt-provider-elevenlabs`](../../packages/stt-provider-elevenlabs/README.md) | no |
+| [`@esl-pipeline/stt-provider-google`](../../packages/stt-provider-google/README.md) | no |
+| [`@esl-pipeline/telegram-ops-bot`](../../packages/telegram-ops-bot/README.md) | yes |
+| [`@esl-pipeline/tts-core`](../../packages/tts-core/README.md) | no |
+| [`@esl-pipeline/tts-provider-elevenlabs`](../../packages/tts-provider-elevenlabs/README.md) | no |
+| [`@esl-pipeline/tts-provider-gemini`](../../packages/tts-provider-gemini/README.md) | no |
+| [`@esl-pipeline/tts-provider-google`](../../packages/tts-provider-google/README.md) | no |
+| [`@esl-pipeline/tts-provider-inworld`](../../packages/tts-provider-inworld/README.md) | no |

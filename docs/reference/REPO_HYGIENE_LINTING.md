@@ -24,7 +24,7 @@ Purpose: record which non-code lint tools are promoted in this repo, which are a
   digest. The repository is mounted read-only, so local use requires Docker but not a native
   Hadolint installation.
 - `SQLFluff`: useful for SQL debt review, but current migrations/schema produce too much legacy style noise for a blocking gate.
-- `editorconfig-checker`: currently dominated by historical docs/archive indentation churn.
+- `editorconfig-checker`: remeasure against the current tree before proposing a blocking check.
 - `dotenv-linter`: currently dominated by key-order and example-surface drift rather than meaningful correctness issues.
 
 ## Commands
@@ -61,4 +61,4 @@ Revisit this setup when one of these becomes true:
 - workflow or shell lint starts producing low-value noise
 - SQL files are reformatted/calibrated enough for `SQLFluff` to become a truthful gate
 - env/example file policy is tightened enough that `dotenv-linter` would catch real mistakes
-- archive/docs formatting debt is reduced enough for `editorconfig-checker` to become useful
+- remaining formatting debt is low enough for `editorconfig-checker` to become useful

@@ -9,12 +9,12 @@
 - Inputs:
   - `docs/reference/PRODUCT_NORTH_STAR_AND_READINESS.md`
   - `docs/plans/2026-06-23-alpha-readiness.md`
-  - current GitHub issues selected under `docs/operations/github-issue-intake-and-codex-work-selection.md`
+  - Linear priorities and synced execution issues selected under `docs/operations/github-issue-intake-and-codex-work-selection.md`
 
 ## Week Header
 
 - Week of:
-- Active stage gate (`A/B/C/D`):
+- Active stage gate (`A/B/C/D/E`):
 - Cohort size (active tutors):
 - Reviewer(s):
 - Planned delivery hours (`8-12` target):

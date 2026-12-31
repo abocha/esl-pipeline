@@ -141,5 +141,4 @@ If the normalized revision performs poorly:
 ## Related
 
 - [`docs/plans/student-profile-enrichment/README.md`](../plans/student-profile-enrichment/README.md)
-- [`docs/archive/plans/student-profile-enrichment/phase-5-live-transition-and-operator-adoption.md`](../archive/plans/student-profile-enrichment/phase-5-live-transition-and-operator-adoption.md)
 - [`docs/operations/student-memory-replay-backfill.md`](student-memory-replay-backfill.md)

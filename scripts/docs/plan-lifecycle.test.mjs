@@ -16,12 +16,7 @@ const baseConfig = {
     plan_lifecycle: {
       route_source: 'docs/plans/README.md',
       allowed_active_statuses: ['active', 'roadmap', 'backlog', 'draft'],
-      archive_prefix: 'docs/archive/plans/',
-      noneditable_route_sources: [
-        'docs/README.md',
-        'docs/reference/DOCS_IA_MAP.md',
-        'docs/plans/README.md',
-      ],
+      noneditable_route_sources: ['docs/README.md', 'docs/plans/README.md'],
     },
   },
 };
@@ -38,7 +33,22 @@ test('docs check fails completed and superseded plans left under docs/plans', ()
   const result = runDocsChecks('non_core', { repoRoot, config: baseConfig });
 
   assert.match(result.errors.join('\n'), /completed-work\.md/);
-  assert.match(result.errors.join('\n'), /completed.*docs\/archive\/plans/);
+  assert.match(result.errors.join('\n'), /completed.*leave docs\/plans/);
+});
+
+test('completed work cannot hide below the old completed directory or a superseded topic', () => {
+  const repoRoot = makeRepo({
+    'docs/plans/README.md': planRouter([]),
+    'docs/plans/completed/work.md': planDoc({ status: 'draft' }),
+    'docs/plans/old/README.md': planDoc({ status: 'superseded' }),
+  });
+  const report = buildPlanLifecycleReport({ repoRoot, config: baseConfig });
+  assert.equal(report.counts.activeTreeHistorical, 2);
+  assert.equal(report.counts.detailDrafts, 0);
+  assert.equal(
+    report.hardGateIssues.filter((issue) => issue.code === 'plan-active-completed').length,
+    2,
+  );
 });
 
 test('docs check fails active routed plans without an exit trigger', () => {
@@ -104,7 +114,7 @@ test('docs check ignores completed plans already under docs/archive/plans', () =
   assert.deepEqual(result.errors, []);
 });
 
-test('generated plan rows classify routed active and archived plans by editability', () => {
+test('generated plan rows include editable routed plans and exclude retired trees', () => {
   const repoRoot = makeRepo({
     'docs/plans/README.md': planRouter(['docs/plans/topic/README.md']),
     'docs/plans/topic/README.md': planDoc({
@@ -127,15 +137,13 @@ test('generated plan rows classify routed active and archived plans by editabili
   assert.equal(active?.routed, 'yes');
   assert.equal(active?.editable, 'yes');
   assert.equal(active?.currentFocus, 'edit this topic README only');
-  assert.equal(archived?.status, 'completed');
-  assert.equal(archived?.routed, 'no');
-  assert.equal(archived?.editable, 'no');
+  assert.equal(archived, undefined);
+  assert.deepEqual(buildPlanLifecycleReport({ repoRoot, config: baseConfig }).hardGateIssues, []);
 });
 
 test('docs check fails top-level routers that point at non-editable phase detail plans', () => {
   const repoRoot = makeRepo({
     'docs/README.md': '- Detail: `docs/plans/topic/phase-1.md`',
-    'docs/reference/DOCS_IA_MAP.md': '# IA',
     'docs/plans/README.md': planRouter(['docs/plans/topic/README.md']),
     'docs/plans/topic/README.md': planDoc({
       status: 'roadmap',
@@ -177,7 +185,7 @@ test('docs check fails active statuses on non-editable phase detail plans', () =
   assert.match(result.errors.join('\n'), /active.*editable/);
 });
 
-test('plan lifecycle report separates editable active, active-tree historical, archived, and contradictions', () => {
+test('plan lifecycle report separates editable active, active-tree drafts and contradictions', () => {
   const repoRoot = makeRepo({
     'docs/plans/README.md': planRouter(['docs/plans/topic/README.md']),
     'docs/plans/topic/README.md': planDoc({
@@ -195,6 +203,7 @@ test('plan lifecycle report separates editable active, active-tree historical, a
       exitTrigger: 'archive after implementation PR merges',
       currentFocus: 'phase is still current',
     }),
+    'docs/plans/topic/notes.md': planDoc({ status: 'draft' }),
     'docs/archive/plans/topic/phase-0.md': planDoc({
       status: 'completed',
       exitTrigger: 'archived after implementation PR merged',
@@ -206,7 +215,8 @@ test('plan lifecycle report separates editable active, active-tree historical, a
 
   assert.equal(report.counts.editableActive, 1);
   assert.equal(report.counts.activeTreeHistorical, 1);
-  assert.equal(report.counts.archived, 1);
+  assert.equal(report.counts.detailDrafts, 1);
+  assert.ok(report.rows.every((row) => row.path.startsWith('docs/plans/')));
   assert.equal(report.counts.statusEditabilityContradictions, 1);
 });
 
@@ -252,3 +262,19 @@ function planDoc({ status, exitTrigger, currentFocus = 'edit this plan directly'
     '',
   ].join('\n');
 }
+
+test('a completed folder cannot hide a plan marked active', () => {
+  const repoRoot = makeRepo({
+    'docs/plans/README.md': planRouter(['docs/plans/completed/work.md']),
+    'docs/plans/completed/work.md': planDoc({
+      status: 'active',
+      exitTrigger: 'retire',
+      currentFocus: 'review',
+    }),
+  });
+  assert.ok(
+    buildPlanLifecycleReport({ repoRoot, config: baseConfig }).hardGateIssues.some(
+      (issue) => issue.code === 'plan-active-completed',
+    ),
+  );
+});

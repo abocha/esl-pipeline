@@ -15,7 +15,7 @@ procedures belong to their current owners:
 - [Production deployment and rollback](../backend-frontend/DEPLOYMENT.md), including the
   [schema compatibility and recovery contract](../backend-frontend/DEPLOYMENT.md#schema-compatibility-and-recovery)
 - [Environment names and validation](../reference/env.md) and the
-  [generated exhaustive env index](../generated/env-surface-index.md)
+  [generated example-key index](../generated/env-surface-index.md)
 - [Postgres backup and restore](postgres-backup-restore.md), [production S3 wrappers](postgres-backup-s3.md),
   and [ops health](postgres-ops-health.md)
 - [Prompt gallery bootstrap](prompt-gallery-bootstrap.md)

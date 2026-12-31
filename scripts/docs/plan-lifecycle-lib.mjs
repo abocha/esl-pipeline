@@ -4,13 +4,8 @@ import path from 'node:path';
 const DEFAULT_ACTIVE_STATUSES = ['active', 'roadmap', 'backlog', 'draft'];
 const ACTIVE_EDITABLE_STATUSES = new Set(['active', 'roadmap', 'backlog']);
 const COMPLETED_STATUSES = new Set(['completed', 'superseded']);
-const DEFAULT_ARCHIVE_PREFIX = 'docs/archive/plans/';
 const DEFAULT_ROUTE_SOURCE = 'docs/plans/README.md';
-const DEFAULT_NONEDITABLE_ROUTE_SOURCES = [
-  'docs/README.md',
-  'docs/reference/DOCS_IA_MAP.md',
-  'docs/plans/README.md',
-];
+const DEFAULT_NONEDITABLE_ROUTE_SOURCES = ['docs/README.md', 'docs/plans/README.md'];
 
 export function buildPlanLifecycleReport({
   repoRoot = process.cwd(),
@@ -23,7 +18,6 @@ export function buildPlanLifecycleReport({
     (acc, row) => {
       acc.total += 1;
       if (row.editable === 'yes') acc.editable += 1;
-      if (row.path.startsWith(DEFAULT_ARCHIVE_PREFIX)) acc.archived += 1;
       if (row.routed === 'yes') acc.routed += 1;
       if (
         row.editable === 'yes' &&
@@ -32,15 +26,14 @@ export function buildPlanLifecycleReport({
       ) {
         acc.editableActive += 1;
       }
+      if (row.kind === 'phase/detail' && row.status === 'draft') acc.detailDrafts += 1;
       if (
-        row.path.startsWith('docs/plans/') &&
-        row.path !== 'docs/plans/README.md' &&
-        row.editable === 'no' &&
-        !row.path.startsWith('docs/plans/completed/') &&
-        !ACTIVE_EDITABLE_STATUSES.has(row.status)
+        row.kind !== 'router' &&
+        (row.kind === 'completed' || COMPLETED_STATUSES.has(row.status) || !row.status)
       ) {
         acc.activeTreeHistorical += 1;
       }
+
       if (
         row.path.startsWith('docs/plans/') &&
         ACTIVE_EDITABLE_STATUSES.has(row.status) &&
@@ -53,10 +46,10 @@ export function buildPlanLifecycleReport({
     {
       total: 0,
       editable: 0,
-      archived: 0,
       routed: 0,
       editableActive: 0,
       activeTreeHistorical: 0,
+      detailDrafts: 0,
       statusEditabilityContradictions: 0,
     },
   );
@@ -89,10 +82,9 @@ export function writePlanLifecycleArtifacts(
 
 export function buildPlanIndexRows({ repoRoot = process.cwd(), config = {} } = {}) {
   const routeSet = collectPlanRouteSet({ repoRoot, config });
-  const files = [
-    ...collectMarkdownFiles(path.join(repoRoot, 'docs/plans'), 'docs/plans'),
-    ...collectMarkdownFiles(path.join(repoRoot, 'docs/archive/plans'), 'docs/archive/plans'),
-  ].sort((left, right) => left.localeCompare(right));
+  const files = [...collectMarkdownFiles(path.join(repoRoot, 'docs/plans'), 'docs/plans')].sort(
+    (left, right) => left.localeCompare(right),
+  );
 
   return files.map((relativePath) => {
     const content = readFileIfExists(path.join(repoRoot, relativePath));
@@ -134,11 +126,11 @@ export function validatePlanLifecycleRows(rows, { repoRoot = process.cwd(), conf
     if (!row.path.startsWith('docs/plans/')) continue;
     if (row.path === 'docs/plans/README.md') continue;
 
-    if (COMPLETED_STATUSES.has(row.status)) {
+    if (COMPLETED_STATUSES.has(row.status) || row.path.startsWith('docs/plans/completed/')) {
       issues.push({
         code: 'plan-active-completed',
         path: row.path,
-        message: `status '${row.status}' belongs under docs/archive/plans/`,
+        message: `status '${row.status}' must leave docs/plans/ after handoff to its owner. Recover history from Git.`,
       });
       continue;
     }
@@ -213,8 +205,8 @@ export function toPlanLifecycleMarkdown(report) {
   lines.push(`- Routed active entries: ${report.counts.routed}`);
   lines.push(`- Editable entries: ${report.counts.editable}`);
   lines.push(`- Editable active entries: ${report.counts.editableActive}`);
-  lines.push(`- Active-tree historical entries: ${report.counts.activeTreeHistorical}`);
-  lines.push(`- Archived entries: ${report.counts.archived}`);
+  lines.push(`- Topic detail drafts: ${report.counts.detailDrafts}`);
+  lines.push(`- Historical or unclassified entries: ${report.counts.activeTreeHistorical}`);
   lines.push(`- Router-to-noneditable violations: ${report.counts.routerToNoneditableViolations}`);
   lines.push(
     `- Status/editability contradictions: ${report.counts.statusEditabilityContradictions}`,
@@ -262,11 +254,11 @@ function validateNoneditableRouteReferences({ repoRoot, config, rows }) {
     const content = readFileIfExists(path.join(repoRoot, source));
     for (const target of collectPlanReferenceTargets(content)) {
       const row = rowByPath.get(target);
-      if (!row || row.editable === 'yes' || target.startsWith(DEFAULT_ARCHIVE_PREFIX)) continue;
+      if (row?.editable === 'yes') continue;
       issues.push({
         code: 'plan-router-noneditable-target',
         path: source,
-        message: `routes to non-editable plan ${target}; route to an editable topic README or archive reference instead`,
+        message: `routes to non-editable plan ${target}; route to an editable topic README instead`,
       });
     }
   }
@@ -308,7 +300,6 @@ function walk(absDir, relDir, files) {
 
 function classifyPlanPath(relativePath) {
   if (relativePath === 'docs/plans/README.md') return 'router';
-  if (relativePath.startsWith('docs/archive/plans/')) return 'archive';
   if (relativePath.startsWith('docs/plans/completed/')) return 'completed';
   if (relativePath.startsWith('docs/plans/backlog/')) return 'backlog';
   if (path.posix.dirname(relativePath) === 'docs/plans') return 'standalone';
@@ -379,7 +370,6 @@ function normalizeMetaText(value) {
 }
 
 function inferStatus(relativePath) {
-  if (relativePath.startsWith('docs/archive/plans/')) return 'archived';
   if (relativePath.startsWith('docs/plans/completed/')) return 'completed';
   return '';
 }

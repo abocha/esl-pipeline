@@ -1,49 +1,18 @@
 # Transcription Pipeline Spec (Active)
 
-## Meta
-
-- Audience: AI agents touching recording/transcript/prompt/draft flow.
-- Read Time: 8 minutes.
-- Authority Level: Active design spec.
-- Last Verified Against: 2026-09-09 recording-ingest closeout state.
-- Owner: backend/frontend maintainers + automation agents.
-- Review Cadence: monthly or after artifact-model changes.
-- Status: `spec`.
-
-## Purpose
-
-- Define active artifact model, flow invariants, and integration boundaries for transcription.
-- Support implementation decisions without requiring immediate code deep-dive.
-
-## When To Read
-
-- Before editing transcription ingest, transcript handling, prompt assembly, or draft materialization.
-
-## Canonical Sources
-
-1. `docs/reference/agents-ssot.md`
-2. `docs/backend-frontend/backend-frontend-alignment.md`
-3. `docs/PIPELINE_INTEGRATION_VISION.md`
-
-This is a cross-package design route for the recording/transcription workflow, not an exhaustive
-route inventory or proof of deployment or live provider readiness. The repository source contains
-the described recording, transcript, and recovery behavior; current details are owned by the
-[batch-backend README](../../packages/batch-backend/README.md) and STT package adapters. AssignmentV1
-publication and historical Markdown compatibility are owned by
-[AssignmentV1](../reference/ASSIGNMENT_V1.md).
+Follow [upload admission](../../packages/batch-backend/src/transport/extended-routes/recordings-routes.ts) and the [STT adapters](../../packages/stt-core/README.md). For live readiness use [rollout](../operations/ordinary-recording-ingest-rollout.md) and [cleanup](../operations/recording-audio-cleanup.md).
 
 ## Current State
 
 - Repository source implements bounded upload-based ingestion and durable run/queue-backed
   transcription.
 - Repository source implements transcript review/edit, prompt package generation, draft save, and
-  materialize+approve.
+  teacher-controlled Share or explicit transcript-only completion.
 - Prompt template/profile selection uses active revisions in Postgres as its source contract.
 - STT execution is provider-agnostic (`stt-core` + provider adapters); source exposes these adapters:
   - `deepgram`
   - `elevenlabs` (Scribe v3)
   - `google` (Cloud STT V2 with required GCS staging for non-`gs://` inputs)
-- Historical staged manual is archived.
 
 ## Artifact Model
 
@@ -62,6 +31,8 @@ publication and historical Markdown compatibility are owned by
 
 ## Core Invariants
 
+- In the [upload route](../../packages/batch-backend/src/transport/extended-routes/recordings-routes.ts) the original upload digest and the prepared media SHA-256 have different jobs. Canonical reconciliation uses the prepared fingerprint before looking for cached transcripts. A workspace hash hit alone never authorizes reuse. Check topology and the effective STT request fingerprint, skip unknown providers and clone eligible evidence for the target student. Do not confuse a cache hit with retained audio or transfer a prior assignment's ownership.
+
 - Users interact with artifact IDs, not file paths.
 - Transient, ambiguous, and provider/adapter-malformed outcomes recover automatically within three
   durable provider reservations where their existing policy permits. A response successfully received
@@ -74,30 +45,7 @@ publication and historical Markdown compatibility are owned by
 - Source confirmation makes retained audio unavailable in the same transaction and requests physical
   deletion; failed and abandoned unconfirmed audio expires after seven days by default. Text lineage
   remains durable.
-- Draft materialization is the handoff boundary to approval/publish flow.
-- Prompt assembly order is deterministic:
-  1. template
-  2. profile injection
-  3. notes block
-  4. transcript block
-
-## Active Endpoint Surface
-
-- Recording ingest/status/transcript:
-  - `/recordings/upload`
-  - `/recordings/:id`
-  - `/recordings/:id/transcript` (GET/PUT)
-  - `/recordings/:id/audio`
-  - `/recordings/:id/transcribe` (backend-only failed-recording recovery seam; not normal-user UI)
-- Prompt and draft:
-  - `/config/prompts`
-  - `/recordings/:id/prompt-package`
-  - `/prompt-packages/:id/draft`
-  - `/drafts/:id/materialize`
-- Publish handoff:
-  - `/jobs/:jobId/approve`
-  - `/jobs/:jobId`
-  - `/jobs/events`
+- [Explicit Source confirmation](CANONICAL_ASSIGNMENT_STATE.md) pins the immutable transcript and controls lesson-memory eligibility. The tutor can finish with a transcript only. Generating or saving an [AssignmentV1](../reference/ASSIGNMENT_V1.md) draft does not authorize Share. Trace [session confirmation](../../packages/batch-backend/src/application/confirm-assignment-session-step.ts) separately from [publication](../../packages/batch-backend/src/application/share-assignment-session.ts).
 
 ## Failure Modes To Watch
 
@@ -110,24 +58,6 @@ publication and historical Markdown compatibility are owned by
 - stale run claims, ambiguous provider outcomes, and exhausted submission reservations
 - retained-audio deletion permission or ownership failures
 - SSE interruptions requiring polling fallback
-
-## Do / Don't
-
-- Do keep this doc focused on invariants and active interfaces.
-- Do move detailed implementation narratives to archive.
-- Don't duplicate endpoint status tables from alignment doc.
-
-## Historical Detail
-
-Archived detailed version:
-
-- `docs/archive/pipeline/2026-02/transcription-pipeline-spec-pre-agent-pass2.md`
-
-## Related
-
-- `docs/PIPELINE_INTEGRATION_VISION.md`
-- `docs/backend-frontend/BATCH_SYSTEM.md`
-- `docs/backend-frontend/backend-frontend-alignment.md`
 
 ## Mixed and trusted recording topology
 

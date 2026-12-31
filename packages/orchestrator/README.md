@@ -1,28 +1,10 @@
 # @esl-pipeline/orchestrator
 
-## Meta
-
-- Audience: maintainers and implementing agents.
-- Authority Level: package entrypoint and API usage guide.
-- Last Verified Against: 2026-10-04 repository state.
-- Owner: orchestrator maintainers + automation agents.
-- Review Cadence: monthly or after major API/runtime changes.
-- Status: `active`.
-
-Library-only ESL pipeline engine for the monorepo.
+Library only. The [entrypoint](src/index.ts) owns execution, [manifest](src/manifest.ts) owns persisted evidence and [rerun planner](src/rerun-planner.ts) owns reuse decisions.
 
 ## Role
 
-`@esl-pipeline/orchestrator` owns canonical pipeline semantics:
-
-- validate
-- import/colorize
-- voice-plan
-- speech-plan
-- tts
-- upload
-- add-audio
-- manifest
+The [stage and ownership review](../../docs/reference/ORCHESTRATOR_SYSTEM_REVIEW.md) explains which changes affect worker, manifest and rerun contracts. Trace the actual stage events in [execution](src/index.ts). An import event does not imply a remote import. Static HTML skips colorization.
 
 Operational execution and workspace-scoped teaching-context reads belong to
 `@esl-pipeline/batch-backend`.
@@ -81,7 +63,7 @@ and [`docs/reference/pipeline-manifest.md`](../../docs/reference/pipeline-manife
 ## Read Next
 
 - [`docs/reference/agents-ssot.md`](../../docs/reference/agents-ssot.md)
-- [`docs/PIPELINE_INTEGRATION_VISION.md`](../../docs/PIPELINE_INTEGRATION_VISION.md)
+- [`docs/design/CANONICAL_ASSIGNMENT_STATE.md`](../../docs/design/CANONICAL_ASSIGNMENT_STATE.md)
 - [`docs/reference/env.md`](../../docs/reference/env.md)
 
 ## Validation

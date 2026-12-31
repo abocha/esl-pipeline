@@ -11,16 +11,7 @@
 
 This is the canonical repo contract. If it conflicts with `AGENTS.md`, router docs, or package READMEs, this document wins.
 
-## Read Selectively
-
-Start with `AGENTS.md` and `docs/README.md`, then use this file for hard rules:
-
-- runtime and verification baseline
-- ownership and extension boundaries
-- forbidden changes
-- contract-preserving workflows
-
-For deep system maps, prefer the linked docs rather than growing this file again.
+If approved intent and implementation diverge, report both with evidence. Preserve the decision until explicitly superseded. Use [product direction](../../PRODUCT.md) for tradeoffs and [the task map](../README.md) for owners.
 
 ## Ownership Model
 
@@ -33,7 +24,7 @@ For deep system maps, prefer the linked docs rather than growing this file again
   - operational HTTP + worker surface
   - persistence, queuing, auth, and workflow orchestration
 - `@esl-pipeline/batch-frontend`
-  - operator UI over `batch-backend`
+  - teacher and learner views over separate backend authorization surfaces
 - `@esl-pipeline/telegram-ops-bot`
   - operator control-panel adapter over authenticated `batch-backend` operations
   - no independent pipeline, persistence, or deployment semantics
@@ -48,7 +39,7 @@ For deep system maps, prefer the linked docs rather than growing this file again
 
 - pipeline semantics -> orchestrator
 - public DTOs / transport payloads -> `@esl-pipeline/contracts`
-- live capability status -> `docs/backend-frontend/backend-frontend-alignment.md`
+- client/server agreement -> `docs/backend-frontend/backend-frontend-alignment.md`
 - environment policy -> `docs/reference/env.md`
 - generation provider/model policy -> `docs/reference/GENERATION_PROVIDER_POLICY.md`
 - operational procedures -> `docs/operations/*`
@@ -61,7 +52,7 @@ For deep system maps, prefer the linked docs rather than growing this file again
 - Do not bypass orchestrator contracts for pipeline behavior changes.
 - Do not silently change stage order or meaning for validate/import/colorize/voice-plan/speech-plan/tts/upload/add-audio/manifest.
 - Manifest behavior is contract-level; changes must be coordinated with tests and docs.
-- New schema-5 study-text voice plans emit `ranked`, `deterministic`, or `fallback` resolution modes.
+- New study-text voice plans emit `ranked`, `deterministic`, or `fallback` resolution modes.
   Manifests containing the older `resolved` token normalize it to `deterministic` when read.
 - Authored AssignmentV1 lesson text stays provider-neutral. Provider capability resolution and expressive
   speech rendering happen after TTS provider/model selection.
@@ -103,6 +94,8 @@ For deep system maps, prefer the linked docs rather than growing this file again
 
 ### Schema and persistence
 
+Keep canonical data in the database. Filesystem import belongs only in explicitly scoped migration tools. When retiring compatibility, verify both the rejected old path and the surviving behavior. For example [job status](../../packages/batch-backend/tests/transport.http-server.integration.jobs-lifecycle-config.test.ts) rejects the old status alias. [Audio reads](../../packages/orchestrator/src/runtime/audio-artifacts.ts) use `audioArtifacts.studyText` while still handling historical pronunciation shadow audio.
+
 - ESL-62 scheduling uses one selected Google Calendar per workspace. Google owns event timing and
   recurrence; ESL owns lesson identity, completion/no-show/charge decisions, credits and
   homework/history lineage. Google is required only for scheduling. Optional student operational
@@ -133,7 +126,7 @@ For deep system maps, prefer the linked docs rather than growing this file again
   before destructive removal; do not infer student ownership from creators.
 
 - Database changes belong in versioned migrations.
-- Runtime legacy schema patching is emergency-only and must not become the normal change path.
+- Runtime schema patching is retired. [ensureJobsSchema](../../packages/batch-backend/src/infrastructure/db.ts) always throws. Upgrade with migrations or initialize an empty database from the generated baseline.
 - Durable workflow state, action history, and lineage are backend responsibilities, not frontend inventions.
 - Assignment completion has two backend-owned outcomes: confirmed Share for homework, or saved
   `homeworkIntent = 'none'` with a current `transcriptCompletedAt` marker for transcript-only lessons.
@@ -148,6 +141,12 @@ For deep system maps, prefer the linked docs rather than growing this file again
   extraction with a missing source-linked snapshot obligation; repair reuses extraction and respects
   terminal intent states. Lesson linking retains the existing elapsed-lesson credit boundary;
   transcript finish and promotion have no billing effects.
+
+### Learner access, credits and delegated tools
+
+- [Individual grants](../operations/learner-pilot.md#2-individual-access-and-optional-sign-in-codes) require workspace owner/admin authority and an adult or guardian declaration on every grant. Never infer consent for old enrollments. Revocation, archiving a student and [withdrawing an unlisted worksheet](../operations/homework-share-links.md) are independent. Keep booking and outbound delivery separately gated.
+- Preserve [lesson-credit semantics](SCHEDULE_BILLING_PRODUCT_DECISIONS.md#credit-replay-and-private-booking) across clients. Linking an eligible elapsed lesson can debit at Student confirmation. Abandoning homework never unwinds that debit. Preserve negative balances and request identity through uncertain outcomes.
+- [OAuth grants](../../packages/batch-backend/src/domain/mcp-oauth-grants.ts) distinguish teaching context from separately consented billing, transcript, income and payment capabilities. The connector may prepare a receipt. Only the [browser confirmation flow](../operations/tutor-payment-recording.md) can commit it. Never infer write permission from a read.
 
 ### Security and config
 
@@ -283,13 +282,7 @@ Validation contracts (execution and evidence selection are owned by the
 - Local DB/worker helpers remain narrow reachability, environment-construction and invocation tools
   for concrete diagnostics, not comprehensive local CI wrappers.
 
-Canonical blocking PR check names are `CI gate`, `repository policy (node 24.x)`,
-`build + code quality (node 24.x)`, `unit + component (node 24.x)`,
-`frontend unit + component (node 24.x)`, `deterministic integration (blocking)`, `recording media (blocking)`, `backend db + worker integration (blocking)`, and
-`telegram command-loop compose smoke`; the conditional packaging check is
-`production backend packaging`. `CI gate` is the aggregate result and should become the
-single branch-protection requirement when repository plan capabilities permit. Every selected job
-must succeed; a required job that is missing, cancelled, or unexpectedly skipped fails the gate.
+The [CI workflow](../../.github/workflows/ci.yml) selects the required jobs. The aggregate `CI gate` requires every selected job to succeed. A missing, cancelled or unexpectedly skipped required job fails the gate.
 
 Docs changes require synchronized generated references, formatting and the applicable documentation
 checks from the [docs-only recipe](TESTING_GUIDELINES.md#docs-only-changes).
@@ -302,93 +295,13 @@ checks from the [docs-only recipe](TESTING_GUIDELINES.md#docs-only-changes).
   - Compose-safe defaults stay canonical for containers.
   - Host-side tools should adapt internally instead of forcing env churn.
 
-## High-Signal Task Routing
-
-- pipeline/runtime behavior:
-  - `packages/orchestrator/README.md`
-  - `docs/PIPELINE_INTEGRATION_VISION.md`
-- backend operational surface:
-  - `packages/batch-backend/README.md`
-  - `docs/backend-frontend/batch-backend-ssot.md`
-- frontend workflow/state:
-  - `packages/batch-frontend/README.md`
-  - `docs/backend-frontend/backend-frontend-alignment.md`
-- environment and providers:
-  - `docs/reference/env.md`
-  - `docs/reference/GENERATION_PROVIDER_POLICY.md`
-  - `docs/reference/TTS_SPEECH_PERFORMANCE_SYSTEM.md`
-- docs governance:
-  - `docs/reference/DOCS_GOVERNANCE.md`
-
 ## Forbidden Shortcuts
 
-- Do not use archive docs as current truth.
+- Do not use historical records as current truth.
 - Do not move active behavior explanations only into PR text or chat.
 - Do not widen mutating operational surfaces without updating the relevant runbook and safety model.
 - Do not treat package READMEs as substitutes for canonical contracts.
 
-## Related
-
-- [`AGENTS.md`](../../AGENTS.md)
-- [`docs/README.md`](../README.md)
-- [`docs/backend-frontend/backend-frontend-alignment.md`](../backend-frontend/backend-frontend-alignment.md)
-- [`docs/reference/env.md`](env.md)
-
 ### AssignmentV1 native execution (ESL-6)
 
-AssignmentV1 runtime/read admission accepts exactly the closed legacy root `rationale` shape or
-the new required `learnerRationale` plus required nullable `teacherRationale` shape. Mixed, missing
-and partial shapes fail. Fresh generation admits only the new shape after provider receipt; the
-provider schema and template marker identify `assignment_v1_generation_v11`. Stored prompt pins and
-old active template markers fail the existing unsupported-contract path before dispatch. Reads
-never normalize old assignments or add fields; canonical serialization 1 and frozen hashes remain
-unchanged. Native learner HTML renders only learner rationale; ambiguous legacy rationale omits
-section 6 entirely and teacher rationale is never emitted anywhere in the document.
-
-Output-task runtime admission independently accepts either the closed legacy task/extension/sample
-shape or the complete structured mission: task text, preparation/requirements/selfCheck text lists,
-nullable delivery text and unchanged extension/sampleResponse fields. Partial mission roles fail.
-Fresh generation requires all structured role fields, permitting empty lists and null delivery
-when unnecessary. Reads insert no defaults. Learner HTML emphasizes the task first, then displays
-only populated supporting roles; the sample remains in the answer key.
-
-Grammar read admission independently accepts each closed legacy scalar-form item or complete
-structured item with required nonempty formBlocks (label/pattern/nonempty examples) and required
-comparisons (possibly empty). Each comparison contains a label and exactly two labeled alternatives,
-each with example/explanation. Mixed or partial item shapes fail. Fresh generation requires every
-grammar item to be structured; reads never convert legacy grammar or insert fields. General examples,
-uses and original/improved/explanation traps retain their distinct roles without array padding.
-Schema/serialization version 1 and frozen legacy identities remain unchanged.
-
-Fresh metadata requires `instructionLanguage` as a language tag; runtime reads accept absence
-without inserting fields into older objects. The generation policy selects current tutor guidance,
-durable learner preference/profile, strong current/recent learner-level evidence, then English.
-Support-language scaffolding stays separate from target English. Economy is the smallest complete
-teaching sequence, with no fixed vocabulary/exercise quotas or omission of useful scaffolding for
-JSON brevity. The existing prompt context sources own this evidence; no second profile system is
-introduced. See [AssignmentV1 policy](ASSIGNMENT_V1.md#fresh-teaching-policy-and-support-language-esl-27).
-
-Fresh study text requires a nullable `deliveryDirection`. Runtime reads and the editor admit
-earlier objects without it. It is provider-neutral tutor-editable guidance for audio delivery.
-Fresh pronunciation sections require a bounded `deliveryDirection` for each primary and item
-recording. Older assignments can omit these directions. Gemini study-text synthesis passes its direction as style metadata and preserves the transcript. Learner
-HTML excludes it. See [the delivery-direction contract](ASSIGNMENT_V1.md#study-text-audio-delivery-esl-105).
-
-Structured jobs execute frozen, validated AssignmentV1 directly through orchestrator, TTS and native
-HTML; typed preview uses the same renderer. No active PMD projection or temporary Markdown source
-is created. Native React renderer 3 / manifest schema 6 carry canonical assignment and publication
-metadata; API 9 / validator 3 retire Markdown processing while manifest contract 4 keeps historical
-read semantics. Historical Markdown and renderer-1 manifests are read-only evidence under ABO-30.
-No historical correction, retry, rerun, resume, rendering, TTS, publication, fresh memory extraction or conversion is supported. Previously materialized, verified lesson/homework observations may be read and used in student-memory snapshot derivation under the existing exact ownership, confirmed-binding, identity/URI/hash and replacement checks (ESL-38). This evidence exception never admits historical extraction, regeneration, enrichment recovery or Batch legacy import. Editable JSON authority, source authorization, CAS,
-lineage, cast/speech provenance and selected audio-family reuse remain unchanged. See
-[AssignmentV1](ASSIGNMENT_V1.md) for the canonical execution contract.
-Migration 0065 admits renderer-3 job writes with existing artifact checks and the frozen-identity
-trigger unchanged. It must precede new native execution writes and blocks previous-image recovery
-that cannot truthfully execute renderer 3. No v1/v2 executable renderer is retained.
-
-ESL-32 fresh metadata requires one authored `icon` emoji; missing-icon reads have only a display
-fallback. Paired-backtick linguistic highlighting stays an escaped string convention and is stripped
-only in derived speech/drill projections. Teacher follow-up, teacher rationale and ambiguous legacy
-rationale are absent from whole learner HTML. Independent grammar reveals are one-way per page;
-source/transcript and consolidated answer-key organization remain shared in Preview/publication.
-See [the handout contract](ASSIGNMENT_V1.md#learner-handout-convention-and-authored-emoji-esl-32).
+Only [validated AssignmentV1](ASSIGNMENT_V1.md) is executable. Preserve frozen lineage and keep historical Markdown read-only. [Confirmation](../design/CANONICAL_ASSIGNMENT_STATE.md) is distinct from autosave and publication. Keep private teacher content out of the entire learner document.

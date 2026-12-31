@@ -7,7 +7,7 @@ ElevenLabs-specific TTS provider adapter for the ESL pipeline.
 - Implements the `TtsProviderAdapter` contract from `@esl-pipeline/tts-core`.
 - Owns ElevenLabs voice catalog loading, speaker assignment, and synthesis behavior.
 - Intended to be registered by orchestrator/batch services through `tts-core`.
-- No standalone CLI surface (TTS runs through orchestrator/batch flows only).
+- No standalone CLI surface for synthesis; it runs through orchestrator/batch. [Catalog sync](src/tools/sync-voices-cli.ts) is a separate provider operation. Follow the [voice runbook](../../docs/operations/voice-alignment-v2-runbook.md) for strict matching and rollback.
 
 ## Required Environment
 

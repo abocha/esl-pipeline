@@ -32,7 +32,7 @@ This is not an accounting system, admin console, or student-profile surface.
 ## Current Shipped Boundary
 
 The current `/business/*` surface is intentionally narrower than the future direction described
-below:
+below. For private [Tutor reports](../operations/tutor-income-reporting.md#discovery-and-permissions) check the narrower learner scope before comparing totals.
 
 - `Recorded payments` is the selected-month total of non-voided payment records in the configured
   default currency; other currencies remain visible as excluded-currency information.
@@ -252,7 +252,7 @@ and role constraints.
 2. invoice generation
 3. payment collection
 4. full double-entry accounting
-5. calendar providers beyond Google and student self-booking
+5. calendar providers beyond Google and extensions beyond the [private booking pilot](../operations/learner-pilot.md)
 6. drag-and-drop rescheduling
 7. learned forecasting without enough history
 

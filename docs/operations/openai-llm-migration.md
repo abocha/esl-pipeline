@@ -1,5 +1,7 @@
 # OpenAI LLM migration (ESL-41)
 
+> This record describes the ESL-41 migration. Do not apply its historical model roster to a new deployment. Check [current admission and budgets](../reference/GENERATION_PROVIDER_POLICY.md), active homework settings and pending pinned jobs before any authorized reconciliation.
+
 ## Meta
 
 - Audience: maintainers and deployment operators.
@@ -10,37 +12,7 @@
 
 ## Workload inventory
 
-The source trace covers runtime adapters, worker wiring, HTTP/operator overrides, maintenance CLI,
-env/templates/Compose and budgets. A read-only inventory of the server env and all five backend
-containers found image `2033535e058bf33f0e53b17698eba8f1ce4fb94e`. These are configured targets,
-not traffic measurements. OpenAI, Gemini and OpenRouter credentials are present; no values were
-exported. No production mutation or paid request occurred.
-
-| Workload / entrypoint                                                                                                | Before (configured production / explicit alternate)                   | After / rationale                                                                                                      |
-| -------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| Assignment drafts / correction generation                                                                            | OpenAI `gpt-6.1-sol`; unsupported assignment overrides already reject | Keep Sol 6.1: strict AssignmentV1, pedagogical generation and validation                                               |
-| Lesson/homework extraction, refresh and queued replay                                                                | OpenAI `gpt-5.6-luna`; Google Gemini and OpenRouter explicit adapters | OpenAI `gpt-5.6-luna`: bounded evidence extraction; same schema, medium/low envelope settings                          |
-| Full/incremental snapshot generation                                                                                 | OpenAI `gpt-5.6-luna`; Google/OpenRouter explicit adapters            | OpenAI `gpt-5.6-luna`: structured rollup; retain high reasoning, low verbosity                                         |
-| Profile refresh/drafting, candidate promotion, initial enrichment, legacy normalization                              | OpenAI `gpt-5.6-luna`; Google/OpenRouter explicit adapters            | OpenAI `gpt-5.6-luna`: bounded structured evidence/patch; retain medium/low envelopes and prompt-only enrichment       |
-| Inworld semantic voice ranking                                                                                       | Enabled Google AI Studio `gemma-4-31b-it`                             | OpenAI Responses `gpt-5.6-luna`: bounded shortlist selection, low reasoning/verbosity, strict JSON, 1200 output tokens |
-| Study-text speech planning                                                                                           | Enabled OpenAI `gpt-5.6-luna`; Google explicit override               | OpenAI `gpt-5.6-luna`; preserve enablement, identity recovery and same-target timeout retries                          |
-| `refresh-student-lesson-history`, `refresh-homework-memory`, `refresh-student-memory-snapshots`, legacy-profile tool | Workload resolver plus Google/OpenRouter CLI overrides                | OpenAI only, using the workload above; explicit OpenAI model overrides remain                                          |
-| Generation fixture evaluator / default-off OpenAI Batch                                                              | Existing explicit OpenAI lane                                         | Keep OpenAI; active fixture requests use Luna 5.6 / Sol 6.1; Batch gate remains false                                  |
-| Historical Gemini speech-evaluation CLI                                                                              | Optional live Gemini 3.1/3.5 Flash-Lite matrix                        | Retire live execution; preserve dry-run, raw offline outputs, price snapshots and reports                              |
-
-All Google/OpenRouter generation HTTP functions, parsing helpers, credential/model/limit config and
-active selection rosters are removed. No GenAI SDK dependency exists in the current workspace;
-the retired adapters used raw HTTP. Google Cloud STT/TTS SDKs/service-account settings are still
-used and retained. OpenRouter has no configured production workload and can be retired with the
-unused alternate adapters. Historical provider strings, request evidence, SQL/schema constraints
-and completed artifact provenance are unchanged. Credential scrubbing in no-provider test/smoke
-environments remains intentional. ABO-33's Gemini TTS proposal is deferred under ESL-41's approved
-direction; no Gemini TTS implementation is included.
-
-API 11 marks removal of fresh Google/OpenRouter request admission. DB, manifest, prompt and
-validator contracts are unchanged. Pending work keeps its frozen target: old OpenAI jobs may
-complete with their pinned model; retired-provider jobs fail before budget reservation/dispatch
-with an explicit contract error. Neither deploy nor retry rewrites targets or historical data.
+At the ESL-41 decision, assignment generation already used OpenAI. Memory, profile enrichment, ranking and planning had separate defaults, explicit overrides or historical provider pins. The migration removes Google AI Studio and OpenRouter as LLM choices. It does not retire Google Cloud speech. Consult [workload targets](../reference/GENERATION_PROVIDER_POLICY.md#explicit-workload-targets) for current defaults. Inspect the actual admin selection and frozen job targets independently.
 
 ## Alpha model decision
 
@@ -89,24 +61,14 @@ shortlist, mapping, uniqueness and failure checks use 5.6 Luna without paid eval
 
 ## Combined rollout checklist
 
-This is preparation only. Deploy the complete CI-published release bundle containing ESL-38
-[#371](https://github.com/abocha/esl-pipeline/pull/371), ESL-39
-[#374](https://github.com/abocha/esl-pipeline/pull/374), ESL-40
-[#381](https://github.com/abocha/esl-pipeline/pull/381), and ESL-41 after all required merge gates
-pass and separate production authorization is granted.
+Use these gates only when reconciling an installation that still spans the ESL-38 through ESL-41 transition. Confirm the actual migration chain and release bundle before applying any historical advice.
 
 1. Save the current immutable image bundle and restricted environment snapshot. Quiesce new
    generation and workers; inspect pending/active targets by metadata only. Drain or disposition
    retired-provider jobs under separate operator authority before removal. Do not mass rewrite
    pending rows, replay historical extraction, or retry source-less candidate jobs. ESL-38 verified
    historical observations remain readable; ESL-39 source-bound candidates keep their review state.
-2. Retain `OPENAI_API_KEY`. Set all five `GEN_<WORKLOAD>_PROVIDER` values to `openai`, keep
-   `GEN_ASSIGNMENT_MODEL=gpt-6.1-sol`, set `GEN_LESSON_MEMORY_MODEL`, `GEN_HOMEWORK_MEMORY_MODEL`,
-   `GEN_STUDENT_MEMORY_SNAPSHOT_MODEL`, `GEN_PROFILE_DRAFT_MODEL` and `GEN_OPENAI_MODEL` to
-   `gpt-5.6-luna`. Set `GEN_ALLOWED_MODELS_OPENAI=gpt-5.6-luna,gpt-6.1-sol` (retain intentional
-   OpenAI roster entries required by pinned jobs). Set `ESL_TTS_VOICE_RANKER_MODEL=gpt-5.6-luna`,
-   `ESL_TTS_SPEECH_PLANNER_PROVIDER=openai`, `ESL_TTS_SPEECH_PLANNER_MODEL=gpt-5.6-luna`.
-   Preserve currently enabled ranker/planner flags and `STUDENT_MEMORY_OPENAI_BATCH_ENABLED=false`.
+2. Check the [current generation policy](../reference/GENERATION_PROVIDER_POLICY.md) against the intended release. Retain OpenAI credentials and verify each allowed model, workload, frozen target and admin assignment choice. Preserve approved ranker/planner enablement. Keep historical Batch replay disabled.
 3. Remove from the operator environment, only under credential-removal authority:
    `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `OPENROUTER_HTTP_REFERER`, `OPENROUTER_X_TITLE`,
    `GEN_ALLOWED_MODELS_GOOGLE`, `GEN_ALLOWED_MODELS_OPENROUTER`, and all existing
@@ -114,19 +76,9 @@ pass and separate production authorization is granted.
    including obsolete primary/fallback/tertiary variables). Compose still loads the operator `.env`; obsolete variables are ignored by the new runtime.
    Keep Cloud STT/TTS service-account files, `GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_STT_*`,
    `ESL_STT_*`, `ESL_TTS_PROVIDER_*`, ElevenLabs, Deepgram and Inworld credentials unchanged.
-4. Deliberately approve account capacity for the moved traffic. Current local OpenAI settings are
-   `GEN_SAFETY_MODE=hard_stop`, RPM 3, TPM 160000, daily requests 40 and daily tokens 120000,
-   keyed per provider/model. Keep the 12000 output hard cap, request timeout and independent
-   planner/ranker request limits. Consolidated Luna traffic includes ranking and memory; do not
-   silently raise limits. Use the OpenAI dashboard as account-level truth.
-5. Validate the translated env with the production profile. Run
-   `sudo bash /opt/esl-pipeline/scripts/deploy/deploy-prod-images.sh <40-char-release-sha> --plan`,
-   then the same command without `--plan` under deploy authority. Use the standard
-   [immutable-image deployment](../backend-frontend/DEPLOYMENT.md); migration/backup behavior stays
-   owned by that script. These four PRs introduce no new SQL migration. Resume workers deliberately.
-6. Verify health and `/meta/version` (API 11), deployed image SHAs, API and every worker's effective
-   targets, OpenAI-only generation choices and retained STT/TTS settings. Observe separately
-   authorized normal work: AssignmentV1/schema validation, Luna request IDs/usage, voice selection
+4. Review account capacity, deployment-wide token groups, per-model minute limits and separate planner and ranker budgets. Do not silently raise limits. Account headroom and app-local reservations have different scopes.
+5. Validate the production configuration and review the [immutable-image deployment plan](../backend-frontend/DEPLOYMENT.md). Require separate authorization before deployment. Resume workers deliberately.
+6. Verify health and `/meta/version` against the intended release, deployed image identities, every worker's targets, OpenAI-only generation choices and retained speech settings. Observe separately authorized normal work: AssignmentV1/schema validation, Luna request IDs/usage, voice selection
    and deterministic recovery, rate-limit same-job deferral and eligible snapshot publication.
    Check ESL-38 availability/continuity and ESL-39 source-bound candidate selection. No backfill or
    paid smoke call is implied. Confirm no new `google_ai_studio`/Gemini/Gemma generation events or
@@ -138,12 +90,11 @@ pass and separate production authorization is granted.
    continuity regress. Do not retarget failed/frozen jobs or rewrite completed artifacts.
 2. For Luna quality only, explicitly select the previously approved OpenAI model for the affected
    workload; it remains an operator override. The ranker can be disabled to use deterministic
-   selection. Google cannot be re-enabled on this image.
+   selection. Google AI Studio cannot be re-enabled on this image.
 3. For application rollback, restore the saved previous environment and complete previous image
    bundle together via the standard immutable-SHA deploy procedure. Old images may need the saved
    Gemini/OpenRouter secrets; keep a restricted rollback copy until the rollout is accepted.
-   Credential deletion/revocation must account for this window. No database restore or migration
-   reversal is required by these PRs; any data restore needs separate authority and reconciliation.
+   Credential deletion/revocation must account for this window. Check migration compatibility before restoring images. Any data restore needs separate authority and reconciliation.
 4. Verify health, image/contract versions, matched env, preserved history and durable queue state
    before reopening intake. Record separately whether runtime rollout and traffic/quality checks
    actually occurred.

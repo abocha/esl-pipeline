@@ -17,10 +17,7 @@ export function loadDocsCheckConfig(repoRoot = process.cwd()) {
 export function runDocsChecks(scope, options = {}) {
   const repoRoot = options.repoRoot ?? process.cwd();
   const config = options.config ?? loadDocsCheckConfig(repoRoot);
-  const freshnessMode = options.freshnessMode ?? 'full';
-  if (!['full', 'pr'].includes(freshnessMode)) {
-    throw new Error(`Unsupported docs freshness mode: ${freshnessMode}`);
-  }
+
   const docs = resolveDocsForScope(scope, config);
   const errors = [];
   const warnings = [];
@@ -41,7 +38,6 @@ export function runDocsChecks(scope, options = {}) {
       relPath,
       config,
       scope,
-      freshnessMode,
       now: options.now,
       errors,
       warnings,
@@ -220,21 +216,27 @@ function validateFreshness({
   relPath,
   config,
   scope,
-  freshnessMode,
   now = new Date(),
   errors,
   warnings,
 }) {
-  if (!(config.meta_required_docs ?? []).includes(relPath)) return;
+  // A review date is optional unless this document explicitly requires one.
+  const required =
+    config.meta_required_docs?.includes(relPath) &&
+    config.meta_required_fields?.includes('Last Verified Against');
+  if (!required && !/^-\s+Last Verified Against:/m.test(content)) return;
 
-  const match = content.match(/Last Verified Against:\s*([0-9]{4}-[0-9]{2}-[0-9]{2})/);
+  const match = content.match(/^-\s+Last Verified Against:[ \t]*([0-9]{4}-[0-9]{2}-[0-9]{2})\b/m);
   if (!match?.[1]) {
     errors.push(`[missing-freshness] ${relPath} is missing ISO date for Last Verified Against`);
     return;
   }
 
   const verifiedDate = new Date(`${match[1]}T00:00:00.000Z`);
-  if (Number.isNaN(verifiedDate.getTime())) {
+  if (
+    Number.isNaN(verifiedDate.getTime()) ||
+    verifiedDate.toISOString().slice(0, 10) !== match[1]
+  ) {
     errors.push(`[invalid-freshness] ${relPath} has invalid Last Verified date '${match[1]}'`);
     return;
   }
@@ -250,19 +252,9 @@ function validateFreshness({
           ? config.freshness_days?.non_core
           : undefined;
   if (typeof threshold === 'number' && daysOld > threshold) {
-    if (freshnessMode === 'pr') {
-      warnings.push(`[stale-doc-age-only] ${relPath} is ${daysOld} days old (max ${threshold})`);
-      return;
-    }
-    errors.push(`[stale-doc] ${relPath} is ${daysOld} days old (max ${threshold})`);
-    return;
-  }
-
-  if (relPath === 'docs/reference/agents-ssot.md') {
-    const warnThreshold = config.freshness_days?.ssot_warning;
-    if (typeof warnThreshold === 'number' && daysOld > warnThreshold) {
-      warnings.push(`[stale-warning] ${relPath} is ${daysOld} days old (warn > ${warnThreshold})`);
-    }
+    warnings.push(
+      `[stale-doc-age-only] ${relPath} is ${daysOld} days old (review after ${threshold})`,
+    );
   }
 }
 

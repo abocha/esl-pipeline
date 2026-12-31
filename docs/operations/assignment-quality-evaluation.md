@@ -12,9 +12,7 @@
 
 Use this method to assess whether a fixed, source-bound AssignmentV1 sample is suitable for direct
 learner use under a named generation policy. Dated outcomes are immutable evidence, not a current
-quality guarantee. The completed [ESL-28 evaluation](../archive/operations/assignment-quality-evaluation-esl-28.md)
-and [ESL-31 reevaluation](../archive/operations/assignment-quality-reevaluation-esl-31.md)
-record their own samples, outcomes and limits.
+quality guarantee. Prior samples do not grant permission to repeat paid calls.
 
 Offline preparation, verification and synthetic smoke checks do not authorize provider calls.
 Before any paid/live request, obtain explicit human authorization for the exact evaluation, cases,
@@ -47,7 +45,9 @@ Activation, publication, deployment and production changes have separate authori
    for a concrete blocking defect; or DEFER when named evidence is missing or invalid. State the
    sample's limits and keep activation a separate decision.
 
-See the archived evaluations for detailed historical rubrics and examples. Their outcomes and
+Retrieve the historical rubrics and examples with
+`git show v25.24.6:docs/archive/operations/assignment-quality-evaluation-esl-28.md` and
+`git show v25.24.6:docs/archive/operations/assignment-quality-reevaluation-esl-31.md`. Their outcomes and
 attempt records must not be edited or replayed. The current
 [`assignment-quality.ts` helper](../../scripts/evaluation/assignment-quality.ts) only supports the
 fixed ESL-28 and ESL-31 identities and their locked cases; both are complete. This reusable rubric

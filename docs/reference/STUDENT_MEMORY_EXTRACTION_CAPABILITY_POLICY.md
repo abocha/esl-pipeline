@@ -21,7 +21,7 @@
 
 Homework draft generation and memory extraction are not the same workload.
 
-- Homework generation requires strict AssignmentV1 on OpenAI GPT-6.1 Sol.
+- Homework generation requires strict AssignmentV1 on an [admitted homework model](GENERATION_PROVIDER_POLICY.md).
 - Memory extraction is schema-first and must produce stable machine-readable artifacts.
 
 Version 1 should therefore use capability-based routing for extraction, not provider-indifferent
@@ -187,6 +187,3 @@ Draft-generation provider policy and extraction-capability policy may therefore 
 
 - [`docs/reference/STUDENT_MEMORY_EXTRACTION_SCHEMA_SPEC.md`](STUDENT_MEMORY_EXTRACTION_SCHEMA_SPEC.md)
 - [`docs/reference/GENERATION_PROVIDER_POLICY.md`](GENERATION_PROVIDER_POLICY.md)
-- [`docs/plans/student-memory-system-upgrade/phase-1-requirements-contracts-and-schema-boundaries.md`](../plans/student-memory-system-upgrade/phase-1-requirements-contracts-and-schema-boundaries.md)
-- [`docs/plans/student-memory-system-upgrade/phase-2-lesson-memory-pipeline.md`](../plans/student-memory-system-upgrade/phase-2-lesson-memory-pipeline.md)
-- [`docs/plans/student-memory-system-upgrade/phase-3-homework-memory-pipeline.md`](../plans/student-memory-system-upgrade/phase-3-homework-memory-pipeline.md)

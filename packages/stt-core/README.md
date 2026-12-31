@@ -2,6 +2,8 @@
 
 Provider-agnostic STT core contracts and orchestration utilities.
 
+See [recording identity](../../docs/design/TRANSCRIPTION_PIPELINE_SPEC.md#core-invariants) before changing normalization or cache reuse. [Engine](src/engine.ts) and [formatting](src/format.ts) operate inside a selected route.
+
 ## Scope
 
 - Defines shared STT provider contracts (`SttProviderAdapter`).

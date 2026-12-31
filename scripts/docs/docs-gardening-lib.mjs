@@ -1,10 +1,11 @@
 #!/usr/bin/env node
-import { execSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
 import { loadDocsCheckConfig, runDocsChecks } from './docs-check-lib.mjs';
 import { buildPlanLifecycleReport, writePlanLifecycleArtifacts } from './plan-lifecycle-lib.mjs';
+import { extractMarkdownLinks } from './pr-markdown-links.mjs';
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 const MAX_STALE_CANDIDATES = 40;
@@ -22,18 +23,11 @@ const CONFIDENCE_RANK = {
   low: 1,
 };
 
-function buildDocsChecks({
-  repoRoot = process.cwd(),
-  config,
-  freshnessMode = 'full',
-  changedFiles,
-  now,
-} = {}) {
+function buildDocsChecks({ repoRoot = process.cwd(), config, changedFiles, now } = {}) {
   const resolvedConfig = config ?? loadDocsCheckConfig(repoRoot);
   const checkOptions = {
     repoRoot,
     config: resolvedConfig,
-    freshnessMode,
     changedFiles,
     now,
   };
@@ -56,7 +50,6 @@ function buildDocsChecks({
 export function buildDocsHealthReport({
   repoRoot = process.cwd(),
   generatedAt = new Date().toISOString(),
-  freshnessMode = 'full',
   changedFiles,
   now,
   config,
@@ -64,7 +57,6 @@ export function buildDocsHealthReport({
   const checks = buildDocsChecks({
     repoRoot,
     config,
-    freshnessMode,
     changedFiles,
     now,
   });
@@ -103,15 +95,29 @@ export function buildStaleActiveReport({
 } = {}) {
   const resolvedConfig = config ?? loadDocsCheckConfig(repoRoot);
   const gardening = resolvedConfig.docs_gardening ?? {};
-  const routeSources = gardening.route_sources ?? [];
-  const routeContents = routeSources
-    .filter((file) => fs.existsSync(path.join(repoRoot, file)))
-    .map((file) => ({
-      file,
-      content: fs.readFileSync(path.join(repoRoot, file), 'utf8'),
-    }));
-
   const markdownFiles = collectMarkdownFiles({ repoRoot, config: resolvedConfig });
+  const inbound = new Map();
+  // Scoped owners link to each other. Two different READMEs must never count as one route.
+  for (const source of new Set([...(gardening.route_sources ?? []), ...markdownFiles])) {
+    const file = path.join(repoRoot, source);
+    if (!fs.existsSync(file)) continue;
+    const targets = new Set();
+    for (const { target } of extractMarkdownLinks(fs.readFileSync(file, 'utf8'))) {
+      const [local] = target.split(/[?#]/u);
+      if (!local.endsWith('.md')) continue;
+      targets.add(
+        path.posix.normalize(
+          local.startsWith('/')
+            ? local.slice(1)
+            : path.posix.join(path.posix.dirname(source), local),
+        ),
+      );
+    }
+    for (const target of targets) {
+      if (target !== source) inbound.set(target, (inbound.get(target) ?? 0) + 1);
+    }
+  }
+
   const docIndex = markdownFiles.map((relPath) => ({
     path: relPath,
     lastCommitDate: readLastCommitDate({ repoRoot, relPath }),
@@ -127,7 +133,7 @@ export function buildStaleActiveReport({
     if (!lastCommitDate) continue;
 
     const daysOld = Math.floor((now.getTime() - lastCommitDate.getTime()) / MS_PER_DAY);
-    const inboundRefs = countInboundRefs({ relPath, routeContents });
+    const inboundRefs = inbound.get(relPath) ?? 0;
     const overlapWithNewer = findOverlappingNewerDocs(currentDoc, docIndex);
     const content = fs.readFileSync(path.join(repoRoot, relPath), 'utf8');
     const stalePathRefs = countMatchesInContent(content, [
@@ -164,7 +170,7 @@ export function buildStaleActiveReport({
       reasons.push('overlap-with-newer-doc');
     }
 
-    if (score === 0) continue;
+    if (!reasons.some((reason) => !reason.startsWith('stale-by-age'))) continue;
 
     for (const reason of reasons) {
       reasonCounts[reason] = (reasonCounts[reason] ?? 0) + 1;
@@ -280,7 +286,10 @@ export function composeDocsGardeningSnapshot({
   config = {},
 }) {
   const hardGateItems = collectGateItems(checks);
-  const warningItems = collectWarningItems(checks);
+  // Keep age visible in health artifacts without opening a maintenance issue for time passing.
+  const warningItems = collectWarningItems(checks).filter(
+    (item) => item.code !== 'stale-doc-age-only',
+  );
   const manualReviewQueue = buildManualReviewQueue({
     generatedAt,
     staleActive,
@@ -383,7 +392,7 @@ export function writeDocsGardeningArtifacts(
 function emptyPlanLifecycle(generatedAt) {
   return {
     generatedAt,
-    counts: { total: 0, editable: 0, archived: 0, routed: 0 },
+    counts: { total: 0, editable: 0, routed: 0 },
     hardGateIssues: [],
     rows: [],
   };
@@ -413,7 +422,6 @@ function buildHealthScorecard(checks) {
   const freshness = clampScore(10 - freshnessPenalty * 1.2);
   const mechanical = clampScore(10 - enforcePenalty * 0.3);
   const opsReliability = clampScore(10 - opsPenalty * 0.7);
-  const archiveHygiene = 8.8;
   const onboarding = clampScore((routingClarity + authorityClarity + freshness) / 3);
 
   const dimensions = {
@@ -422,7 +430,6 @@ function buildHealthScorecard(checks) {
     freshness_drift_resistance: freshness,
     mechanical_enforceability: mechanical,
     ops_runbook_reliability: opsReliability,
-    archive_hygiene: archiveHygiene,
     agent_onboarding_speed: onboarding,
   };
 
@@ -571,7 +578,7 @@ function buildRollingIssue({
 function collectMarkdownFiles({ repoRoot, config }) {
   const gardening = config.docs_gardening ?? {};
   const activeRoots = gardening.stale_scan_roots ?? ['docs'];
-  const excludedPrefixes = gardening.stale_excluded_prefixes ?? ['docs/archive/'];
+  const excludedPrefixes = gardening.stale_excluded_prefixes ?? [];
   const explicitIncludedDocs = [
     ...(config.non_core_docs ?? []).filter(
       (doc) => doc.startsWith('packages/') && doc.endsWith('.md'),
@@ -660,11 +667,15 @@ function classifyConfidence({
 
 function readLastCommitDate({ repoRoot, relPath }) {
   try {
-    const output = execSync(`git log -1 --date=short --pretty=format:%cs -- ${quote(relPath)}`, {
-      cwd: repoRoot,
-      stdio: ['ignore', 'pipe', 'ignore'],
-      encoding: 'utf8',
-    }).trim();
+    const output = execFileSync(
+      'git',
+      ['log', '-1', '--date=short', '--pretty=format:%cs', '--', relPath],
+      {
+        cwd: repoRoot,
+        stdio: ['ignore', 'pipe', 'ignore'],
+        encoding: 'utf8',
+      },
+    ).trim();
 
     if (!output) return null;
     const parsed = new Date(`${output}T00:00:00.000Z`);
@@ -672,22 +683,6 @@ function readLastCommitDate({ repoRoot, relPath }) {
   } catch {
     return null;
   }
-}
-
-function quote(value) {
-  return `'${value.replaceAll("'", "'\\''")}'`;
-}
-
-function countInboundRefs({ relPath, routeContents }) {
-  const base = path.basename(relPath);
-  let count = 0;
-
-  for (const route of routeContents) {
-    if (route.content.includes(relPath)) count += 1;
-    if (route.content.includes(base)) count += 1;
-  }
-
-  return count;
 }
 
 function countMatchesInContent(content, patterns) {
@@ -874,7 +869,7 @@ function toStaleActiveMarkdown(report) {
   }
 
   lines.push('');
-  lines.push('Heuristic only: review manually before archive or reroute decisions.');
+  lines.push('Heuristic only: review manually before removal or rerouting.');
   return lines.join('\n');
 }
 

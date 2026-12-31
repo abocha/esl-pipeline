@@ -1,47 +1,6 @@
 # Homework Pedagogy and Template Spec
 
-## Meta
-
-- Audience: founder, maintainers, prompt/runtime implementers, AI agents.
-- Read Time: 8 minutes.
-- Authority Level: canonical pedagogy and assignment-template reference for the current
-  `general-english` track; `v1` remains explicit persisted-job validator compatibility.
-- Last Verified Against: 2026-10-02 AssignmentV1 Slice 1.
-- Owner: founder-maintainer + backend/frontend maintainers.
-- Review Cadence: monthly or after meaningful homework-template changes.
-- Status: `reference`.
-
-## Purpose
-
-- Preserve the pedagogical core of the homework system independently from provider/runtime prompt
-  wording.
-- Make the battle-tested assignment structure legible to future implementers before memory-system
-  changes reshape prompt assembly.
-- Define what should remain stable even as prompt text, memory packaging, and provider tuning evolve.
-
-## Baseline
-
-This spec is intentionally based on the current canonical prompt baseline:
-
-- [`hw_prompt_assignment_v1.md`](../../packages/batch-backend/prompt-assets/templates/hw_prompt_assignment_v1.md)
-
-That template is the canonical pedagogical reference for the homework method. This doc exists to
-explain which pedagogical moves in the definitive prompt are deliberate, protected, and worth
-preserving as the system evolves.
-
-## Relationship to Other Docs
-
-- Use this doc for pedagogy, assignment anatomy, and continuity intent.
-- Use [`docs/reference/PRESET_V2_SPEC.md`](PRESET_V2_SPEC.md) for preset architecture and prompt
-  governance.
-- Use [`docs/reference/HOMEWORK_PROMPTING_SYSTEM_GUIDE.md`](HOMEWORK_PROMPTING_SYSTEM_GUIDE.md)
-  for the current runtime prompt-package shape, section-order guidance, and prompt-assembly
-  recommendations.
-- See the historical
-  [`student-memory phase 5 plan`](../archive/plans/student-memory-system-upgrade/phase-5-prompt-template-and-provider-runtime.md)
-  for design rationale; current prompt assembly/runtime behavior is owned by the provider policy
-  and backend contracts linked above.
-- Use the template file itself for exact output wording and syntax requirements.
+Use this for teaching intent. The [shipped prompt](../../packages/batch-backend/prompt-assets/templates/hw_prompt_assignment_v1.md) implements it for general English. The [assembly guide](HOMEWORK_PROMPTING_SYSTEM_GUIDE.md) explains evidence priority, language choice and the distinction between source and active database revision. [AssignmentV1](ASSIGNMENT_V1.md) owns admission. Valid structure alone cannot establish useful teaching.
 
 ## Locked Decisions
 
@@ -72,28 +31,16 @@ The current assignment method follows this teaching loop:
 2. ground the week in one coherent input source and its listening experience when present
 3. check comprehension immediately after that input
 4. extract useful language from that source
-5. move from controlled practice to one small pronunciation intervention
+5. move from controlled practice to a small pronunciation intervention when justified
 6. end with a communicative mission that feels purposeful
 7. explain why this week matters for this specific student
 8. leave both the student and the teacher with clean next-step guidance
 
 This loop is the real product. The prompt and formatting exist to deliver it consistently.
 
-Runtime note:
-
-- `v4.4` remains the protected pedagogical baseline reference.
-- The current stateless memory-aware runtime snapshot may evolve in a newer prompt file, but it
-  should remain a faithful operational expression of the same teaching method rather than a new
-  pedagogy.
-
 ## Section-by-Section Assignment Contract
 
-The headings below describe the pedagogical content and section order for the native AssignmentV1
-handout. AssignmentV1 generation supplies typed domain content; `learner-handout` owns native HTML
-presentation. See [AssignmentV1](ASSIGNMENT_V1.md) and the
-[`learner-handout` package](../../packages/learner-handout/README.md) for schema, admission and
-rendering contracts. The pedagogical content remains the default contract for future prompt
-revisions.
+The labels below describe teaching roles. The [handout](../../packages/learner-handout/README.md) owns presentation. Keep teacher follow-up and diagnostic rationale out of all learner HTML. Explain the benefit to the learner in their own terms. Use support language for scaffolding while preserving the English task. Include required practice even in a short assignment. Do not pad it to a quota.
 
 ### 1. `## 1. 🎯 This Week's Mission Briefing`
 
@@ -250,7 +197,7 @@ Purpose:
 
 Protected invariants:
 
-- pronunciation should stay micro, not become a second curriculum
+- omit pronunciation without a concrete teachable target. When included it should stay micro, not become a second curriculum
 - there should be one clear target and one concrete action
 - the task should feel doable in about a minute of focused practice
 - the deliverable should remain lightweight, such as a short voice note
@@ -410,7 +357,7 @@ them:
 3. comprehension immediately after the source/listening input
 4. contextualized grammar and useful chunks
 5. targeted controlled practice with bounded review
-6. one pronunciation micro-focus
+6. at most one pronunciation micro-focus, omitted without a useful target
 7. a meaningful production task that completes the mission
 8. a concise personalized rationale
 9. a teacher-only follow-up bridge
@@ -432,7 +379,7 @@ These areas may change as evals, providers, memory systems, and product surfaces
 
 This doc does not define:
 
-1. exact YAML/output syntax
+1. exact output syntax
 2. provider-specific prompting tactics
 3. validation-rule implementation details
 4. database schema for lesson/homework memory
@@ -445,5 +392,3 @@ method while improving the surrounding system.
 
 - [`hw_prompt_assignment_v1.md`](../../packages/batch-backend/prompt-assets/templates/hw_prompt_assignment_v1.md)
 - [`docs/reference/PRESET_V2_SPEC.md`](PRESET_V2_SPEC.md)
-- [`Archived student-memory phase 4 plan`](../archive/plans/student-memory-system-upgrade/phase-4-student-rollup-and-retrieval-packaging.md)
-- [`Archived student-memory phase 5 plan`](../archive/plans/student-memory-system-upgrade/phase-5-prompt-template-and-provider-runtime.md)

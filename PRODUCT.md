@@ -1,21 +1,20 @@
 # Product
 
-## Register
+## Who and why
 
-product
+Independent English tutors need to remember what happened, prepare useful follow-up and know which lessons are paid for. Learners need clear instructions, safe access to their own materials and a reliable way to see their schedule. Operators need enough evidence to recover interrupted work without publishing twice or charging again.
 
-## Users
+## Teaching workflow
 
-ESL instructors, operators, and maintainers use this system while turning lesson recordings,
-transcripts, prompts, and drafts into student-ready assignments. They are often checking evidence,
-following a workflow, and deciding the next safe action for a student or lesson.
+Prepare the workspace before a lesson. A brief can bring forward homework, open questions and evidence worth revisiting. The tutor often starts by asking about homework and what is on the learner's mind, then creates materials **during** the conversation. Keep that path open. A prewritten lesson or a homework assignment for every meeting must never be a prerequisite.
 
-## Product Purpose
+Today a tutor can finish with a confirmed transcript alone or develop a structured assignment. Ground drafts in this learner's lesson and relevant history. Preserve the teacher's words across failures and require their decision to share. Keep teacher-only guidance out of the handout.
 
-ESL Pipeline coordinates an assignment-production workflow from recording intake through transcript,
-prompt, draft, publish, and follow-up surfaces. The interface should help operators understand job
-state, preserve provenance, recover from blockers, and complete lesson-linked assignment work without
-guessing what the backend or pipeline is doing.
+## Direction and limits
+
+Build toward a managed service that a solo tutor can use without managing providers. Judge progress by useful homework, time saved and a trustworthy balance. The [readiness scaffold](docs/reference/PRODUCT_NORTH_STAR_AND_READINESS.md) records proposed measures. Confirm thresholds before making a launch decision.
+
+The free alpha is by invitation. Teachers grant learner access individually under the [pilot rules](docs/operations/learner-pilot.md). Confirm adulthood or parent/guardian permission for a minor. A working feature, approved text or successful deployment alone never expands this audience.
 
 ## Brand Personality
 

@@ -178,4 +178,4 @@ restricted production logs and database history.
 - [`Canonical assignment state`](../../design/CANONICAL_ASSIGNMENT_STATE.md)
 - [`First-profile onboarding`](../../design/FIRST_PROFILE_ONBOARDING.md)
 - [`Hosted MVP evidence`](../hosted-mvp-evidence.md)
-- [`Assignment confirmation contract`](../../superpowers/specs/2026-07-18-assignment-step-confirmation-contract-design.md)
+- [Assignment confirmation contract](../../design/CANONICAL_ASSIGNMENT_STATE.md)

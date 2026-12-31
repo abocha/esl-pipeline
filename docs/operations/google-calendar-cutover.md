@@ -15,8 +15,7 @@
 [approved design](https://linear.app/abocha/document/google-calendar-scheduling-cutover-proposed-technical-design-and-ed388f12c39a)
 replace the independent scheduler with one explicitly selected writable Google lesson calendar.
 Google is required for scheduling only. ESL retains lesson identity, completion/no-show, billing,
-credits, payments, homework and teaching history. Google login/signup and student self-booking are
-outside this change.
+credits, payments, homework and teaching history. For subsequent learner sign-in, private booking, teacher overlap confirmation and recovery use the [learner pilot](learner-pilot.md#3-calendar-and-telegram).
 
 Code and mocked/disposable validation do not establish real provider behavior or production
 activation. Keep these gates distinct in every handoff:
@@ -238,7 +237,6 @@ as cleanup. Explain that original appointments there may remain visible alongsid
 ## Related
 
 - [Scheduling and billing decisions](../reference/SCHEDULE_BILLING_PRODUCT_DECISIONS.md)
-- [Implementation history](../archive/plans/2026-10-18-esl-62-google-calendar-cutover.md)
 - [Testing guide](../reference/TESTING_GUIDELINES.md)
 
 ## OAuth configuration and callback observability

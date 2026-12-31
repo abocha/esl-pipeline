@@ -12,11 +12,11 @@
 
 ## Explicit workload targets
 
-`resolveGenerationTarget()` resolves one `{ provider, model }`. Failures never select a different
+The [shared retry utilities](../../packages/provider-runtime/README.md) classify errors. Each workload controls whether another physical attempt is allowed. `resolveGenerationTarget()` resolves one `{ provider, model }`. Failures never select a different
 model or provider. Assignment/profile generation makes one physical request and returns a normalized
-failure; existing durable queues own background retries. Assignment generation requires strict AssignmentV1 on GPT-6.3 Astra or GPT-6.1 Sol, admits completed
+failure; existing durable queues own background retries. Assignment generation requires strict AssignmentV1 on a model admitted by [HOMEWORK_MODELS](../../packages/contracts/src/index.ts), admits completed
 non-refusal direct JSON, validates locally, and returns the typed object for native HTML publication.
-Unsupported assignment overrides fail before dispatch. There is no model-driven Markdown repair. See
+Unsupported direct targets fail before dispatch. The Web client cannot override the global choice. There is no model-driven Markdown repair. See
 [AssignmentV1](ASSIGNMENT_V1.md) for prompt cutover and compatibility boundaries.
 
 | Workload                                                | Provider default | Model default   | Exact env target                                                                                                |
@@ -169,12 +169,12 @@ The read-only ABO-9 inventory on 2026-10-02 found historical Google Gemini 3 Fla
 lesson memory (341), homework memory (399) and snapshots (723), alongside OpenAI records. These are
 retained record counts, not current traffic. Historical provider/provenance values are unchanged.
 The ESL-41 inventory on 2026-10-10 found all configured memory/profile/assignment targets on OpenAI,
-with only enabled voice ranking still configured on Gemma. See the checklist for exact settings.
+with only enabled voice ranking still configured on Gemma. Do not apply this historical selection to a current installation.
 
 ## Implementation Expectations
 
 - `/config/job-options` exposes provider/model/quota metadata
-- `POST /generation/drafts` may accept provider/model overrides
+- [Web generation](../../packages/batch-backend/src/transport/extended-routes/homework-routes.ts) uses the server-selected homework model. Legacy client hints cannot change it.
 - responses must retain provider/model/quota context for auditability
 - preset semantics and provider semantics must stay decoupled
 - student-memory extraction capability is governed separately by
@@ -189,7 +189,6 @@ with only enabled voice ranking still configured on Gemma. See the checklist for
 
 - [`docs/reference/STUDENT_MEMORY_EXTRACTION_CAPABILITY_POLICY.md`](STUDENT_MEMORY_EXTRACTION_CAPABILITY_POLICY.md)
 - [`docs/reference/STUDENT_MEMORY_EXTRACTION_SCHEMA_SPEC.md`](STUDENT_MEMORY_EXTRACTION_SCHEMA_SPEC.md)
-- [`docs/reference/OPENAI_RESPONSES_WS2B_PROFILE.md`](OPENAI_RESPONSES_WS2B_PROFILE.md)
 - [`docs/reference/env.md`](env.md)
 
 ## OpenAI model-group daily budgets (ESL-45)
@@ -197,8 +196,7 @@ with only enabled voice ranking still configured on Gemma. See the checklist for
 `GEN_OPENAI_EFFICIENT_DAILY_TOKEN_BUDGET=2250000` and
 `GEN_OPENAI_LARGER_DAILY_TOKEN_BUDGET=225000` are the approved app-local reserved-token caps,
 with 10% headroom beneath the maintainer-reported Build DSI allowances. Group membership is the
-explicit reviewed list in `domain/openai-model-groups.ts`: Luna 5.6/Terra 5.6 share efficient;
-Sol 6.1/Sol 6/Luna 6 share larger. Unknown names (including unreviewed dated aliases and fine-tuned
+explicit [reviewed mapping](../../packages/batch-backend/src/domain/openai-model-groups.ts). Astra 6.3 and Sol 6.1 share the larger budget. Luna 5.6 uses efficient. Unknown names (including unreviewed dated aliases and fine-tuned
 models) reject before dispatch even in off/warn mode. Model selection and the configured roster
 remain separate. New membership needs source verification; no prefix-based guessing.
 

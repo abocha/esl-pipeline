@@ -581,7 +581,7 @@ It stages direct Caddy HTTPS on both application hosts, switches the single MCP 
 and pairs environment rollback with explicit connector reconnection. Image state alone cannot
 roll back an issuer change.
 
-`packages/batch-backend/migrations/runtime-compatibility.json` ships inside the backend image.
+The [compatibility inventory](../../packages/batch-backend/migrations/runtime-compatibility.json) ships inside the backend image. Inspect every pending entry. The examples below are not an inventory. For learner access, follow the [pilot sequence](../operations/learner-pilot.md) including writer quiescence for booking, notice fences and grant attestation. In particular, 0097 must fence old grant writers even though its columns are nullable. Never infer consent in a migration or rollback.
 Every migration ID must have a declaration; the release contract check rejects missing entries,
 unknown values, extra entries, duplicate migration numbers, and unsupported metadata versions.
 For each new migration, declare one of:
@@ -1043,17 +1043,7 @@ the explicit protocol setting as routine dependency cleanup.
 
 ## CI Expectations
 
-Deployment changes should preserve green CI for:
-
-- `CI gate`
-- `repository policy (node 24.x)`
-- `build + code quality (node 24.x)`
-- `unit + component (node 24.x)`
-- `frontend unit + component (node 24.x)`
-- `deterministic integration (blocking)`
-- `recording media (blocking)`
-- `backend db + worker integration (blocking)`
-- `telegram command-loop compose smoke`
+Read the [selected jobs and aggregate gate](../../.github/workflows/ci.yml) for the reviewed revision. Every selected job must succeed, including production backend packaging when selected. Local validation cannot substitute for the hosted gate.
 
 Production image publication is intentionally separate from PR validation. It runs only after the
 release bot creates the release commit and tag, and must publish:

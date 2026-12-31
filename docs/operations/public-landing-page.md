@@ -6,7 +6,7 @@ MCP OAuth issuer/resource remain exclusively on `https://app.eslpipeline.com`. T
 
 ## Implementation
 
-Approved English legal pages (effective 20 October 2026) are served at `/privacy/` and `/terms/` from directory index files,
+Approved English legal pages in the deployment source are routed at `/privacy/` and `/terms/` from directory index files,
 with shared `legal.css`. They are linked from the landing footer and app. See
 [legal/OAuth readiness](google-oauth-legal-readiness.md) for approval decisions and exact consent
 URLs. The existing bind mount serves these files; production deployment remains separately authorized.

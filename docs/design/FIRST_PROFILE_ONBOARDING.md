@@ -143,11 +143,15 @@ reload. A focus event alone is not treated as proof that profile state is absent
 
 ## Boundary With Ongoing Enrichment
 
-This automatic path is a one-time onboarding exception for an empty or tutor-seeded profile. It does
-not authorize automatic ongoing mutation of an established evidence-enriched profile.
+Initial enrichment is a one-time onboarding path. Established profiles have a separate maintenance path (ESL-95). [Candidate refresh](../../packages/batch-backend/src/application/process-student-profile-candidate-refresh-job.ts) calls [reconciliation](../../packages/batch-backend/src/domain/profile-maintenance-repository.ts). Only eligible evidence-backed additions may be automatic. Preserve tutor edits, per-fact undo and provenance. Automatic maintenance must never silently rewrite or delete established facts. See [policy cases](../../packages/batch-backend/tests/application.profile-maintenance-policy.test.ts). Keep later maintenance off the assignment critical path.
 
-Later lesson-derived improvements remain part of the Student Learning page's teacher-reviewed
-candidate and profile-maintenance workflow. They must not interrupt the critical assignment path.
+The first analysis is the exception to later maintenance field restrictions: it can fill an empty field, including protected fields. Eligible exact facts go first; a field still empty may take the generated value. Never change a level or note written by the tutor, or refill a value the tutor removed, rejected or deferred. An automatic maintenance revision during initial analysis does not end it; any other profile change does. See [`preserveInitialProfileSeed`](../../packages/batch-backend/src/application/profile-initial-enrichment.ts).
+
+[Maintenance policy](../../packages/batch-backend/src/application/profile-maintenance-policy.ts) permits automatic additions only to `communicationContexts`, `interestsAndUsefulThemes`, `studyPreferences` and `stableStrengths`. Protect goals, level, challenges, constraints and teacher notes. A challenge cannot be safely separated from a constraint in the combined section.
+
+- Verify source ownership and eligibility at write time. A single fact requires high confidence, no review flag and matching quoted learner statement or teacher confirmation. Never pool confidence and authority across observations.
+- Strengths and inferred patterns require independent evidence in at least two distinct verified completed lessons. Re-extraction or replay of one lesson does not count twice.
+- Keep teacher review independent. Never manufacture approval, resurrect rejected, deferred, undone or teacher-removed facts, or rewrite or delete existing values automatically. Preserve evidence and Unicode-safe fact identity. Undo one recorded addition under revision checks. Intervening manual edits to that field must block unsafe undo. Initial generated values without a maintenance record are outside this Undo contract.
 
 ## Why This Matters
 
@@ -166,7 +170,7 @@ authority, and keeps internal lineage mechanics out of the teaching workflow.
 ## Non-Goals
 
 - Exposing profile revision management inside the assignment flow.
-- Automatically enriching an established profile after every lesson.
+- Regenerating or rewriting an established profile after every lesson.
 - Replacing the Student Learning page as the profile editing and maintenance surface.
 - Defining delivery phases, migrations, endpoint shapes, or an implementation sequence.
 
