@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
@@ -97,6 +97,77 @@ beforeEach(() => {
   api.restoreStudentProfile.mockResolvedValue({});
 });
 describe('persistent student workspace', () => {
+  it('keeps keystrokes local and replaces only the settled query through the navigation guard', async () => {
+    const user = userEvent.setup({ delay: null });
+    const router = setup('/students?section=history');
+    const input = screen.getByRole<HTMLInputElement>('searchbox');
+    await screen.findByRole('link', { name: 'Alex' });
+    let finishSearch!: (value: unknown) => void;
+    api.listStudents.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishSearch = resolve;
+        }),
+    );
+    await user.type(input, 'Sofia');
+    expect(input.value).toBe('Sofia');
+    expect(document.activeElement).toBe(input);
+    expect(router.state.location.search).toBe('?section=history');
+    expect(api.listStudents).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('link', { name: 'Alex' })).toBeNull();
+    await waitFor(() => expect(api.listStudents).toHaveBeenCalledTimes(2));
+    expect(api.listStudents).toHaveBeenLastCalledWith(expect.objectContaining({ q: 'Sofia' }));
+    expect(router.state.location.search).toBe('?section=history&q=Sofia');
+    expect(router.state.historyAction).toBe('REPLACE');
+
+    await user.click(screen.getByRole('button', { name: 'Archived' }));
+    await screen.findByRole('button', { name: 'Restore student' });
+    await act(async () => finishSearch({ items: [{ id: 's', student: 'Sofia' }], total: 1 }));
+    expect(screen.queryByRole('link', { name: 'Sofia' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Restore student' })).toBeTruthy();
+    await user.clear(input);
+    await waitFor(() =>
+      expect(router.state.location.search).toBe('?section=history&status=archived'),
+    );
+    expect(api.listStudents.mock.lastCall?.[0]).not.toHaveProperty('q');
+    await user.type(input, 'pending');
+    await act(async () => {
+      await router.navigate(-1);
+    });
+    await waitFor(() => expect(input.value).toBe('Sofia'));
+    expect(api.listStudents).toHaveBeenLastCalledWith(
+      expect.objectContaining({ status: 'active', q: 'Sofia' }),
+    );
+    await act(async () => {
+      await router.navigate(1);
+    });
+    await waitFor(() => expect(input.value).toBe(''));
+    expect(router.state.location.search).toBe('?section=history&status=archived');
+  });
+
+  it('applies the draft query with a filter switch and preserves it through a slow page correction', async () => {
+    let finish!: (value: unknown) => void;
+    api.listStudents.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const user = userEvent.setup({ delay: null });
+    const router = setup('/students?offset=200');
+    const input = screen.getByRole<HTMLInputElement>('searchbox');
+    await user.type(input, 'Sof');
+    await act(async () => finish({ items: [], total: 1 }));
+    await waitFor(() => expect(router.state.location.search).toBe(''));
+    expect(input.value).toBe('Sof');
+    await user.click(screen.getByRole('button', { name: 'Archived' }));
+    await waitFor(() =>
+      expect(api.listStudents).toHaveBeenLastCalledWith(
+        expect.objectContaining({ status: 'archived', q: 'Sof', offset: 0 }),
+      ),
+    );
+  });
+
   it('retains section, roster search and history while remounting the learner page', async () => {
     const user = userEvent.setup(),
       router = setup('/students/a/history?q=e');
@@ -160,13 +231,40 @@ describe('persistent student workspace', () => {
     expect(save).toHaveBeenLastCalledWith('a', 'local text');
     expect((screen.getByLabelText('Draft') as HTMLInputElement).value).toBe('');
   });
+  it('keeps a pending search from taking over navigation while deciding about unsaved edits', async () => {
+    const user = userEvent.setup({ delay: null });
+    const router = setup();
+    await screen.findByRole('heading', { name: 'Alex' });
+    await user.type(screen.getByLabelText('Draft'), 'unsaved');
+    vi.useFakeTimers();
+    try {
+      const input = screen.getByRole<HTMLInputElement>('searchbox');
+      for (const key of 'Sofia') {
+        fireEvent.change(input, { target: { value: input.value + key } });
+        await act(() => vi.advanceTimersByTimeAsync(100));
+      }
+      expect(input.value).toBe('Sofia');
+      expect(api.listStudents).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        await router.navigate('/business');
+      });
+      await act(() => vi.advanceTimersByTimeAsync(300));
+      expect(router.state.location.search).toBe('');
+      fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    } finally {
+      vi.useRealTimers();
+    }
+    await waitFor(() => expect(router.state.location.pathname).toBe('/business'));
+  });
+
   it('does not prompt for a search query change but guards logout', async () => {
     const user = userEvent.setup(),
       logout = vi.fn();
-    setup(undefined, logout);
+    const router = setup(undefined, logout);
     await screen.findByRole('heading', { name: 'Alex' });
     await user.type(screen.getByLabelText('Draft'), 'unsaved');
     await user.type(screen.getByRole('searchbox'), 'Alex');
+    await waitFor(() => expect(router.state.location.search).toBe('?q=Alex'));
     expect(screen.queryByRole('dialog')).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Logout' }));
     expect(logout).not.toHaveBeenCalled();

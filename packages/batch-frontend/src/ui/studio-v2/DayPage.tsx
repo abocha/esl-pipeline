@@ -17,11 +17,11 @@ export default function DayPage() {
           Schedule lesson
         </ProductButton>
       </header>
+      <ContinueAssignments />
       <BusinessSchedulePage
         scheduling={scheduling}
         onSchedulingClose={() => setScheduling(false)}
       />
-      <ContinueAssignments />
     </section>
   );
 }

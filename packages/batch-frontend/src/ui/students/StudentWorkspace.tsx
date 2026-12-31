@@ -92,7 +92,7 @@ export function StudentWorkspace() {
         className={`student-workspace-layout student-area-theme${match ? '' : ' no-selection'}`}
       >
         <StudentAreaDesignSystemStyles />
-        <StudentDirectoryPage />
+        <StudentDirectoryPage decidingLeave={pending} />
         <div className="student-workspace-pane">
           <Outlet key={match?.params.studentId ?? 'directory'} />
         </div>
