@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.25.5] - 2026-12-31
+
+### Changed
+
+- Automated release from PR #662: ESL-189: persist completed generations and safely recover drafts (https://github.com/abocha/esl-pipeline/pull/662)
+
 ## [25.25.4] - 2026-12-31
 
 ### Changed
