@@ -19,7 +19,13 @@ import {
   packageMatchesContext,
 } from './assignment-session-repository.js';
 import type { DraftRecord } from './draft-model.js';
-import { advanceDraft, getDraftByIdForUpdate, insertNewDraft } from './draft-repository.js';
+import {
+  advanceDraft,
+  getDraftByIdForUpdate,
+  heldByRunSql,
+  insertNewDraft,
+  keepWorkingVersion,
+} from './draft-repository.js';
 import { findUnsettledHomeworkRun } from './homework-generations.js';
 import { assignmentPackageSourceSql } from './prompt-package-repository.js';
 
@@ -56,16 +62,6 @@ export interface DraftVersionCursor {
   at: string;
   id: string;
 }
-
-/**
- * Draft `d` still holds exactly what run `g` delivered, and no version says so yet. Every later save
- * raises the working version, and every later run changes the prompt package too.
- */
-const heldByRunSql = `g.status = 'succeeded' AND g.draft_id = d.id
-  AND g.prompt_package_id = d.prompt_package_id AND d.format = 'assignment_v1'
-  AND d.working_version = CASE WHEN g.delivery = 'attached' AND g.base_draft_id = d.id
-    THEN g.base_draft_version + 1 ELSE 1 END
-  AND NOT EXISTS (SELECT 1 FROM assignment_draft_versions kept WHERE kept.homework_generation_id = g.id)`;
 
 /**
  * The stored versions, and what can be proved without one: answers from before versions were stored,
@@ -160,7 +156,11 @@ function toRecord(row: ComparedRow, session: AssignmentSessionRecord): DraftVers
   const { source } = row;
   const context = compareContext(row, session);
   const available = row.content_hash !== null || row.has_answer;
-  const open = !session.shareJobId && session.confirmedStep !== 'share';
+  const open =
+    session.homeworkIntent === 'create' &&
+    !session.transcriptCompletedAt &&
+    !session.shareJobId &&
+    session.confirmedStep !== 'share';
   let action: AssignmentDraftVersion['action'] = null;
   if (available && open && !row.current) {
     if (context === 'same' && (source === 'same' || source === 'unverified')) action = 'restore';
@@ -254,31 +254,6 @@ export async function keepGeneratedVersion(
 }
 
 /**
- * Keeps the working draft before another version takes its place, unless the same content of the same
- * prompt is a version already. The caller holds the assignment and draft locks.
- */
-export async function keepWorkingVersion(
-  client: PoolClient,
-  sessionId: string,
-  draftId: string,
-): Promise<void> {
-  await client.query(
-    `INSERT INTO assignment_draft_versions
-       (id, assignment_session_id, homework_generation_id, prompt_package_id, storage_uri, content_hash, created_at)
-     SELECT COALESCE(run.id, gen_random_uuid()), $1, run.id, d.prompt_package_id, d.storage_uri,
-       d.content_hash, COALESCE(run.finished_at, d.updated_at)
-     FROM drafts d
-     LEFT JOIN LATERAL (SELECT g.id, g.finished_at FROM homework_generations g
-       WHERE ${heldByRunSql}
-       ORDER BY g.started_at LIMIT 1) run ON true
-     WHERE d.id = $2 AND NOT EXISTS (SELECT 1 FROM assignment_draft_versions v
-       WHERE v.assignment_session_id = $1 AND v.prompt_package_id = d.prompt_package_id
-         AND v.content_hash = d.content_hash)`,
-    [sessionId, draftId],
-  );
-}
-
-/**
  * Puts a version in the place of the working draft and keeps the outgoing one, in one transaction.
  * The caller has checked `content` against `promptPackageId`: the prompt of the version, or for
  * `use_as_basis` one of the confirmed context. A repeat finds its content in place and changes nothing.
@@ -310,17 +285,6 @@ export async function restoreDraftVersion(params: {
       userId: params.userId,
     });
     const working = session.draftId ? await getDraftByIdForUpdate(client, session.draftId) : null;
-    if (
-      working?.promptPackageId === promptPackageId &&
-      working.contentHash === content.contentHash
-    ) {
-      return { session, draft: working };
-    }
-    assertExpectedRevision(session, request.expectedRevision);
-    if ((working?.id ?? null) !== (request.expectedDraft?.id ?? null))
-      throw new AssignmentSessionRevisionConflictError(session);
-    if (working && working.workingVersion !== request.expectedDraft?.workingVersion)
-      throw new ArtifactWorkingConflictError(working);
     const unsettled = await findUnsettledHomeworkRun(client, session.id);
     if (unsettled)
       throw new AssignmentSessionRepositoryError(
@@ -330,6 +294,33 @@ export async function restoreDraftVersion(params: {
       );
     const version = await findDraftVersion(client, session, params.versionId);
     if (!version) throw new AssignmentDraftVersionError('assignment_version_not_found');
+    // A lost response can only repeat the immediately preceding restore, never bless stale work.
+    const fits =
+      request.action === 'restore'
+        ? version.view.context === 'same' &&
+          (version.view.source === 'same' || version.view.source === 'unverified')
+        : version.view.context === 'changed' && version.view.source === 'same';
+    if (
+      working?.promptPackageId === promptPackageId &&
+      working.contentHash === content.contentHash &&
+      session.revision === request.expectedRevision + 1 &&
+      session.confirmedStep === 'context' &&
+      session.confirmed.create === null &&
+      fits &&
+      (request.expectedDraft === null
+        ? working.workingVersion === 1
+        : working.id === request.expectedDraft.id &&
+          working.workingVersion === request.expectedDraft.workingVersion + 1) &&
+      (request.action !== 'use_as_basis' ||
+        (await isPromptOfConfirmedContext(client, session, promptPackageId)))
+    ) {
+      return { session, draft: working };
+    }
+    assertExpectedRevision(session, request.expectedRevision);
+    if ((working?.id ?? null) !== (request.expectedDraft?.id ?? null))
+      throw new AssignmentSessionRevisionConflictError(session);
+    if (working && working.workingVersion !== request.expectedDraft?.workingVersion)
+      throw new ArtifactWorkingConflictError(working);
     if (version.view.action !== request.action)
       throw new AssignmentDraftVersionError('assignment_version_action_changed');
     if (
@@ -368,7 +359,7 @@ export async function restoreDraftVersion(params: {
   }
 }
 
-async function isPromptOfConfirmedContext(
+export async function isPromptOfConfirmedContext(
   client: PoolClient,
   session: AssignmentSessionRecord,
   promptPackageId: string,

@@ -247,3 +247,40 @@ export async function getDraftByIdForUpdate(
   );
   return result.rows[0] ? mapRowToDraft(result.rows[0]) : null;
 }
+
+/**
+ * Draft `d` still holds exactly what run `g` delivered, and no version says so yet. Every later save
+ * raises the working version, and every later run changes the prompt package too.
+ */
+export const heldByRunSql = `g.status = 'succeeded' AND g.draft_id = d.id
+  AND g.prompt_package_id = d.prompt_package_id AND d.format = 'assignment_v1'
+  AND d.working_version = CASE WHEN g.delivery = 'attached' AND g.base_draft_id = d.id
+    THEN g.base_draft_version + 1 ELSE 1 END
+  AND NOT EXISTS (SELECT 1 FROM assignment_draft_versions kept WHERE kept.homework_generation_id = g.id)`;
+
+/**
+ * Keeps the working draft before another version takes its place, unless the same content of the same
+ * prompt is a version already. The caller holds the assignment and draft locks.
+ */
+export async function keepWorkingVersion(
+  client: PoolClient,
+  sessionId: string,
+  draftId: string,
+): Promise<void> {
+  await client.query(
+    `INSERT INTO assignment_draft_versions
+       (id, assignment_session_id, homework_generation_id, prompt_package_id, storage_uri, content_hash, created_at)
+     SELECT COALESCE(run.id, gen_random_uuid()), $1, run.id, d.prompt_package_id, d.storage_uri,
+       d.content_hash, COALESCE(run.finished_at, d.updated_at)
+     FROM drafts d
+     LEFT JOIN LATERAL (SELECT g.id, g.finished_at FROM homework_generations g
+       WHERE ${heldByRunSql}
+       ORDER BY g.started_at LIMIT 1) run ON true
+     WHERE d.id = $2 AND d.format = 'assignment_v1' AND d.content_hash IS NOT NULL
+       AND d.storage_uri LIKE '%/content/' || d.content_hash || '.json'
+       AND NOT EXISTS (SELECT 1 FROM assignment_draft_versions v
+       WHERE v.assignment_session_id = $1 AND v.prompt_package_id = d.prompt_package_id
+         AND v.content_hash = d.content_hash)`,
+    [sessionId, draftId],
+  );
+}

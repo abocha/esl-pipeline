@@ -40,7 +40,7 @@ import {
   type AssignmentSessionRecord,
 } from './assignment-session-model.js';
 import type { DraftRecord } from './draft-model.js';
-import { getDraftByIdForUpdate } from './draft-repository.js';
+import { getDraftByIdForUpdate, keepWorkingVersion } from './draft-repository.js';
 import { assignmentGenerationSql, findUnsettledHomeworkRun } from './homework-generations.js';
 import { CORRECTION_RESERVATION_MESSAGE } from './job-action-history-model.js';
 import { insertJobActionHistory } from './job-action-history-repository.js';
@@ -818,6 +818,8 @@ async function confirmLockedSource(
       [current.id, request.recordingId, request.transcriptId],
     );
   }
+  if (current.draftId && (await getDraftByIdForUpdate(client, current.draftId)))
+    await keepWorkingVersion(client, current.id, current.draftId);
   const updated = await updateConfirmedSession(client, current, {
     confirmedStep: 'source',
     confirmed,
@@ -936,6 +938,8 @@ async function confirmLockedContext(
     throw new AssignmentSessionConfirmationError('ASSIGNMENT_STEP_PROFILE_STALE');
   }
   const confirmed = { ...current.confirmed, context, create: null };
+  if (current.draftId && (await getDraftByIdForUpdate(client, current.draftId)))
+    await keepWorkingVersion(client, current.id, current.draftId);
   const updated = await updateConfirmedSession(client, current, {
     confirmedStep: 'context',
     confirmed,

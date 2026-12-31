@@ -217,10 +217,18 @@ function Preview({
                   before sharing. No AI charge.
                 </p>
                 {blocked && !busy && <p role="status">{blocked}</p>}
+                {version.action === 'use_as_basis' && !templateId && !blocked && (
+                  <p role="status">Preparing the current template…</p>
+                )}
                 <button
                   type="button"
                   className="minimal-primary"
-                  disabled={busy || refused || Boolean(blocked)}
+                  disabled={
+                    busy ||
+                    refused ||
+                    Boolean(blocked) ||
+                    (version.action === 'use_as_basis' && !templateId)
+                  }
                   onClick={restore}
                 >
                   {busy

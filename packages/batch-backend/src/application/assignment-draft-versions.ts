@@ -11,6 +11,7 @@ import {
   type DraftVersionCursor,
   type DraftVersionRecord,
   findDraftVersion,
+  isPromptOfConfirmedContext,
   listDraftVersions,
   readRetainedAnswer,
   restoreDraftVersion,
@@ -75,7 +76,14 @@ export async function restoreAssignmentDraftVersion(
     request.action === 'use_as_basis'
       ? (request.promptPackageId ?? session.promptPackageId)
       : version.promptPackageId;
-  if (!promptPackageId) throw new AssignmentDraftVersionError('assignment_version_prompt_required');
+  if (
+    !promptPackageId ||
+    (request.action === 'use_as_basis' &&
+      !(await withPgClient((client) =>
+        isPromptOfConfirmedContext(client, session, promptPackageId),
+      )))
+  )
+    throw new AssignmentDraftVersionError('assignment_version_prompt_required');
   const { assignment, context } = await readContent(version, promptPackageId, storage).catch(
     refuseInvalid('assignment_version_incompatible'),
   );

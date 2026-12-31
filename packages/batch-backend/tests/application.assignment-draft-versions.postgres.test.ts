@@ -20,13 +20,13 @@ import { deliverGeneratedDraft } from '../src/application/deliver-generated-draf
 import { getDraft } from '../src/application/get-draft.js';
 import { stitchPromptEnvelope } from '../src/application/prompt-assembly.js';
 import { updateDraft } from '../src/application/update-draft.js';
-import { keepWorkingVersion } from '../src/domain/assignment-draft-versions.js';
 import {
   confirmAssignmentSessionStepPersistence,
   getAssignmentGenerationRecovery,
   getAssignmentSessionByIdForUser,
   lockGenerationTarget,
 } from '../src/domain/assignment-session-repository.js';
+import { keepWorkingVersion } from '../src/domain/draft-repository.js';
 import { finishHomeworkRun, startHomeworkRun } from '../src/domain/homework-generations.js';
 import { closePgPool, withPgClient } from '../src/infrastructure/db.js';
 import { registerAssignmentDraftVersionRoutes } from '../src/transport/extended-routes/assignment-draft-version-routes.js';
@@ -325,6 +325,14 @@ it('keeps edits that a new generation replaces and brings them back once, unconf
   expect(repeated.session.revision).toBe(restored.session.revision);
   expect(repeated.draft.workingVersion).toBe(restored.draft.workingVersion);
 
+  // A later Create confirmation is not a successful retry of the earlier restore.
+  await a.confirmCreate();
+  expect(await a.post(edited.id, request)).toEqual(refusal('assignment_session_revision_conflict'));
+  const afterConfirm = await a.request();
+  expect((await a.post(edited.id, { ...afterConfirm, action: 'use_as_basis' })).statusCode).toBe(
+    409,
+  );
+
   // A tab that still shows the replaced version cannot save over the restored one.
   await expect(
     updateDraft({
@@ -413,6 +421,18 @@ it('takes an answer that was set aside for changed notes as a basis for the curr
   expect(await a.post(run, await a.request('use_as_basis', old.prompt_package_id))).toEqual(
     refusal('assignment_version_prompt_required'),
   );
+  const stranger = await createAssignment();
+  const foreignPrompt = await stranger.prepare();
+  await sql(
+    "UPDATE prompt_packages SET request_envelope=jsonb_set(request_envelope,'{assignmentContext,studentName}','\"Other learner\"') WHERE id=$1",
+    [foreignPrompt],
+  );
+  // A valid foreign package and an unknown package must be indistinguishable before content validation.
+  const foreign = await a.post(run, await a.request('use_as_basis', foreignPrompt));
+  const missing = await a.post(run, await a.request('use_as_basis', randomUUID()));
+  expect(foreign).toEqual(refusal('assignment_version_prompt_required'));
+  expect(foreign.body).toEqual(missing.body);
+
   const prompt = await a.prepare();
   const request = await a.request('use_as_basis', prompt);
   const { session, draft } = await a.restore(run, request);
@@ -453,6 +473,53 @@ it('takes an answer that was set aside for changed notes as a basis for the curr
   expect(await a.working()).toBeNull();
 });
 
+it('keeps a displaced edited version before context confirmation even if its old tab saves again', async () => {
+  const a = await createAssignment();
+  await a.generate('First answer');
+  await a.edit('My saved edits');
+  const prior = (await a.working())!;
+  await a.confirmNotes('Changed notes');
+  const historical = (await a.list()).find(({ origin }) => origin === 'saved')!;
+  expect(historical.id).toMatch(/^[0-9a-f-]{36}$/);
+  expect(await a.goalOf(historical)).toBe('My saved edits');
+  await updateDraft({
+    id: prior.id,
+    text: lessonText('Old tab saved later'),
+    expectedWorkingVersion: prior.workingVersion!,
+  });
+  expect(await a.goalOf(historical)).toBe('My saved edits');
+  await a.confirmNotes('Another context');
+  const prompt = await a.prepare();
+  const request = await a.request('use_as_basis', prompt);
+  await a.restore(historical.id, request);
+  await a.restore(historical.id, request); // a genuine lost response
+  await a.confirmNotes('Final context');
+  // Restoring and displacing a draft does not overwrite or re-identify the original historical version.
+  const again = (await a.list()).find(({ id }) => id === historical.id)!;
+  expect(again.createdAt).toBe(historical.createdAt);
+  expect(await a.goalOf(again)).toBe('My saved edits');
+});
+
+it('rejects a restore retry during new generation or after the transcript changed', async () => {
+  const a = await createAssignment();
+  const old = await a.generate('First answer');
+  await a.generate('Second answer');
+  const req = await a.request();
+  const restored = await a.restore(old, req);
+  const pending = await a.start();
+  expect(await a.post(old, req)).toEqual(refusal('generation_in_progress'));
+  await a.answer(pending, 'Third answer');
+  const again = await a.request();
+  await a.restore(old, again);
+  await sql(
+    'UPDATE transcripts SET working_version=working_version+1,content_hash=$2 WHERE id=$1',
+    [a.transcript, 'b'.repeat(64)],
+  );
+  expect((await a.post(old, again)).statusCode).toBe(409);
+  expect((await a.session()).confirmed.create).toBeNull();
+  expect((await a.working())?.id).toBe(restored.draft.id);
+});
+
 it('restores an answer that was set aside for an edit and stops reporting it', async () => {
   const a = await createAssignment();
   await a.generate('First answer');
@@ -478,6 +545,7 @@ it('only shows a version of a transcript that was edited since, and restores an 
     action: 'restore',
   });
   await a.restore(unproven, await a.request());
+  await a.edit('Saved before source confirmation');
 
   await sql('UPDATE transcripts SET working_version=2, content_hash=$2 WHERE id=$1', [
     a.transcript,
@@ -490,6 +558,28 @@ it('only shows a version of a transcript that was edited since, and restores an 
   expect(await a.post(proven, await a.request())).toEqual(
     refusal('assignment_version_action_changed'),
   );
+  await confirmAssignmentSessionStepPersistence({
+    id: a.id,
+    userId: a.user,
+    request: {
+      step: 'source',
+      expectedRevision: (await a.session()).revision,
+      lessonId: null,
+      recordingId: a.recording,
+      transcriptId: a.transcript,
+      transcriptWorkingVersion: 2,
+    },
+    lessonMemory: {
+      schemaVersion: 'lesson-memory-test-v1',
+      provider: 'openai',
+      model: 'test-model',
+      requestedAt: new Date(),
+    },
+  });
+  const prior = (await a.list()).find(({ origin }) => origin === 'saved')!;
+  expect(prior.id).toMatch(/^[0-9a-f-]{36}$/);
+  expect(await a.goalOf(prior)).toBe('Saved before source confirmation');
+  expect((await a.session()).draftId).toBeNull();
 });
 
 it('names a version of another recording without its content', async () => {

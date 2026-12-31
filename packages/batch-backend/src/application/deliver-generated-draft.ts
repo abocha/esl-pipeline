@@ -1,12 +1,16 @@
 import { type GeneratedDraftDelivery, serializeAssignmentV1 } from '@esl-pipeline/contracts';
 
-import { keepGeneratedVersion, keepWorkingVersion } from '../domain/assignment-draft-versions.js';
+import { keepGeneratedVersion } from '../domain/assignment-draft-versions.js';
 import {
   attachUnconfirmedDraft,
   type GenerationTarget,
   lockGenerationTarget,
 } from '../domain/assignment-session-repository.js';
-import { advanceDraft, insertOrReuseDraft } from '../domain/draft-repository.js';
+import {
+  advanceDraft,
+  insertOrReuseDraft,
+  keepWorkingVersion,
+} from '../domain/draft-repository.js';
 import { withPgClient } from '../infrastructure/db.js';
 import {
   createTranscriptionStorage,
