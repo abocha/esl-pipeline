@@ -1925,9 +1925,11 @@ CREATE TABLE public.recording_upload_operations (
     canonical_assignment_session_id uuid,
     assignment_session_id uuid,
     source_selection text,
+    source_selection_order integer,
     CONSTRAINT recording_upload_operations_completed_check CHECK ((((state = 'processing'::text) AND (final_recording_id IS NULL) AND (canonical_assignment_session_id IS NULL) AND (outcome_kind IS NULL) AND (completed_at IS NULL)) OR ((state = 'completed'::text) AND (completed_at IS NOT NULL) AND (((outcome_kind = 'source_candidate'::text) AND (final_recording_id IS NOT NULL) AND (canonical_assignment_session_id IS NULL)) OR ((outcome_kind = 'existing_assignment_resumed'::text) AND (final_recording_id IS NULL) AND (canonical_assignment_session_id IS NOT NULL)))))),
     CONSTRAINT recording_upload_operations_outcome_kind_check CHECK (((outcome_kind IS NULL) OR (outcome_kind = ANY (ARRAY['source_candidate'::text, 'existing_assignment_resumed'::text])))),
     CONSTRAINT recording_upload_operations_source_selection_check CHECK (((source_selection IS NULL) OR (source_selection = ANY (ARRAY['pending'::text, 'withdrawn'::text, 'attached'::text, 'superseded'::text])))),
+    CONSTRAINT recording_upload_operations_source_selection_order_check CHECK (((source_selection IS NULL) = (source_selection_order IS NULL))),
     CONSTRAINT recording_upload_operations_state_check CHECK ((state = ANY (ARRAY['processing'::text, 'completed'::text])))
 );
 
@@ -3132,7 +3134,7 @@ CREATE INDEX idx_prompt_packages_transcript_id ON public.prompt_packages USING b
 
 CREATE INDEX idx_recording_upload_operation_attempts_obsolete ON public.recording_upload_operation_attempts USING btree (state, cleanup_next_attempt_at, retired_at) WHERE (state = 'obsolete'::text);
 
-CREATE INDEX idx_recording_upload_operations_assignment_session ON public.recording_upload_operations USING btree (assignment_session_id, created_at DESC) WHERE (assignment_session_id IS NOT NULL);
+CREATE UNIQUE INDEX idx_recording_upload_operations_source_selection_order ON public.recording_upload_operations USING btree (assignment_session_id, source_selection_order) WHERE (assignment_session_id IS NOT NULL);
 
 CREATE INDEX idx_recordings_created_at ON public.recordings USING btree (created_at);
 
@@ -4240,5 +4242,5 @@ VALUES
   ('0100_learner_notices', '1b8edd1a4e1ee1d8b6fffa06355e2d603c3e1eb8f2d8757633290cf5dc4638ab', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0101_detailed_learner_notices', '1d3d185a79a469629a846ce46fd84530fc33ab1d38d9bebc11579344ceaebba1', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0102_homework_notice_display', 'b2567c15b60db57149c0c018357bd18171a17647808c0abe2cbd6da427e97c50', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
-  ('0103_recording_upload_assignment', '15b3b29fd5b6d2b0431df95dd678b2df85a41463991835cf22a00a8e795f5bc7', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
+  ('0103_recording_upload_assignment', 'b5b05274256dd3782f609c1f5459e9c144eae39e4b6f47ca26d1c744b0525a86', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
 ON CONFLICT (id) DO NOTHING;

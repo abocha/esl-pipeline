@@ -147,6 +147,7 @@ vi.mock('../../utils/api', () => ({
   restoreProfileRevision: vi.fn(),
   shareAssignmentSession: vi.fn(),
   retryRecordingTranscription: vi.fn(),
+  reserveRecordingUpload: vi.fn(),
   setRecordingUploadSelection: vi.fn(),
   rerunJob: vi.fn(),
   renderHtmlPreview: vi
@@ -1407,6 +1408,7 @@ export function setupMinimalAssignmentTest() {
 
   vi.mocked(api.uploadRecording).mockResolvedValue(makeRecording());
   vi.mocked(api.getRecordingUploadOperation).mockResolvedValue(null);
+  vi.mocked(api.reserveRecordingUpload).mockResolvedValue(undefined);
   vi.mocked(api.setRecordingUploadSelection).mockResolvedValue(undefined);
   vi.mocked(api.getRecording).mockResolvedValue(
     makeRecording({

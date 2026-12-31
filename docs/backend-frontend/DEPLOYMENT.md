@@ -703,6 +703,24 @@ nothing was uploaded. If a manifest with the same `assignmentHash`, or the store
 proves the original URL, adopting it is a separately reviewed operator change. Without proof the
 Share stays closed until the owner decides.
 
+#### 0103 Recording selection
+
+`0103_recording_upload_assignment` is incompatible although it only adds nullable columns. An old API
+or worker replaces or confirms a source without settling the uploads selected before it, so a later
+upgrade would attach one of those stale uploads over the newer source. The standard script therefore
+stops old writers before the migration and refuses a previous image after it. Existing operations
+stay unassigned and need no backfill.
+
+Recovery is forward only, with an image that contains this migration. Restoring a database from
+before it removes the selections along with the columns, so applying it again cannot revive them. If
+old code did write to this schema, supersede every pending selection while writers are stopped,
+before starting the new image. Tutors then choose those files again:
+
+```sql
+UPDATE recording_upload_operations SET source_selection = 'superseded', updated_at = now()
+WHERE source_selection IN ('pending', 'withdrawn');
+```
+
 #### Schema deployment plan and recovery
 
 The pre-mutation output lists pending migrations, incompatible/unclassified boundaries, required

@@ -35,7 +35,12 @@ Follow [upload admission](../../packages/batch-backend/src/transport/extended-ro
 
 - An upload operation keeps the assignment session its recording was selected for. The newest
   selection that was not withdrawn wins, whatever order uploads and transcriptions finish in; a
-  manual transcript, a canceled source or a confirmed source supersedes them all. The transaction
+  manual transcript, a canceled source or a confirmed source supersedes them all. A proxy can hold a
+  large body back until later requests have finished, so the browser first reserves the choice with
+  `PUT /recording-upload-operations/:id`, which numbers it under the assignment lock. A replay or the
+  multipart request keeps that number; an upload without a reservation is numbered when it arrives.
+  Choosing audio the assignment already owns makes that source current again under the same rules.
+  Known limit: an upload that finishes in the instant it is canceled can still attach. The transaction
   that saves the transcript also attaches it, so no open page is needed. A refused attachment stays `pending` and
   never discards the transcript. Until then the session exposes `pendingSourceUploadId`, and its
   `recording_id` and `transcript_id` still change only together.

@@ -20,6 +20,7 @@ import {
   RecordingUploadOperationConflictError,
   recordUploadAttemptCandidate,
   releaseRecordingUploadAttempt,
+  reserveRecordingUploadOperation,
   setRecordingUploadSelected,
 } from '../src/domain/recording-upload-operation-repository.js';
 import { insertTranscript } from '../src/domain/transcript-repository.js';
@@ -116,6 +117,158 @@ describe('uploads selected for an assignment', () => {
     expect(await storedSource(session.id)).toEqual(expected);
   });
 
+  it('keeps the later choice when its file reaches the server before the earlier one', async () => {
+    const tenant = await seedTenant();
+    const session = await startAssignment(tenant);
+    const earlier = uploadContext(tenant, session.id);
+    const later = uploadContext(tenant, session.id);
+    await reserveRecordingUploadOperation(earlier);
+    await reserveRecordingUploadOperation(later);
+    // Repeating the request, as a retry does, never moves the earlier choice past the later one.
+    await reserveRecordingUploadOperation(earlier);
+    expect(await pendingUpload(tenant, session.id)).toBe(later.operationUuid);
+
+    const laterReceived = await receive(tenant, await beginUpload(later), 'b');
+    const laterTranscript = await transcribe(laterReceived.runId, laterReceived.recordingId);
+    const attached = await assignmentState(session.id);
+    expect(attached).toMatchObject({
+      recording_id: laterReceived.recordingId,
+      transcript_id: laterTranscript,
+      selections: ['superseded', 'attached'],
+    });
+
+    const earlierReceived = await receive(tenant, await beginUpload(earlier), 'a');
+    await transcribe(earlierReceived.runId, earlierReceived.recordingId);
+    expect(await assignmentState(session.id)).toEqual(attached);
+  });
+
+  it.each(['pasted', 'confirmed'])(
+    'keeps a %s source when a file chosen before it arrives afterwards',
+    async (kind) => {
+      const tenant = await seedTenant();
+      const session = await startAssignment(tenant);
+      const earlier = uploadContext(tenant, session.id);
+      if (kind === 'pasted') await reserveRecordingUploadOperation(earlier);
+      const manual = await pasteTranscript(tenant, session);
+      if (kind === 'confirmed') {
+        await reserveRecordingUploadOperation(earlier);
+        await confirmSource(tenant, session.id, manual);
+      }
+      const kept = await assignmentState(session.id);
+      expect(kept).toMatchObject({
+        recording_id: manual.recordingId,
+        selections: ['superseded'],
+      });
+
+      const received = await receive(tenant, await beginUpload(earlier), 'a');
+      await transcribe(received.runId, received.recordingId);
+      expect(await assignmentState(session.id)).toEqual(kept);
+    },
+  );
+
+  describe('choosing the confirmed audio again after a replacement was attached', () => {
+    async function confirmThenReplace() {
+      const tenant = await seedTenant();
+      const session = await startAssignment(tenant);
+      const first = await receive(tenant, await selectUpload(tenant, session.id), 'a', null);
+      const confirmed = {
+        recordingId: first.recordingId,
+        transcriptId: await transcribe(first.runId, first.recordingId),
+      };
+      await confirmSource(tenant, session.id, confirmed);
+      const second = await receive(tenant, await selectUpload(tenant, session.id), 'b');
+      await transcribe(second.runId, second.recordingId);
+      const replaced = await assignmentState(session.id);
+      expect(replaced).toMatchObject({
+        recording_id: second.recordingId,
+        selections: ['superseded', 'attached'],
+        bindings: [
+          { role: 'confirmed', recording_id: confirmed.recordingId },
+          { role: 'working', recording_id: second.recordingId },
+        ],
+      });
+      return { tenant, session, confirmed, replaced };
+    }
+    const arrive = async (sessionId: string, context: ReturnType<typeof uploadContext>) => {
+      const again = await beginUpload(context);
+      expect(
+        await completeRecordingUploadOperationWithCanonicalAssignment({
+          operationId: again.id,
+          attemptToken: again.attemptToken,
+          assignmentSessionId: sessionId,
+          ...audioFingerprint('a'),
+        }),
+      ).toBe(true);
+    };
+
+    it('makes it the current source again', async () => {
+      const { tenant, session, confirmed, replaced } = await confirmThenReplace();
+      const again = uploadContext(tenant, session.id);
+      await reserveRecordingUploadOperation(again);
+      await arrive(session.id, again);
+      expect(await assignmentState(session.id)).toEqual({
+        recording_id: confirmed.recordingId,
+        transcript_id: confirmed.transcriptId,
+        revision: Number(replaced.revision) + 1,
+        confirmed_step: 'source',
+        selections: ['superseded', 'superseded', 'attached'],
+        bindings: [{ role: 'confirmed', recording_id: confirmed.recordingId }],
+      });
+      expect(await pendingUpload(tenant, session.id)).toBeNull();
+    });
+
+    it('leaves a transcript pasted after that choice alone', async () => {
+      const { tenant, session } = await confirmThenReplace();
+      const again = uploadContext(tenant, session.id);
+      await reserveRecordingUploadOperation(again);
+      const current = await getAssignmentSessionByIdForUser(session.id, tenant.userId);
+      const manual = await pasteTranscript(tenant, current!);
+      const kept = await assignmentState(session.id);
+      expect(kept.recording_id).toBe(manual.recordingId);
+
+      await arrive(session.id, again);
+      expect(await assignmentState(session.id)).toEqual(kept);
+    });
+
+    it('does not change an assignment whose sharing has started', async () => {
+      const { tenant, session, replaced } = await confirmThenReplace();
+      const again = uploadContext(tenant, session.id);
+      await reserveRecordingUploadOperation(again);
+      await sql(
+        `WITH job AS (
+           INSERT INTO jobs (
+             id, state, student_id, user_id, assignment_artifact, assignment_renderer_version,
+             prompt_package_id, draft_id
+           ) VALUES (
+             gen_random_uuid(), 'succeeded', $2, $3, $4::jsonb, 2, gen_random_uuid(),
+             gen_random_uuid()
+           ) RETURNING id
+         )
+         UPDATE assignment_sessions SET confirmed_step = 'share', share_job_id = (SELECT id FROM job)
+         WHERE id = $1`,
+        [
+          session.id,
+          tenant.studentId,
+          tenant.userId,
+          JSON.stringify({
+            format: 'assignment_v1',
+            schemaVersion: 1,
+            serializationVersion: 1,
+            workingVersion: 1,
+            contentHash: 'a'.repeat(64),
+            storageUri: `local://drafts/content/${'a'.repeat(64)}.json`,
+          }),
+        ],
+      );
+      await arrive(session.id, again);
+      expect(await assignmentState(session.id)).toMatchObject({
+        recording_id: replaced.recording_id,
+        revision: replaced.revision,
+        bindings: replaced.bindings,
+      });
+    });
+  });
+
   it('lets a later upload replace an earlier one that finished while it was still sending', async () => {
     const tenant = await seedTenant();
     const session = await startAssignment(tenant);
@@ -161,6 +314,7 @@ describe('uploads selected for an assignment', () => {
         operationId: again.id,
         attemptToken: again.attemptToken,
         assignmentSessionId: session.id,
+        ...audioFingerprint('a'),
       }),
     ).toBe(true);
 
@@ -176,24 +330,7 @@ describe('uploads selected for an assignment', () => {
     const replacement = await selectUpload(tenant, session.id);
     const received = await receive(tenant, replacement, 'a');
 
-    const current = await getAssignmentSessionByIdForUser(session.id, tenant.userId);
-    await confirmAssignmentSessionStepPersistence({
-      id: session.id,
-      userId: tenant.userId,
-      request: {
-        step: 'source',
-        expectedRevision: current!.revision,
-        lessonId: null,
-        ...manual,
-        transcriptWorkingVersion: 1,
-      },
-      lessonMemory: {
-        schemaVersion: 'v1',
-        provider: 'openai',
-        model: 'synthetic',
-        requestedAt: new Date(),
-      },
-    });
+    await confirmSource(tenant, session.id, manual);
 
     await transcribe(received.runId, received.recordingId);
     expect((await storedSource(session.id)).recording_id).toBe(manual.recordingId);
@@ -310,6 +447,21 @@ async function storedSource(sessionId: string) {
   return row!;
 }
 
+/** Everything a source change may touch, with uploads in the order they were chosen. */
+async function assignmentState(sessionId: string) {
+  const [row] = await sql(
+    `SELECT recording_id, transcript_id, revision::int, confirmed_step,
+            (SELECT jsonb_agg(source_selection ORDER BY source_selection_order)
+             FROM recording_upload_operations WHERE assignment_session_id = $1) AS selections,
+            (SELECT jsonb_agg(jsonb_build_object('role', binding_role, 'recording_id', recording_id)
+                              ORDER BY binding_role)
+             FROM assignment_source_bindings WHERE assignment_session_id = $1) AS bindings
+     FROM assignment_sessions WHERE id = $1`,
+    [sessionId],
+  );
+  return row!;
+}
+
 async function pendingUpload(tenant: Tenant, sessionId: string) {
   return (await getAssignmentSessionByIdForUser(sessionId, tenant.userId))!.pendingSourceUploadId;
 }
@@ -320,6 +472,31 @@ function startAssignment(tenant: Tenant) {
     requestId: randomUUID(),
     studentId: tenant.studentId,
     lessonId: null,
+  });
+}
+
+async function confirmSource(
+  tenant: Tenant,
+  sessionId: string,
+  source: { recordingId: string; transcriptId: string },
+) {
+  const current = await getAssignmentSessionByIdForUser(sessionId, tenant.userId);
+  await confirmAssignmentSessionStepPersistence({
+    id: sessionId,
+    userId: tenant.userId,
+    request: {
+      step: 'source',
+      expectedRevision: current!.revision,
+      lessonId: null,
+      ...source,
+      transcriptWorkingVersion: 1,
+    },
+    lessonMemory: {
+      schemaVersion: 'v1',
+      provider: 'openai',
+      model: 'synthetic',
+      requestedAt: new Date(),
+    },
   });
 }
 
@@ -351,8 +528,8 @@ async function pasteTranscript(
   return source;
 }
 
-async function selectUpload(tenant: Tenant, assignmentSessionId: string) {
-  const context = {
+function uploadContext(tenant: Tenant, assignmentSessionId: string) {
+  return {
     workspaceId: tenant.workspaceId,
     operationUuid: randomUUID(),
     studentId: tenant.studentId,
@@ -361,6 +538,13 @@ async function selectUpload(tenant: Tenant, assignmentSessionId: string) {
     requestProfile: 'ordinary_mixed_v1',
     assignmentSessionId,
   };
+}
+
+function selectUpload(tenant: Tenant, assignmentSessionId: string) {
+  return beginUpload(uploadContext(tenant, assignmentSessionId));
+}
+
+async function beginUpload(context: ReturnType<typeof uploadContext>) {
   const started = await beginRecordingUploadOperation(context);
   if (started.kind !== 'claimed') throw new Error('Expected a claimed upload.');
   const { id, recordingId, attemptToken, operationUuid } = started.operation;
@@ -372,6 +556,8 @@ async function receive(
   tenant: Tenant,
   upload: Awaited<ReturnType<typeof selectUpload>>,
   audio: string,
+  /** A mixed recording can only be confirmed with speaker roles, which these tests do not need. */
+  audioTopology: 'mixed_recording' | null = 'mixed_recording',
 ) {
   const candidateUri = `local://recordings/${upload.recordingId}.mp3`;
   await recordUploadAttemptCandidate({
@@ -380,7 +566,11 @@ async function receive(
     candidateUri,
   });
   const { recording, run } = await insertRecordingWithQueuedTranscriptionRun({
-    recording: { ...recordingParams(tenant, upload.recordingId, audio), storageUri: candidateUri },
+    recording: {
+      ...recordingParams(tenant, upload.recordingId, audio),
+      audioTopology,
+      storageUri: candidateUri,
+    },
     provider: 'elevenlabs',
     requestProfile: 'ordinary_mixed_v1',
     uploadOperation: { id: upload.id, attemptToken: upload.attemptToken, candidateUri },
@@ -396,6 +586,13 @@ async function transcribe(runId: string, recordingId: string): Promise<string> {
     transcript: transcriptParams(recordingId),
   });
   return completed!.transcriptId;
+}
+
+function audioFingerprint(audio: string) {
+  return {
+    sourceFingerprintScheme: 'prepared-media-sha256-v1',
+    sourceFingerprint: audio.repeat(64),
+  };
 }
 
 function recordingParams(tenant: Tenant, id: string, audio: string) {

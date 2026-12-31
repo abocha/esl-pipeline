@@ -16,6 +16,11 @@ import {
   testWaitFor as waitFor,
 } from './MinimalAssignment.test-harness';
 import { useMinimalAssignmentSourceController } from './MinimalAssignment.source';
+import {
+  findAssignmentUpload,
+  forgetRecordingUploads,
+  startRecordingUpload,
+} from './recording-uploads';
 
 describe('MinimalAssignment upload operation ownership', () => {
   afterEach(() => {
@@ -371,6 +376,44 @@ describe('MinimalAssignment upload operation ownership', () => {
       );
       expect(screen.queryByText(/did not finish uploading/i)).toBeNull();
     });
+  });
+
+  it('sends a file only after its choice is recorded, and withdraws a canceled one after that', async () => {
+    setupMinimalAssignmentTest();
+    let recorded: (() => void) | undefined;
+    vi.mocked(api.reserveRecordingUpload).mockImplementationOnce(
+      () => new Promise((resolve) => (recorded = resolve)),
+    );
+    vi.mocked(api.uploadRecording).mockRejectedValue(new Error('Network Error'));
+    const choose = (operationId: string) =>
+      startRecordingUpload({
+        operationId,
+        assignmentSessionId: 'session-order',
+        studentId: 'student-alex',
+        sttProvider: null,
+        audioTopology: 'mixed_recording',
+        file: new File(['a'], 'lesson.mp3'),
+      });
+    const first = choose('operation-first');
+    first.cancel();
+    const second = choose('operation-second');
+    await act(async () => undefined);
+    expect(api.reserveRecordingUpload).toHaveBeenCalledTimes(1);
+    expect(api.uploadRecording).not.toHaveBeenCalled();
+    expect(api.setRecordingUploadSelection).not.toHaveBeenCalled();
+
+    recorded?.();
+    expect(await first.outcome).toMatchObject({ kind: 'canceled' });
+    expect(await second.outcome).toMatchObject({ kind: 'failed' });
+    expect(vi.mocked(api.reserveRecordingUpload).mock.calls.map(([id]) => id)).toEqual([
+      'operation-first',
+      'operation-second',
+    ]);
+    expect(api.setRecordingUploadSelection).toHaveBeenCalledWith('operation-first', false);
+
+    expect(findAssignmentUpload('session-order')).toBe(second);
+    forgetRecordingUploads();
+    expect(findAssignmentUpload('session-order')).toBeNull();
   });
 
   it('does not show an upload in the assignment opened after it', async () => {

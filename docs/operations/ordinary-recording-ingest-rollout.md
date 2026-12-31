@@ -164,7 +164,8 @@ STT retry.
 
 The browser-owned operation UUID is scoped by workspace. The browser reuses it to retry the same
 file; a reopened assignment finds it through the operation's `assignment_session_id`. A dropped
-connection releases the attempt lease at once, so an interrupted upload reads as `reclaimable`.
+connection releases the attempt lease at once, so an interrupted upload reads as `reclaimable`. So
+does a reserved upload whose body has not reached the backend, including one nginx is still buffering.
 Physical candidates are attempt-specific and never shared.
 
 ```sql

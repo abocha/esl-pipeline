@@ -1,3 +1,5 @@
+import { DEFAULT_RECORDING_UPLOAD_MAX_BYTES } from '@esl-pipeline/contracts';
+
 import type {
   AudioInputTopology,
   RecordingSourceAcquisitionResult,
@@ -7,6 +9,7 @@ import {
   getRecordingUploadOperation,
   RecordingUploadPreDispatchError,
   RecordingUploadRejectedError,
+  reserveRecordingUpload,
   setRecordingUploadSelection,
   uploadRecording,
 } from '../../utils/api';
@@ -34,6 +37,8 @@ export interface RecordingUpload {
   outcome: Promise<RecordingUploadOutcome>;
   subscribe: (onProgress: (progress: number) => void) => () => void;
   cancel: () => void;
+  /** Settles, never rejects, once the server has numbered this choice or refused to. */
+  reserved: Promise<void>;
   /** Set by cancel; a retry must select the upload again only after this has landed. */
   withdrawal: Promise<void> | null;
 }
@@ -61,18 +66,31 @@ export function hasUploadedForAssignment(assignmentSessionId: string): boolean {
   return assignmentsWithUploads.has(assignmentSessionId);
 }
 
+/** After logout this tab keeps no files of the previous account. A file still being sent arrives. */
+export function forgetRecordingUploads(): void {
+  uploads.clear();
+  assignmentsWithUploads.clear();
+  updateUnloadWarning();
+}
+
 export function startRecordingUpload(
   request: RecordingUploadRequest,
   previous?: RecordingUpload,
 ): RecordingUpload {
   const controller = new AbortController();
+  // Choices made in this tab are numbered in the order they were made.
+  const earlier = request.assignmentSessionId
+    ? findAssignmentUpload(request.assignmentSessionId)?.reserved
+    : undefined;
+  const reservation = Promise.resolve(earlier).then(() => reserve(request));
   const listeners = new Set<(progress: number) => void>();
   const upload: RecordingUpload = {
     request,
     progress: 0,
     settled: null,
     withdrawal: null,
-    outcome: send(request, previous, controller.signal, (progress) => {
+    reserved: reservation.catch(() => undefined),
+    outcome: send(request, previous, reservation, controller.signal, (progress) => {
       upload.progress = progress;
       for (const listener of listeners) listener(progress);
     }).then((outcome) => {
@@ -93,9 +111,9 @@ export function startRecordingUpload(
       if (upload.settled) return;
       controller.abort();
       if (request.assignmentSessionId) {
-        upload.withdrawal = setRecordingUploadSelection(request.operationId, false).catch(
-          () => undefined,
-        );
+        upload.withdrawal = upload.reserved
+          .then(() => setRecordingUploadSelection(request.operationId, false))
+          .catch(() => undefined);
       }
     },
   };
@@ -111,13 +129,34 @@ export function startRecordingUpload(
   return upload;
 }
 
+/** The server may receive a large file after a smaller one that was chosen later. */
+async function reserve(request: RecordingUploadRequest): Promise<void> {
+  if (!request.assignmentSessionId || request.file.size > DEFAULT_RECORDING_UPLOAD_MAX_BYTES)
+    return;
+  await reserveRecordingUpload(request.operationId, {
+    assignmentSessionId: request.assignmentSessionId,
+    ...uploadSettings(request),
+  });
+}
+
+function uploadSettings(request: RecordingUploadRequest) {
+  return {
+    studentId: request.studentId,
+    sttProvider: request.sttProvider ?? undefined,
+    audioTopology:
+      request.audioTopology === 'trusted_split_channels' ? request.audioTopology : undefined,
+  };
+}
+
 async function send(
   request: RecordingUploadRequest,
   previous: RecordingUpload | undefined,
+  reservation: Promise<void>,
   signal: AbortSignal,
   onProgress: (progress: number) => void,
 ): Promise<RecordingUploadOutcome> {
   try {
+    await reservation;
     if (previous) {
       if (previous.withdrawal) {
         await previous.withdrawal;
@@ -131,11 +170,8 @@ async function send(
       }
     }
     const source = await uploadRecording(request.file, {
-      studentId: request.studentId,
+      ...uploadSettings(request),
       assignmentSessionId: request.assignmentSessionId ?? undefined,
-      sttProvider: request.sttProvider ?? undefined,
-      audioTopology:
-        request.audioTopology === 'trusted_split_channels' ? request.audioTopology : undefined,
       uploadOperationId: request.operationId,
       signal,
       onProgress,

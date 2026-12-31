@@ -234,7 +234,7 @@ const RETURNING_COLUMNS = `
   (SELECT upload.operation_uuid FROM recording_upload_operations upload
    WHERE upload.assignment_session_id = assignment_sessions.id
      AND upload.source_selection = 'pending'
-   ORDER BY upload.created_at DESC, upload.id DESC LIMIT 1) AS pending_source_upload_id,
+   ORDER BY upload.source_selection_order DESC LIMIT 1) AS pending_source_upload_id,
   created_at, updated_at
 `;
 
@@ -1518,6 +1518,8 @@ async function attachSource(
   params: Omit<AttachAssignmentSourceParams, 'expectedRevision'> & {
     /** Null for the server's own attach: it follows the order of source choices, not a page. */
     expectedRevision: number | null;
+    /** The upload that chose a source this assignment already owns, so it made no recording. */
+    uploadOperationId?: string;
   },
 ): Promise<AttachAssignmentSourceResult> {
   const locked = await client.query<AssignmentSessionRow>(
@@ -1563,9 +1565,10 @@ async function attachSource(
   }
   const uploadResult = await client.query<{ id: string; source_selection: string }>(
     `SELECT id, source_selection FROM recording_upload_operations
-     WHERE assignment_session_id = $1 AND final_recording_id = $2
+     WHERE assignment_session_id = $1
+       AND CASE WHEN $3::uuid IS NULL THEN final_recording_id = $2 ELSE id = $3::uuid END
      FOR UPDATE`,
-    [current.id, params.recordingId],
+    [current.id, params.recordingId, params.uploadOperationId ?? null],
   );
   const upload = uploadResult.rows[0];
   // A page left open on an older upload must not undo the source chosen after it.
@@ -1690,12 +1693,12 @@ async function attachSource(
     : null;
   const sameAsConfirmed = confirmedIdentity?.rows[0]?.matches === true;
 
+  await client.query(
+    `DELETE FROM assignment_source_bindings
+     WHERE assignment_session_id = $1 AND binding_role = 'working'`,
+    [current.id],
+  );
   if (!sameAsConfirmed) {
-    await client.query(
-      `DELETE FROM assignment_source_bindings
-       WHERE assignment_session_id = $1 AND binding_role = 'working'`,
-      [current.id],
-    );
     await client.query(
       `INSERT INTO assignment_source_bindings (
          id, workspace_id, user_id, student_id, assignment_session_id,
@@ -1744,8 +1747,8 @@ export async function settleSourceUploads(
          updated_at = now()
      WHERE upload.assignment_session_id = $1
        AND upload.source_selection <> 'superseded'
-       AND ($2::uuid IS NULL OR (upload.created_at, upload.id) <= (
-         SELECT chosen.created_at, chosen.id
+       AND ($2::uuid IS NULL OR upload.source_selection_order <= (
+         SELECT chosen.source_selection_order
          FROM recording_upload_operations chosen WHERE chosen.id = $2::uuid
        ))`,
     [assignmentSessionId, attachedUploadId ?? null],
@@ -1782,14 +1785,15 @@ export async function lockUploadAssignment(
  */
 export async function attachPendingSourceUpload(
   client: PoolClient,
-  source: { recordingId: string; transcriptId: string },
+  source: { recordingId: string; transcriptId: string; uploadOperationId?: string },
 ): Promise<void> {
   const pending = await client.query<{ session_id: string; user_id: string }>(
     `SELECT session.id AS session_id, session.user_id
      FROM recording_upload_operations upload
      JOIN assignment_sessions session ON session.id = upload.assignment_session_id
-     WHERE upload.final_recording_id = $1 AND upload.source_selection = 'pending'`,
-    [source.recordingId],
+     WHERE CASE WHEN $2::uuid IS NULL THEN upload.final_recording_id = $1 ELSE upload.id = $2::uuid END
+       AND upload.source_selection = 'pending'`,
+    [source.recordingId, source.uploadOperationId ?? null],
   );
   const target = pending.rows[0];
   if (!target) return;

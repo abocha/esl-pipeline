@@ -40,7 +40,9 @@ import {
 const FALLBACK_STT_PROVIDERS: SttProvider[] = ['deepgram', 'elevenlabs', 'google'];
 const REMOTE_UPLOAD_POLL_MS = 5000;
 const REMOTE_UPLOAD_NOTICE = 'This recording is still being received. It will appear here.';
-const INTERRUPTED_UPLOAD_MESSAGE = 'This recording did not finish uploading. Select it again.';
+/** The server cannot tell a lost upload from one that a proxy has not passed on yet. */
+const INTERRUPTED_UPLOAD_MESSAGE =
+  'This recording did not finish uploading. Unless another tab is still sending it, select it again.';
 
 /** An upload the server still holds for a reopened assignment. */
 export type ResumedUpload =

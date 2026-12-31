@@ -2085,6 +2085,30 @@ export async function getRecordingUploadOperation(
   }
 }
 
+/** Take this upload's place among the assignment's source choices before sending its file. */
+export async function reserveRecordingUpload(
+  uploadOperationId: string,
+  selection: {
+    assignmentSessionId: string;
+    studentId: string;
+    sttProvider?: SttProvider;
+    audioTopology?: Extract<AudioInputTopology, 'trusted_split_channels'>;
+  },
+): Promise<void> {
+  try {
+    await apiClient.put(
+      buildApiProxyPath(`/recording-upload-operations/${uploadOperationId}`),
+      selection,
+    );
+  } catch (error: unknown) {
+    const axiosError = toAxiosError(error);
+    if (axiosError && isAuthError(axiosError)) {
+      throw new Error('Authentication required. Please login to upload recordings.');
+    }
+    throw new Error(axiosError ? handleApiError(axiosError) : formatUnknownError(error));
+  }
+}
+
 /** Withdraw a canceled upload from its assignment, or select it again for a retry. */
 export async function setRecordingUploadSelection(
   uploadOperationId: string,
