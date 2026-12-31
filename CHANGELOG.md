@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.25.0] - 2026-12-31
+
+### Changed
+
+- Automated release from PR #649: feat(portal): complete learner notifications and rich opt-in content (ESL-183/184) (https://github.com/abocha/esl-pipeline/pull/649)
+
 ## [25.24.7] - 2026-12-31
 
 ### Changed
