@@ -39,6 +39,7 @@ import { createDefaultSettings, getSettingsByUserId } from '../../domain/setting
 import { logger } from '../../infrastructure/logger.js';
 import { getAuthenticatedUser } from '../auth-middleware.js';
 import { errorResponse, resolveRoutePath } from '../route-helpers.js';
+import { registerAssignmentDraftVersionRoutes } from './assignment-draft-version-routes.js';
 import type { ExtendedRoutesContext } from './context.js';
 import { registerHomeworkRoutes, runHomeworkGeneration } from './homework-routes.js';
 
@@ -62,6 +63,7 @@ function resolveHeadingThemeFromPreset(
 export function registerConfigRoutes(app: FastifyInstance, context: ExtendedRoutesContext): void {
   const { authenticate, config } = context;
   registerHomeworkRoutes(app, context);
+  registerAssignmentDraftVersionRoutes(app, context);
 
   app.get(
     '/config/job-options',

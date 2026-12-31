@@ -34,6 +34,8 @@ interface PromptPackageRow {
   notes: string | null;
   storage_uri: string;
   request_envelope: Record<string, unknown> | null;
+  transcript_working_version: number | null;
+  transcript_content_hash: string | null;
   created_at: Date;
   updated_at: Date;
 }
@@ -67,6 +69,8 @@ export interface InsertPromptPackageParams {
   notes?: string | null;
   storageUri: string;
   requestEnvelope?: unknown | null;
+  transcriptWorkingVersion?: number | null;
+  transcriptContentHash?: string | null;
 }
 
 export async function insertPromptPackage(
@@ -108,12 +112,15 @@ export async function insertPromptPackage(
         request_envelope,
         created_at,
         updated_at,
-        assignment_session_id
+        assignment_session_id,
+        transcript_working_version,
+        transcript_content_hash
       )
       VALUES (
         $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
         $11, $12, $13, $14, $15, $16, $17, $18, $19, $20,
-        $21, $22, $23, $24, $25, $26, $27, $28, $29, $30
+        $21, $22, $23, $24, $25, $26, $27, $28, $29, $30,
+        $31, $32
       )
       RETURNING
         id,
@@ -144,6 +151,8 @@ export async function insertPromptPackage(
         notes,
         storage_uri,
         request_envelope,
+        transcript_working_version,
+        transcript_content_hash,
         created_at,
         updated_at
       `,
@@ -178,6 +187,8 @@ export async function insertPromptPackage(
         now,
         now,
         params.assignmentSessionId ?? null,
+        params.transcriptWorkingVersion ?? null,
+        params.transcriptContentHash ?? null,
       ],
     );
     return result.rows[0];
@@ -201,7 +212,8 @@ export async function getPromptPackageById(id: string): Promise<PromptPackageRec
              resolved_template_id, resolved_template_hash,
              resolved_template_revision_id, resolved_template_updated_at,
              resolved_template_version_label, resolved_template_status,
-             notes, storage_uri, request_envelope, created_at, updated_at
+             notes, storage_uri, request_envelope,
+             transcript_working_version, transcript_content_hash, created_at, updated_at
       FROM prompt_packages
       WHERE id = $1
       `,
@@ -275,6 +287,8 @@ function mapRowToPromptPackage(row: PromptPackageRow): PromptPackageRecord {
     notes: row.notes ?? null,
     storageUri: row.storage_uri,
     requestEnvelope: row.request_envelope ?? null,
+    transcriptWorkingVersion: row.transcript_working_version ?? null,
+    transcriptContentHash: row.transcript_content_hash ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

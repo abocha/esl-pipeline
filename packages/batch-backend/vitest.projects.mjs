@@ -26,6 +26,7 @@ const postgresFiles = [
   'domain.job-repository.test.ts',
   'domain.generation-budget-repository.test.ts',
   'domain.homework-generations.test.ts',
+  'application.assignment-draft-versions.postgres.test.ts',
   'domain.revision-repository.test.ts',
   'domain.lesson-memory-repository.test.ts',
   'domain.homework-memory-repository.test.ts',

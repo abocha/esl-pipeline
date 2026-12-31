@@ -53,7 +53,6 @@ export async function insertOrReuseDraft(
   client: PoolClient,
   params: InsertDraftParams,
 ): Promise<DraftRecord> {
-  const now = new Date();
   // Two tabs, or a tab and its reload, can save the same answer. They must share one draft, or
   // edits in the tab that attached second would go to a draft nobody opens again.
   await client.query('SELECT 1 FROM prompt_packages WHERE id = $1 FOR NO KEY UPDATE', [
@@ -73,6 +72,15 @@ export async function insertOrReuseDraft(
     ],
   );
   if (existing.rows[0]) return mapRowToDraft(existing.rows[0]);
+  return insertNewDraft(client, params);
+}
+
+/** Runs inside the caller's transaction. */
+export async function insertNewDraft(
+  client: PoolClient,
+  params: InsertDraftParams,
+): Promise<DraftRecord> {
+  const now = new Date();
   const result = await client.query(
     `
     INSERT INTO drafts (

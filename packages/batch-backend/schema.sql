@@ -1265,6 +1265,17 @@ CREATE TABLE public.alpha_invites (
     CONSTRAINT alpha_invites_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'accepted'::text, 'revoked'::text, 'expired'::text])))
 );
 
+CREATE TABLE public.assignment_draft_versions (
+    id uuid NOT NULL,
+    assignment_session_id uuid NOT NULL,
+    homework_generation_id uuid,
+    prompt_package_id uuid NOT NULL,
+    storage_uri text NOT NULL,
+    content_hash text NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    CONSTRAINT assignment_draft_versions_content_check CHECK ((storage_uri ~~ (('%/content/'::text || content_hash) || '.json'::text)))
+);
+
 CREATE TABLE public.assignment_source_binding_audit (
     id uuid NOT NULL,
     workspace_id uuid NOT NULL,
@@ -1896,7 +1907,9 @@ CREATE TABLE public.prompt_packages (
     retrieval_policy_version text,
     lesson_id uuid,
     request_envelope jsonb,
-    assignment_session_id uuid
+    assignment_session_id uuid,
+    transcript_working_version integer,
+    transcript_content_hash text
 );
 
 CREATE TABLE public.recording_upload_operation_attempts (
@@ -2680,6 +2693,12 @@ ALTER TABLE ONLY public.alpha_invites
 ALTER TABLE ONLY public.alpha_invites
     ADD CONSTRAINT alpha_invites_token_hash_key UNIQUE (token_hash);
 
+ALTER TABLE ONLY public.assignment_draft_versions
+    ADD CONSTRAINT assignment_draft_versions_homework_generation_id_key UNIQUE (homework_generation_id);
+
+ALTER TABLE ONLY public.assignment_draft_versions
+    ADD CONSTRAINT assignment_draft_versions_pkey PRIMARY KEY (id);
+
 ALTER TABLE ONLY public.assignment_sessions
     ADD CONSTRAINT assignment_sessions_pkey PRIMARY KEY (id);
 
@@ -3005,6 +3024,10 @@ CREATE UNIQUE INDEX idx_alpha_invites_pending_email_normalized ON public.alpha_i
 
 CREATE INDEX idx_alpha_invites_status_expires_at ON public.alpha_invites USING btree (status, expires_at);
 
+CREATE INDEX idx_assignment_draft_versions_prompt_package ON public.assignment_draft_versions USING btree (prompt_package_id);
+
+CREATE INDEX idx_assignment_draft_versions_session ON public.assignment_draft_versions USING btree (assignment_session_id, created_at DESC);
+
 CREATE INDEX idx_assignment_sessions_lesson_updated ON public.assignment_sessions USING btree (lesson_id, updated_at DESC, id DESC) WHERE ((confirmed_step <> 'share'::text) AND (transcript_completed_at IS NULL) AND (lesson_id IS NOT NULL));
 
 CREATE INDEX idx_assignment_sessions_user_active_updated ON public.assignment_sessions USING btree (user_id, updated_at DESC, id DESC) WHERE ((confirmed_step <> 'share'::text) AND (transcript_completed_at IS NULL));
@@ -3124,6 +3147,8 @@ CREATE UNIQUE INDEX idx_profile_revisions_single_active ON public.legacy_profile
 CREATE INDEX idx_profiles_active_revision_id ON public.legacy_profiles USING btree (active_revision_id);
 
 CREATE INDEX idx_profiles_label ON public.legacy_profiles USING btree (label);
+
+CREATE INDEX idx_prompt_packages_assignment_session ON public.prompt_packages USING btree (assignment_session_id) WHERE (assignment_session_id IS NOT NULL);
 
 CREATE INDEX idx_prompt_packages_lesson_updated ON public.prompt_packages USING btree (lesson_id, updated_at DESC, id DESC) WHERE (lesson_id IS NOT NULL);
 
@@ -3476,6 +3501,15 @@ ALTER TABLE ONLY public.alpha_invites
 
 ALTER TABLE ONLY public.alpha_invites
     ADD CONSTRAINT alpha_invites_invited_by_user_id_fkey FOREIGN KEY (invited_by_user_id) REFERENCES public.users(id) ON DELETE SET NULL;
+
+ALTER TABLE ONLY public.assignment_draft_versions
+    ADD CONSTRAINT assignment_draft_versions_assignment_session_id_fkey FOREIGN KEY (assignment_session_id) REFERENCES public.assignment_sessions(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.assignment_draft_versions
+    ADD CONSTRAINT assignment_draft_versions_homework_generation_id_fkey FOREIGN KEY (homework_generation_id) REFERENCES public.homework_generations(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.assignment_draft_versions
+    ADD CONSTRAINT assignment_draft_versions_prompt_package_id_fkey FOREIGN KEY (prompt_package_id) REFERENCES public.prompt_packages(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.assignment_sessions
     ADD CONSTRAINT assignment_sessions_draft_id_fkey FOREIGN KEY (draft_id) REFERENCES public.drafts(id) ON DELETE SET NULL;
@@ -4256,5 +4290,6 @@ VALUES
   ('0101_detailed_learner_notices', '1d3d185a79a469629a846ce46fd84530fc33ab1d38d9bebc11579344ceaebba1', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0102_homework_notice_display', 'b2567c15b60db57149c0c018357bd18171a17647808c0abe2cbd6da427e97c50', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0103_recording_upload_assignment', 'b5b05274256dd3782f609c1f5459e9c144eae39e4b6f47ca26d1c744b0525a86', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
-  ('0104_generated_draft_delivery', '0a2d14ed67e3685b97ee86b582299bf32c8aac9b6222570a2eceb218a18851cc', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
+  ('0104_generated_draft_delivery', '0a2d14ed67e3685b97ee86b582299bf32c8aac9b6222570a2eceb218a18851cc', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
+  ('0105_assignment_draft_versions', 'df4d7b36cfc94a154ec6745cd95b2f3997fbacf00ccd7968404796450e7fd689', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
 ON CONFLICT (id) DO NOTHING;

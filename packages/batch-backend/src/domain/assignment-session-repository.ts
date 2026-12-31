@@ -382,25 +382,7 @@ export async function confirmAssignmentSessionStepPersistence(
       if (params.request.step === 'source' && params.request.lessonId) {
         await lockLessonRow(client, params.request.lessonId);
       }
-      const locked = await client.query<AssignmentSessionRow>(
-        `SELECT ${RETURNING_COLUMNS} FROM assignment_sessions
-         WHERE id = $1 AND user_id = $2 FOR UPDATE`,
-        [params.id, params.userId],
-      );
-      const row = locked.rows[0];
-      if (!row) throw new AssignmentSessionRepositoryError('ASSIGNMENT_SESSION_NOT_FOUND');
-      const current = mapRow(row);
-      await requireExecutableSession(client, current);
-      if (current.homeworkIntent !== 'create') {
-        throw new AssignmentSessionRepositoryError('ASSIGNMENT_HOMEWORK_INTENT_CONFLICT');
-      }
-      if (current.confirmedStep === 'share' || current.transcriptCompletedAt) {
-        throw new AssignmentSessionRepositoryError('ASSIGNMENT_SESSION_COMPLETED');
-      }
-      if (current.shareJobId) {
-        throw new AssignmentSessionRepositoryError('ASSIGNMENT_SESSION_SHARE_IN_PROGRESS');
-      }
-
+      const current = await lockOpenHomeworkSession(client, params);
       const result = await confirmLockedStep(client, current, params);
       await client.query('COMMIT');
       return result;
@@ -409,6 +391,32 @@ export async function confirmAssignmentSessionStepPersistence(
       throw error;
     }
   });
+}
+
+/** Locks an assignment whose homework can still change, or says why it cannot. */
+export async function lockOpenHomeworkSession(
+  client: PoolClient,
+  params: { id: string; userId: string },
+): Promise<AssignmentSessionRecord> {
+  const locked = await client.query<AssignmentSessionRow>(
+    `SELECT ${RETURNING_COLUMNS} FROM assignment_sessions
+     WHERE id = $1 AND user_id = $2 FOR UPDATE`,
+    [params.id, params.userId],
+  );
+  const row = locked.rows[0];
+  if (!row) throw new AssignmentSessionRepositoryError('ASSIGNMENT_SESSION_NOT_FOUND');
+  const current = mapRow(row);
+  await requireExecutableSession(client, current);
+  if (current.homeworkIntent !== 'create') {
+    throw new AssignmentSessionRepositoryError('ASSIGNMENT_HOMEWORK_INTENT_CONFLICT');
+  }
+  if (current.confirmedStep === 'share' || current.transcriptCompletedAt) {
+    throw new AssignmentSessionRepositoryError('ASSIGNMENT_SESSION_COMPLETED');
+  }
+  if (current.shareJobId) {
+    throw new AssignmentSessionRepositoryError('ASSIGNMENT_SESSION_SHARE_IN_PROGRESS');
+  }
+  return current;
 }
 
 /** The only command allowed to confirm an unfinished no-homework source. */
@@ -1021,10 +1029,10 @@ async function confirmLockedCreate(
   return { session: updated, invalidated: ['preview'], lessonMemoryIntent: null };
 }
 
-type PackageContextRow = Omit<AuthorizedCreatePackageRow, 'id'>;
+export type PackageContextRow = Omit<AuthorizedCreatePackageRow, 'id'>;
 
 /** A draft made for another context cannot be confirmed. */
-function packageMatchesContext(
+export function packageMatchesContext(
   row: PackageContextRow,
   context: NonNullable<AssignmentConfirmedSnapshot['context']>,
 ): boolean {
@@ -1386,7 +1394,10 @@ async function assertConfirmedSourceIsCurrent(
   }
 }
 
-function assertExpectedRevision(current: AssignmentSessionRecord, expectedRevision: number): void {
+export function assertExpectedRevision(
+  current: AssignmentSessionRecord,
+  expectedRevision: number,
+): void {
   if (current.revision !== expectedRevision)
     throw new AssignmentSessionRevisionConflictError(current);
 }
@@ -2673,19 +2684,20 @@ async function packageIsCurrent(
   return found.rows[0] !== undefined && packageMatchesContext(found.rows[0], context);
 }
 
-/** Makes a generated draft the working draft. The tutor has not confirmed it, so Review waits. */
-export async function attachGeneratedDraft(
+/** Makes a draft the working draft. The tutor has not confirmed it, so Review waits. */
+export async function attachUnconfirmedDraft(
   client: PoolClient,
   sessionId: string,
   draft: DraftRecord,
-): Promise<void> {
-  await client.query(
+): Promise<AssignmentSessionRecord> {
+  const updated = await client.query<AssignmentSessionRow>(
     `UPDATE assignment_sessions SET draft_id = $2, prompt_package_id = $3, revision = revision + 1, updated_at = NOW(),
        confirmed_step = CASE confirmed_step WHEN 'create' THEN 'context' ELSE confirmed_step END,
        confirmed_snapshot = jsonb_set(confirmed_snapshot, '{create}', 'null')
-     WHERE id = $1`,
+     WHERE id = $1 RETURNING ${RETURNING_COLUMNS}`,
     [sessionId, draft.id, draft.promptPackageId],
   );
+  return mapRow(updated.rows[0]!);
 }
 
 /** Recover a Source confirmation that waited for an older provider submission to settle. */
