@@ -16,7 +16,7 @@ import {
   assertPortalLocalAdmission,
   checkPortalDispatch,
 } from './portal-booking.js';
-import { enqueueBookingNotice } from './portal-notices.js';
+import { withScheduleNotice } from './portal-notices.js';
 
 export async function processPortalMove(
   op: CalendarOperation,
@@ -111,7 +111,9 @@ export async function processPortalMove(
     await client.query(
       "SELECT set_config('app.calendar_sync','on',true),set_config('app.activity_actor_id','',true),set_config('app.user_id','',true)",
     );
-    await projectCalendarObservation(client, binding, moved);
+    await withScheduleNotice(client, op.student_id!, () =>
+      projectCalendarObservation(client, binding, moved),
+    );
     const applied = await client.query(
       "SELECT id FROM student_lessons WHERE id=$1 AND starts_at=$2 AND status='scheduled'",
       [data.lessonId, data.startsAt],
@@ -122,6 +124,5 @@ export async function processPortalMove(
     WHERE id=$1 AND lease_token=$2`,
       [op.id, op.lease_token],
     );
-    await enqueueBookingNotice(client, op.id);
   });
 }

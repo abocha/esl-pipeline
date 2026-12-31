@@ -109,6 +109,7 @@ it('shows a Start link and enables Telegram only after the browser confirms the 
         canMessage: true,
         homework: false,
         schedule: false,
+        delivery: 'auto',
         homeworkAvailable: true,
         scheduleAvailable: false,
       });
@@ -131,9 +132,58 @@ it('shows a Start link and enables Telegram only after the browser confirms the 
   expect(await screen.findByText('@fixture_user')).toBeTruthy();
   expect(screen.getByText(/go to your verified email/)).toBeTruthy();
   await user.click(screen.getByRole('button', { name: 'Confirm Telegram' }));
-  expect(await screen.findByText(/go to Telegram instead/)).toBeTruthy();
+  const place = await screen.findByRole('radio', { name: 'Telegram' });
+  expect((place as HTMLInputElement).checked).toBe(true);
   expect(fetcher.mock.calls.some(([url]) => url.endsWith('/telegram/link'))).toBe(false);
   expect(fetcher.mock.calls.find(([url]) => url.endsWith('/pairing/confirm'))?.[1].body).toBe(
     JSON.stringify({ pairing }),
   );
+});
+
+it('sends only the changed choice next to the two older ones and shows what the server saved', async () => {
+  const user = userEvent.setup();
+  let account = {
+    verified: true,
+    linked: true,
+    telegram: true,
+    messages: true,
+    canMessage: true,
+    homework: true,
+    schedule: false,
+    payments: false,
+    reminders: false,
+    soonReminder: false,
+    delivery: 'auto',
+    homeworkAvailable: true,
+    scheduleAvailable: true,
+    paymentsAvailable: true,
+    remindersAvailable: true,
+  };
+  const saved: unknown[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (_url: string, init: RequestInit) => {
+      if (init.method === 'PUT') {
+        const change = JSON.parse(String(init.body));
+        saved.push(change);
+        account = { ...account, ...change };
+      }
+      return Response.json(account);
+    }),
+  );
+  render(<StudentAccount en />);
+  const both = await screen.findByRole('radio', { name: /Telegram and email/ });
+  expect((both as HTMLInputElement).checked).toBe(false);
+  expect(screen.queryByRole('checkbox', { name: /hour before/ })).toBeNull();
+  await user.click(both);
+  await waitFor(() => expect((both as HTMLInputElement).checked).toBe(true));
+  await user.click(screen.getByRole('checkbox', { name: /day before/ }));
+  await user.click(await screen.findByRole('checkbox', { name: /hour before/ }));
+  await waitFor(() => expect(saved).toHaveLength(3));
+  const older = { homework: true, schedule: false };
+  expect(saved).toEqual([
+    { ...older, delivery: 'both' },
+    { ...older, reminders: true },
+    { ...older, soonReminder: true },
+  ]);
 });

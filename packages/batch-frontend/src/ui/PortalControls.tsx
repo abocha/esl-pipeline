@@ -143,9 +143,16 @@ type Account = {
   canMessage: boolean;
   homework: boolean;
   schedule: boolean;
+  payments: boolean;
+  reminders: boolean;
+  soonReminder: boolean;
+  delivery: 'auto' | 'email' | 'both';
   homeworkAvailable: boolean;
   scheduleAvailable: boolean;
+  paymentsAvailable: boolean;
+  remindersAvailable: boolean;
 };
+type Topic = 'homework' | 'schedule' | 'payments' | 'reminders' | 'soonReminder';
 type Pairing =
   { state: 'idle' | 'pending' } | { state: 'confirm'; account: string; pairing: string };
 
@@ -187,9 +194,9 @@ export function StudentAccount({ en }: { en: boolean }) {
     };
   }, [canPair, waitingForBot]);
   async function update(
-    mode: 'link' | 'messages' | 'confirm' | 'unlink' | 'mute' | 'homework' | 'schedule',
+    mode: 'link' | 'messages' | 'confirm' | 'unlink' | 'mute' | Partial<Account>,
   ) {
-    if (!account) return;
+    if (!account || pending) return;
     setPending(true);
     fail(false);
     try {
@@ -218,7 +225,7 @@ export function StudentAccount({ en }: { en: boolean }) {
           await portalRequest<Account>('account', 'PUT', {
             homework: account.homework,
             schedule: account.schedule,
-            [mode]: !account[mode],
+            ...mode,
           }),
         );
       }
@@ -228,6 +235,18 @@ export function StudentAccount({ en }: { en: boolean }) {
       setPending(false);
     }
   }
+  // Settings stay focusable while saving, so the keyboard does not lose its place.
+  const topic = (name: Topic, label: string) => (
+    <label className={name === 'soonReminder' ? 'sp-nested' : undefined}>
+      <input
+        type="checkbox"
+        checked={account?.[name] ?? false}
+        disabled={!account?.verified}
+        onChange={(ev) => void update({ [name]: ev.target.checked })}
+      />
+      <span>{label}</span>
+    </label>
+  );
   return (
     <section className="sp-controls" aria-busy={pending}>
       <h2>{t('Вход и уведомления', 'Sign-in and notifications')}</h2>
@@ -307,40 +326,77 @@ export function StudentAccount({ en }: { en: boolean }) {
               )}
             </div>
           )}
-          {account.homeworkAvailable || account.scheduleAvailable ? (
+          {account.homeworkAvailable ||
+          account.scheduleAvailable ||
+          account.paymentsAvailable ||
+          account.remindersAvailable ? (
             <>
-              <small>
-                {account.messages
-                  ? t(
-                      'Уведомления приходят в Telegram, без копии на почту.',
-                      'Notifications go to Telegram instead of email.',
-                    )
-                  : t(
-                      'Уведомления приходят на подтверждённую почту.',
-                      'Notifications go to your verified email.',
+              <fieldset>
+                <legend>{t('О чём сообщать', 'What to send')}</legend>
+                {account.homeworkAvailable &&
+                  topic('homework', t('Новая домашняя работа', 'New homework'))}
+                {account.scheduleAvailable && (
+                  <>
+                    {topic('schedule', t('Изменения в расписании', 'Schedule changes'))}
+                    {account.schedule && account.delivery !== 'both' && (
+                      <small>
+                        {t(
+                          'Если вас пригласили на урок в Google Календаре, об изменениях обычно пишет Google. Мы это не дублируем.',
+                          'If you are invited to a lesson in Google Calendar, Google usually tells you about changes, so we do not repeat them.',
+                        )}
+                      </small>
                     )}
-              </small>
-              {account.homeworkAvailable && (
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={account.homework}
-                    disabled={pending || !account.verified}
-                    onChange={() => void update('homework')}
-                  />{' '}
-                  {t('Новая домашняя работа', 'New homework')}
-                </label>
-              )}
-              {account.scheduleAvailable && (
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={account.schedule}
-                    disabled={pending || !account.verified}
-                    onChange={() => void update('schedule')}
-                  />{' '}
-                  {t('Подтверждение записи и изменений', 'Booking and change confirmations')}
-                </label>
+                  </>
+                )}
+                {account.paymentsAvailable &&
+                  topic('payments', t('Преподаватель записал оплату', 'Payment recorded'))}
+                {account.remindersAvailable && (
+                  <>
+                    {topic(
+                      'reminders',
+                      t('Напоминание за сутки до урока', 'Reminder a day before a lesson'),
+                    )}
+                    {account.reminders &&
+                      topic('soonReminder', t('И ещё одно за час', 'And another an hour before'))}
+                  </>
+                )}
+              </fieldset>
+              {account.messages && account.verified ? (
+                <fieldset>
+                  <legend>{t('Куда присылать', 'Where to send')}</legend>
+                  {(
+                    [
+                      ['auto', 'Telegram'],
+                      ['email', t('Почта', 'Email')],
+                      [
+                        'both',
+                        t(
+                          'Telegram и почта — каждое уведомление дважды',
+                          'Telegram and email — every notification twice',
+                        ),
+                      ],
+                    ] as const
+                  ).map(([delivery, label]) => (
+                    <label key={delivery}>
+                      <input
+                        type="radio"
+                        name="delivery"
+                        checked={account.delivery === delivery}
+                        onChange={() => void update({ delivery })}
+                      />
+                      <span>{label}</span>
+                    </label>
+                  ))}
+                </fieldset>
+              ) : (
+                <small>
+                  {account.messages
+                    ? t('Уведомления приходят в Telegram.', 'Notifications go to Telegram.')
+                    : t(
+                        'Уведомления приходят на подтверждённую почту.',
+                        'Notifications go to your verified email.',
+                      )}
+                </small>
               )}
             </>
           ) : (

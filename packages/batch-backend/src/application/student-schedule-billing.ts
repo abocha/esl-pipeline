@@ -33,6 +33,7 @@ import {
   type LessonHomeworkRow,
   mapLessonHomework,
 } from './lesson-homework.js';
+import { enqueuePaymentNotice } from './portal-notices.js';
 import { applyPublishedLessonTitles } from './published-lesson-titles.js';
 
 const DEFAULT_WORKSPACE_ID = '00000000-0000-4000-8000-000000000001';
@@ -1305,6 +1306,7 @@ export async function insertReceivedStudentPayment(
   }
   const paymentId = randomUUID();
   await insertPayment(client, context, paymentId, payment, actorUserId, requireReceiptReference);
+  await enqueuePaymentNotice(client, context.id, paymentId);
   const creditEventId = creditPackage
     ? await insertCreditEvent(client, {
         context,

@@ -256,11 +256,13 @@ export function StudentPortal() {
   const tab = query.get('tab') || 'home';
   const view = portalSection(tab);
   useEffect(() => {
-    if (state === 'signed-out' && view === 'schedule')
-      sessionStorage.setItem('portal-after-login', 'schedule');
-    if (typeof state === 'object' && sessionStorage.getItem('portal-after-login') === 'schedule') {
+    // Notifications link to these two sections.
+    if (state === 'signed-out' && (view === 'schedule' || view === 'payments'))
+      sessionStorage.setItem('portal-after-login', view);
+    const wanted = sessionStorage.getItem('portal-after-login');
+    if (typeof state === 'object' && (wanted === 'schedule' || wanted === 'payments')) {
       sessionStorage.removeItem('portal-after-login');
-      setQuery({ tab: 'schedule' }, { replace: true });
+      setQuery({ tab: wanted }, { replace: true });
     }
   }, [state, view, setQuery]);
   const onlyHomework = tab === 'homework';

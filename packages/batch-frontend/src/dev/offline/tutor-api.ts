@@ -26,6 +26,7 @@ import {
 } from './calendar';
 import {
   addDays,
+  addEffect,
   creditEvent,
   eventUrl,
   googleCalendarName,
@@ -385,6 +386,9 @@ function billing(
       externalUrl: null,
       note: optionalText(payment.note),
     });
+    const learner = state.enrollments.find((item) => item.studentId === studentId);
+    if (learner?.payments && learner.verified)
+      addEffect(state, 'email', `To ${learner.email}: “Преподаватель записал оплату”`);
   }
   if (kind === 'packages')
     state.credits.push({

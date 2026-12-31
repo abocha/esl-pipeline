@@ -8,7 +8,8 @@ import { portalPublications, portalTokenHash, worksheetPattern } from './student
 // $1 is the job. Resolve only its enrolled learner's visible lesson, both at
 // publication and again at dispatch. Never use the teacher's contact book.
 const eligible = `visible_lessons AS (
-  SELECT l.id, l.student_id, e.id AS enrollment_id, e.email,CASE WHEN e.telegram_messages THEN e.telegram_chat_id::text END AS chat
+  SELECT l.id, l.student_id, e.id AS enrollment_id, e.email,CASE WHEN e.telegram_messages AND e.notice_delivery<>'email' THEN e.telegram_chat_id::text END AS chat,
+    e.notice_delivery
   FROM jobs target JOIN student_lessons l
     ON l.id=target.lesson_id AND l.student_id=target.student_id
   JOIN student_portal_enrollments e ON e.student_id=l.student_id
@@ -25,15 +26,31 @@ export async function enqueueHomeworkEmail(db: PoolClient, jobId: string, rootId
       SELECT id, lesson_id, published_content_hash,
         lag(published_content_hash) OVER (ORDER BY publication_sequence, id) AS previous
       FROM publications WHERE root=$3 AND publication_sequence>0 AND html_url ~ $2
-    )
+    ), queued AS (
     INSERT INTO homework_email_outbox (job_id,enrollment_id,mailbox_hash,telegram_recipient_hash)
     SELECT v.id,l.enrollment_id,sha256(convert_to(l.email,'UTF8')),
       CASE WHEN $4 AND l.chat IS NOT NULL THEN encode(sha256(convert_to(l.chat,'UTF8')),'hex') END
     FROM versions v JOIN visible_lessons l ON l.id=v.lesson_id
     WHERE v.id=$1 AND v.published_content_hash IS DISTINCT FROM v.previous
-    ON CONFLICT (job_id) DO NOTHING`,
+    ON CONFLICT (job_id) DO NOTHING RETURNING job_id,telegram_recipient_hash)
+    -- A learner who chose both places gets an email of its own next to the bot message.
+    INSERT INTO learner_notices(enrollment_id,kind,job_id,channel,recipient_hash)
+    SELECT l.enrollment_id,'homework',q.job_id,'email',encode(sha256(convert_to(l.email,'UTF8')),'hex')
+    FROM queued q CROSS JOIN visible_lessons l
+    WHERE q.telegram_recipient_hash IS NOT NULL AND l.notice_delivery='both'
+    ON CONFLICT DO NOTHING`,
     [jobId, worksheetPattern, rootId, botAvailable()],
   );
+}
+
+export async function homeworkStillVisible(db: PoolClient, jobId: string, enrollmentId: string) {
+  const { rowCount } = await db.query(
+    `WITH RECURSIVE ${eligible} SELECT 1 FROM visible_lessons l
+     JOIN publications p ON p.lesson_id=l.id
+     WHERE p.id=$1 AND p.publication_sequence>0 AND p.html_url ~ $2 AND l.enrollment_id=$3`,
+    [jobId, worksheetPattern, enrollmentId],
+  );
+  return Boolean(rowCount);
 }
 
 type Claim = { job_id: string; attempts: number };

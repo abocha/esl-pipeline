@@ -1314,7 +1314,8 @@ CREATE TABLE public.calendar_lesson_bindings (
     event_url text,
     attention_code text,
     attention_details jsonb,
-    reviewed_attention text
+    reviewed_attention text,
+    guest_hashes text[]
 );
 
 CREATE TABLE public.calendar_operations (
@@ -1595,6 +1596,25 @@ CREATE TABLE public.jobs (
     CONSTRAINT jobs_state_check CHECK ((state = ANY (ARRAY['queued'::text, 'running'::text, 'awaiting_approval'::text, 'succeeded'::text, 'failed'::text]))),
     CONSTRAINT jobs_tts_model_check CHECK (((tts_model IS NULL) OR ((tts_provider = 'elevenlabs'::text) AND (tts_model = ANY (ARRAY['eleven_v3'::text, 'eleven_multilingual_v2'::text, 'eleven_flash_v2_5'::text, 'eleven_flash_v2'::text]))) OR ((tts_provider = 'google'::text) AND (tts_model = ANY (ARRAY['chirp3_hd'::text, 'studio'::text, 'neural2'::text, 'wavenet'::text]))) OR ((tts_provider = 'inworld'::text) AND (tts_model = ANY (ARRAY['inworld-tts-2'::text, 'inworld-tts-1.5-max'::text, 'inworld-tts-1.5-mini'::text]))) OR ((tts_provider = 'gemini'::text) AND (tts_model = ANY (ARRAY['gemini-3.8-flash-lite-tts'::text, 'gemini-3.8-flash-tts'::text]))))),
     CONSTRAINT jobs_tts_provider_check CHECK (((tts_provider IS NULL) OR (tts_provider = ANY (ARRAY['elevenlabs'::text, 'google'::text, 'inworld'::text, 'gemini'::text]))))
+);
+
+CREATE TABLE public.learner_notices (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    enrollment_id uuid NOT NULL,
+    kind text NOT NULL,
+    job_id uuid,
+    payment_id uuid,
+    starts_at timestamp with time zone,
+    channel text NOT NULL,
+    recipient_hash text NOT NULL,
+    status text DEFAULT 'pending'::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    due_at timestamp with time zone DEFAULT now() NOT NULL,
+    first_attempt_at timestamp with time zone,
+    CONSTRAINT learner_notice_subject CHECK ((((kind = 'homework'::text) = (job_id IS NOT NULL)) AND ((kind = 'payment'::text) = (payment_id IS NOT NULL)) AND ((kind = ANY (ARRAY['homework'::text, 'payment'::text])) = (starts_at IS NULL)))),
+    CONSTRAINT learner_notices_channel_check CHECK ((channel = ANY (ARRAY['email'::text, 'telegram'::text]))),
+    CONSTRAINT learner_notices_kind_check CHECK ((kind = ANY (ARRAY['homework'::text, 'booked'::text, 'moved'::text, 'canceled'::text, 'schedule'::text, 'payment'::text, 'reminder'::text, 'reminder_soon'::text]))),
+    CONSTRAINT learner_notices_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'accepted'::text, 'failed'::text, 'suppressed'::text, 'unknown'::text])))
 );
 
 CREATE TABLE public.legacy_profile_revisions (
@@ -2224,6 +2244,11 @@ CREATE TABLE public.student_portal_enrollments (
     schedule_notifications boolean DEFAULT false NOT NULL,
     access_attested_at timestamp with time zone,
     access_attested_by uuid,
+    payment_notifications boolean DEFAULT false NOT NULL,
+    lesson_reminders boolean DEFAULT false NOT NULL,
+    soon_reminder boolean DEFAULT false NOT NULL,
+    notice_delivery text DEFAULT 'auto'::text NOT NULL,
+    CONSTRAINT learner_notice_delivery CHECK ((notice_delivery = ANY (ARRAY['auto'::text, 'email'::text, 'both'::text]))),
     CONSTRAINT linked_telegram_account CHECK ((((telegram_chat_id IS NULL) OR ((telegram_chat_id > 0) AND (telegram_subject IS NOT NULL))) AND ((NOT telegram_messages) OR (telegram_chat_id IS NOT NULL)))),
     CONSTRAINT portal_attestation_actor_requires_time CHECK (((access_attested_by IS NULL) OR (access_attested_at IS NOT NULL))),
     CONSTRAINT student_portal_enrollments_email_check CHECK (((email = lower(btrim(email))) AND (email <> ''::text))),
@@ -2709,6 +2734,9 @@ ALTER TABLE ONLY public.job_action_history
 
 ALTER TABLE ONLY public.jobs
     ADD CONSTRAINT jobs_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY public.learner_notices
+    ADD CONSTRAINT learner_notices_pkey PRIMARY KEY (id);
 
 ALTER TABLE ONLY public.lesson_memory_entries
     ADD CONSTRAINT lesson_memory_entries_pkey PRIMARY KEY (id);
@@ -3214,6 +3242,14 @@ CREATE INDEX idx_users_role ON public.users USING btree (role);
 
 CREATE INDEX idx_workspace_memberships_user_id ON public.workspace_memberships USING btree (user_id);
 
+CREATE INDEX learner_notice_due ON public.learner_notices USING btree (due_at) WHERE (status = 'pending'::text);
+
+CREATE UNIQUE INDEX learner_notice_homework ON public.learner_notices USING btree (job_id, enrollment_id, channel) WHERE (kind = 'homework'::text);
+
+CREATE UNIQUE INDEX learner_notice_payment ON public.learner_notices USING btree (payment_id, enrollment_id, channel) WHERE (kind = 'payment'::text);
+
+CREATE UNIQUE INDEX learner_notice_reminder ON public.learner_notices USING btree (enrollment_id, starts_at, kind, channel) WHERE (kind = ANY (ARRAY['reminder'::text, 'reminder_soon'::text]));
+
 CREATE INDEX mcp_oauth_artifacts_expiry_idx ON public.mcp_oauth_artifacts USING btree (expires_at);
 
 CREATE INDEX mcp_oauth_artifacts_grant_idx ON public.mcp_oauth_artifacts USING btree (kind, grant_id);
@@ -3581,6 +3617,15 @@ ALTER TABLE ONLY public.jobs
 
 ALTER TABLE ONLY public.jobs
     ADD CONSTRAINT jobs_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE SET NULL;
+
+ALTER TABLE ONLY public.learner_notices
+    ADD CONSTRAINT learner_notices_enrollment_id_fkey FOREIGN KEY (enrollment_id) REFERENCES public.student_portal_enrollments(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.learner_notices
+    ADD CONSTRAINT learner_notices_job_id_fkey FOREIGN KEY (job_id) REFERENCES public.jobs(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.learner_notices
+    ADD CONSTRAINT learner_notices_payment_id_fkey FOREIGN KEY (payment_id) REFERENCES public.student_payment_records(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.lesson_memory_entries
     ADD CONSTRAINT lesson_memory_entries_assignment_session_id_fkey FOREIGN KEY (assignment_session_id) REFERENCES public.assignment_sessions(id) ON DELETE SET NULL;
@@ -4170,5 +4215,6 @@ VALUES
   ('0096_homework_generation_luna_model', 'd132f041d5e014215992978053447a2008d0b29c5ace888a975b9bbe85080264', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0097_learner_enrollment_attestation', '047d8e5834a7a1f47944aa7f66a9416b06e963766512c66629990c03ca53ac2c', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0098_student_material_create', '1b32dce7cce9cb515c6e6e9a7a308afed6e9cb373b15ea9ab61ca34b448b964f', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
-  ('0099_student_credit_adjustment_requests', '98074b038686867cc67cf16f9b7960933f00681a59b5d126b7239fcb196a2319', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
+  ('0099_student_credit_adjustment_requests', '98074b038686867cc67cf16f9b7960933f00681a59b5d126b7239fcb196a2319', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
+  ('0100_learner_notices', '1b8edd1a4e1ee1d8b6fffa06355e2d603c3e1eb8f2d8757633290cf5dc4638ab', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
 ON CONFLICT (id) DO NOTHING;

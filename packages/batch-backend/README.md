@@ -289,7 +289,8 @@ pnpm --filter @esl-pipeline/batch-backend exec tsx --tsconfig tsconfig.json test
 
 Open [the local pilot](http://127.0.0.1:43139/portal) and select Google sign-in. Only the test
 server substitutes a local chooser for Google, serves synthetic worksheet examples and adapts the
-loopback logout origin. No credentials or email delivery are required. Use separate browser profiles
+loopback origin of sign-out and Settings. No credentials are required and outside requests are
+blocked, so no notice is delivered. Anna also has a synthetic bot connection for the notice settings. Use separate browser profiles
 or sign out between learners. Anna has seven credits and Boris has two. Boris is archived.
 [Check access](http://127.0.0.1:43139/check) links to both lessons and revokes Boris for this pair.
 Check his session and a fresh login after revocation. Restart the harness and sign in again for a
@@ -319,8 +320,11 @@ retries with backoff (1–64 minutes). After 23 hours from first claim, unresolv
 expire to avoid replay outside [Resend's 24-hour window](https://resend.com/docs/dashboard/emails/idempotency-keys).
 A row that has waited 23 hours without a first attempt also expires, so a long pause does not
 release old notices. Until the first attempt, `due_at` holds the time the row was queued.
-Booking notices follow both limits and are also dropped once the lesson time in the notice has
-passed; their terminal status is `suppressed`.
+Schedule, payment and reminder notices live in `learner_notices` (0100), one row per event and place,
+with the same two limits. They are rechecked against the current schedule, payment and learner choices
+before sending; a stale one ends as `suppressed`. When a learner chose both places, the homework bot
+message stays in this outbox and its email copy is a `learner_notices` row. See
+[learner notices](../../docs/operations/learner-pilot.md#learner-notices-0100) for the rules and rollout.
 An uncertain outcome can therefore leave a message undelivered. Terminal rows remain while
 the job and enrollment exist. `accepted` means provider acceptance only.
 

@@ -25,7 +25,19 @@ Object.assign(process.env, {
   PG_CONNECTION_STRING: db.href,
   STORAGE_PROVIDER: 'filesystem',
   FILESYSTEM_UPLOAD_DIR: directory,
+  STUDENT_HOMEWORK_EMAIL_ENABLED: 'true',
+  STUDENT_BOOKING_NOTICES_ENABLED: 'true',
+  STUDENT_PAYMENT_NOTICES_ENABLED: 'true',
+  STUDENT_LESSON_REMINDERS_ENABLED: 'true',
+  STUDENT_TELEGRAM_ENABLED: 'true',
+  STUDENT_TELEGRAM_CLIENT_ID: '123',
+  STUDENT_TELEGRAM_CLIENT_SECRET: 'synthetic',
+  STUDENT_TELEGRAM_BOT_TOKEN: '123:synthetic',
 });
+// Settings are saved for real, but nothing may leave this machine.
+globalThis.fetch = async () => {
+  throw Error('No outside requests in the preview');
+};
 const dist = join(import.meta.dirname, '../../../batch-frontend/dist');
 const index = (await readFile(join(dist, 'index.html'), 'utf8')).replace(
   /<link[^>]*fonts\.google[^>]*>/g,
@@ -38,6 +50,19 @@ const host = '127.0.0.1',
 await runMigrations();
 await closeMigrationPool();
 const [anna, boris] = await seedPortalPair(directory);
+// Both kept the older choices. Anna also has the bot connected, so she can choose a place.
+await withPgClient(async (client) => {
+  await client.query(
+    `UPDATE student_portal_enrollments SET verified_email=email,code_verified_at=now(),
+     homework_email_enabled=true,schedule_notifications=true WHERE student_id=ANY($1)`,
+    [[anna.student, boris.student]],
+  );
+  await client.query(
+    `UPDATE student_portal_enrollments SET telegram_subject=$1::uuid::text,telegram_chat_id=$2,
+     telegram_messages=true WHERE student_id=$1`,
+    [anna.student, Date.now()],
+  );
+});
 for (const [title, category, text] of [
   ['Changing plans', 'reference', 'Could we meet on Friday instead? Does 10 am work for you?'],
   ['A different time', 'practice', 'Suggest two new times and ask which one works better.'],
@@ -68,8 +93,13 @@ await app.register(cookie);
 app.addHook('onRequest', async (request, reply) => {
   if (request.host !== host + ':' + port) return reply.code(404).send();
   reply.header('Cache-Control', 'no-store').header('Referrer-Policy', 'no-referrer');
-  // Translate only this loopback preview's exact origin for the HTTPS logout check.
-  if (request.url === '/api/student/logout' && request.headers.origin === origin)
+  // Translate only this loopback preview's exact origin for the HTTPS origin check.
+  if (
+    ['/api/student/logout', '/api/student/account', '/api/student/auth/telegram/remove'].includes(
+      request.url,
+    ) &&
+    request.headers.origin === origin
+  )
     request.headers.origin = 'https://' + host;
 });
 app.register(

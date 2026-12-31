@@ -24,6 +24,21 @@ On 29 December 2026 the maintainer approved the exact learner revisions in the l
 
 For any revision, compare disclosures against [the implementation evidence](#where-each-statement-comes-from), obtain exact wording approval and check matching effective dates, no draft markers or noindex, and hosted CI. Deploy only under separate authorization. Signed out, check the actual public pages and links from learner sign-in. Verify grant enforcement on the released version before the [separate pilot gates](learner-pilot.md#4-before-opening-access-beyond-the-pilot).
 
+## Draft: learner notices (0100)
+
+**Not approved and not published.** The live policy describes homework and booking notices sent to one
+place. Recorded payments, lesson reminders and a second place need this wording approved first, with
+a new effective date. Proposed replacement for the first paragraph under Notifications:
+
+> Notifications about homework, schedule changes, recorded payments and upcoming lessons, where
+> offered, are off until the learner turns them on. They go to one place: the confirmed email through
+> Resend or, if the learner connects our bot, Telegram. A learner who connects the bot can choose
+> email instead, or both. Each message says what kind of event it is about and links to the portal,
+> without names, exact lesson times, payment amounts or homework content. The provider receives the
+> destination and the message. If a lesson in Google Calendar has invited guests, we keep a hash of
+> their email addresses so that we do not repeat a message Google sends to the learner. Google
+> Calendar invitations are sent by Google and are not controlled by these settings.
+
 ## Public URLs and hosting
 
 | Purpose              | Production URL                                             |
@@ -155,7 +170,7 @@ Hosted PR CI remains the required merge gate; local evidence does not establish 
 | Bot chat identifier; name deleted on confirmation          | [`student-telegram-pairing.ts`](../../packages/batch-backend/src/transport/student-telegram-pairing.ts)  |
 | Unconfirmed name and chat identifier deleted after expiry  | [`worker-runner.ts`](../../packages/batch-backend/src/transport/worker-runner.ts)                        |
 | Homework message, stored hash and status                   | [`homework-email.ts`](../../packages/batch-backend/src/domain/homework-email.ts)                         |
-| Booking message, stored hash and status                    | [`portal-notices.ts`](../../packages/batch-backend/src/application/portal-notices.ts)                    |
+| Schedule, payment and reminder messages; hash and status   | [`portal-notices.ts`](../../packages/batch-backend/src/application/portal-notices.ts)                    |
 | Booking event title, no invitation                         | [`portal-booking.ts`](../../packages/batch-backend/src/application/portal-booking.ts)                    |
 | Calendars read for free times                              | [`portal-availability.ts`](../../packages/batch-backend/src/application/portal-availability.ts)          |
 

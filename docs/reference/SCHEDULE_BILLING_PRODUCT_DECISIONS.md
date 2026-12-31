@@ -51,7 +51,9 @@ smuggled into the pedagogical learner profile.
    external payment or invoice URL.
 10. Generated invoices, tax/accounting automation, Stripe checkout, and payment collection are
     outside the MVP.
-11. General and payment reminders remain recommendations and copyable text. Telegram-first delivery is a direction for future work.
+11. Requests to pay remain recommendations and copyable text. Learners can opt in to automatic notices
+    about homework, schedule changes, recorded payments and upcoming lessons. See
+    [learner notices](../operations/learner-pilot.md#learner-notices-0100).
 12. Email reminders remain future-compatible and should not become a parallel reminder architecture.
 13. Google Calendar is required for scheduling. Other teaching, history, homework and billing
     operations remain usable without a connection.
@@ -80,7 +82,7 @@ smuggled into the pedagogical learner profile.
 
 - [Credit adjustments](../../packages/batch-backend/src/application/student-schedule-billing.ts) bind a request UUID to workspace, student and intent. On a lost response replay the **same** ID and payload. Return the current surface without adding another event. Changed intent conflicts. Without an ID reconcile the ledger first. See [replay and completion cases](../../packages/batch-backend/tests/application.student-schedule-billing.test.ts) and [session linking](../../packages/batch-backend/src/application/assignment-sessions.ts).
 - Payment and package creation use their own billing request IDs. Keep the original request through recovery. In the payment pilot, preserve the same case-sensitive receipt reference across Business and Tutor even if the selected learner changes. An adjustment ID cannot deduplicate a payment. Follow [uncertain receipt recovery](../operations/tutor-payment-recording.md#handle-uncertain-results).
-- The [learner pilot](../operations/learner-pilot.md) permits individually enabled booking and opt-in homework and booking notices. A booking or move does not write a credit. General and payment reminders remain teacher actions. No card storage, collection, invoice generation or automatic publication.
+- The [learner pilot](../operations/learner-pilot.md) permits individually enabled booking and opt-in [learner notices](../operations/learner-pilot.md#learner-notices-0100). A booking or move does not write a credit. Asking for payment remains a teacher action. No card storage, collection, invoice generation or automatic publication.
 - [Availability](../../packages/batch-backend/src/application/portal-availability.ts) uses teacher-local half-hour starts. Fit the full duration and respect busy intervals and buffers. A draft preview cannot prove availability. [Booking](../../packages/batch-backend/src/application/portal-booking.ts) checks current state again before the Calendar write. Reconcile ambiguous outcomes against the original operation before attempting another write. Preserve accepted off-grid operations.
 - [Teacher scheduling](../../packages/batch-backend/src/application/calendar-scheduling.ts) warns on overlaps with learner bookings. Only an explicit **Schedule anyway** for the reviewed conflict set can proceed. Keep the learner booking intact. Reconfirm changed conflicts and discard confirmation after edits. See [UI cases](../../packages/batch-frontend/src/ui/calendar/CalendarSchedulingPanel.test.tsx).
 

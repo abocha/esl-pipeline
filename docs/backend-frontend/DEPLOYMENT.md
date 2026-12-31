@@ -581,7 +581,7 @@ It stages direct Caddy HTTPS on both application hosts, switches the single MCP 
 and pairs environment rollback with explicit connector reconnection. Image state alone cannot
 roll back an issuer change.
 
-The [compatibility inventory](../../packages/batch-backend/migrations/runtime-compatibility.json) ships inside the backend image. Inspect every pending entry. The examples below are not an inventory. For learner access, follow the [pilot sequence](../operations/learner-pilot.md) including writer quiescence for booking, notice fences and grant attestation. In particular, 0097 must fence old grant writers even though its columns are nullable. Never infer consent in a migration or rollback.
+The [compatibility inventory](../../packages/batch-backend/migrations/runtime-compatibility.json) ships inside the backend image. Inspect every pending entry. The examples below are not an inventory. For learner access, follow the [pilot sequence](../operations/learner-pilot.md) including writer quiescence for booking, notice fences and grant attestation. In particular, 0097 must fence old grant writers even though its columns are nullable, and 0100 must fence old workers that ignore where a learner chose to get notices. Never infer consent in a migration or rollback.
 Every migration ID must have a declaration; the release contract check rejects missing entries,
 unknown values, extra entries, duplicate migration numbers, and unsupported metadata versions.
 For each new migration, declare one of:
