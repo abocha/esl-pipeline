@@ -19,6 +19,7 @@ import {
   useBlocker,
   useLoaderData,
   useLocation,
+  useNavigate,
   useNavigation,
   useParams,
   useRevalidator,
@@ -131,7 +132,26 @@ const sectionIcons = {
   settings: Settings,
 };
 type Section = keyof typeof sectionIcons;
+type SaveState = 'saving' | 'failed' | 'saved';
 const secondarySections: Section[] = ['materials', 'payments', 'progress'];
+
+const afterSignIn = 'portal-after-login';
+/**
+ * The screens notifications link to, rebuilt from checked parts so that nothing else is ever
+ * followed after sign-in. The server still decides what a learner may see there.
+ */
+function linkedScreen(pathname: string, search: string) {
+  const tab = new URLSearchParams(search).get('tab');
+  const lesson = /^\/portal\/lessons\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.exec(
+    pathname,
+  );
+  if (lesson) return `/portal/lessons/${lesson[1]}${tab === 'homework' ? '?tab=homework' : ''}`;
+  return pathname === '/portal' &&
+    tab &&
+    ['schedule', 'payments', 'settings', 'homework'].includes(tab)
+    ? '/portal?tab=' + tab
+    : null;
+}
 
 // Keep bookmarks from the first pilot, including the homework-only view.
 function portalSection(tab: string | null): Section {
@@ -209,15 +229,17 @@ export function StudentPortal() {
   const { revalidate, state: validation } = useRevalidator();
   const [en, setEn] = useState(() => localStorage.getItem('portal-language') === 'en');
   const [logoutState, setLogoutState] = useState<'idle' | 'pending' | 'error'>('idle');
-  const [noticeSave, setNoticeSave] = useState<'saving' | 'failed' | 'saved'>('saved');
+  const [noticeSave, setNoticeSave] = useState<SaveState>('saved');
+  const [contentSave, setContentSave] = useState<SaveState>('saved');
   const [interrupted, setInterrupted] = useState(false);
-  const saving = noticeSave === 'saving';
+  const saving = noticeSave === 'saving' || contentSave === 'saving';
+  const saveFailed = noticeSave === 'failed' || contentSave === 'failed';
   const blocker = useBlocker(saving);
   useEffect(() => {
     if (blocker.state !== 'blocked' || saving) return;
-    if (noticeSave === 'failed' || interrupted) blocker.reset();
+    if (saveFailed || interrupted) blocker.reset();
     else blocker.proceed();
-  }, [blocker, saving, noticeSave, interrupted]);
+  }, [blocker, saving, saveFailed, interrupted]);
   useEffect(() => {
     if (!saving) return;
     setInterrupted(false);
@@ -270,6 +292,7 @@ export function StudentPortal() {
     settings: copy('Настройки', 'Settings'),
   };
   const [query, setQuery] = useSearchParams();
+  const navigate = useNavigate();
   const day = query.get('day') ?? '';
   const tab = query.get('tab') || 'home';
   const view = portalSection(tab);
@@ -277,15 +300,22 @@ export function StudentPortal() {
     if (view !== 'settings') setInterrupted(false);
   }, [view]);
   useEffect(() => {
-    // Notifications link to these two sections.
-    if (state === 'signed-out' && (view === 'schedule' || view === 'payments'))
-      sessionStorage.setItem('portal-after-login', view);
-    const wanted = sessionStorage.getItem('portal-after-login');
-    if (typeof state === 'object' && (wanted === 'schedule' || wanted === 'payments')) {
-      sessionStorage.removeItem('portal-after-login');
-      setQuery({ tab: wanted }, { replace: true });
+    // Every way of signing in comes back to plain /portal, so keep the link that was opened.
+    if (state === 'signed-out') {
+      const opened = linkedScreen(location.pathname, location.search);
+      if (opened) sessionStorage.setItem(afterSignIn, opened);
+      return;
     }
-  }, [state, view, setQuery]);
+    if (typeof state !== 'object') return;
+    const wanted = sessionStorage.getItem(afterSignIn);
+    if (!wanted) return;
+    sessionStorage.removeItem(afterSignIn);
+    // A link opened by someone already signed in wins over an older one.
+    if (location.pathname !== '/portal' || location.search) return;
+    const [path = '', search = ''] = wanted.split('?');
+    const target = linkedScreen(path, search);
+    if (target) navigate(target, { replace: true });
+  }, [state, location.pathname, location.search, navigate]);
   const onlyHomework = tab === 'homework';
   function filterLessons(date: string, withHomework: boolean) {
     setQuery(
@@ -321,9 +351,10 @@ export function StudentPortal() {
     // Recheck a restored tab, including sign-out or a profile change in another tab.
     const check = () => {
       if (document.visibilityState === 'visible') {
-        if (noticeSave !== 'saved') {
+        if (noticeSave !== 'saved' || contentSave !== 'saved') {
           setInterrupted(true);
           setNoticeSave('failed');
+          setContentSave('saved');
         }
         setReserved(contentRef.current?.offsetHeight ?? 0);
         setRechecking(true);
@@ -339,7 +370,7 @@ export function StudentPortal() {
       document.removeEventListener('visibilitychange', check);
       window.removeEventListener('pageshow', restore);
     };
-  }, [revalidate, noticeSave]);
+  }, [revalidate, noticeSave, contentSave]);
   async function logout() {
     setLogoutState('pending');
     try {
@@ -591,7 +622,12 @@ export function StudentPortal() {
               leaving={busy || blocker.state === 'proceeding'}
               onSaveState={setNoticeSave}
             />
-            <LearnerNoticeContentSettings key={`content ${location.key} ${load.count}`} en={en} />
+            <LearnerNoticeContentSettings
+              key={`content ${location.key} ${load.count}`}
+              en={en}
+              leaving={busy || blocker.state === 'proceeding'}
+              onSaveState={setContentSave}
+            />
           </>
         );
       case 'payments':

@@ -118,17 +118,38 @@ export async function withScheduleNotice<T>(
   );
   const invited = guests[0]!.filter((guest) => guests.every((list) => list.includes(guest)));
   await db.query(
-    `INSERT INTO learner_notices(enrollment_id,kind,starts_at,channel,recipient_hash,due_at,
+    // A move still waiting to go out never reached the learner, so the next one replaces it and keeps
+    // what they were last told. lesson_id stays on a waiting move only while nothing but the time
+    // changed: only then is going back no change at all.
+    `WITH waiting AS (
+       UPDATE learner_notices n SET status='suppressed' FROM student_portal_enrollments e
+       WHERE $2='moved' AND n.enrollment_id=e.id AND e.student_id=$1 AND n.kind='moved'
+         AND n.starts_at=$7::timestamptz AND (n.lesson_id IS NULL OR n.lesson_id=$9::uuid)
+         AND n.status='pending' AND n.first_attempt_at IS NULL
+       RETURNING n.enrollment_id,n.channel,n.previous_starts_at,n.lesson_id
+     )
+     INSERT INTO learner_notices(enrollment_id,kind,starts_at,channel,recipient_hash,due_at,
        detailed_notice_grant,previous_starts_at,duration_minutes,lesson_id)
-     SELECT e.id,$2,$3,t.channel,${hash('t.recipient')},now()+interval '2 minutes',
-       CASE WHEN $6 AND $2<>'schedule' THEN e.detailed_notice_grant END,
-       CASE WHEN $6 AND e.detailed_notice_grant IS NOT NULL THEN $7::timestamptz END,
-       CASE WHEN $6 AND e.detailed_notice_grant IS NOT NULL THEN $8::integer END,
-       CASE WHEN $6 AND e.detailed_notice_grant IS NOT NULL THEN $9::uuid END
+     SELECT e.id,k.kind,$3,t.channel,${hash('t.recipient')},now()+interval '2 minutes',
+       CASE WHEN $6 AND k.kind<>'schedule' THEN e.detailed_notice_grant END,
+       CASE WHEN k.kind='moved' THEN
+         CASE WHEN w.enrollment_id IS NULL THEN $7::timestamptz ELSE w.previous_starts_at END END,
+       CASE WHEN $6 AND k.kind<>'schedule' AND e.detailed_notice_grant IS NOT NULL THEN $8::integer END,
+       CASE WHEN k.kind='booked' OR (k.kind='moved' AND $10
+         AND (w.enrollment_id IS NULL OR w.lesson_id IS NOT NULL)) THEN $9::uuid END
      FROM student_portal_enrollments e ${noticeTargets('$4')}
+     LEFT JOIN waiting w ON w.enrollment_id=e.id AND w.channel=t.channel
+     -- Back at the old time, but not provably as it was.
+     CROSS JOIN LATERAL (SELECT CASE WHEN w.previous_starts_at=$3::timestamptz
+       THEN 'schedule' ELSE $2 END AS kind) k
      WHERE e.student_id=$1 AND e.revoked_at IS NULL AND e.schedule_notifications
        AND (e.notice_delivery='both' OR e.verified_email IS NULL
          OR ${hash('e.verified_email')}<>ALL($5::text[]))
+       -- Silence, unless the booking itself was dropped while the lesson was away.
+       AND NOT (coalesce(w.previous_starts_at=$3::timestamptz AND w.lesson_id IS NOT NULL AND $10,false)
+         AND NOT EXISTS (SELECT 1 FROM learner_notices b
+           WHERE b.enrollment_id=e.id AND b.channel=t.channel AND b.kind='booked'
+             AND b.lesson_id=$9::uuid AND b.starts_at=$3::timestamptz AND b.status='suppressed'))
        -- Several series saved at once are one message.
        AND NOT ($2='schedule' AND EXISTS (SELECT 1 FROM learner_notices n
          WHERE n.enrollment_id=e.id AND n.kind='schedule' AND n.channel=t.channel
@@ -143,6 +164,7 @@ export async function withScheduleNotice<T>(
       kind === 'moved' ? removed[0]!.start : null,
       kind === 'schedule' ? null : changed[0]!.duration_minutes,
       kind === 'booked' || kind === 'moved' ? added[0]!.id : null,
+      kind === 'moved' && added[0]!.duration_minutes === removed[0]!.duration_minutes,
     ],
   );
   return result;
@@ -210,6 +232,7 @@ type Claim = {
   student_id: string;
   recipient: string | null;
   current: boolean;
+  detail_granted: boolean | null;
   detailed_notice_grant: string | null;
   notice_language: 'ru' | 'en';
   notice_time_zone: string | null;
@@ -244,9 +267,9 @@ export async function dispatchLearnerNotice(key?: string): Promise<boolean> {
                WHERE c.student_id=e.student_id AND c.voided_at IS NULL
                  AND coalesce(c.workspace_id,'00000000-0000-4000-8000-000000000001'::uuid)=e.workspace_id)
            END AS payment_balance,p.amount_minor,p.currency,n.email_content,n.homework_display,n.first_attempt_at,
+           (n.detailed_notice_grant IS NULL OR
+             ($3 AND e.detailed_notice_grant=n.detailed_notice_grant)) AS detail_granted,
            (e.revoked_at IS NULL
-             AND (n.detailed_notice_grant IS NULL OR
-               ($3 AND e.detailed_notice_grant=n.detailed_notice_grant))
              AND (n.first_attempt_at IS NULL OR n.first_attempt_at>now()-interval '23 hours')
              AND CASE
                WHEN n.kind='homework' THEN e.homework_email_enabled
@@ -268,7 +291,7 @@ export async function dispatchLearnerNotice(key?: string): Promise<boolean> {
            FROM student_lessons l
            WHERE l.student_id=e.student_id AND l.starts_at=n.starts_at AND l.starts_at>now()
              AND coalesce(l.workspace_id,'00000000-0000-4000-8000-000000000001'::uuid)=e.workspace_id
-             AND (n.lesson_id IS NULL OR l.id=n.lesson_id)
+             AND (n.lesson_id IS NULL OR n.detailed_notice_grant IS NULL OR l.id=n.lesson_id)
              AND l.status='scheduled' AND l.schedule_hidden_at IS NULL
              AND (n.kind='canceled' OR n.duration_minutes IS NULL OR l.duration_minutes=n.duration_minutes)) live
          LEFT JOIN LATERAL (SELECT t.* FROM (SELECT 1) one ${noticeTargets('$2')}) t
@@ -286,8 +309,12 @@ export async function dispatchLearnerNotice(key?: string): Promise<boolean> {
     const lesson = n.job_id
       ? await homeworkNoticeLesson(db, n.job_id, n.enrollment_id, !!n.detailed_notice_grant)
       : undefined;
+    // Withdrawal before any attempt leaves the plain notice. An attempted payload is frozen under
+    // its idempotency key, so it goes out unchanged or not at all.
+    const plain = !n.detail_granted && !n.first_attempt_at;
     const allowed =
       n.current &&
+      (n.detail_granted || plain) &&
       permitted(n.student_id, n.email) &&
       n.recipient &&
       portalTokenHash(n.recipient) === n.recipient_hash &&
@@ -295,25 +322,26 @@ export async function dispatchLearnerNotice(key?: string): Promise<boolean> {
       (!n.job_id || !!lesson) &&
       (!n.email_content?.homeworkLessonDate ||
         n.email_content.homeworkLessonDate === lesson?.lessonDate?.toISOString());
-    const details: NoticeDetails | undefined = n.detailed_notice_grant
-      ? n.starts_at
-        ? {
-            kind: 'lesson',
-            start: n.starts_at,
-            previous: n.previous_starts_at ?? undefined,
-            duration: n.duration_minutes ?? undefined,
-          }
-        : n.amount_minor !== null && n.currency && n.payment_balance !== null
+    const details: NoticeDetails | undefined =
+      n.detail_granted && n.detailed_notice_grant
+        ? n.starts_at
           ? {
-              kind: 'payment',
-              amountMinor: n.amount_minor,
-              currency: n.currency,
-              balance: n.payment_balance,
+              kind: 'lesson',
+              start: n.starts_at,
+              previous: n.previous_starts_at ?? undefined,
+              duration: n.duration_minutes ?? undefined,
             }
-          : lesson
-            ? { kind: 'homework', ...lesson, display: n.homework_display }
-            : undefined
-      : undefined;
+          : n.amount_minor !== null && n.currency && n.payment_balance !== null
+            ? {
+                kind: 'payment',
+                amountMinor: n.amount_minor,
+                currency: n.currency,
+                balance: n.payment_balance,
+              }
+            : lesson
+              ? { kind: 'homework', ...lesson, display: n.homework_display }
+              : undefined
+        : undefined;
     const content = allowed
       ? renderLearnerNotice(n.kind, n.notice_language, n.notice_time_zone, details)
       : null;
@@ -325,8 +353,14 @@ export async function dispatchLearnerNotice(key?: string): Promise<boolean> {
     // Commit the email payload and Telegram uncertainty before provider I/O.
     await db.query(
       `UPDATE learner_notices SET status=$2,homework_display=NULL,first_attempt_at=coalesce(first_attempt_at,now()),
-         due_at=now()+interval '2 minutes',email_content=$3 WHERE id=$1`,
-      [n.id, !allowed ? 'suppressed' : n.channel === 'telegram' ? 'unknown' : 'pending', email],
+         due_at=now()+interval '2 minutes',email_content=$3,
+         detailed_notice_grant=CASE WHEN $4 THEN NULL ELSE detailed_notice_grant END WHERE id=$1`,
+      [
+        n.id,
+        !allowed ? 'suppressed' : n.channel === 'telegram' ? 'unknown' : 'pending',
+        email,
+        plain,
+      ],
     );
     return { ...n, recipient: allowed ? n.recipient : null, content, email };
   });

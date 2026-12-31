@@ -300,7 +300,13 @@
 }
 @media (max-width: 760px) {
   .student-portal
-    :is(.sp-confirm, .sp-request, .sp-row-confirm, .sp-controls fieldset [role="alert"]) {
+    :is(
+      .sp-confirm,
+      .sp-request,
+      .sp-row-confirm,
+      .sp-controls fieldset [role="alert"],
+      .sp-notice-alert
+    ) {
     scroll-margin-bottom: calc(6rem + env(safe-area-inset-bottom));
   }
 }

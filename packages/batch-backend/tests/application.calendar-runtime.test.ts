@@ -359,6 +359,77 @@ describePg('Calendar durable runtime with PostgreSQL and a controlled provider',
       expect(await notices()).toEqual(['schedule', 'moved']);
     });
 
+    it('reports moves from the last time the learner was told', async () => {
+      vi.stubEnv('STUDENT_DETAILED_NOTICES_ENABLED', 'true');
+      await optIn();
+      await q(
+        'UPDATE student_portal_enrollments SET detailed_notice_grant=gen_random_uuid() WHERE student_id=$1',
+        [student],
+      );
+      const f = providerFixture(),
+        binding = await bindingFixture('one_off');
+      let version = 0;
+      const show = async (day: string) => {
+        version += 1;
+        f.events.set(
+          'master',
+          oneOff(day, { etag: 'v' + version, updated: `2029-01-0${version}T00:00:00Z` }),
+        );
+        await processCalendarRefresh(
+          await operationFixture('refresh', { bindingId: binding.id }),
+          f.provider,
+        );
+      };
+      const mail = vi.fn<typeof fetch>().mockImplementation(async () => new Response('{}'));
+      vi.stubGlobal('fetch', mail);
+      const message = (index: number) =>
+        JSON.parse(String(mail.mock.calls[index]![1]?.body)) as { subject: string; text: string };
+      const deliver = async () => {
+        await settleNotices();
+        while (await dispatchLearnerNotice('fake'));
+      };
+
+      // The booking is dropped while the lesson is away, so coming back is not silent.
+      await show('2030-01-07');
+      await show('2030-01-08');
+      await q("UPDATE learner_notices SET due_at=now() WHERE kind='booked' AND status='pending'");
+      while (await dispatchLearnerNotice('fake'));
+      await show('2030-01-07');
+      await deliver();
+      expect(mail).toHaveBeenCalledTimes(1);
+      expect(message(0).text).not.toContain('января');
+
+      await show('2030-01-09');
+      await show('2030-01-10');
+      await deliver();
+      expect(mail).toHaveBeenCalledTimes(2);
+      expect(message(1).text).toMatch(/Было: .*7 января/);
+      expect(message(1).text).toContain('10 января');
+      expect(message(1).text).not.toContain('9 января');
+
+      // There and back before anything went out.
+      await show('2030-01-11');
+      await show('2030-01-10');
+      await deliver();
+      expect(mail).toHaveBeenCalledTimes(2);
+
+      // An attempted notice is left alone, and the next move starts from it.
+      mail.mockResolvedValueOnce(new Response(null, { status: 503 }));
+      await show('2030-01-14');
+      await deliver();
+      await show('2030-01-15');
+      expect(
+        (
+          await q(
+            "SELECT status FROM learner_notices WHERE first_attempt_at IS NOT NULL AND status='pending'",
+          )
+        ).rowCount,
+      ).toBe(1);
+      await deliver();
+      expect(mail).toHaveBeenCalledTimes(4);
+      expect(message(3).text).toMatch(/Было: .*14 января/);
+    });
+
     it('sends only the last time of a lesson moved twice and tells about a teacher cancellation', async () => {
       await optIn();
       const f = providerFixture(),

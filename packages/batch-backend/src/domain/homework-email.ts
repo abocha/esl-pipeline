@@ -125,7 +125,7 @@ export async function dispatchHomeworkEmail(send: SendHomeworkEmail) {
         recipient_matches: boolean | null;
         telegram: boolean;
         detailed_notice_grant: string | null;
-        consent_current: boolean | null;
+        detail_granted: boolean | null;
         notice_language: 'ru' | 'en';
         notice_time_zone: string | null;
         email_content: NoticeEmail | null;
@@ -136,7 +136,7 @@ export async function dispatchHomeworkEmail(send: SendHomeworkEmail) {
        SELECT e.id AS enrollment_id,e.student_id,e.email,e.notice_language,e.notice_time_zone,
          o.email_content,o.homework_display,o.detailed_notice_grant,o.first_attempt_at,
          (o.detailed_notice_grant IS NULL OR ($4 AND e.detailed_notice_grant=o.detailed_notice_grant))
-           AS consent_current,
+           AS detail_granted,
          o.telegram_recipient_hash IS NOT NULL AS telegram,t.recipient,
          CASE WHEN o.telegram_recipient_hash IS NULL
            THEN sha256(convert_to(t.recipient,'UTF8'))=o.mailbox_hash
@@ -155,8 +155,11 @@ export async function dispatchHomeworkEmail(send: SendHomeworkEmail) {
     const lesson = target.detailed_notice_grant
       ? await homeworkNoticeLesson(db, job_id, target.enrollment_id, true)
       : undefined;
+    // Withdrawal before any attempt leaves the plain notice. An attempted payload is frozen under
+    // its idempotency key, so it goes out unchanged or not at all.
+    const plain = !target.detail_granted && !target.first_attempt_at;
     const allowed =
-      target.consent_current &&
+      (target.detail_granted || plain) &&
       target.recipient_matches &&
       target.recipient &&
       permitted(target.student_id, target.email) &&
@@ -168,7 +171,9 @@ export async function dispatchHomeworkEmail(send: SendHomeworkEmail) {
           'homework',
           target.notice_language,
           target.notice_time_zone,
-          lesson ? { kind: 'homework', ...lesson, display: target.homework_display } : undefined,
+          lesson && !plain
+            ? { kind: 'homework', ...lesson, display: target.homework_display }
+            : undefined,
         )
       : null;
     const email =
@@ -183,8 +188,9 @@ export async function dispatchHomeworkEmail(send: SendHomeworkEmail) {
         : null;
     await db.query(
       `UPDATE homework_email_outbox SET status=$2,email_content=$3,homework_display=NULL,
+         detailed_notice_grant=CASE WHEN $4 THEN NULL ELSE detailed_notice_grant END,
          first_attempt_at=coalesce(first_attempt_at,now()) WHERE job_id=$1`,
-      [job_id, !allowed ? 'suppressed' : target.telegram ? 'unknown' : 'pending', email],
+      [job_id, !allowed ? 'suppressed' : target.telegram ? 'unknown' : 'pending', email, plain],
     );
     return allowed && target.recipient && content
       ? { job_id, attempts, recipient: target.recipient, content, email }

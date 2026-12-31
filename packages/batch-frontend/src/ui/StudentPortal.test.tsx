@@ -377,6 +377,34 @@ it.each(['queued', 'failed'])(
   },
 );
 
+it('saves a detailed-notice withdrawal at once and says when it may not have been saved', async () => {
+  let content = { language: 'en', timeZone: null, detailed: true, detailsAvailable: true };
+  let offline = true;
+  const writes: unknown[] = [];
+  localStorage.setItem('portal-language', 'en');
+  openPortal('/portal?tab=settings', async (path, init) => {
+    if (path.endsWith('/home')) return Response.json(home);
+    if (!path.endsWith('/notice-content')) return Response.json({ verified: true });
+    if (init?.method === 'PUT') {
+      const change = JSON.parse(String(init.body));
+      writes.push(change);
+      if (offline) throw new Error('offline');
+      content = { ...content, ...change };
+    }
+    return Response.json(content);
+  });
+  const detailed = await screen.findByRole('checkbox', { name: 'Detailed notifications' });
+  fireEvent.click(detailed);
+  expect((await screen.findByRole('alert')).textContent).toContain('They may still be on.');
+  expect((detailed as HTMLInputElement).checked).toBe(true);
+  expect(writes).toEqual([{ detailed: false }]);
+  offline = false;
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  await screen.findByText('Settings saved.');
+  expect((detailed as HTMLInputElement).checked).toBe(false);
+  expect(content.detailed).toBe(false);
+});
+
 it('keeps the submitted request across a slow POST, tab return and navigation, then shows its receipt after revalidation', async () => {
   localStorage.setItem('portal-language', 'en');
   const writes: string[] = [];

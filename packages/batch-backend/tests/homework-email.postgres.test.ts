@@ -441,13 +441,13 @@ it.each(['email', 'both'])(
       expect(text).not.toContain('https://homework.eslpipeline.com');
       expect(homeworkLessonDate).toBeUndefined();
     }
-    const expireLease = async () => {
+    const expireLease = async (jobId = work.id) => {
       await sql(
         "UPDATE homework_email_outbox SET due_at=now() WHERE job_id=$1 AND status='pending'",
-        [work.id],
+        [jobId],
       );
       await sql("UPDATE learner_notices SET due_at=now() WHERE job_id=$1 AND status='pending'", [
-        work.id,
+        jobId,
       ]);
     };
     const initialEmail = wire.mock.calls.find(([url]) =>
@@ -472,9 +472,23 @@ it.each(['email', 'both'])(
     await correction.publish({ title: 'Another published title', icon: '🌦️' });
     await set('detailed_notice_grant=NULL');
     await set('detailed_notice_grant=gen_random_uuid()');
+    // Withdrawn before any attempt: the correction still arrives, plain, despite the new grant.
     await dispatchHomeworkEmail(resendHomeworkEmail('fake'));
     await deliver();
-    expect(wire).toHaveBeenCalledTimes(attempts + 1);
+    const plain = wire.mock.calls.slice(attempts + 1);
+    expect(plain).toHaveLength(attempts);
+    for (const [, init] of plain)
+      expect(String(init?.body)).not.toMatch(
+        new RegExp(`Another published title|🌦️|9 января|${a.lesson}`),
+      );
+    const plainEmail = plain.find(([url]) => String(url).includes('api.resend.com'))?.[1];
+    wire.mockImplementation(async () => Response.json({ ok: true }));
+    await expireLease(correction.id);
+    await dispatchHomeworkEmail(resendHomeworkEmail('fake'));
+    await deliver();
+    expect(wire).toHaveBeenCalledTimes(attempts * 2 + 2);
+    expect(wire.mock.calls.at(-1)?.[1]?.body).toBe(plainEmail?.body);
+    expect(wire.mock.calls.at(-1)?.[1]?.headers).toEqual(plainEmail?.headers);
   },
 );
 
@@ -537,6 +551,21 @@ it('freezes payment details across account and ledger changes and honors a withd
       'payment email suppressed',
     ]);
     expect(wire).toHaveBeenCalledTimes(attempts);
+
+    // Never attempted: withdrawing the grant or turning details off leaves the plain notice.
+    await pay();
+    await change({ detailed: false });
+    await change({ detailed: true });
+    await deliver();
+    await pay();
+    vi.stubEnv('STUDENT_DETAILED_NOTICES_ENABLED', 'false');
+    await deliver();
+    const plain = wire.mock.calls.slice(attempts).map(([, init]) => String(init?.body));
+    expect(plain).toHaveLength(2);
+    for (const body of plain) {
+      expect(body).toContain('tab=payments');
+      expect(body).not.toMatch(/USD|123\.45/);
+    }
   } finally {
     await server.close();
   }

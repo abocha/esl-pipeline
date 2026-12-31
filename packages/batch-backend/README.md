@@ -343,7 +343,10 @@ the job and enrollment exist. `accepted` means provider acceptance only.
 ESL-184 stores notice language and time zone on the enrollment. The authenticated
 `/api/student/account/notice-content` GET/PUT endpoint updates only the fields supplied.
 `STUDENT_DETAILED_NOTICES_ENABLED` is off by default. When enabled, detailed delivery still
-requires a separate learner grant that matches from enqueue through every attempt. Email on
+requires a separate learner grant. If that grant is withdrawn or replaced, or the flag is turned
+off, before the first attempt, the plain notice goes out instead. An attempted delivery goes out
+unchanged or not at all. A lesson moved again before its move notice was attempted is reported once,
+from the last time the learner was told; moving straight back is silent. Email on
 either queue retains its rendered content while retrying and clears it on a terminal outcome.
 The payment balance is the committed ledger balance at first delivery preparation. Detailed
 homework notices use the confirmed publication's title and existing icon, link to the protected
