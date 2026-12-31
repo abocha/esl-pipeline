@@ -5,6 +5,10 @@ import type { AudioInputTopology } from '@esl-pipeline/contracts';
 
 import { withPgClient } from '../infrastructure/db.js';
 import { logger } from '../infrastructure/logger.js';
+import {
+  attachPendingSourceUpload,
+  lockUploadAssignment,
+} from './assignment-session-repository.js';
 import { lockMutableTranscriptSource } from './completed-transcript-source-guard.js';
 import {
   AudioInputTopologySchema,
@@ -297,6 +301,9 @@ export async function insertCachedRecordingLineage(params: {
   return withPgClient(async (client) => {
     await client.query('BEGIN');
     try {
+      if (params.uploadOperation) {
+        await lockUploadAssignment(client, { uploadOperationId: params.uploadOperation.id });
+      }
       const recording = await insertRecording(params.recording, { client });
       const transcript = await insertTranscript(params.transcript, { client });
       if (
@@ -311,6 +318,10 @@ export async function insertCachedRecordingLineage(params: {
       ) {
         throw new Error('Recording upload operation lost ownership before cache adoption.');
       }
+      await attachPendingSourceUpload(client, {
+        recordingId: recording.id,
+        transcriptId: transcript.id,
+      });
       await client.query('COMMIT');
       return { recording, transcript };
     } catch (error) {

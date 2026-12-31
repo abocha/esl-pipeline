@@ -4,6 +4,10 @@ import type { PoolClient } from 'pg';
 import type { AudioInputTopology, SttProviderId } from '@esl-pipeline/contracts';
 
 import { withPgClient } from '../infrastructure/db.js';
+import {
+  attachPendingSourceUpload,
+  lockUploadAssignment,
+} from './assignment-session-repository.js';
 
 export interface RecordingUploadOperationContext {
   workspaceId: string;
@@ -12,6 +16,8 @@ export interface RecordingUploadOperationContext {
   audioTopology: AudioInputTopology;
   requestedProvider: SttProviderId | null;
   requestProfile: string;
+  /** The assignment this source was selected for. The caller authorizes it before beginning. */
+  assignmentSessionId?: string | null;
 }
 
 export interface RecordingUploadOperation extends RecordingUploadOperationContext {
@@ -41,6 +47,71 @@ export interface ObsoleteUploadCandidate {
 }
 
 /**
+ * Records that this upload was chosen for its assignment before any media is sent. A proxy may hold
+ * a large body back until a smaller, later one has already arrived, so the order of choices is
+ * numbered here under the assignment lock. A replay keeps the number it was first given.
+ */
+export async function reserveRecordingUploadOperation(
+  context: RecordingUploadOperationContext,
+): Promise<void> {
+  await withPgClient(async (client) => {
+    await client.query('BEGIN');
+    try {
+      await lockReservedOperation(client, context);
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    }
+  });
+}
+
+/** Creates the operation unless it was reserved or begun before, and locks it either way. */
+async function lockReservedOperation(
+  client: PoolClient,
+  context: RecordingUploadOperationContext,
+): Promise<RecordingUploadOperation> {
+  if (context.assignmentSessionId) {
+    // Assignment before student, the order in which a finished upload is attached.
+    await client.query('SELECT id FROM assignment_sessions WHERE id = $1 FOR UPDATE', [
+      context.assignmentSessionId,
+    ]);
+  }
+  await client.query(
+    `INSERT INTO recording_upload_operations (
+       id, workspace_id, operation_uuid, recording_id, student_id,
+       audio_topology, requested_provider, request_profile,
+       assignment_session_id, source_selection, source_selection_order
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::uuid,
+               CASE WHEN $9::uuid IS NOT NULL THEN 'pending' END,
+               CASE WHEN $9::uuid IS NOT NULL THEN (
+                 SELECT COALESCE(MAX(source_selection_order), 0) + 1
+                 FROM recording_upload_operations WHERE assignment_session_id = $9::uuid
+               ) END)
+     ON CONFLICT (workspace_id, operation_uuid) DO NOTHING`,
+    [
+      randomUUID(),
+      context.workspaceId,
+      context.operationUuid,
+      randomUUID(),
+      context.studentId,
+      context.audioTopology,
+      context.requestedProvider,
+      context.requestProfile,
+      context.assignmentSessionId ?? null,
+    ],
+  );
+  const result = await client.query(
+    `SELECT * FROM recording_upload_operations
+     WHERE workspace_id = $1 AND operation_uuid = $2 FOR UPDATE`,
+    [context.workspaceId, context.operationUuid],
+  );
+  const operation = mapOperation(result.rows[0]);
+  assertSameImmutableContext(operation, context);
+  return operation;
+}
+
+/**
  * Claims the logical operation before a multipart body is consumed. An active
  * duplicate does no media or storage work; an expired writer is retired before
  * its isolated candidate may be considered for cleanup.
@@ -52,52 +123,7 @@ export async function beginRecordingUploadOperation(
   return withPgClient(async (client) => {
     await client.query('BEGIN');
     try {
-      const token = randomUUID();
-      const id = randomUUID();
-      const recordingId = randomUUID();
-      const inserted = await client.query(
-        `INSERT INTO recording_upload_operations (
-           id, workspace_id, operation_uuid, recording_id, student_id,
-           audio_topology, requested_provider, request_profile,
-           attempt_token, attempt_expires_at
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
-                   now() + ($10::bigint * interval '1 millisecond'))
-         ON CONFLICT (workspace_id, operation_uuid) DO NOTHING
-         RETURNING *`,
-        [
-          id,
-          context.workspaceId,
-          context.operationUuid,
-          recordingId,
-          context.studentId,
-          context.audioTopology,
-          context.requestedProvider,
-          context.requestProfile,
-          token,
-          attemptTtlMs,
-        ],
-      );
-      if (inserted.rows[0]) {
-        await client.query(
-          `INSERT INTO recording_upload_operation_attempts (operation_id, attempt_token)
-           VALUES ($1, $2)`,
-          [id, token],
-        );
-        await client.query('COMMIT');
-        return {
-          kind: 'claimed' as const,
-          operation: mapOperation(inserted.rows[0]),
-          obsoleteCandidateUris: [],
-        };
-      }
-
-      const existingResult = await client.query(
-        `SELECT * FROM recording_upload_operations
-         WHERE workspace_id = $1 AND operation_uuid = $2 FOR UPDATE`,
-        [context.workspaceId, context.operationUuid],
-      );
-      const existing = mapOperation(existingResult.rows[0]);
-      assertSameImmutableContext(existing, context);
+      const existing = await lockReservedOperation(client, context);
       if (existing.state === 'completed') {
         await client.query('COMMIT');
         return { kind: 'completed', operation: existing };
@@ -140,6 +166,49 @@ export async function beginRecordingUploadOperation(
       await client.query('ROLLBACK');
       throw error;
     }
+  });
+}
+
+/**
+ * The request that owned this attempt is over without a recording. The same operation can be
+ * claimed again at once instead of looking busy until its lease expires.
+ */
+export async function releaseRecordingUploadAttempt(params: {
+  operationId: string;
+  attemptToken: string;
+}): Promise<void> {
+  await withPgClient(async (client) => {
+    await client.query(
+      `UPDATE recording_upload_operations
+       SET attempt_expires_at = now(), updated_at = now()
+       WHERE id = $1 AND attempt_token = $2 AND state = 'processing'
+         AND attempt_expires_at > now()`,
+      [params.operationId, params.attemptToken],
+    );
+  });
+}
+
+/**
+ * The tutor cancels an upload, or retries one they canceled. An upload already settled by a later
+ * source choice stays settled.
+ */
+export async function setRecordingUploadSelected(params: {
+  workspaceId: string;
+  userId: string;
+  operationUuid: string;
+  selected: boolean;
+}): Promise<void> {
+  await withPgClient(async (client) => {
+    await client.query(
+      `UPDATE recording_upload_operations operation
+       SET source_selection = CASE WHEN $4::boolean THEN 'pending' ELSE 'withdrawn' END,
+           updated_at = now()
+       FROM assignment_sessions session
+       WHERE session.id = operation.assignment_session_id AND session.user_id = $3
+         AND operation.workspace_id = $1 AND operation.operation_uuid = $2
+         AND operation.source_selection = CASE WHEN $4::boolean THEN 'withdrawn' ELSE 'pending' END`,
+      [params.workspaceId, params.operationUuid, params.userId, params.selected],
+    );
   });
 }
 
@@ -340,15 +409,21 @@ export async function completeRecordingUploadOperation(params: {
   return completed.rowCount === 1;
 }
 
-/** Completes an acquired fingerprint without creating an artifact when it already has an owner. */
+/**
+ * Completes an acquired fingerprint without creating an artifact when it already has an owner. When
+ * the owner is the assignment this upload was selected for, its source becomes the current one again.
+ */
 export async function completeRecordingUploadOperationWithCanonicalAssignment(params: {
   operationId: string;
   attemptToken: string;
   assignmentSessionId: string;
+  sourceFingerprintScheme: string;
+  sourceFingerprint: string;
 }): Promise<boolean> {
   return withPgClient(async (client) => {
     await client.query('BEGIN');
     try {
+      await lockUploadAssignment(client, { uploadOperationId: params.operationId });
       const attempt = await client.query(
         `UPDATE recording_upload_operation_attempts attempt
          SET state = 'adopted'
@@ -368,17 +443,36 @@ export async function completeRecordingUploadOperationWithCanonicalAssignment(pa
         await client.query('ROLLBACK');
         return false;
       }
-      const completed = await client.query(
+      const completed = await client.query<{ chosen_again: boolean | null }>(
         `UPDATE recording_upload_operations
          SET state = 'completed', outcome_kind = 'existing_assignment_resumed',
              canonical_assignment_session_id = $3, completed_at = now(),
              attempt_token = NULL, attempt_expires_at = NULL, updated_at = now()
-         WHERE id = $1 AND attempt_token = $2 AND state = 'processing'`,
+         WHERE id = $1 AND attempt_token = $2 AND state = 'processing'
+         RETURNING assignment_session_id = $3 AND source_selection = 'pending' AS chosen_again`,
         [params.operationId, params.attemptToken, params.assignmentSessionId],
       );
-      if (completed.rowCount !== 1) {
+      if (!completed.rows[0]) {
         await client.query('ROLLBACK');
         return false;
+      }
+      if (completed.rows[0].chosen_again) {
+        // The owner was found before the lock. It may have let go of this source since.
+        const source = await client.query<{ recording_id: string; transcript_id: string }>(
+          `SELECT recording_id, transcript_id FROM assignment_source_bindings
+           WHERE assignment_session_id = $1 AND source_identity_kind = 'audio'
+             AND source_fingerprint_scheme = $2 AND source_fingerprint = $3`,
+          [params.assignmentSessionId, params.sourceFingerprintScheme, params.sourceFingerprint],
+        );
+        if (!source.rows[0]) {
+          await client.query('ROLLBACK');
+          return false;
+        }
+        await attachPendingSourceUpload(client, {
+          uploadOperationId: params.operationId,
+          recordingId: source.rows[0].recording_id,
+          transcriptId: source.rows[0].transcript_id,
+        });
       }
       await client.query('COMMIT');
       return true;
@@ -404,7 +498,8 @@ function assertSameImmutableContext(
     operation.studentId !== context.studentId ||
     operation.audioTopology !== context.audioTopology ||
     operation.requestedProvider !== context.requestedProvider ||
-    operation.requestProfile !== context.requestProfile
+    operation.requestProfile !== context.requestProfile ||
+    (operation.assignmentSessionId ?? null) !== (context.assignmentSessionId ?? null)
   ) {
     throw new RecordingUploadOperationConflictError();
   }
@@ -420,6 +515,8 @@ function mapOperation(row: Record<string, unknown>): RecordingUploadOperation {
     audioTopology: row.audio_topology as AudioInputTopology,
     requestedProvider: (row.requested_provider as SttProviderId | null) ?? null,
     requestProfile: String(row.request_profile),
+    assignmentSessionId:
+      typeof row.assignment_session_id === 'string' ? row.assignment_session_id : null,
     state: row.state as 'processing' | 'completed',
     attemptToken: typeof row.attempt_token === 'string' ? row.attempt_token : null,
     attemptExpiresAt: row.attempt_expires_at instanceof Date ? row.attempt_expires_at : null,

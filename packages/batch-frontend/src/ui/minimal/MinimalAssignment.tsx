@@ -554,6 +554,8 @@ export const MinimalAssignment: React.FC = () => {
   const assignmentSessionSettingsRef = useRef('');
   const hydrationIdRef = useRef(0);
   const assignmentSessionPersistenceSuppressedRef = useRef(false);
+  /** Reopening writes nothing by itself, except the source the tutor had already chosen. */
+  const followsResumedUploadRef = useRef(false);
   const assignmentSessionUserEditedRef = useRef(false);
   const committedTeacherNotesRef = useRef('');
 
@@ -646,12 +648,17 @@ export const MinimalAssignment: React.FC = () => {
     setRerunTargetPronunciationMode(null);
   }, [setJobStatusState, studioV2]);
 
+  const getActiveAssignmentSessionId = useCallback(
+    () => activeAssignmentSessionRef.current?.id ?? null,
+    [],
+  );
   const source = useMinimalAssignmentSourceController({
     configuredSttProviders: jobOptions?.sttProviders,
     defaultSttProvider: isSttProvider(jobOptions?.defaultSttProvider)
       ? jobOptions.defaultSttProvider
       : null,
     initialSelectedStudentId: scheduleFollowupContext.studentId,
+    getAssignmentSessionId: getActiveAssignmentSessionId,
     onBeforeUploadReset: resetJobShell,
   });
   const [mixedSpeakerRoleSelections, setMixedSpeakerRoleSelections] = useState<
@@ -732,10 +739,6 @@ export const MinimalAssignment: React.FC = () => {
   const { reviewLinkedLessonCharge, requireFreshLessonChargeReview, chargeReview } =
     useLessonChargeReview(source.selectedStudentId);
   const { applyHydratedSnapshot: applyContextHydration } = context;
-  const getActiveAssignmentSessionId = useCallback(
-    () => activeAssignmentSessionRef.current?.id ?? null,
-    [],
-  );
 
   const authoring = useMinimalAssignmentAuthoringController({
     recordingId: source.recording?.recordingId ?? null,
@@ -817,6 +820,7 @@ export const MinimalAssignment: React.FC = () => {
       setLessonAlreadyActive(null);
       assignmentSessionUserEditedRef.current = false;
       assignmentSessionPersistenceSuppressedRef.current = mode !== 'new';
+      followsResumedUploadRef.current = false;
       resetPendingSessionRecovery();
       return { id: hydrationIdRef.current, mode };
     },
@@ -870,10 +874,14 @@ export const MinimalAssignment: React.FC = () => {
       const snapshotLessonId =
         snapshot.lessonId ?? (studioV2 ? '' : scheduleFollowupContext.lessonId);
       setLinkedLessonId(snapshotLessonId);
+      const { resumedUpload } = snapshot;
+      followsResumedUploadRef.current = Boolean(resumedUpload);
+      // A resumed upload is not the saved source yet, so its transcript still has to be attached.
+      const savedSource = resumedUpload?.kind === 'acquired' ? null : snapshot;
       assignmentSessionMilestoneRef.current = {
         studentId: snapshot.selectedStudentId,
-        recordingId: snapshot.recording?.recordingId ?? '',
-        transcriptId: snapshot.transcript?.transcriptId ?? '',
+        recordingId: savedSource?.recording?.recordingId ?? '',
+        transcriptId: savedSource?.transcript?.transcriptId ?? '',
         draftId: snapshot.authoring.draft?.id ?? '',
         lessonId: snapshotLessonId,
       };
@@ -892,19 +900,22 @@ export const MinimalAssignment: React.FC = () => {
         selectedPreset: snapshot.authoring.selectedPreset || null,
       });
       setJobStatusState(snapshot.jobStatus);
-      applySourceHydration({
-        recording: snapshot.recording,
-        recordingStatus: snapshot.recordingStatus,
-        recordingError: snapshot.recordingError,
-        selectedFileName: snapshot.selectedFileName,
-        transcript: snapshot.transcript,
-        transcriptText: snapshot.transcriptText,
-        transcriptStatus: snapshot.transcriptStatus,
-        transcriptError: snapshot.transcriptError,
-        selectedStudentId: snapshot.selectedStudentId,
-        uploadError: snapshot.uploadError,
-        uploadCacheNotice: snapshot.uploadCacheNotice,
-      });
+      applySourceHydration(
+        {
+          recording: snapshot.recording,
+          recordingStatus: snapshot.recordingStatus,
+          recordingError: snapshot.recordingError,
+          selectedFileName: snapshot.selectedFileName,
+          transcript: snapshot.transcript,
+          transcriptText: snapshot.transcriptText,
+          transcriptStatus: snapshot.transcriptStatus,
+          transcriptError: snapshot.transcriptError,
+          selectedStudentId: snapshot.selectedStudentId,
+          uploadError: snapshot.uploadError,
+          uploadCacheNotice: snapshot.uploadCacheNotice,
+        },
+        resumedUpload,
+      );
       setTeacherNotes(snapshot.teacherNotes);
       setMaterial(snapshot.material ?? emptyAssignmentMaterial());
       setMaterialAttempted(false);
@@ -1020,23 +1031,28 @@ export const MinimalAssignment: React.FC = () => {
     setAssignmentRecoveryNotice(null);
   }, []);
 
-  const assignmentSessionWritesAllowed = useCallback(() => {
-    const session = activeAssignmentSessionRef.current;
-    if (
-      session?.shareJobId ||
-      isTranscriptOnlyCompleted(session) ||
-      session?.historicalReadOnly ||
-      (session?.confirmed.create && !session.confirmed.create.artifact) ||
-      (jobStatus && !jobStatus.assignmentArtifact) ||
-      (authoring.draft && authoring.draft.format !== 'assignment_v1') ||
-      (authoring.promptPackage &&
-        authoring.promptPackage.requestEnvelope?.promptVersion !== 'assignment_v1')
-    )
-      return false;
-    return (
-      !assignmentSessionPersistenceSuppressedRef.current || assignmentSessionUserEditedRef.current
-    );
-  }, [jobStatus, authoring.draft, authoring.promptPackage]);
+  const assignmentSessionWritesAllowed = useCallback(
+    (followsUpload = false) => {
+      const session = activeAssignmentSessionRef.current;
+      if (
+        session?.shareJobId ||
+        isTranscriptOnlyCompleted(session) ||
+        session?.historicalReadOnly ||
+        (session?.confirmed.create && !session.confirmed.create.artifact) ||
+        (jobStatus && !jobStatus.assignmentArtifact) ||
+        (authoring.draft && authoring.draft.format !== 'assignment_v1') ||
+        (authoring.promptPackage &&
+          authoring.promptPackage.requestEnvelope?.promptVersion !== 'assignment_v1')
+      )
+        return false;
+      return (
+        !assignmentSessionPersistenceSuppressedRef.current ||
+        assignmentSessionUserEditedRef.current ||
+        followsUpload
+      );
+    },
+    [jobStatus, authoring.draft, authoring.promptPackage],
+  );
 
   /** Shows what a save did to the lesson without reloading the schedule around it. */
   const showLesson = useCallback((lesson: ScheduleLesson) => {
@@ -1839,7 +1855,7 @@ export const MinimalAssignment: React.FC = () => {
     }
     assignmentSessionMilestoneRef.current.transcriptId = transcriptId;
     assignmentSessionMilestoneRef.current.recordingId = recordingId;
-    if (!assignmentSessionWritesAllowed()) return;
+    if (!assignmentSessionWritesAllowed(followsResumedUploadRef.current)) return;
     const session = activeAssignmentSessionRef.current;
     if (
       !session ||
@@ -2844,6 +2860,7 @@ export const MinimalAssignment: React.FC = () => {
           transcriptWorkingVersion: transcript.workingVersion,
         }));
         if (!confirmed) return;
+        source.cancelAudioReplacement();
         setActiveStep('context');
         return;
       } finally {
@@ -3301,7 +3318,8 @@ export const MinimalAssignment: React.FC = () => {
     (activeStep === 'student'
       ? !hasStartedFlow || !source.selectedStudentId
       : activeStep === 'source'
-        ? !transcriptReady ||
+        ? source.uploading ||
+          !transcriptReady ||
           (mixedSpeakerRoles.length > 0 && mixedSpeakerRoles.some((item) => !item.role))
         : activeStep === 'context'
           ? !learnerContextReady

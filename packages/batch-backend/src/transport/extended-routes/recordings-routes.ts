@@ -71,8 +71,12 @@ import {
   completeRecordingUploadOperationWithCanonicalAssignment,
   getRecordingUploadOperation,
   type RecordingUploadOperation,
+  type RecordingUploadOperationContext,
   RecordingUploadOperationConflictError,
   recordUploadAttemptCandidate,
+  releaseRecordingUploadAttempt,
+  reserveRecordingUploadOperation,
+  setRecordingUploadSelected,
 } from '../../domain/recording-upload-operation-repository.js';
 import { getStudentById } from '../../domain/student-repository.js';
 import type { TranscriptRecord } from '../../domain/transcript-model.js';
@@ -109,6 +113,12 @@ type RecordingUploadRequest = FastifyRequest & {
     limits?: { fileSize?: number };
     throwFileSizeLimit?: boolean;
   }) => Promise<MultipartFile | undefined>;
+};
+
+const UPLOAD_OPERATION_CONFLICT = {
+  error: 'validation_failed',
+  message: 'Upload operation identity was reused with different upload settings.',
+  code: 'upload_operation_conflict',
 };
 
 function isApplicationValidationError(
@@ -165,6 +175,48 @@ export function registerRecordingRoutes(
     return existing;
   };
 
+  const uploadSelectionSchema = z.object({
+    studentId: z.string().uuid().toLowerCase().optional(),
+    sttProvider: z.enum(['deepgram', 'elevenlabs', 'google']).optional(),
+    audioTopology: z.enum(['trusted_split_channels']).optional(),
+    assignmentSessionId: z.string().uuid().toLowerCase().optional(),
+  });
+  type UploadSelection = z.infer<typeof uploadSelectionSchema> & { studentId: string };
+
+  const ownsUploadTarget = async (
+    selection: UploadSelection,
+    workspaceId: string,
+    userId: string,
+  ): Promise<boolean> => {
+    if (!(await getStudentById(selection.studentId, { workspaceId }))) return false;
+    if (!selection.assignmentSessionId) return true;
+    const session = await getAssignmentSessionByIdForUser(selection.assignmentSessionId, userId);
+    return session?.studentId === selection.studentId;
+  };
+
+  const resolveUploadContext = (
+    selection: UploadSelection,
+    workspaceId: string,
+    operationUuid: string,
+  ) => {
+    const audioTopology = selection.audioTopology ?? 'mixed_recording';
+    const route = resolveTranscriptionRoute({
+      config,
+      topology: audioTopology,
+      requestedProvider: selection.sttProvider,
+    });
+    const context: RecordingUploadOperationContext = {
+      workspaceId,
+      operationUuid,
+      studentId: selection.studentId,
+      audioTopology,
+      requestedProvider: selection.sttProvider ?? null,
+      requestProfile: route.profile,
+      assignmentSessionId: selection.assignmentSessionId ?? null,
+    };
+    return { route, context };
+  };
+
   app.post(
     '/recordings/upload',
     {
@@ -172,12 +224,8 @@ export function registerRecordingRoutes(
     },
     async (request, reply) => {
       const routePath = resolveRoutePath(request, 'POST /recordings/upload');
-      const querySchema = z.object({
-        studentId: z.string().uuid().optional(),
-        sttProvider: z.enum(['deepgram', 'elevenlabs', 'google']).optional(),
-        audioTopology: z.enum(['trusted_split_channels']).optional(),
-      });
       let authenticatedUser;
+      let claimedAttempt: { operationId: string; attemptToken: string } | null = null;
 
       try {
         authenticatedUser = getAuthenticatedUser(request);
@@ -213,7 +261,7 @@ export function registerRecordingRoutes(
 
         // Request identity is query/header metadata, deliberately available before
         // multipart consumption. Do not make ownership depend on form field order.
-        const query = querySchema.parse(request.query ?? {});
+        const query = uploadSelectionSchema.parse(request.query ?? {});
         if (!query.studentId) {
           return reply.code(400).send({
             error: 'validation_failed',
@@ -221,29 +269,23 @@ export function registerRecordingRoutes(
             code: 'student_required',
           });
         }
-        const student = await getStudentById(query.studentId, { workspaceId });
-        if (!student) return errorResponse(reply, 'not_found');
-        const studentId = student.id;
+        const { studentId } = query;
+        if (!(await ownsUploadTarget({ ...query, studentId }, workspaceId, authenticatedUser.id))) {
+          return errorResponse(reply, 'not_found');
+        }
         const requestedSttProvider = query.sttProvider;
-        const audioTopology = query.audioTopology ?? 'mixed_recording';
-        const route = resolveTranscriptionRoute({
-          config,
-          topology: audioTopology,
-          requestedProvider: requestedSttProvider,
-        });
+        const { route, context: uploadContext } = resolveUploadContext(
+          { ...query, studentId },
+          workspaceId,
+          uploadOperationId,
+        );
+        const { audioTopology } = uploadContext;
         const effectiveSttProvider = route.provider;
         const expectedFingerprint = resolveExpectedSttModelAndLanguage(
           config,
           effectiveSttProvider,
         );
-        const operationResult = await beginRecordingUploadOperation({
-          workspaceId,
-          operationUuid: uploadOperationId,
-          studentId,
-          audioTopology,
-          requestedProvider: requestedSttProvider ?? null,
-          requestProfile: route.profile,
-        });
+        const operationResult = await beginRecordingUploadOperation(uploadContext);
         if (operationResult.kind === 'completed') {
           return reply
             .code(200)
@@ -268,6 +310,10 @@ export function registerRecordingRoutes(
         const uploadOperation = operationResult.operation;
         if (!uploadOperation.attemptToken)
           throw new Error('Claimed upload operation lacks attempt token.');
+        claimedAttempt = {
+          operationId: uploadOperation.id,
+          attemptToken: uploadOperation.attemptToken,
+        };
 
         // This is deliberately before multipart consumption. It is a point-in-time local check,
         // not a concurrent disk reservation; the configured maximum is the admission budget.
@@ -317,23 +363,32 @@ export function registerRecordingRoutes(
           const sourcePath = storageFilename || sanitizedFilename || filename;
           const fileSha256 = prepared.sha256;
 
+          const source = {
+            sourceFingerprintScheme: 'prepared-media-sha256-v1',
+            sourceFingerprint: fileSha256,
+          };
           const canonicalOwner = await getCanonicalAssignmentSessionBySourceIdentity({
             userId: authenticatedUser.id,
             studentId,
             sourceIdentityKind: 'audio',
-            sourceFingerprintScheme: 'prepared-media-sha256-v1',
-            sourceFingerprint: fileSha256,
+            ...source,
           });
           if (canonicalOwner) {
             const completed = await completeRecordingUploadOperationWithCanonicalAssignment({
               operationId: uploadOperation.id,
               attemptToken: uploadOperation.attemptToken,
               assignmentSessionId: canonicalOwner.id,
+              ...source,
             });
             if (completed) {
+              // Choosing its audio again may just have changed this assignment's current source.
+              const session =
+                query.assignmentSessionId === canonicalOwner.id
+                  ? await getAssignmentSessionByIdForUser(canonicalOwner.id, authenticatedUser.id)
+                  : null;
               return reply.code(200).send({
                 outcome: 'existing_assignment_resumed',
-                session: toAssignmentSessionDto(canonicalOwner),
+                session: toAssignmentSessionDto(session ?? canonicalOwner),
               });
             }
             const reconciled = await getRecordingUploadOperation(workspaceId, uploadOperationId);
@@ -593,11 +648,7 @@ export function registerRecordingRoutes(
           });
         }
         if (error instanceof RecordingUploadOperationConflictError) {
-          return reply.code(409).send({
-            error: 'validation_failed',
-            message: 'Upload operation identity was reused with different upload settings.',
-            code: 'upload_operation_conflict',
-          });
+          return reply.code(409).send(UPLOAD_OPERATION_CONFLICT);
         }
         if (error instanceof RecordingMediaError) {
           const status = error.code === 'file_too_large' ? 413 : 400;
@@ -618,7 +669,71 @@ export function registerRecordingRoutes(
         return reply.code(500).send({
           error: 'internal_error',
         });
+      } finally {
+        // A finished operation ignores this. A lost connection or rejected file can be retried now.
+        if (claimedAttempt) {
+          await releaseRecordingUploadAttempt(claimedAttempt).catch((error: unknown) => {
+            logger.warn('Recording upload attempt could not be released', {
+              event: 'recording_upload_attempt_release_failed',
+              error: error instanceof Error ? error.message : String(error),
+            });
+          });
+        }
       }
+    },
+  );
+
+  app.put(
+    '/recording-upload-operations/:operationId',
+    { preHandler: [authenticate] },
+    async (request, reply) => {
+      const params = z.object({ operationId: z.string().uuid() }).safeParse(request.params);
+      const body = uploadSelectionSchema
+        .required({ studentId: true, assignmentSessionId: true })
+        .safeParse(request.body);
+      if (!params.success || !body.success) return errorResponse(reply, 'validation_failed');
+      const authenticatedUser = getAuthenticatedUser(request);
+      if (!authenticatedUser) return reply.code(401).send({ error: 'unauthorized' });
+      const workspaceId = await resolvePrimaryWorkspaceIdForUser(authenticatedUser.id);
+      if (!(await ownsUploadTarget(body.data, workspaceId, authenticatedUser.id))) {
+        return errorResponse(reply, 'not_found');
+      }
+      try {
+        await reserveRecordingUploadOperation(
+          resolveUploadContext(body.data, workspaceId, params.data.operationId).context,
+        );
+      } catch (error: unknown) {
+        if (error instanceof TranscriptionRouteError) {
+          return errorResponse(reply, 'validation_failed', {
+            message: error.message,
+            code: error.code,
+          });
+        }
+        if (error instanceof RecordingUploadOperationConflictError) {
+          return reply.code(409).send(UPLOAD_OPERATION_CONFLICT);
+        }
+        throw error;
+      }
+      return reply.code(204).send();
+    },
+  );
+
+  app.put(
+    '/recording-upload-operations/:operationId/selection',
+    { preHandler: [authenticate] },
+    async (request, reply) => {
+      const params = z.object({ operationId: z.string().uuid() }).safeParse(request.params);
+      const body = z.object({ selected: z.boolean() }).safeParse(request.body);
+      if (!params.success || !body.success) return errorResponse(reply, 'validation_failed');
+      const authenticatedUser = getAuthenticatedUser(request);
+      if (!authenticatedUser) return reply.code(401).send({ error: 'unauthorized' });
+      await setRecordingUploadSelected({
+        workspaceId: await resolvePrimaryWorkspaceIdForUser(authenticatedUser.id),
+        userId: authenticatedUser.id,
+        operationUuid: params.data.operationId,
+        selected: body.data.selected,
+      });
+      return reply.code(204).send();
     },
   );
 
@@ -640,11 +755,12 @@ export function registerRecordingRoutes(
           recordingId: operation.recordingId,
           // The same logical UUID remains valid after lease expiry. Tell the
           // browser it may retransmit that UUID so begin() can durably reclaim
-          // the operation, rather than minting a second logical upload.
+          // the operation, rather than minting a second logical upload. The same
+          // holds for a reserved upload whose body has not reached this server.
           status:
-            operation.attemptExpiresAt && operation.attemptExpiresAt <= new Date()
-              ? 'reclaimable'
-              : 'processing',
+            operation.attemptExpiresAt && operation.attemptExpiresAt > new Date()
+              ? 'processing'
+              : 'reclaimable',
         });
       }
       return reply.send(

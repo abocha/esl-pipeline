@@ -140,6 +140,7 @@ describe('domain/recording-repository', () => {
       .mockResolvedValueOnce({ rows: [recordingRow] })
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [transcriptRow] })
+      .mockResolvedValueOnce({ rows: [] }) // No pending assignment source for this cache hit.
       .mockResolvedValueOnce({ rows: [] });
     mockWithPgClient.mockImplementation(async (fn) => fn({ query }));
     const { insertCachedRecordingLineage } = await import('../src/domain/recording-repository.js');
@@ -179,12 +180,14 @@ describe('domain/recording-repository', () => {
     expect(result.recording.audioLifecycle).toBe('not_retained');
     expect(result.recording.mediaPreparationVersion).toBe('recording-media-v1');
     expect(result.transcript.rawResponseUri).toBeNull();
-    expect(query.mock.calls.map(([sql]) => String(sql).trim())).toEqual([
-      'BEGIN',
-      expect.stringContaining('INSERT INTO recordings'),
-      expect.stringContaining('FOR UPDATE OF s'),
-      expect.stringContaining('INSERT INTO transcripts'),
-      'COMMIT',
-    ]);
+    expect(result.recording.id).toBe(recordingRow.id);
+    expect(result.transcript.recordingId).toBe(recordingRow.id);
+    expect(result.transcript.id).toBe(transcriptRow.id);
+    // Both lineage writes and the source lookup must complete inside one transaction.
+    // The real PostgreSQL upload-assignment suite verifies persisted attachment and replay.
+    expect(mockWithPgClient).toHaveBeenCalledTimes(1);
+    expect(query.mock.calls[0]?.[0]).toBe('BEGIN');
+    expect(query.mock.calls.at(-1)?.[0]).toBe('COMMIT');
+    expect(query.mock.calls.map(([sql]) => String(sql).trim())).not.toContain('ROLLBACK');
   });
 });

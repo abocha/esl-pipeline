@@ -638,7 +638,7 @@ describeHttpServerIntegrationSuite(
         updatedAt: new Date(session.updatedAt),
         transcriptCompletedAt: null,
       };
-      const expectedDto = { ...session, lessonId };
+      const expectedDto = { ...session, lessonId, pendingSourceUploadId: null };
       const conflictError = { code: 'ASSIGNMENT_LESSON_ALREADY_ACTIVE', session: activeRecord };
 
       vi.spyOn(

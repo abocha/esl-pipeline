@@ -131,25 +131,31 @@ test('0067 quiesces old grant writers before profile backfill and blocks old-ima
   }
 });
 
-test('0095 fences old Share writers even on retry and rejects a downgrade after commit', () => {
-  const inventory = migrationInventory(
-    fileURLToPath(new URL('../../packages/batch-backend/migrations', import.meta.url)),
-  );
-  const boundaryId = '0095_share_attempt';
-  const previous = structuredClone(inventory);
-  previous.migrations = previous.migrations.filter((m) => m.id !== boundaryId);
-  delete previous.metadata.migrations[boundaryId];
-  for (const applied of [previous.migrations, inventory.migrations]) {
-    const plan = compatibilityPlan(inventory, applied, previous);
-    assert.equal(plan.quiesce, true);
-    assert.equal(plan.imageRollbackSafe, false);
-    assert.deepEqual(plan.rollbackBlockers, [boundaryId]);
-  }
-  assert.throws(
-    () => compatibilityPlan(previous, inventory.migrations, inventory),
-    /Applied migration missing or checksum mismatch in requested image: 0095_share_attempt/,
-  );
-});
+for (const [boundaryId, writers] of [
+  ['0095_share_attempt', 'Share writers'],
+  ['0103_recording_upload_assignment', 'source writers that would leave stale selections pending'],
+]) {
+  test(`${boundaryId} fences old ${writers} even on retry and rejects a downgrade after commit`, () => {
+    const inventory = migrationInventory(
+      fileURLToPath(new URL('../../packages/batch-backend/migrations', import.meta.url)),
+    );
+    const previous = structuredClone(inventory);
+    previous.migrations = previous.migrations.filter((m) => m.id !== boundaryId);
+    delete previous.metadata.migrations[boundaryId];
+    for (const applied of [previous.migrations, inventory.migrations]) {
+      const plan = compatibilityPlan(inventory, applied, previous);
+      assert.equal(plan.quiesce, true);
+      assert.equal(plan.imageRollbackSafe, false);
+      assert.deepEqual(plan.rollbackBlockers, [boundaryId]);
+    }
+    assert.throws(
+      () => compatibilityPlan(previous, inventory.migrations, inventory),
+      new RegExp(
+        `Applied migration missing or checksum mismatch in requested image: ${boundaryId}`,
+      ),
+    );
+  });
+}
 
 test('invalid JSON is rejected by image inventory without application bootstrap', () => {
   const directory = mkdtempSync(join(tmpdir(), 'esl-compatibility-'));

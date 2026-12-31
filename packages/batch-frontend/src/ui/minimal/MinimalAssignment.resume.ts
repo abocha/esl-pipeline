@@ -21,6 +21,7 @@ import {
   fetchRecordingTranscript,
   getJobStatus,
   getRecording,
+  getRecordingUploadOperation,
   listAssignmentSessions,
   listUserJobs,
 } from '../../utils/api';
@@ -37,6 +38,8 @@ import {
   type MinimalPublishTarget,
   type PublishJobOverridesInput,
 } from './MinimalAssignment.logic';
+import type { ResumedUpload } from './MinimalAssignment.source';
+import { findAssignmentUpload, hasUploadedForAssignment, isAcquired } from './recording-uploads';
 
 type UiTtsProvider = PublishJobOverridesInput['selectedTtsProvider'];
 type UiPublishTtsStrategy = PublishJobOverridesInput['selectedTtsStrategy'];
@@ -144,7 +147,35 @@ export interface HydratedAssignmentSnapshot {
   profileAuthorityResolved?: boolean;
   uploadError: string | null;
   uploadCacheNotice: string | null;
+  resumedUpload?: ResumedUpload | null;
   authoring: AuthoringHydrationSnapshot;
+}
+
+/** The recording last chosen for this assignment, when it is not yet its attached source. */
+async function resolvePendingUpload(session: AssignmentSession): Promise<ResumedUpload | null> {
+  if (session.historicalReadOnly || session.shareJobId || session.transcriptCompletedAt) {
+    return null;
+  }
+  const operationId = session.pendingSourceUploadId;
+  const upload = findAssignmentUpload(session.id);
+  if (
+    upload &&
+    (!upload.settled ||
+      (operationId ? operationId === upload.request.operationId : !session.recordingId))
+  ) {
+    return { kind: 'here', upload };
+  }
+  if (!operationId) return null;
+  try {
+    const known = await getRecordingUploadOperation(operationId);
+    if (known && isAcquired(known)) return { kind: 'acquired', operationId, source: known };
+    if (!known || known.status === 'reclaimable') {
+      return { kind: 'interrupted', operationId };
+    }
+  } catch {
+    // Its state is unknown, not lost: the source step keeps checking.
+  }
+  return { kind: 'elsewhere', operationId };
 }
 
 function resolveSessionProfileLineage(session: AssignmentSession): {
@@ -719,8 +750,12 @@ export function useMinimalAssignmentResume({
         const cachedSession = knownSessions?.find((session) => session.id === sessionId);
         // Normal resume uses the coherent list snapshot. Partial source shells and explicit
         // conflict handoffs re-fetch so the backend can return canonical assignment authority.
+        // So does a source that may have arrived since the list was read.
         const session =
-          cachedSession && !needsCanonicalSourceResolution(cachedSession)
+          cachedSession?.transcriptId &&
+          !cachedSession.pendingSourceUploadId &&
+          !hasUploadedForAssignment(sessionId) &&
+          !needsCanonicalSourceResolution(cachedSession)
             ? cachedSession
             : await fetchAssignmentSession(sessionId);
         if (session.confirmedStep === 'share') {
@@ -730,9 +765,15 @@ export function useMinimalAssignmentResume({
         const snapshot = buildSnapshotFromSession(session);
         let resolvedStudentId = session.studentId ?? null;
 
-        if (session.recordingId) {
+        const resumedUpload = await resolvePendingUpload(session);
+        snapshot.resumedUpload = resumedUpload;
+        const acquired =
+          resumedUpload?.kind === 'acquired' && !('outcome' in resumedUpload.source)
+            ? resumedUpload.source
+            : null;
+        if (acquired || session.recordingId) {
           try {
-            const resumedRecording = await getRecording(session.recordingId);
+            const resumedRecording = acquired ?? (await getRecording(session.recordingId ?? ''));
             snapshot.recording = resumedRecording;
             snapshot.recordingStatus = resumedRecording.status;
             snapshot.recordingError =
@@ -745,7 +786,7 @@ export function useMinimalAssignmentResume({
             }
 
             if (
-              session.transcriptId ||
+              (!acquired && session.transcriptId) ||
               resumedRecording.transcriptId ||
               resumedRecording.status === 'transcribed'
             ) {
@@ -865,7 +906,7 @@ export function useMinimalAssignmentResume({
           ok: true,
           itemId: `session:${session.id}`,
           state: getSessionRecentAssignmentPresentation(session).state,
-          destination: replacingDraft ? 'assignment' : destination,
+          destination: resumedUpload ? 'source' : replacingDraft ? 'assignment' : destination,
         };
         if (isInitialHydration && !initialHydrationResolvedRef.current) {
           initialHydrationResolvedRef.current = true;

@@ -20,6 +20,7 @@ import {
   refreshToken as refreshTokenRequest,
   register as registerRequest,
 } from '../utils/api';
+import { forgetRecordingUploads } from '../ui/minimal/recording-uploads';
 import { setApiAuthRefreshHandler, setApiAuthToken } from '../utils/api-client';
 
 export type UserRole = ApiUserRole;
@@ -188,6 +189,7 @@ function BackendAuthProvider({ children }: AuthProviderProps) {
     } catch (error) {
       console.warn('Logout endpoint not available yet', error);
     } finally {
+      forgetRecordingUploads();
       persistSession(null, null);
     }
   }, [persistSession]);

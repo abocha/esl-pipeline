@@ -851,6 +851,8 @@ describe('recording tenant authority', () => {
         operationId: started.operation.id,
         attemptToken: started.operation.attemptToken,
         assignmentSessionId: session.id,
+        sourceFingerprintScheme: 'prepared-media-sha256-v1',
+        sourceFingerprint: 'f'.repeat(64),
       }),
     ).resolves.toBe(true);
 

@@ -97,6 +97,8 @@ export interface AssignmentSessionRecord {
   selectedProfileRevisionId: string | null;
   selectedProfileRevisionHash: string | null;
   shareJobId: string | null;
+  /** Client identity of the newest upload selected for this assignment and not attached yet. */
+  pendingSourceUploadId?: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
