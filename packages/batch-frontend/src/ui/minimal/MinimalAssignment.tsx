@@ -558,6 +558,7 @@ export const MinimalAssignment: React.FC = () => {
   /** Reopening writes nothing by itself, except the source the tutor had already chosen. */
   const followsResumedUploadRef = useRef(false);
   const assignmentSessionUserEditedRef = useRef(false);
+  const contextEditedRef = useRef(false);
   const committedTeacherNotesRef = useRef('');
 
   const generationOptions = jobOptions?.generation ?? null;
@@ -770,6 +771,10 @@ export const MinimalAssignment: React.FC = () => {
       // The page still holds the assignment as it was during the run, so nothing may act on it yet.
       setOpeningGeneration(true);
       try {
+        const editedHydrationId = hydrationIdRef.current;
+        const editsSaved = await saveStepEdits();
+        if (hydrationIdRef.current !== editedHydrationId) return true;
+        if (!editsSaved) return false;
         const opening = openAssignmentSession(sessionId);
         const hydrationId = hydrationIdRef.current;
         const opened = await opening;
@@ -843,6 +848,7 @@ export const MinimalAssignment: React.FC = () => {
       rejoinedRunRef.current = null;
       setLessonAlreadyActive(null);
       assignmentSessionUserEditedRef.current = false;
+      contextEditedRef.current = false;
       assignmentSessionPersistenceSuppressedRef.current = mode !== 'new';
       followsResumedUploadRef.current = false;
       resetPendingSessionRecovery();
@@ -1326,6 +1332,29 @@ export const MinimalAssignment: React.FC = () => {
     pendingSessionRecoveryDrainRef.current = drain;
     return drain;
   }, [drainPendingSessionRecovery]);
+
+  /** Reopening resets the source and context editors. False keeps the page, with its unsaved text. */
+  const saveStepEdits = async (): Promise<boolean> => {
+    if (source.transcriptDirty) {
+      // Saving over a transcript that changed elsewhere is the tutor's choice.
+      if (source.transcriptRecoveryConflict) return false;
+      if (!(await source.handleSaveTranscript().catch(() => null))) return false;
+    }
+    if (!contextEditedRef.current) return true;
+    await assignmentSessionMutationQueueRef.current.catch(() => null);
+    if (!(await flushPendingSessionRecovery())) return false;
+    const session = activeAssignmentSessionRef.current;
+    // An autosave that failed or never started leaves nothing pending.
+    if (
+      !session ||
+      (teacherNotes.trim() === (session.teacherNotes ?? '').trim() &&
+        JSON.stringify(material) === JSON.stringify(session.material ?? emptyAssignmentMaterial()))
+    )
+      return true;
+    return Boolean(
+      await saveAssignmentSessionProgress({ teacherNotes: teacherNotes.trim() || null, material }),
+    );
+  };
 
   const confirmAssignmentStep = useCallback(
     async (
@@ -2574,6 +2603,8 @@ export const MinimalAssignment: React.FC = () => {
   const [preparingHomework, setPreparingHomework] = useState(false);
   const authoringOperationBusy =
     preparingHomework || openingGeneration || authoring.promptLoading || authoring.generatingDraft;
+  // The page reopens the assignment when the run it follows ends.
+  const followingGeneration = authoring.generatingDraft || openingGeneration;
   // A confirmed Context during an analysis means that the tutor chose not to wait for it.
   const learnerContextReady = Boolean(
     learnerContext &&
@@ -4084,7 +4115,7 @@ export const MinimalAssignment: React.FC = () => {
                     : 'Confirm and continue',
               continueDisabled,
               continueFeedback:
-                authoring.generatingDraft && activeStep !== 'assignment' ? (
+                followingGeneration && activeStep !== 'assignment' ? (
                   <span role="status">You can continue when the current generation finishes.</span>
                 ) : activeStep === 'context' && !learnerContextReady ? (
                   <span role="status">
@@ -4351,7 +4382,7 @@ export const MinimalAssignment: React.FC = () => {
               onMixedSpeakerRoleChange={(speaker, role) =>
                 setMixedSpeakerRoleSelections((current) => ({ ...current, [speaker]: role }))
               }
-              readOnly={completedReferenceMode || transcriptWorkflowBusy}
+              readOnly={completedReferenceMode || transcriptWorkflowBusy || followingGeneration}
             />
           </LessonSourceStep>
         </div>
@@ -4391,11 +4422,13 @@ export const MinimalAssignment: React.FC = () => {
               onContinueWithoutAnalysis={() => void handleContinueWithoutAnalysis()}
               onMaterialChange={(value) => {
                 markAssignmentUserEdit();
+                contextEditedRef.current = true;
                 setMaterial(value);
               }}
-              readOnly={completedReferenceMode}
+              readOnly={completedReferenceMode || followingGeneration}
               onTeacherNotesChange={(value) => {
                 markAssignmentUserEdit();
+                contextEditedRef.current = true;
                 setTeacherNotes(value);
               }}
             />

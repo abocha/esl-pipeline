@@ -182,6 +182,112 @@ export function registerGenerationDefaultsTests() {
       INTEGRATION_TEST_TIMEOUT_MS,
     );
 
+    it.each([
+      { step: 'transcript', saves: true },
+      { step: 'transcript', saves: false },
+      { step: 'guidance', saves: true },
+      { step: 'guidance', saves: false },
+    ])(
+      'keeps a $step edit when a followed generation ends before its autosave (save works: $saves)',
+      async ({ step, saves }) => {
+        const first = await renderResumedAssignment();
+        first.unmount();
+        const inSource = step === 'transcript';
+        const settled = await api.fetchAssignmentSession('session-resumed');
+        const material = {
+          mode: 'generated' as const,
+          sourceUrl: '',
+          sourceText: '',
+          sourceTextUrl: '',
+        };
+        // The server's copy. Reopening reads it, so an unsaved edit would disappear.
+        let session = {
+          ...settled,
+          promptPackageId: null,
+          material,
+          confirmedStep: inSource ? ('student' as const) : ('source' as const),
+          confirmed: {
+            ...settled.confirmed,
+            source: inSource ? null : settled.confirmed.source,
+            context: null,
+          },
+          generation: { runId: 'old-run', promptPackageId: 'pkg-old', status: 'running' as const },
+        } as typeof settled;
+        let transcript = await api.fetchRecordingTranscript('rec-1');
+        vi.mocked(api.listAssignmentSessions).mockImplementation(async () => ({
+          sessions: [session],
+          total: 1,
+          limit: 20,
+        }));
+        vi.mocked(api.fetchAssignmentSession).mockImplementation(async () => session);
+        vi.mocked(api.fetchRecordingTranscript).mockImplementation(async () => transcript);
+        vi.mocked(api.updateRecordingTranscript).mockImplementation(async (_id, text) => {
+          if (!saves) throw new Error('offline');
+          transcript = { ...transcript, text, workingVersion: transcript.workingVersion! + 1 };
+          return transcript;
+        });
+        vi.mocked(api.updateAssignmentSessionRecovery).mockImplementation(async (_id, request) => {
+          if (!saves) throw new Error('offline');
+          session = {
+            ...session,
+            ...request.patch,
+            revision: session.revision + 1,
+          } as typeof session;
+          return session;
+        });
+        let follow = (_: Awaited<ReturnType<typeof api.fetchGenerationRecovery>>) => {};
+        vi.mocked(api.fetchGenerationRecovery)
+          .mockResolvedValue({ runId: null, draft: null })
+          .mockImplementationOnce(
+            () =>
+              new Promise((resolve) => {
+                follow = resolve;
+              }),
+          );
+        let settle = (_: Awaited<ReturnType<typeof api.fetchDraftGenerationStatus>>) => {};
+        vi.mocked(api.fetchDraftGenerationStatus).mockImplementation(
+          () =>
+            new Promise((resolve) => {
+              settle = resolve;
+            }),
+        );
+        renderMinimalAssignment();
+        const field = () =>
+          screen.getByRole<HTMLTextAreaElement>('textbox', {
+            name: inSource ? 'Transcript text' : /Lesson guidance/i,
+          });
+        await waitFor(() => expect(field().readOnly).toBe(false));
+        await waitFor(() => expect(api.fetchGenerationRecovery).toHaveBeenCalled());
+
+        // Typed just before the page starts to follow the run, and not saved when the run ends.
+        fireEvent.change(field(), { target: { value: 'My unsaved edit' } });
+        await act(async () =>
+          follow({ runId: 'old-run', runPromptPackageId: 'pkg-old', draft: null }),
+        );
+        await waitFor(() => expect(api.fetchDraftGenerationStatus).toHaveBeenCalled());
+        expect(field().readOnly).toBe(true);
+        vi.mocked(api.fetchAssignmentSession).mockClear();
+        session = { ...session, generation: null };
+        await act(async () =>
+          settle({
+            status: 'succeeded',
+            durationMs: 1000,
+            delivery: { state: 'set_aside', draftId: 'draft-old' },
+          }),
+        );
+
+        if (saves) {
+          await screen.findByText(/so the new draft was not used/);
+          expect(inSource ? transcript.text : session.teacherNotes).toBe('My unsaved edit');
+        }
+        await waitFor(() => expect(field().readOnly).toBe(false));
+        expect(field().value).toBe('My unsaved edit');
+        expect(api.fetchAssignmentSession).toHaveBeenCalledTimes(saves ? 1 : 0);
+        expect(api.generateDraft).not.toHaveBeenCalled();
+      },
+      INTEGRATION_TEST_TIMEOUT_MS,
+    );
+
     it(
       'does not generate over a draft that another tab saved and this one never showed',
       async () => {
