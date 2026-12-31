@@ -2,7 +2,7 @@
   border: 0;
 }
 .studio-v2-continue {
-  margin-top: 36px;
+  margin-bottom: 24px;
 }
 .studio-v2-continue > header {
   display: flex;
@@ -10,7 +10,11 @@
   align-items: baseline;
   flex-wrap: wrap;
   gap: 12px;
-  margin-bottom: 16px;
+}
+.studio-v2-continue summary {
+  color: var(--app-blue);
+  cursor: pointer;
+  padding-block: 8px;
 }
 .studio-v2-continue header a {
   display: inline-flex;
@@ -49,6 +53,11 @@
     gap: 16px;
   }
   .studio-v2-continue li > a {
-    flex-wrap: wrap;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+  .studio-v2-continue .loading-placeholder--work {
+    --row: 107px;
   }
 }

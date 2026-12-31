@@ -156,7 +156,12 @@ const pageBodies: Partial<Record<LoadingPage, ReactNode>> = {
       <Section kind="lines" count={3} aside className="page-loading__activity" />
     </>
   ),
-  day: <Section kind="agenda" count={3} aside />,
+  day: (
+    <>
+      <Section kind="work" count={1} aside />
+      <Section kind="agenda" count={3} aside />
+    </>
+  ),
 };
 
 const pageRows: Partial<Record<LoadingPage, RowKind>> = {

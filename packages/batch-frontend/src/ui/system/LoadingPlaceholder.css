@@ -497,12 +497,12 @@
   margin-block-end: 4px;
 }
 
-.page-loading--day .page-loading__section-heading > span + span {
+.page-loading--day .page-loading__section:last-child .page-loading__section-heading > span + span {
   inline-size: 19.5rem;
   block-size: 36px;
 }
 
-.page-loading--day .page-loading__section-heading {
+.page-loading--day .page-loading__section:last-child .page-loading__section-heading {
   min-block-size: 40px;
   margin-block-end: 24px;
 }
