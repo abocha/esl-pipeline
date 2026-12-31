@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.25.2] - 2026-12-31
+
+### Changed
+
+- Automated release from PR #657: fix(assignments): durable recording upload and latest selection (ESL-188) (https://github.com/abocha/esl-pipeline/pull/657)
+
 ## [25.25.1] - 2026-12-31
 
 ### Changed
