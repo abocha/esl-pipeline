@@ -8,6 +8,10 @@ import {
   ACOUSTIC_JOB_ELEVENLABS_PROFILE,
   TRANSCRIPTION_RESULT_PENDING,
 } from './acoustic-job-profile.js';
+import {
+  attachPendingSourceUpload,
+  lockUploadAssignment,
+} from './assignment-session-repository.js';
 import { lockMutableTranscriptSource } from './completed-transcript-source-guard.js';
 import type { RecordingStatus } from './recording-model.js';
 import { type InsertTranscriptParams, insertTranscript } from './transcript-repository.js';
@@ -271,6 +275,7 @@ export async function completeTranscriptionRun(params: {
   return withPgClient(async (client) => {
     await client.query('BEGIN');
     try {
+      await lockUploadAssignment(client, { transcriptionRunId: params.runId });
       const locked = await client.query(
         `SELECT * FROM transcription_runs WHERE id = $1 AND state = 'submitting'
          AND claim_token = $2 AND claim_expires_at > now() FOR UPDATE`,
@@ -294,6 +299,10 @@ export async function completeTranscriptionRun(params: {
         [run.recordingId],
       );
       await deleteCheckpoint(client, run);
+      await attachPendingSourceUpload(client, {
+        recordingId: run.recordingId,
+        transcriptId: transcript.id,
+      });
       await client.query('COMMIT');
       return { run: mapRun(updated.rows[0]), transcriptId: transcript.id };
     } catch (error) {

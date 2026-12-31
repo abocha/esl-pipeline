@@ -546,6 +546,7 @@ describe('MinimalAssignment recording projection', () => {
         configuredSttProviders: ['deepgram'],
         defaultSttProvider: 'deepgram',
         initialSelectedStudentId: 'student-alex',
+        getAssignmentSessionId: () => null,
         onBeforeUploadReset: () => undefined,
       });
       const hydrate = (recording: RecordingListItem) =>

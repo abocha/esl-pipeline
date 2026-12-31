@@ -73,6 +73,8 @@ import {
   type RecordingUploadOperation,
   RecordingUploadOperationConflictError,
   recordUploadAttemptCandidate,
+  releaseRecordingUploadAttempt,
+  setRecordingUploadSelected,
 } from '../../domain/recording-upload-operation-repository.js';
 import { getStudentById } from '../../domain/student-repository.js';
 import type { TranscriptRecord } from '../../domain/transcript-model.js';
@@ -176,8 +178,10 @@ export function registerRecordingRoutes(
         studentId: z.string().uuid().optional(),
         sttProvider: z.enum(['deepgram', 'elevenlabs', 'google']).optional(),
         audioTopology: z.enum(['trusted_split_channels']).optional(),
+        assignmentSessionId: z.string().uuid().optional(),
       });
       let authenticatedUser;
+      let claimedAttempt: { operationId: string; attemptToken: string } | null = null;
 
       try {
         authenticatedUser = getAuthenticatedUser(request);
@@ -224,6 +228,13 @@ export function registerRecordingRoutes(
         const student = await getStudentById(query.studentId, { workspaceId });
         if (!student) return errorResponse(reply, 'not_found');
         const studentId = student.id;
+        if (query.assignmentSessionId) {
+          const session = await getAssignmentSessionByIdForUser(
+            query.assignmentSessionId,
+            authenticatedUser.id,
+          );
+          if (session?.studentId !== studentId) return errorResponse(reply, 'not_found');
+        }
         const requestedSttProvider = query.sttProvider;
         const audioTopology = query.audioTopology ?? 'mixed_recording';
         const route = resolveTranscriptionRoute({
@@ -243,6 +254,7 @@ export function registerRecordingRoutes(
           audioTopology,
           requestedProvider: requestedSttProvider ?? null,
           requestProfile: route.profile,
+          assignmentSessionId: query.assignmentSessionId ?? null,
         });
         if (operationResult.kind === 'completed') {
           return reply
@@ -268,6 +280,10 @@ export function registerRecordingRoutes(
         const uploadOperation = operationResult.operation;
         if (!uploadOperation.attemptToken)
           throw new Error('Claimed upload operation lacks attempt token.');
+        claimedAttempt = {
+          operationId: uploadOperation.id,
+          attemptToken: uploadOperation.attemptToken,
+        };
 
         // This is deliberately before multipart consumption. It is a point-in-time local check,
         // not a concurrent disk reservation; the configured maximum is the admission budget.
@@ -618,7 +634,36 @@ export function registerRecordingRoutes(
         return reply.code(500).send({
           error: 'internal_error',
         });
+      } finally {
+        // A finished operation ignores this. A lost connection or rejected file can be retried now.
+        if (claimedAttempt) {
+          await releaseRecordingUploadAttempt(claimedAttempt).catch((error: unknown) => {
+            logger.warn('Recording upload attempt could not be released', {
+              event: 'recording_upload_attempt_release_failed',
+              error: error instanceof Error ? error.message : String(error),
+            });
+          });
+        }
       }
+    },
+  );
+
+  app.put(
+    '/recording-upload-operations/:operationId/selection',
+    { preHandler: [authenticate] },
+    async (request, reply) => {
+      const params = z.object({ operationId: z.string().uuid() }).safeParse(request.params);
+      const body = z.object({ selected: z.boolean() }).safeParse(request.body);
+      if (!params.success || !body.success) return errorResponse(reply, 'validation_failed');
+      const authenticatedUser = getAuthenticatedUser(request);
+      if (!authenticatedUser) return reply.code(401).send({ error: 'unauthorized' });
+      await setRecordingUploadSelected({
+        workspaceId: await resolvePrimaryWorkspaceIdForUser(authenticatedUser.id),
+        userId: authenticatedUser.id,
+        operationUuid: params.data.operationId,
+        selected: body.data.selected,
+      });
+      return reply.code(204).send();
     },
   );
 

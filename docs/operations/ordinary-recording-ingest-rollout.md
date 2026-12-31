@@ -162,8 +162,10 @@ STT retry.
 
 ## 4. Upload-operation and candidate reconciliation
 
-The browser-owned operation UUID is scoped by workspace and retained only across ambiguous retry or
-resume. Physical candidates are attempt-specific and never shared.
+The browser-owned operation UUID is scoped by workspace. The browser reuses it to retry the same
+file; a reopened assignment finds it through the operation's `assignment_session_id`. A dropped
+connection releases the attempt lease at once, so an interrupted upload reads as `reclaimable`.
+Physical candidates are attempt-specific and never shared.
 
 ```sql
 SELECT o.workspace_id, o.state AS operation_state, count(*) AS operation_count,

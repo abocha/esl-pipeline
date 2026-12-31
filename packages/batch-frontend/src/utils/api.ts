@@ -1977,6 +1977,8 @@ export async function uploadRecording(
   file: File,
   options?: {
     studentId?: string;
+    /** The assignment this source is selected for; the server attaches it when it is ready. */
+    assignmentSessionId?: string;
     sttProvider?: SttProvider;
     audioTopology?: Extract<AudioInputTopology, 'trusted_split_channels'>;
     /** Browser-owned logical upload identity. Production callers always supply it. */
@@ -1997,6 +1999,9 @@ export async function uploadRecording(
     const params: Record<string, string> = {};
     if (options?.studentId) {
       params.studentId = options.studentId;
+    }
+    if (options?.assignmentSessionId) {
+      params.assignmentSessionId = options.assignmentSessionId;
     }
     if (options?.sttProvider) {
       params.sttProvider = options.sttProvider;
@@ -2076,6 +2081,22 @@ export async function getRecordingUploadOperation(
     if (axiosError && isAuthError(axiosError)) {
       throw new Error('Authentication required. Please login to check upload status.');
     }
+    throw new Error(axiosError ? handleApiError(axiosError) : formatUnknownError(error));
+  }
+}
+
+/** Withdraw a canceled upload from its assignment, or select it again for a retry. */
+export async function setRecordingUploadSelection(
+  uploadOperationId: string,
+  selected: boolean,
+): Promise<void> {
+  try {
+    await apiClient.put(
+      buildApiProxyPath(`/recording-upload-operations/${uploadOperationId}/selection`),
+      { selected },
+    );
+  } catch (error: unknown) {
+    const axiosError = toAxiosError(error);
     throw new Error(axiosError ? handleApiError(axiosError) : formatUnknownError(error));
   }
 }

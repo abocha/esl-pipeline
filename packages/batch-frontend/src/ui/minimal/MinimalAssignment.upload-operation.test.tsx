@@ -1,5 +1,5 @@
 // biome-ignore-all assist/source/organizeImports: the test harness must register API mocks before the controller module loads.
-import { fireEvent, render } from '@testing-library/react';
+import { act, fireEvent, render } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import {
@@ -7,6 +7,7 @@ import {
   createMinimalUser,
   makeAssignmentSession,
   makeRecording,
+  makeTranscript,
   renderMinimalAssignment,
   testScreen as screen,
   setupMinimalAssignmentTest,
@@ -17,12 +18,7 @@ import {
 import { useMinimalAssignmentSourceController } from './MinimalAssignment.source';
 
 describe('MinimalAssignment upload operation ownership', () => {
-  const pendingOperationStorageKey = 'esl-pipeline.pending-recording-upload.v1';
-  const workflowStorageKey = 'esl-pipeline.recording-upload-workflow.v1';
-
   afterEach(() => {
-    localStorage.clear();
-    sessionStorage.clear();
     globalThis.history.replaceState(null, '', '/');
   });
 
@@ -273,258 +269,149 @@ describe('MinimalAssignment upload operation ownership', () => {
     expect(api.getRecordingUploadOperation).not.toHaveBeenCalled();
   });
 
-  it('reconciles persisted metadata only when the restored assignment context matches', async () => {
-    setupMinimalAssignmentTest();
-    localStorage.clear();
-    sessionStorage.clear();
-    sessionStorage.setItem(workflowStorageKey, 'workflow-current');
-    localStorage.setItem(
-      pendingOperationStorageKey,
-      JSON.stringify({
-        id: '33333333-3333-4333-8333-333333333333',
-        workflowId: 'workflow-current',
+  describe('leaving and reopening the assignment', () => {
+    const sessionId = 'session-left';
+    const reopen = (overrides: Parameters<typeof makeAssignmentSession>[0] = {}) => {
+      const session = makeAssignmentSession({
+        id: sessionId,
         studentId: 'student-alex',
-        sttProvider: null,
-        audioTopology: 'mixed_recording',
-      }),
-    );
-    globalThis.history.replaceState(null, '', '/?studentId=student-alex');
-    vi.mocked(api.getRecordingUploadOperation).mockResolvedValue({
-      recordingId: 'restored-recording',
-      status: 'transcribing',
-      productState: 'retrying',
-      runState: 'retry_wait',
-      errorCode: null,
-      audioLifecycle: 'retained',
-      audioAvailable: true,
-      transcriptId: null,
-      error: null,
-      source: 'upload',
-      studentId: 'student-alex',
-      displayName: 'restored.mp3',
-      durationSec: null,
-      channels: null,
-      audioTopology: 'mixed_recording',
-      bytes: 5,
-      createdAt: '2026-09-05T00:00:00.000Z',
-      updatedAt: '2026-09-05T00:00:00.000Z',
+        confirmedStep: 'student',
+        recordingId: null,
+        transcriptId: null,
+        ...overrides,
+      });
+      vi.mocked(api.listAssignmentSessions).mockResolvedValue({
+        sessions: [session],
+        total: 1,
+        limit: 20,
+      });
+      vi.mocked(api.fetchAssignmentSession).mockResolvedValue(session);
+      globalThis.history.replaceState(null, '', `/?sessionId=${sessionId}`);
+      return renderMinimalAssignment();
+    };
+
+    it('keeps sending the file and shows the same upload on return', async () => {
+      setupMinimalAssignmentTest();
+      let finish: ((recording: ReturnType<typeof makeRecording>) => void) | undefined;
+      vi.mocked(api.uploadRecording).mockImplementationOnce((_file, options) => {
+        queueMicrotask(() => options?.onProgress?.(15, 15, 100));
+        return new Promise((resolve) => {
+          finish = resolve;
+        });
+      });
+
+      const first = reopen();
+      fireEvent.click(await screen.findByRole('button', { name: /Drop audio file/i }));
+      await screen.findAllByText(/15%/);
+      const options = vi.mocked(api.uploadRecording).mock.calls[0]?.[1];
+      expect(options?.assignmentSessionId).toBe(sessionId);
+      first.unmount();
+      expect(options?.signal?.aborted).toBe(false);
+
+      reopen({ pendingSourceUploadId: options?.uploadOperationId ?? null });
+      await screen.findAllByText(/15%/);
+      finish?.(makeRecording({ displayName: 'left-behind.mp3', status: 'queued' }));
+
+      await screen.findAllByText(/left-behind\.mp3/i);
+      expect(api.uploadRecording).toHaveBeenCalledTimes(1);
     });
 
-    renderMinimalAssignment();
+    it('attaches the source that arrived meanwhile instead of the one it replaces', async () => {
+      setupMinimalAssignmentTest();
+      vi.mocked(api.getRecordingUploadOperation).mockResolvedValue(
+        makeRecording({
+          recordingId: 'recording-new',
+          transcriptId: 'transcript-new',
+          displayName: 'replacement.mp3',
+          status: 'transcribed',
+        }),
+      );
+      vi.mocked(api.fetchRecordingTranscript).mockImplementation(async (recordingId) =>
+        makeTranscript({ recordingId, transcriptId: 'transcript-new' }),
+      );
 
-    await waitFor(() =>
-      expect(api.getRecordingUploadOperation).toHaveBeenCalledWith(
-        '33333333-3333-4333-8333-333333333333',
-      ),
-    );
-    await screen.findAllByText('Preparing transcript');
+      reopen({
+        recordingId: 'recording-old',
+        transcriptId: 'transcript-old',
+        pendingSourceUploadId: '33333333-3333-4333-8333-333333333333',
+      });
+
+      await waitFor(() =>
+        expect(api.attachAssignmentSource).toHaveBeenCalledWith(
+          sessionId,
+          expect.objectContaining({
+            recordingId: 'recording-new',
+            transcriptId: 'transcript-new',
+          }),
+        ),
+      );
+      expect(api.getRecording).not.toHaveBeenCalledWith('recording-old');
+      expect(api.uploadRecording).not.toHaveBeenCalled();
+    });
+
+    it('asks for the file again when it never fully arrived, until the tutor keeps the old one', async () => {
+      setupMinimalAssignmentTest();
+      const operationId = '33333333-3333-4333-8333-333333333333';
+      vi.mocked(api.getRecordingUploadOperation).mockResolvedValue({
+        operationId,
+        recordingId: 'recording-partial',
+        status: 'reclaimable',
+      });
+
+      reopen({
+        recordingId: 'recording-old',
+        transcriptId: 'transcript-old',
+        pendingSourceUploadId: operationId,
+      });
+
+      await screen.findByText(/did not finish uploading/i);
+      fireEvent.click(screen.getByRole('button', { name: /Cancel replacement/i }));
+      await waitFor(() =>
+        expect(api.setRecordingUploadSelection).toHaveBeenCalledWith(operationId, false),
+      );
+      expect(screen.queryByText(/did not finish uploading/i)).toBeNull();
+    });
   });
 
-  it('discards a completed reconciliation after a new assignment, student, and pending operation replace its owner', async () => {
+  it('does not show an upload in the assignment opened after it', async () => {
     setupMinimalAssignmentTest();
-    const user = createMinimalUser();
-    localStorage.clear();
-    sessionStorage.clear();
-    sessionStorage.setItem(workflowStorageKey, 'workflow-old');
-    localStorage.setItem(
-      pendingOperationStorageKey,
-      JSON.stringify({
-        id: '55555555-5555-4555-8555-555555555555',
-        workflowId: 'workflow-old',
-        studentId: 'student-alex',
-        sttProvider: null,
-        audioTopology: 'mixed_recording',
-      }),
-    );
-    globalThis.history.replaceState(null, '', '/?studentId=student-alex');
-
-    let resolveOldReconciliation:
-      | ((value: Awaited<ReturnType<typeof api.getRecordingUploadOperation>>) => void)
-      | undefined;
-    vi.mocked(api.getRecordingUploadOperation).mockImplementationOnce(
+    let finish: ((recording: ReturnType<typeof makeRecording>) => void) | undefined;
+    vi.mocked(api.uploadRecording).mockImplementationOnce(
       () =>
         new Promise((resolve) => {
-          resolveOldReconciliation = resolve;
-        }),
-    );
-    vi.mocked(api.uploadRecording).mockImplementationOnce(
-      async () =>
-        await new Promise(() => {
-          // Keep the replacement operation current while the old lookup resolves.
+          finish = resolve;
         }),
     );
 
-    function ReconciliationRaceHarness() {
+    function TwoAssignmentsHarness() {
       const source = useMinimalAssignmentSourceController({
         configuredSttProviders: ['deepgram'],
         defaultSttProvider: 'deepgram',
         initialSelectedStudentId: 'student-alex',
+        getAssignmentSessionId: () => 'session-first',
         onBeforeUploadReset: () => undefined,
       });
       return (
         <div>
-          <button
-            type="button"
-            onClick={() => source.resetSourceFlow({ nextStudentId: 'student-bella' })}
-          >
-            Start replacement workflow
+          <button type="button" onClick={() => source.handleFiles([new File(['a'], 'first.mp3')])}>
+            Select audio
           </button>
-          <button
-            type="button"
-            onClick={() => source.handleFiles([new File(['audio'], 'replacement.mp3')])}
-          >
-            Select replacement audio
+          <button type="button" onClick={() => source.resetSourceFlow()}>
+            Open another assignment
           </button>
+          <span>{source.uploading ? 'uploading' : 'idle'}</span>
           <span>{source.recording?.displayName ?? 'no recording'}</span>
         </div>
       );
     }
 
-    render(<ReconciliationRaceHarness />);
-    await waitFor(() =>
-      expect(api.getRecordingUploadOperation).toHaveBeenCalledWith(
-        '55555555-5555-4555-8555-555555555555',
-      ),
-    );
-    fireEvent.click(screen.getByRole('button', { name: /Start replacement workflow/i }));
-    fireEvent.click(screen.getByRole('button', { name: /Select replacement audio/i }));
-    await waitFor(() => expect(api.uploadRecording).toHaveBeenCalledTimes(1));
+    render(<TwoAssignmentsHarness />);
+    fireEvent.click(screen.getByRole('button', { name: /Select audio/i }));
+    await screen.findByText('uploading');
+    fireEvent.click(screen.getByRole('button', { name: /Open another assignment/i }));
+    await screen.findByText('idle');
+    await act(async () => finish?.(makeRecording({ displayName: 'first.mp3' })));
 
-    resolveOldReconciliation?.({
-      recordingId: 'stale-recording',
-      status: 'queued',
-      productState: 'waiting',
-      runState: 'queued',
-      errorCode: null,
-      audioLifecycle: 'retained',
-      audioAvailable: true,
-      transcriptId: null,
-      error: null,
-      source: 'upload',
-      studentId: 'student-alex',
-      displayName: 'stale.mp3',
-      durationSec: null,
-      channels: null,
-      audioTopology: 'mixed_recording',
-      bytes: 5,
-      createdAt: '2026-09-05T00:00:00.000Z',
-      updatedAt: '2026-09-05T00:00:00.000Z',
-    });
-
-    await waitFor(() => expect(screen.queryByText('stale.mp3')).toBeNull());
-    expect(vi.mocked(api.uploadRecording).mock.calls[0]?.[1]?.uploadOperationId).not.toBe(
-      '55555555-5555-4555-8555-555555555555',
-    );
-  });
-
-  it('discards a delayed reconciliation when resuming another assignment for the same student', async () => {
-    setupMinimalAssignmentTest();
-    const user = createMinimalUser();
-    localStorage.clear();
-    sessionStorage.clear();
-    sessionStorage.setItem(workflowStorageKey, 'workflow-assignment-a');
-    localStorage.setItem(
-      pendingOperationStorageKey,
-      JSON.stringify({
-        id: '66666666-6666-4666-8666-666666666666',
-        workflowId: 'workflow-assignment-a',
-        studentId: 'student-alex',
-        sttProvider: null,
-        audioTopology: 'mixed_recording',
-      }),
-    );
-    globalThis.history.replaceState(null, '', '/?studentId=student-alex');
-
-    let resolveOldReconciliation:
-      | ((value: Awaited<ReturnType<typeof api.getRecordingUploadOperation>>) => void)
-      | undefined;
-    vi.mocked(api.getRecordingUploadOperation).mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          resolveOldReconciliation = resolve;
-        }),
-    );
-    vi.mocked(api.listAssignmentSessions).mockResolvedValue({
-      sessions: [
-        makeAssignmentSession({
-          id: 'session-b',
-          studentId: 'student-alex',
-          recordingId: 'recording-b',
-          confirmedStep: 'source',
-        }),
-      ],
-      total: 1,
-      limit: 20,
-    });
-    vi.mocked(api.getRecording).mockResolvedValue(
-      makeRecording({
-        recordingId: 'recording-b',
-        studentId: 'student-alex',
-        displayName: 'assignment-b.mp3',
-        status: 'queued',
-      }),
-    );
-
-    renderMinimalAssignment();
-    await waitFor(() =>
-      expect(api.getRecordingUploadOperation).toHaveBeenCalledWith(
-        '66666666-6666-4666-8666-666666666666',
-      ),
-    );
-
-    await user.click(await screen.findByRole('button', { name: /Resume recent work/i }));
-    await user.click((await screen.findAllByRole('radio'))[0]!);
-    await user.click(screen.getByRole('button', { name: /Continue assignment/i }));
-    await screen.findByText(/assignment-b\.mp3/i);
-
-    expect(sessionStorage.getItem(workflowStorageKey)).not.toBe('workflow-assignment-a');
-    expect(localStorage.getItem(pendingOperationStorageKey)).toBeNull();
-
-    resolveOldReconciliation?.({
-      recordingId: 'stale-recording-a',
-      status: 'queued',
-      productState: 'waiting',
-      runState: 'queued',
-      errorCode: null,
-      audioLifecycle: 'retained',
-      audioAvailable: true,
-      transcriptId: null,
-      error: null,
-      source: 'upload',
-      studentId: 'student-alex',
-      displayName: 'assignment-a-stale.mp3',
-      durationSec: null,
-      channels: null,
-      audioTopology: 'mixed_recording',
-      bytes: 5,
-      createdAt: '2026-09-05T00:00:00.000Z',
-      updatedAt: '2026-09-05T00:00:00.000Z',
-    });
-
-    await waitFor(() => expect(screen.queryByText(/assignment-a-stale\.mp3/i)).toBeNull());
-    expect(screen.getByText(/assignment-b\.mp3/i)).toBeTruthy();
-  });
-
-  it('does not hydrate an operation persisted for a different workflow', async () => {
-    setupMinimalAssignmentTest();
-    localStorage.clear();
-    sessionStorage.clear();
-    sessionStorage.setItem(workflowStorageKey, 'workflow-current');
-    localStorage.setItem(
-      pendingOperationStorageKey,
-      JSON.stringify({
-        id: '44444444-4444-4444-8444-444444444444',
-        workflowId: 'workflow-stale',
-        studentId: 'student-alex',
-        sttProvider: null,
-        audioTopology: 'mixed_recording',
-      }),
-    );
-    globalThis.history.replaceState(null, '', '/?studentId=student-alex');
-
-    renderMinimalAssignment();
-
-    await waitFor(() => expect(localStorage.getItem(pendingOperationStorageKey)).toBeNull());
-    expect(api.getRecordingUploadOperation).not.toHaveBeenCalled();
+    expect(screen.getByText('no recording')).toBeTruthy();
   });
 });

@@ -385,6 +385,12 @@ export interface AssignmentSessionDto {
   selectedProfileRevisionId: string | null;
   selectedProfileRevisionHash: string | null;
   shareJobId: string | null;
+  /**
+   * Operation ID of the newest recording upload selected for this assignment and not attached yet.
+   * It takes the place of the current source while it is shown; resolve it with
+   * GET /recording-upload-operations/:id.
+   */
+  pendingSourceUploadId?: string | null;
   createdAt: string;
   updatedAt: string;
 }

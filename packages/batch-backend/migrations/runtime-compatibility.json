@@ -102,6 +102,7 @@
     "0099_student_credit_adjustment_requests": "compatible",
     "0100_learner_notices": "incompatible",
     "0101_detailed_learner_notices": "incompatible",
-    "0102_homework_notice_display": "incompatible"
+    "0102_homework_notice_display": "incompatible",
+    "0103_recording_upload_assignment": "compatible"
   }
 }

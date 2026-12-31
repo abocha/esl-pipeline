@@ -111,6 +111,7 @@ interface AssignmentSessionRow {
   selected_profile_revision_id: string | null;
   selected_profile_revision_hash: string | null;
   share_job_id: string | null;
+  pending_source_upload_id: string | null;
   created_at: Date;
   updated_at: Date;
 }
@@ -230,6 +231,10 @@ const RETURNING_COLUMNS = `
   selected_tts_model, selected_preset, selected_generation_provider,
   selected_generation_model, teacher_notes, material, selected_profile_id,
   selected_profile_revision_id, selected_profile_revision_hash, share_job_id,
+  (SELECT upload.operation_uuid FROM recording_upload_operations upload
+   WHERE upload.assignment_session_id = assignment_sessions.id
+     AND upload.source_selection = 'pending'
+   ORDER BY upload.created_at DESC, upload.id DESC LIMIT 1) AS pending_source_upload_id,
   created_at, updated_at
 `;
 
@@ -629,6 +634,8 @@ async function confirmLockedSource(
   ) {
     throw new AssignmentSessionConfirmationError('ASSIGNMENT_STEP_SOURCE_NOT_ATTACHED');
   }
+  // Homework is now built on this source, so an upload selected before must not replace it.
+  await settleSourceUploads(client, current.id);
   // Source authority and lesson publication share this root; take it before
   // transcript, binding, or memory-row locks (including identical reconfirmation).
   await client.query('SELECT id FROM students WHERE id = $1 FOR UPDATE', [current.studentId]);
@@ -1476,192 +1483,9 @@ export async function attachAssignmentSourceCandidate(
   return withPgClient(async (client) => {
     await client.query('BEGIN');
     try {
-      const locked = await client.query<AssignmentSessionRow>(
-        `SELECT ${RETURNING_COLUMNS} FROM assignment_sessions
-         WHERE id = $1 AND user_id = $2 FOR UPDATE`,
-        [params.id, params.userId],
-      );
-      const row = locked.rows[0];
-      if (!row) throw new AssignmentSessionRepositoryError('ASSIGNMENT_SESSION_NOT_FOUND');
-      const current = mapRow(row);
-      await requireExecutableSession(client, current);
-      if (current.confirmedStep === 'share' || current.transcriptCompletedAt) {
-        throw new AssignmentSessionRepositoryError('ASSIGNMENT_SESSION_COMPLETED');
-      }
-      if (current.shareJobId) {
-        throw new AssignmentSessionRepositoryError('ASSIGNMENT_SESSION_SHARE_IN_PROGRESS');
-      }
-      await client.query('SELECT id FROM students WHERE id = $1 FOR UPDATE', [current.studentId]);
-      const candidateResult = await client.query<{
-        workspace_id: string;
-        source_identity_kind: 'audio' | 'manual_transcript' | null;
-        source_fingerprint_scheme: string | null;
-        source_fingerprint: string | null;
-      }>(
-        `SELECT r.workspace_id, r.source_identity_kind, r.source_fingerprint_scheme,
-                r.source_fingerprint
-         FROM recordings r
-         JOIN transcripts t ON t.recording_id = r.id
-         JOIN students s ON s.id = r.student_id AND s.workspace_id = r.workspace_id
-         JOIN workspace_memberships wm ON wm.workspace_id = r.workspace_id AND wm.user_id = $3
-         WHERE r.id = $1 AND t.id = $2 AND r.student_id = $4
-         FOR UPDATE OF r, t`,
-        [params.recordingId, params.transcriptId, params.userId, current.studentId],
-      );
-      const candidate = candidateResult.rows[0];
-      if (!candidate) throw new AssignmentRecoveryLineageError();
-      if (
-        !candidate.source_identity_kind ||
-        !candidate.source_fingerprint_scheme ||
-        !candidate.source_fingerprint
-      ) {
-        throw new AssignmentSourceIdentityRequiredError();
-      }
-
-      const identityValues = [
-        params.userId,
-        current.studentId,
-        candidate.source_identity_kind,
-        candidate.source_fingerprint_scheme,
-        candidate.source_fingerprint,
-      ];
-      const historicalLineage = await client.query<{ exists: boolean }>(
-        `SELECT EXISTS (
-           SELECT 1
-           FROM assignment_sessions
-           WHERE id <> $1
-             AND confirmed_snapshot #>> '{source,recordingId}' = $2
-             AND confirmed_snapshot #>> '{source,transcriptId}' = $3
-           UNION ALL
-           SELECT 1
-           FROM lesson_memory_entries
-           WHERE assignment_session_id IS NOT NULL
-             AND assignment_session_id <> $1
-             AND recording_id = $2::uuid
-             AND transcript_id = $3::uuid
-         ) AS exists`,
-        [current.id, params.recordingId, params.transcriptId],
-      );
-      const wasConfirmedByAnotherAssignment = historicalLineage.rows[0]?.exists === true;
-      const ownerResult = await client.query<{
-        assignment_session_id: string;
-        recording_id: string;
-        transcript_id: string;
-      }>(
-        `SELECT assignment_session_id, recording_id, transcript_id
-         FROM assignment_source_bindings
-         WHERE user_id = $1 AND student_id = $2 AND source_identity_kind = $3
-           AND source_fingerprint_scheme = $4 AND source_fingerprint = $5
-         FOR UPDATE`,
-        identityValues,
-      );
-      const ownerId = ownerResult.rows[0]?.assignment_session_id;
-      if (ownerId && ownerId !== current.id) {
-        const ownerRow = await findOwnedById(client, ownerId, params.userId);
-        if (!ownerRow) throw new AssignmentRecoveryLineageError();
-        await requireExecutableSession(client, mapRow(ownerRow));
-        await retireUnownedLosingCandidateAudio(client, params.recordingId);
-        await client.query('COMMIT');
-        return { outcome: 'existing_assignment_resumed', session: mapRow(ownerRow) };
-      }
-      if (
-        ownerId === current.id &&
-        current.recordingId === params.recordingId &&
-        current.transcriptId === params.transcriptId
-      ) {
-        await client.query('COMMIT');
-        return { outcome: 'source_attached', session: current };
-      }
-      assertExpectedRevision(current, params.expectedRevision);
-
-      let attachedRecordingId = params.recordingId;
-      let attachedTranscriptId = params.transcriptId;
-      if (!ownerId && wasConfirmedByAnotherAssignment) {
-        attachedRecordingId = randomUUID();
-        attachedTranscriptId = randomUUID();
-        await client.query(
-          `INSERT INTO recordings (
-             id, source, student_id, source_path, storage_uri, sha256, bytes,
-             duration_sec, channels, status, error, audio_topology, workspace_id,
-             audio_lifecycle, media_preparation_version, source_identity_kind,
-             source_fingerprint_scheme, source_fingerprint, created_at, updated_at
-           )
-           SELECT $2, source, student_id, source_path, NULL, sha256, bytes,
-                  duration_sec, channels, 'transcribed', NULL, audio_topology, workspace_id,
-                  'not_retained', media_preparation_version, source_identity_kind,
-                  source_fingerprint_scheme, source_fingerprint, NOW(), NOW()
-           FROM recordings WHERE id = $1`,
-          [params.recordingId, attachedRecordingId],
-        );
-        await client.query(
-          `INSERT INTO transcripts (
-             id, recording_id, storage_uri, raw_response_uri, mode, model, language,
-             fallback_used, summary_json, stt_provider, working_version, content_hash,
-             created_at, updated_at
-           )
-           SELECT $4, $3, storage_uri, NULL, mode, model, language,
-                  fallback_used, summary_json, stt_provider, working_version, content_hash,
-                  NOW(), NOW()
-           FROM transcripts WHERE id = $2 AND recording_id = $1`,
-          [params.recordingId, params.transcriptId, attachedRecordingId, attachedTranscriptId],
-        );
-      }
-
-      const confirmedIdentity = current.confirmed.source
-        ? await client.query<{ matches: boolean }>(
-            `SELECT EXISTS (
-               SELECT 1 FROM assignment_source_bindings
-               WHERE assignment_session_id = $1 AND binding_role = 'confirmed'
-                 AND source_identity_kind = $2 AND source_fingerprint_scheme = $3
-                 AND source_fingerprint = $4
-             ) AS matches`,
-            [
-              current.id,
-              candidate.source_identity_kind,
-              candidate.source_fingerprint_scheme,
-              candidate.source_fingerprint,
-            ],
-          )
-        : null;
-      const sameAsConfirmed = confirmedIdentity?.rows[0]?.matches === true;
-
-      if (!sameAsConfirmed) {
-        await client.query(
-          `DELETE FROM assignment_source_bindings
-           WHERE assignment_session_id = $1 AND binding_role = 'working'`,
-          [current.id],
-        );
-        await client.query(
-          `INSERT INTO assignment_source_bindings (
-             id, workspace_id, user_id, student_id, assignment_session_id,
-             source_identity_kind, source_fingerprint_scheme, source_fingerprint,
-             binding_role, recording_id, transcript_id
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'working', $9, $10)`,
-          [
-            randomUUID(),
-            candidate.workspace_id,
-            params.userId,
-            current.studentId,
-            current.id,
-            candidate.source_identity_kind,
-            candidate.source_fingerprint_scheme,
-            candidate.source_fingerprint,
-            attachedRecordingId,
-            attachedTranscriptId,
-          ],
-        );
-      }
-
-      const updated = await client.query<AssignmentSessionRow>(
-        `UPDATE assignment_sessions
-         SET recording_id = $3, transcript_id = $4, revision = revision + 1, updated_at = NOW()
-         WHERE id = $1 AND revision = $2
-         RETURNING ${RETURNING_COLUMNS}`,
-        [current.id, current.revision, attachedRecordingId, attachedTranscriptId],
-      );
-      if (!updated.rows[0]) throw new AssignmentSessionRevisionConflictError(current);
+      const result = await attachSource(client, params);
       await client.query('COMMIT');
-      return { outcome: 'source_attached', session: mapRow(updated.rows[0]) };
+      return result;
     } catch (error) {
       await client.query('ROLLBACK');
       if (isNamedUniqueViolation(error, 'idx_assignment_source_bindings_scoped_source')) {
@@ -1686,6 +1510,307 @@ export async function attachAssignmentSourceCandidate(
       throw error;
     }
   });
+}
+
+/** Runs in the caller's transaction. */
+async function attachSource(
+  client: PoolClient,
+  params: Omit<AttachAssignmentSourceParams, 'expectedRevision'> & {
+    /** Null for the server's own attach: it follows the order of source choices, not a page. */
+    expectedRevision: number | null;
+  },
+): Promise<AttachAssignmentSourceResult> {
+  const locked = await client.query<AssignmentSessionRow>(
+    `SELECT ${RETURNING_COLUMNS} FROM assignment_sessions
+     WHERE id = $1 AND user_id = $2 FOR UPDATE`,
+    [params.id, params.userId],
+  );
+  const row = locked.rows[0];
+  if (!row) throw new AssignmentSessionRepositoryError('ASSIGNMENT_SESSION_NOT_FOUND');
+  const current = mapRow(row);
+  await requireExecutableSession(client, current);
+  if (current.confirmedStep === 'share' || current.transcriptCompletedAt) {
+    throw new AssignmentSessionRepositoryError('ASSIGNMENT_SESSION_COMPLETED');
+  }
+  if (current.shareJobId) {
+    throw new AssignmentSessionRepositoryError('ASSIGNMENT_SESSION_SHARE_IN_PROGRESS');
+  }
+  await client.query('SELECT id FROM students WHERE id = $1 FOR UPDATE', [current.studentId]);
+  const candidateResult = await client.query<{
+    workspace_id: string;
+    source_identity_kind: 'audio' | 'manual_transcript' | null;
+    source_fingerprint_scheme: string | null;
+    source_fingerprint: string | null;
+  }>(
+    `SELECT r.workspace_id, r.source_identity_kind, r.source_fingerprint_scheme,
+            r.source_fingerprint
+     FROM recordings r
+     JOIN transcripts t ON t.recording_id = r.id
+     JOIN students s ON s.id = r.student_id AND s.workspace_id = r.workspace_id
+     JOIN workspace_memberships wm ON wm.workspace_id = r.workspace_id AND wm.user_id = $3
+     WHERE r.id = $1 AND t.id = $2 AND r.student_id = $4
+     FOR UPDATE OF r, t`,
+    [params.recordingId, params.transcriptId, params.userId, current.studentId],
+  );
+  const candidate = candidateResult.rows[0];
+  if (!candidate) throw new AssignmentRecoveryLineageError();
+  if (
+    !candidate.source_identity_kind ||
+    !candidate.source_fingerprint_scheme ||
+    !candidate.source_fingerprint
+  ) {
+    throw new AssignmentSourceIdentityRequiredError();
+  }
+  const uploadResult = await client.query<{ id: string; source_selection: string }>(
+    `SELECT id, source_selection FROM recording_upload_operations
+     WHERE assignment_session_id = $1 AND final_recording_id = $2
+     FOR UPDATE`,
+    [current.id, params.recordingId],
+  );
+  const upload = uploadResult.rows[0];
+  // A page left open on an older upload must not undo the source chosen after it.
+  if (
+    upload &&
+    upload.source_selection !== 'pending' &&
+    current.recordingId !== params.recordingId
+  ) {
+    return { outcome: 'source_attached', session: current };
+  }
+
+  const identityValues = [
+    params.userId,
+    current.studentId,
+    candidate.source_identity_kind,
+    candidate.source_fingerprint_scheme,
+    candidate.source_fingerprint,
+  ];
+  const historicalLineage = await client.query<{ exists: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1
+       FROM assignment_sessions
+       WHERE id <> $1
+         AND confirmed_snapshot #>> '{source,recordingId}' = $2
+         AND confirmed_snapshot #>> '{source,transcriptId}' = $3
+       UNION ALL
+       SELECT 1
+       FROM lesson_memory_entries
+       WHERE assignment_session_id IS NOT NULL
+         AND assignment_session_id <> $1
+         AND recording_id = $2::uuid
+         AND transcript_id = $3::uuid
+     ) AS exists`,
+    [current.id, params.recordingId, params.transcriptId],
+  );
+  const wasConfirmedByAnotherAssignment = historicalLineage.rows[0]?.exists === true;
+  const ownerResult = await client.query<{
+    assignment_session_id: string;
+    recording_id: string;
+    transcript_id: string;
+  }>(
+    `SELECT assignment_session_id, recording_id, transcript_id
+     FROM assignment_source_bindings
+     WHERE user_id = $1 AND student_id = $2 AND source_identity_kind = $3
+       AND source_fingerprint_scheme = $4 AND source_fingerprint = $5
+     FOR UPDATE`,
+    identityValues,
+  );
+  const ownerId = ownerResult.rows[0]?.assignment_session_id;
+  if (ownerId && ownerId !== current.id) {
+    const ownerRow = await findOwnedById(client, ownerId, params.userId);
+    if (!ownerRow) throw new AssignmentRecoveryLineageError();
+    await requireExecutableSession(client, mapRow(ownerRow));
+    await retireUnownedLosingCandidateAudio(client, params.recordingId);
+    // The page asking now is sent to the owner. The server's own attach has nobody to tell, so
+    // the upload stays pending until the tutor opens this assignment.
+    if (params.expectedRevision !== null) await settleSourceUploads(client, current.id, upload?.id);
+    return { outcome: 'existing_assignment_resumed', session: mapRow(ownerRow) };
+  }
+  if (
+    ownerId === current.id &&
+    current.recordingId === params.recordingId &&
+    current.transcriptId === params.transcriptId
+  ) {
+    if (upload?.source_selection !== 'pending') {
+      return { outcome: 'source_attached', session: current };
+    }
+    await settleSourceUploads(client, current.id, upload.id);
+    const settled = await findOwnedById(client, current.id, params.userId);
+    return { outcome: 'source_attached', session: settled ? mapRow(settled) : current };
+  }
+  if (params.expectedRevision !== null) assertExpectedRevision(current, params.expectedRevision);
+
+  let attachedRecordingId = params.recordingId;
+  let attachedTranscriptId = params.transcriptId;
+  if (!ownerId && wasConfirmedByAnotherAssignment) {
+    attachedRecordingId = randomUUID();
+    attachedTranscriptId = randomUUID();
+    await client.query(
+      `INSERT INTO recordings (
+         id, source, student_id, source_path, storage_uri, sha256, bytes,
+         duration_sec, channels, status, error, audio_topology, workspace_id,
+         audio_lifecycle, media_preparation_version, source_identity_kind,
+         source_fingerprint_scheme, source_fingerprint, created_at, updated_at
+       )
+       SELECT $2, source, student_id, source_path, NULL, sha256, bytes,
+              duration_sec, channels, 'transcribed', NULL, audio_topology, workspace_id,
+              'not_retained', media_preparation_version, source_identity_kind,
+              source_fingerprint_scheme, source_fingerprint, NOW(), NOW()
+       FROM recordings WHERE id = $1`,
+      [params.recordingId, attachedRecordingId],
+    );
+    await client.query(
+      `INSERT INTO transcripts (
+         id, recording_id, storage_uri, raw_response_uri, mode, model, language,
+         fallback_used, summary_json, stt_provider, working_version, content_hash,
+         created_at, updated_at
+       )
+       SELECT $4, $3, storage_uri, NULL, mode, model, language,
+              fallback_used, summary_json, stt_provider, working_version, content_hash,
+              NOW(), NOW()
+       FROM transcripts WHERE id = $2 AND recording_id = $1`,
+      [params.recordingId, params.transcriptId, attachedRecordingId, attachedTranscriptId],
+    );
+  }
+
+  const confirmedIdentity = current.confirmed.source
+    ? await client.query<{ matches: boolean }>(
+        `SELECT EXISTS (
+           SELECT 1 FROM assignment_source_bindings
+           WHERE assignment_session_id = $1 AND binding_role = 'confirmed'
+             AND source_identity_kind = $2 AND source_fingerprint_scheme = $3
+             AND source_fingerprint = $4
+         ) AS matches`,
+        [
+          current.id,
+          candidate.source_identity_kind,
+          candidate.source_fingerprint_scheme,
+          candidate.source_fingerprint,
+        ],
+      )
+    : null;
+  const sameAsConfirmed = confirmedIdentity?.rows[0]?.matches === true;
+
+  if (!sameAsConfirmed) {
+    await client.query(
+      `DELETE FROM assignment_source_bindings
+       WHERE assignment_session_id = $1 AND binding_role = 'working'`,
+      [current.id],
+    );
+    await client.query(
+      `INSERT INTO assignment_source_bindings (
+         id, workspace_id, user_id, student_id, assignment_session_id,
+         source_identity_kind, source_fingerprint_scheme, source_fingerprint,
+         binding_role, recording_id, transcript_id
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'working', $9, $10)`,
+      [
+        randomUUID(),
+        candidate.workspace_id,
+        params.userId,
+        current.studentId,
+        current.id,
+        candidate.source_identity_kind,
+        candidate.source_fingerprint_scheme,
+        candidate.source_fingerprint,
+        attachedRecordingId,
+        attachedTranscriptId,
+      ],
+    );
+  }
+
+  await settleSourceUploads(client, current.id, upload?.id);
+  const updated = await client.query<AssignmentSessionRow>(
+    `UPDATE assignment_sessions
+     SET recording_id = $3, transcript_id = $4, revision = revision + 1, updated_at = NOW()
+     WHERE id = $1 AND revision = $2
+     RETURNING ${RETURNING_COLUMNS}`,
+    [current.id, current.revision, attachedRecordingId, attachedTranscriptId],
+  );
+  if (!updated.rows[0]) throw new AssignmentSessionRevisionConflictError(current);
+  return { outcome: 'source_attached', session: mapRow(updated.rows[0]) };
+}
+
+/**
+ * A source choice settles this assignment's uploads selected before it. A source that was not
+ * uploaded for this assignment settles all of them; an upload started later stays pending.
+ */
+export async function settleSourceUploads(
+  client: PoolClient,
+  assignmentSessionId: string,
+  attachedUploadId?: string,
+): Promise<void> {
+  await client.query(
+    `UPDATE recording_upload_operations upload
+     SET source_selection = CASE WHEN upload.id = $2::uuid THEN 'attached' ELSE 'superseded' END,
+         updated_at = now()
+     WHERE upload.assignment_session_id = $1
+       AND upload.source_selection <> 'superseded'
+       AND ($2::uuid IS NULL OR (upload.created_at, upload.id) <= (
+         SELECT chosen.created_at, chosen.id
+         FROM recording_upload_operations chosen WHERE chosen.id = $2::uuid
+       ))`,
+    [assignmentSessionId, attachedUploadId ?? null],
+  );
+}
+
+/**
+ * Lock the assignment an upload was selected for before its transcript or recording rows, the same
+ * order as every other source change.
+ */
+export async function lockUploadAssignment(
+  client: PoolClient,
+  source: { uploadOperationId: string } | { transcriptionRunId: string },
+): Promise<void> {
+  const byRun = 'transcriptionRunId' in source;
+  await client.query(
+    `SELECT session.id FROM assignment_sessions session
+     WHERE session.id = (
+       SELECT upload.assignment_session_id FROM recording_upload_operations upload
+       WHERE upload.source_selection = 'pending' AND ${
+         byRun
+           ? 'upload.final_recording_id = (SELECT recording_id FROM transcription_runs WHERE id = $1)'
+           : 'upload.id = $1'
+       })
+     FOR UPDATE`,
+    [byRun ? source.transcriptionRunId : source.uploadOperationId],
+  );
+}
+
+/**
+ * Attach a finished upload to the assignment it was selected for, in the transaction that saves its
+ * transcript, so no open page is needed. A refusal never loses the transcript: the upload stays
+ * pending and opening the assignment settles it.
+ */
+export async function attachPendingSourceUpload(
+  client: PoolClient,
+  source: { recordingId: string; transcriptId: string },
+): Promise<void> {
+  const pending = await client.query<{ session_id: string; user_id: string }>(
+    `SELECT session.id AS session_id, session.user_id
+     FROM recording_upload_operations upload
+     JOIN assignment_sessions session ON session.id = upload.assignment_session_id
+     WHERE upload.final_recording_id = $1 AND upload.source_selection = 'pending'`,
+    [source.recordingId],
+  );
+  const target = pending.rows[0];
+  if (!target) return;
+  await client.query('SAVEPOINT attach_source_upload');
+  try {
+    await attachSource(client, {
+      ...source,
+      id: target.session_id,
+      userId: target.user_id,
+      expectedRevision: null,
+    });
+    await client.query('RELEASE SAVEPOINT attach_source_upload');
+  } catch (error) {
+    await client.query('ROLLBACK TO SAVEPOINT attach_source_upload');
+    logger.warn('Uploaded source could not be attached to its assignment', {
+      event: 'assignment_source_upload_attach_failed',
+      assignmentSessionId: target.session_id,
+      recordingId: source.recordingId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
 }
 
 async function retireUnownedLosingCandidateAudio(
@@ -1840,6 +1965,7 @@ async function cancelWorkingAssignmentSource(
         throw new AssignmentSessionRepositoryError('ASSIGNMENT_SESSION_SHARE_IN_PROGRESS');
       }
       assertExpectedRevision(current, params.expectedRevision);
+      await settleSourceUploads(client, current.id);
       await client.query(
         `DELETE FROM assignment_source_bindings
          WHERE assignment_session_id = $1 AND binding_role = 'working'`,
@@ -2318,22 +2444,22 @@ export async function completeAssignmentShare(params: {
 }): Promise<AssignmentSessionRecord> {
   return withPgClient(async (client) => {
     const updated = await client.query<AssignmentSessionRow>(
-      `UPDATE assignment_sessions s
+      `UPDATE assignment_sessions
        SET confirmed_step = 'share', revision = revision + 1, updated_at = NOW()
-       WHERE s.id = $1 AND s.user_id = $2 AND s.share_job_id = $3
-         AND s.confirmed_step <> 'share'
+       WHERE assignment_sessions.id = $1 AND assignment_sessions.user_id = $2 AND assignment_sessions.share_job_id = $3
+         AND assignment_sessions.confirmed_step <> 'share'
          AND EXISTS (
            SELECT 1 FROM jobs j
            WHERE j.id = $3
              AND (j.state IN ('queued', 'running', 'succeeded') OR ($4 AND j.state = 'failed'))
-             AND j.user_id = s.user_id
-             AND j.student_id = s.student_id
-             AND to_jsonb(j.recording_id) = s.confirmed_snapshot #> '{source,recordingId}'
-             AND to_jsonb(j.transcript_id) = s.confirmed_snapshot #> '{source,transcriptId}'
-             AND to_jsonb(j.prompt_package_id) = s.confirmed_snapshot #> '{create,promptPackageId}'
-             AND to_jsonb(j.draft_id) = s.confirmed_snapshot #> '{create,draftId}'
-             AND COALESCE(to_jsonb(j.lesson_id), 'null'::jsonb) = s.confirmed_snapshot #> '{source,lessonId}'
-             AND ((j.assignment_artifact IS NOT NULL AND j.assignment_artifact = s.confirmed_snapshot #> '{create,artifact}') OR (j.assignment_artifact IS NULL AND NOT (s.confirmed_snapshot #> '{create}') ? 'artifact' AND j.md_storage_uri = s.confirmed_snapshot #>> '{create,draftStorageUri}'))
+             AND j.user_id = assignment_sessions.user_id
+             AND j.student_id = assignment_sessions.student_id
+             AND to_jsonb(j.recording_id) = assignment_sessions.confirmed_snapshot #> '{source,recordingId}'
+             AND to_jsonb(j.transcript_id) = assignment_sessions.confirmed_snapshot #> '{source,transcriptId}'
+             AND to_jsonb(j.prompt_package_id) = assignment_sessions.confirmed_snapshot #> '{create,promptPackageId}'
+             AND to_jsonb(j.draft_id) = assignment_sessions.confirmed_snapshot #> '{create,draftId}'
+             AND COALESCE(to_jsonb(j.lesson_id), 'null'::jsonb) = assignment_sessions.confirmed_snapshot #> '{source,lessonId}'
+             AND ((j.assignment_artifact IS NOT NULL AND j.assignment_artifact = assignment_sessions.confirmed_snapshot #> '{create,artifact}') OR (j.assignment_artifact IS NULL AND NOT (assignment_sessions.confirmed_snapshot #> '{create}') ? 'artifact' AND j.md_storage_uri = assignment_sessions.confirmed_snapshot #>> '{create,draftStorageUri}'))
              AND j.source_job_id IS NULL
          )
        RETURNING ${RETURNING_COLUMNS}`,
@@ -2864,6 +2990,7 @@ function mapRow(row: AssignmentSessionRow): AssignmentSessionRecord {
     selectedProfileRevisionId: row.selected_profile_revision_id ?? null,
     selectedProfileRevisionHash: row.selected_profile_revision_hash ?? null,
     shareJobId: row.share_job_id ?? null,
+    pendingSourceUploadId: row.pending_source_upload_id ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

@@ -5,6 +5,7 @@ import type {
   AudioInputTopology,
   JobEvent,
   RecordingListItem,
+  RecordingSourceAcquisitionResult,
   RecordingStatus,
   RecordingTranscriptResponse,
   SttProvider,
@@ -17,11 +18,9 @@ import {
   fetchStudentOptions,
   getRecording as getRecordingStatus,
   getRecordingUploadOperation,
-  RecordingUploadPreDispatchError,
-  RecordingUploadRejectedError,
+  setRecordingUploadSelection,
   subscribeToJobEvents,
   updateRecordingTranscript,
-  uploadRecording,
 } from '../../utils/api';
 import { getRecordingErrorAction, selectNewestRecording } from '../../utils/recording-state';
 import {
@@ -31,73 +30,24 @@ import {
   isFallbackPollingPaused,
   SSE_STALE_TIMEOUT_MS,
 } from './MinimalAssignment.polling';
+import {
+  isAcquired,
+  type RecordingUpload,
+  type RecordingUploadRequest,
+  startRecordingUpload,
+} from './recording-uploads';
 
 const FALLBACK_STT_PROVIDERS: SttProvider[] = ['deepgram', 'elevenlabs', 'google'];
-const PENDING_UPLOAD_OPERATION_STORAGE_KEY = 'esl-pipeline.pending-recording-upload.v1';
+const REMOTE_UPLOAD_POLL_MS = 5000;
+const REMOTE_UPLOAD_NOTICE = 'This recording is still being received. It will appear here.';
+const INTERRUPTED_UPLOAD_MESSAGE = 'This recording did not finish uploading. Select it again.';
 
-interface PendingUploadOperation {
-  id: string;
-  workflowId: string;
-  studentId: string;
-  sttProvider: SttProvider | null;
-  audioTopology: AudioInputTopology;
-}
-
-const UPLOAD_WORKFLOW_STORAGE_KEY = 'esl-pipeline.recording-upload-workflow.v1';
-
-function loadUploadWorkflowId(): string {
-  if (typeof window === 'undefined') return crypto.randomUUID();
-  try {
-    const existing = sessionStorage.getItem(UPLOAD_WORKFLOW_STORAGE_KEY);
-    if (existing) return existing;
-  } catch {
-    // A private browsing/storage failure only makes this browser session non-resumable.
-  }
-  const id = crypto.randomUUID();
-  try {
-    sessionStorage.setItem(UPLOAD_WORKFLOW_STORAGE_KEY, id);
-  } catch {
-    // Keep the in-memory scope even when persistence is unavailable.
-  }
-  return id;
-}
-
-function persistUploadWorkflowId(id: string): void {
-  try {
-    sessionStorage.setItem(UPLOAD_WORKFLOW_STORAGE_KEY, id);
-  } catch {
-    // The operation metadata remains protected by the in-memory workflow scope.
-  }
-}
-
-function loadPendingUploadOperation(): PendingUploadOperation | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    const value: unknown = JSON.parse(
-      localStorage.getItem(PENDING_UPLOAD_OPERATION_STORAGE_KEY) ?? 'null',
-    );
-    if (!value || typeof value !== 'object') return null;
-    const candidate = value as Partial<PendingUploadOperation>;
-    return typeof candidate.id === 'string' &&
-      typeof candidate.workflowId === 'string' &&
-      typeof candidate.studentId === 'string'
-      ? (candidate as PendingUploadOperation)
-      : null;
-  } catch {
-    return null;
-  }
-}
-
-function persistPendingUploadOperation(operation: PendingUploadOperation | null): void {
-  if (typeof window === 'undefined') return;
-  try {
-    if (operation)
-      localStorage.setItem(PENDING_UPLOAD_OPERATION_STORAGE_KEY, JSON.stringify(operation));
-    else localStorage.removeItem(PENDING_UPLOAD_OPERATION_STORAGE_KEY);
-  } catch {
-    // Storage unavailability must not change the in-memory retry identity.
-  }
-}
+/** An upload the server still holds for a reopened assignment. */
+export type ResumedUpload =
+  | { kind: 'here'; upload: RecordingUpload }
+  | { kind: 'elsewhere'; operationId: string }
+  | { kind: 'interrupted'; operationId: string }
+  | { kind: 'acquired'; operationId: string; source: RecordingSourceAcquisitionResult };
 
 export type TranscriptUiStatus = 'idle' | 'loading' | 'processing' | 'ready' | 'failed';
 
@@ -128,14 +78,13 @@ export interface SourceResetOptions {
   resetStudent?: boolean;
   nextStudentId?: string;
   preserveRecordingSettings?: boolean;
-  /** Internal source reset before a selected-file submission; not a new assignment intent. */
-  preserveUploadWorkflow?: boolean;
 }
 
 interface UseMinimalAssignmentSourceControllerParams {
   configuredSttProviders: readonly string[] | null | undefined;
   defaultSttProvider: SttProvider | null;
   initialSelectedStudentId?: string | null;
+  getAssignmentSessionId: () => string | null;
   onBeforeUploadReset: () => void;
 }
 
@@ -180,7 +129,10 @@ export interface SourceController extends SourceHydrationSnapshot {
   }) => Promise<RecordingTranscriptResponse | null>;
   createManualTranscript: (text: string, displayName?: string) => Promise<void>;
   resetSourceFlow: (options?: SourceResetOptions) => void;
-  applyHydratedSnapshot: (snapshot: SourceHydrationSnapshot) => void;
+  applyHydratedSnapshot: (
+    snapshot: SourceHydrationSnapshot,
+    resumedUpload?: ResumedUpload | null,
+  ) => void;
 }
 
 function isSttProvider(value: string | null | undefined): value is SttProvider {
@@ -191,6 +143,7 @@ export function useMinimalAssignmentSourceController({
   configuredSttProviders,
   defaultSttProvider,
   initialSelectedStudentId,
+  getAssignmentSessionId,
   onBeforeUploadReset,
 }: UseMinimalAssignmentSourceControllerParams): SourceController {
   const [recording, setRecording] = useState<RecordingListItem | null>(null);
@@ -207,13 +160,11 @@ export function useMinimalAssignmentSourceController({
   const [sttProviderOverrideActive, setSttProviderOverrideActive] = useState(false);
   const [selectedAudioTopology, setSelectedAudioTopology] =
     useState<AudioInputTopology>('mixed_recording');
-  const uploadAbortRef = useRef<AbortController | null>(null);
-  const pendingUploadFileRef = useRef<File | null>(null);
-  const pendingUploadOperationRef = useRef<PendingUploadOperation | null>(
-    loadPendingUploadOperation(),
-  );
-  const uploadWorkflowIdRef = useRef(loadUploadWorkflowId());
-  const selectedStudentIdRef = useRef(initialSelectedStudentId ?? '');
+  /** The upload this page shows. Letting go of it never stops the upload itself. */
+  const shownUploadRef = useRef<{ cancel?: () => void } | null>(null);
+  const [retryableUpload, setRetryableUpload] = useState<RecordingUpload | null>(null);
+  /** Selected for this assignment on the server, but not received here. */
+  const unresolvedUploadIdRef = useRef<string | null>(null);
   const sttProviderUserChangedRef = useRef(false);
   const [transcript, setTranscript] = useState<RecordingTranscriptResponse | null>(null);
   const [transcriptText, setTranscriptText] = useState('');
@@ -238,73 +189,9 @@ export function useMinimalAssignmentSourceController({
   const pendingTranscriptTextRef = useRef<string | null>(null);
   const transcriptConflictTextRef = useRef<string | null>(null);
 
-  const ownsPendingUploadOperation = useCallback((operation: PendingUploadOperation): boolean => {
-    const pending = pendingUploadOperationRef.current;
-    return (
-      pending?.id === operation.id &&
-      pending.workflowId === operation.workflowId &&
-      pending.studentId === operation.studentId &&
-      uploadWorkflowIdRef.current === operation.workflowId &&
-      selectedStudentIdRef.current === operation.studentId
-    );
-  }, []);
-
-  const clearPendingUploadOperation = useCallback(
-    (operation: PendingUploadOperation) => {
-      if (!ownsPendingUploadOperation(operation)) return false;
-      pendingUploadOperationRef.current = null;
-      pendingUploadFileRef.current = null;
-      persistPendingUploadOperation(null);
-      return true;
-    },
-    [ownsPendingUploadOperation],
-  );
-
   useEffect(() => {
     latestRecordingRef.current = recording;
   }, [recording]);
-
-  useEffect(() => {
-    const pending = pendingUploadOperationRef.current;
-    if (!pending) return;
-    // On a fresh page load the assignment context has not necessarily been
-    // selected yet. Keep immutable operation metadata until the user selects
-    // a context to compare; clearing it here would make an unresolved upload
-    // neither reconcilable nor retryable after refresh.
-    if (!selectedStudentId) return;
-    if (
-      pending.workflowId !== uploadWorkflowIdRef.current ||
-      pending.studentId !== selectedStudentId
-    ) {
-      pendingUploadOperationRef.current = null;
-      persistPendingUploadOperation(null);
-      return;
-    }
-    const reconciliationOwner = { ...pending };
-    void getRecordingUploadOperation(reconciliationOwner.id)
-      .then((resolved) => {
-        if (!resolved) return;
-        // The result belongs to the captured workflow, student, and operation.
-        // A reset, resume, student change, or replacement invalidates it.
-        if ('outcome' in resolved) {
-          if (!clearPendingUploadOperation(reconciliationOwner)) return;
-          setCanonicalAssignmentResume(resolved.session);
-          return;
-        }
-        if (!('source' in resolved)) return;
-        if (!clearPendingUploadOperation(reconciliationOwner)) return;
-        latestRecordingRef.current = resolved;
-        setRecording(resolved);
-        setRecordingStatus(resolved.status);
-        setRecordingError(
-          resolved.productState === 'attention'
-            ? getRecordingErrorAction(resolved.errorCode)
-            : null,
-        );
-        setSelectedFileName(resolved.displayName ?? null);
-      })
-      .catch(() => undefined);
-  }, [clearPendingUploadOperation, selectedStudentId]);
 
   useEffect(() => {
     latestTranscriptIdRef.current = transcript?.transcriptId ?? null;
@@ -338,27 +225,122 @@ export function useMinimalAssignmentSourceController({
 
   const transcriptReady = transcriptStatus === 'ready' && transcriptText.trim().length > 0;
 
+  const detachUpload = useCallback(() => {
+    shownUploadRef.current = null;
+    unresolvedUploadIdRef.current = null;
+    setRetryableUpload(null);
+    setUploading(false);
+    setUploadProgress(0);
+  }, []);
+  useEffect(
+    () => () => {
+      shownUploadRef.current = null;
+    },
+    [],
+  );
+
+  const showAcquiredSource = useCallback(
+    (operationId: string, acquired: RecordingSourceAcquisitionResult) => {
+      unresolvedUploadIdRef.current = null;
+      setReplacingAudio(false);
+      if ('outcome' in acquired) {
+        // The tutor is about to see the assignment that owns this source, so nothing is pending.
+        void setRecordingUploadSelection(operationId, false).catch(() => undefined);
+        setCanonicalAssignmentResume(acquired.session);
+        return;
+      }
+      latestRecordingRef.current = acquired;
+      latestTranscriptIdRef.current = null;
+      latestTranscriptRef.current = null;
+      transcriptTextRef.current = '';
+      pendingTranscriptTextRef.current = null;
+      transcriptConflictTextRef.current = null;
+      setTranscript(null);
+      setTranscriptText('');
+      setTranscriptStatus('idle');
+      setTranscriptError(null);
+      setTranscriptSaving(false);
+      setRecording(acquired);
+      setRecordingStatus(acquired.status);
+      setRecordingError(
+        acquired.productState === 'attention' ? getRecordingErrorAction(acquired.errorCode) : null,
+      );
+      setUploadCacheNotice(
+        acquired.cacheHit ? 'Reused an existing transcript for this exact audio file.' : null,
+      );
+    },
+    [],
+  );
+
+  const showUpload = useCallback(
+    (upload: RecordingUpload) => {
+      const shown = { cancel: upload.cancel };
+      shownUploadRef.current = shown;
+      unresolvedUploadIdRef.current = null;
+      setRetryableUpload(null);
+      setSelectedFileName(upload.request.file.name);
+      setUploadError(null);
+      setUploadProgress(upload.progress);
+      setUploading(true);
+      const unsubscribe = upload.subscribe((progress) => {
+        if (shownUploadRef.current === shown) setUploadProgress(progress);
+      });
+      void upload.outcome.then((outcome) => {
+        unsubscribe();
+        if (shownUploadRef.current !== shown) return;
+        shownUploadRef.current = null;
+        setUploading(false);
+        if (outcome.kind === 'received') {
+          showAcquiredSource(upload.request.operationId, outcome.source);
+          return;
+        }
+        setUploadError(outcome.message);
+        if (upload.request.assignmentSessionId) {
+          unresolvedUploadIdRef.current = upload.request.operationId;
+        }
+        if (outcome.kind !== 'rejected') setRetryableUpload(upload);
+      });
+    },
+    [showAcquiredSource],
+  );
+
+  /** Another tab, or a request this page no longer holds, is still delivering the recording. */
+  const watchRemoteUpload = useCallback(
+    (operationId: string) => {
+      const shown = {};
+      shownUploadRef.current = shown;
+      unresolvedUploadIdRef.current = operationId;
+      setUploadCacheNotice(REMOTE_UPLOAD_NOTICE);
+      const check = async () => {
+        if (shownUploadRef.current !== shown) return;
+        const known = await getRecordingUploadOperation(operationId).catch(() => undefined);
+        if (shownUploadRef.current !== shown) return;
+        if (known && isAcquired(known)) {
+          shownUploadRef.current = null;
+          setUploadCacheNotice(null);
+          showAcquiredSource(operationId, known);
+        } else if (known === null || known?.status === 'reclaimable') {
+          shownUploadRef.current = null;
+          setUploadCacheNotice(null);
+          setUploadError(INTERRUPTED_UPLOAD_MESSAGE);
+        } else setTimeout(() => void check(), REMOTE_UPLOAD_POLL_MS);
+      };
+      setTimeout(() => void check(), REMOTE_UPLOAD_POLL_MS);
+    },
+    [showAcquiredSource],
+  );
+
   const resetSourceFlow = useCallback(
     (options?: SourceResetOptions) => {
-      uploadAbortRef.current?.abort();
-      uploadAbortRef.current = null;
-      if (!options?.preserveUploadWorkflow) {
-        uploadWorkflowIdRef.current = crypto.randomUUID();
-        persistUploadWorkflowId(uploadWorkflowIdRef.current);
-        pendingUploadOperationRef.current = null;
-        pendingUploadFileRef.current = null;
-        persistPendingUploadOperation(null);
-      }
+      detachUpload();
       if (!options?.preserveRecordingSettings) {
         sttProviderUserChangedRef.current = false;
         setSttProviderOverrideActive(false);
         setSelectedAudioTopology('mixed_recording');
       }
       if (options?.nextStudentId !== undefined) {
-        selectedStudentIdRef.current = options.nextStudentId;
         setSelectedStudentId(options.nextStudentId);
       } else if (options?.resetStudent) {
-        selectedStudentIdRef.current = initialSelectedStudentId ?? '';
         setSelectedStudentId(initialSelectedStudentId ?? '');
       }
       setRecording(null);
@@ -377,34 +359,59 @@ export function useMinimalAssignmentSourceController({
       setManualTranscriptError(null);
       setSelectedFileName(null);
       setUploadError(null);
-      setUploadProgress(0);
-      setUploading(false);
       setReplacingAudio(false);
       setUploadCacheNotice(null);
     },
-    [initialSelectedStudentId],
+    [detachUpload, initialSelectedStudentId],
   );
 
-  const applyHydratedSnapshot = useCallback((snapshot: SourceHydrationSnapshot) => {
-    setCanonicalAssignmentResume(null);
-    latestRecordingRef.current = snapshot.recording;
-    latestTranscriptIdRef.current = snapshot.transcript?.transcriptId ?? null;
-    latestTranscriptRef.current = snapshot.transcript;
-    selectedStudentIdRef.current = snapshot.selectedStudentId;
-    setReplacingAudio(false);
-    setRecording(snapshot.recording);
-    setSelectedAudioTopology(snapshot.recording?.audioTopology ?? 'mixed_recording');
-    setRecordingStatus(snapshot.recordingStatus);
-    setRecordingError(snapshot.recordingError);
-    setSelectedFileName(snapshot.selectedFileName);
-    setTranscript(snapshot.transcript);
-    setTranscriptText(snapshot.transcriptText);
-    setTranscriptStatus(snapshot.transcriptStatus);
-    setTranscriptError(snapshot.transcriptError);
-    setSelectedStudentId(snapshot.selectedStudentId);
-    setUploadError(snapshot.uploadError);
-    setUploadCacheNotice(snapshot.uploadCacheNotice);
-  }, []);
+  const applyHydratedSnapshot = useCallback(
+    (snapshot: SourceHydrationSnapshot, resumedUpload: ResumedUpload | null = null) => {
+      detachUpload();
+      setCanonicalAssignmentResume(null);
+      latestRecordingRef.current = snapshot.recording;
+      latestTranscriptIdRef.current = snapshot.transcript?.transcriptId ?? null;
+      latestTranscriptRef.current = snapshot.transcript;
+      setReplacingAudio(false);
+      setRecording(snapshot.recording);
+      setSelectedAudioTopology(snapshot.recording?.audioTopology ?? 'mixed_recording');
+      setRecordingStatus(snapshot.recordingStatus);
+      setRecordingError(snapshot.recordingError);
+      setSelectedFileName(snapshot.selectedFileName);
+      setTranscript(snapshot.transcript);
+      setTranscriptText(snapshot.transcriptText);
+      setTranscriptStatus(snapshot.transcriptStatus);
+      setTranscriptError(snapshot.transcriptError);
+      setSelectedStudentId(snapshot.selectedStudentId);
+      setUploadError(snapshot.uploadError);
+      setUploadCacheNotice(snapshot.uploadCacheNotice);
+      if (!resumedUpload) return;
+      // The upload stands in for whatever source the assignment had when it was selected.
+      if (resumedUpload.kind === 'acquired') {
+        if ('outcome' in resumedUpload.source)
+          showAcquiredSource(resumedUpload.operationId, resumedUpload.source);
+        return;
+      }
+      setReplacingAudio(snapshot.recording?.source === 'upload');
+      if (resumedUpload.kind === 'elsewhere') {
+        watchRemoteUpload(resumedUpload.operationId);
+      } else if (resumedUpload.kind === 'interrupted') {
+        unresolvedUploadIdRef.current = resumedUpload.operationId;
+        setUploadError(INTERRUPTED_UPLOAD_MESSAGE);
+      } else {
+        const { upload } = resumedUpload;
+        // A retry must repeat the settings of the upload it continues.
+        setSelectedAudioTopology(upload.request.audioTopology);
+        if (upload.request.sttProvider) {
+          sttProviderUserChangedRef.current = true;
+          setSttProviderOverrideActive(true);
+          setSelectedSttProvider(upload.request.sttProvider);
+        }
+        showUpload(upload);
+      }
+    },
+    [detachUpload, showAcquiredSource, showUpload, watchRemoteUpload],
+  );
 
   const loadStudentOptions = useCallback(async () => {
     setStudentOptionsLoading(true);
@@ -430,17 +437,10 @@ export function useMinimalAssignmentSourceController({
 
   const handleStudentSelectionChange = useCallback(
     (nextStudentId: string) => {
-      if (nextStudentId !== selectedStudentId) {
-        uploadWorkflowIdRef.current = crypto.randomUUID();
-        persistUploadWorkflowId(uploadWorkflowIdRef.current);
-        pendingUploadOperationRef.current = null;
-        pendingUploadFileRef.current = null;
-        persistPendingUploadOperation(null);
-      }
-      selectedStudentIdRef.current = nextStudentId;
+      if (nextStudentId !== selectedStudentId) detachUpload();
       setSelectedStudentId(nextStudentId);
     },
-    [selectedStudentId],
+    [detachUpload, selectedStudentId],
   );
 
   const handleSelectedSttProviderChange = useCallback((provider: SttProvider | 'auto') => {
@@ -475,193 +475,73 @@ export function useMinimalAssignmentSourceController({
   }, []);
 
   const cancelAudioReplacement = useCallback(() => {
-    if (uploadAbortRef.current) return;
+    if (uploading) return;
+    // Keeping the current recording also has to hold the next time this assignment is opened.
+    if (unresolvedUploadIdRef.current) {
+      void setRecordingUploadSelection(unresolvedUploadIdRef.current, false).catch(() => undefined);
+      setUploadCacheNotice(null);
+    }
+    detachUpload();
     setUploadError(null);
     setReplacingAudio(false);
-  }, []);
+  }, [detachUpload, uploading]);
 
   const handleUpload = useCallback(
-    async (file: File, intent: 'selection' | 'retry') => {
+    (file: File, previous?: RecordingUpload) => {
       if (uploading) return;
       if (!selectedStudentId) {
         setUploadError('Select a student before uploading a recording.');
         return;
       }
-      const replacingCurrentAudio =
-        replacingAudio && latestRecordingRef.current?.source === 'upload';
-      const previousFileName = selectedFileName;
-      if (!replacingCurrentAudio) {
+      if (!(replacingAudio && latestRecordingRef.current?.source === 'upload')) {
         onBeforeUploadReset();
-        resetSourceFlow({ preserveRecordingSettings: true, preserveUploadWorkflow: true });
+        resetSourceFlow({ preserveRecordingSettings: true });
       }
-      setSelectedFileName(file.name);
-      setUploading(true);
-      setUploadError(null);
-      setUploadProgress(0);
-
-      const requestedProvider = sttProviderUserChangedRef.current ? selectedSttProvider : null;
-      const requestedTopology: AudioInputTopology =
-        selectedAudioTopology === 'trusted_split_channels'
-          ? selectedAudioTopology
-          : 'mixed_recording';
-      const pending = pendingUploadOperationRef.current;
-      const sameLogicalUpload =
-        intent === 'retry' &&
-        !replacingCurrentAudio &&
-        pending?.studentId === selectedStudentId &&
-        pending.workflowId === uploadWorkflowIdRef.current &&
-        pending.sttProvider === requestedProvider &&
-        pending.audioTopology === requestedTopology;
-      const operation: PendingUploadOperation =
-        sameLogicalUpload && pending
-          ? pending
-          : {
-              id: crypto.randomUUID(),
-              workflowId: uploadWorkflowIdRef.current,
-              studentId: selectedStudentId,
-              sttProvider: requestedProvider,
-              audioTopology: requestedTopology,
-            };
-      pendingUploadOperationRef.current = operation;
-      pendingUploadFileRef.current = file;
-      persistPendingUploadOperation(operation);
-
-      const controller = new AbortController();
-      uploadAbortRef.current = controller;
-      try {
-        // An uncertain response may already have committed server-side. Resolve it
-        // before sending bytes again; a refresh retains only this metadata, never
-        // the media bytes themselves.
-        if (sameLogicalUpload) {
-          const resolved = await getRecordingUploadOperation(operation.id);
-          if (resolved && 'outcome' in resolved) {
-            if (!clearPendingUploadOperation(operation)) return;
-            setCanonicalAssignmentResume(resolved.session);
-            setReplacingAudio(false);
-            return;
-          }
-          if (resolved && 'source' in resolved) {
-            if (!clearPendingUploadOperation(operation)) return;
-            latestRecordingRef.current = resolved;
-            setRecording(resolved);
-            setRecordingStatus(resolved.status);
-            setRecordingError(
-              resolved.productState === 'attention'
-                ? getRecordingErrorAction(resolved.errorCode)
-                : null,
-            );
-            setSelectedFileName(resolved.displayName || file.name);
-            setReplacingAudio(false);
-            return;
-          }
-          if (resolved && resolved.status !== 'reclaimable') {
-            if (!ownsPendingUploadOperation(operation)) return;
-            setUploadError(
-              'The previous upload is still processing. It will resolve before another upload can start.',
-            );
-            return;
-          }
-        }
-        const response = await uploadRecording(file, {
-          studentId: selectedStudentId || undefined,
-          sttProvider: requestedProvider ?? undefined,
-          audioTopology:
-            selectedAudioTopology === 'trusted_split_channels' ? selectedAudioTopology : undefined,
-          uploadOperationId: operation.id,
-          signal: controller.signal,
-          onProgress: (progress) => setUploadProgress(progress),
-        });
-        if (!ownsPendingUploadOperation(operation)) return;
-        if ('outcome' in response) {
-          clearPendingUploadOperation(operation);
-          setCanonicalAssignmentResume(response.session);
-          setReplacingAudio(false);
-          return;
-        }
-        latestRecordingRef.current = response;
-        if (replacingCurrentAudio) {
-          latestTranscriptIdRef.current = null;
-          latestTranscriptRef.current = null;
-          transcriptTextRef.current = '';
-          pendingTranscriptTextRef.current = null;
-          transcriptConflictTextRef.current = null;
-          setTranscript(null);
-          setTranscriptText('');
-          setTranscriptStatus('idle');
-          setTranscriptError(null);
-          setTranscriptSaving(false);
-        }
-        setRecording(response);
-        setRecordingStatus(response.status);
-        setRecordingError(
-          response.productState === 'attention'
-            ? getRecordingErrorAction(response.errorCode)
-            : null,
-        );
-        setSelectedFileName(response.displayName || file.name);
-        setUploadCacheNotice(
-          response.cacheHit ? 'Reused an existing transcript for this exact audio file.' : null,
-        );
-        setReplacingAudio(false);
-        clearPendingUploadOperation(operation);
-      } catch (error) {
-        if (!ownsPendingUploadOperation(operation)) return;
-        if (replacingCurrentAudio) setSelectedFileName(previousFileName);
-        if (
-          error instanceof RecordingUploadPreDispatchError ||
-          error instanceof RecordingUploadRejectedError
-        ) {
-          clearPendingUploadOperation(operation);
-          setUploadError(error.message);
-        } else if (controller.signal.aborted) {
-          setUploadError('Upload canceled.');
-        } else {
-          const message = error instanceof Error ? error.message : 'Unable to upload recording.';
-          setUploadError(message);
-        }
-      } finally {
-        if (uploadAbortRef.current === controller) {
-          setUploading(false);
-          uploadAbortRef.current = null;
-        }
-      }
+      const selected: Omit<RecordingUploadRequest, 'operationId' | 'file'> = {
+        assignmentSessionId: getAssignmentSessionId(),
+        studentId: selectedStudentId,
+        sttProvider: sttProviderUserChangedRef.current ? selectedSttProvider : null,
+        audioTopology: selectedAudioTopology,
+      };
+      const sameUpload =
+        previous !== undefined &&
+        previous.request.assignmentSessionId === selected.assignmentSessionId &&
+        previous.request.studentId === selected.studentId &&
+        previous.request.sttProvider === selected.sttProvider &&
+        previous.request.audioTopology === selected.audioTopology;
+      showUpload(
+        sameUpload
+          ? startRecordingUpload(previous.request, previous)
+          : startRecordingUpload({ ...selected, operationId: crypto.randomUUID(), file }),
+      );
     },
     [
+      getAssignmentSessionId,
       onBeforeUploadReset,
-      clearPendingUploadOperation,
-      ownsPendingUploadOperation,
       replacingAudio,
       resetSourceFlow,
-      selectedFileName,
+      selectedAudioTopology,
       selectedStudentId,
       selectedSttProvider,
-      selectedAudioTopology,
+      showUpload,
       uploading,
     ],
   );
 
   const handleFiles = useCallback(
     (files: File[]) => {
-      const file = files[0];
-      if (!file) return;
       // A file-selection event is explicit new/replacement intent. Retrying an
       // ambiguous request is a separate UI action and is the only UUID reuse path.
-      void handleUpload(file, 'selection');
+      if (files[0]) handleUpload(files[0]);
     },
     [handleUpload],
   );
 
-  const handleCancelUpload = useCallback(() => {
-    if (!uploadAbortRef.current) return;
-    uploadAbortRef.current.abort();
-  }, []);
+  const handleCancelUpload = useCallback(() => shownUploadRef.current?.cancel?.(), []);
 
   const retryPendingUpload = useCallback(() => {
-    const pending = pendingUploadOperationRef.current;
-    const file = pendingUploadFileRef.current;
-    if (!pending || !file || uploading) return;
-    void handleUpload(file, 'retry');
-  }, [handleUpload, uploading]);
+    if (retryableUpload) handleUpload(retryableUpload.request.file, retryableUpload);
+  }, [handleUpload, retryableUpload]);
 
   const loadTranscriptForRecording = useCallback(
     async (recordingId: string, currentRecordingStatus: RecordingStatus | null) => {
@@ -1013,9 +893,15 @@ export function useMinimalAssignmentSourceController({
           displayName,
         });
         if ('outcome' in created) {
+          const pendingUploadId = created.session.pendingSourceUploadId;
+          if (pendingUploadId && created.session.id === getAssignmentSessionId()) {
+            // This transcript was already the source. Choosing it again also ends its replacement.
+            await setRecordingUploadSelection(pendingUploadId, false);
+          }
           setCanonicalAssignmentResume(created.session);
           return;
         }
+        detachUpload();
         latestRecordingRef.current = created;
         setRecording(created);
         setRecordingStatus(created.status);
@@ -1037,7 +923,7 @@ export function useMinimalAssignmentSourceController({
         setManualTranscriptSaving(false);
       }
     },
-    [onBeforeUploadReset, selectedStudentId],
+    [detachUpload, getAssignmentSessionId, onBeforeUploadReset, selectedStudentId],
   );
 
   const consumeCanonicalAssignmentResume = useCallback(
@@ -1074,9 +960,7 @@ export function useMinimalAssignmentSourceController({
     recordingStatus,
     recordingError,
     uploading,
-    canRetryUpload: Boolean(
-      pendingUploadOperationRef.current && pendingUploadFileRef.current && !uploading,
-    ),
+    canRetryUpload: Boolean(retryableUpload) && !uploading,
     replacingAudio,
     uploadProgress,
     uploadError,
