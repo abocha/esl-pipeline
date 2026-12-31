@@ -162,6 +162,7 @@ test('known non-image inputs and maintenance tools rebuild no images', () => {
     'scripts/release/production-image-scope.mjs',
     'scripts/release/production-image-scope.test.mjs',
     'scripts/release/resolve-production-image-scope.mjs',
+    'scripts/release/complete-ecr-bundle.mjs',
     'scripts/release/compute-next-version.mjs',
     'scripts/check/workspace-change-scope.mjs',
   ]) {

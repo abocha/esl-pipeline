@@ -128,8 +128,8 @@ Provide backup S3 region/bucket/prefix, the selected encryption/KMS settings, an
 settings (enabled for production). AWS authentication must be available to root's noninteractive
 systemd context through the approved environment/profile/role mechanism. For file-backed profiles,
 protect `/root/.aws` as root:root `0700` and its credential/config files as `0600`; bootstrap creates
-no AWS credentials and does not test them remotely. GHCR access, if required, is also provisioned
-for the root deployment context. No secret belongs in systemd unit files or generated deploy state.
+no AWS credentials and does not test them remotely. Provision [ECR pull access](#singapore-ecr)
+separately for root. Keep secrets out of systemd unit files and generated deploy state.
 
 If Google STT/TTS service-account auth is enabled, securely provide
 `/opt/esl-pipeline/.secrets/google-service-account.json` as **root:1000 `0640`**; the Compose path
@@ -212,9 +212,8 @@ migrations. The blocking CI lanes are listed below in [CI Expectations](#ci-expe
 PR merges, the release bot commits the version bump, pushes a `vX.Y.Z` tag, and then publishes a
 complete production image bundle from that bot-authored release commit. Every release builds the
 backend with its repository version. Unchanged frontend and bot manifests are retagged server-side
-in GHCR. Every bundle still has all three images
-under the release commit SHA and release tag, and deployments use explicit SHA-tagged refs, not
-mutable tags such as `latest`.
+in ECR. Every bundle has all three images under the release commit SHA and release tag.
+Deployments use the immutable SHA tags.
 
 Use the AWS Lightsail VPS as production runtime, not as the normal coding machine. SSH is for
 deployment, container/service status, logs, CPU/RAM/disk checks, reviewed migrations, backup/restore
@@ -224,7 +223,7 @@ production database, uncommitted server checkout changes, and manual edits insid
 containers.
 
 Production Compose is pull-based for app services. Backend, frontend, worker, transcribe-worker,
-student-memory-worker, and optional Telegram bot images come from GHCR image refs supplied by
+student-memory-worker, and optional Telegram bot images come from ECR image refs supplied by
 environment/state files. Do not use the VPS for routine image builds, and do not restore production
 `build:`, `:local`, `pull_policy: never`, or `up --build` paths for app services.
 
@@ -269,15 +268,16 @@ named volumes separate from host `node_modules`.
 
 ## Production Compose Image Inputs
 
-Production Compose requires SHA-tagged app image refs. The manual deployment script writes these to
+Use one Singapore ECR registry and one release SHA for all enabled images. The deploy script writes these to
 `/var/lib/esl-pipeline/deploy/current-images.env`; ad hoc Compose commands may export them directly:
 
 ```bash
-export BATCH_BACKEND_IMAGE=ghcr.io/abocha/esl-pipeline/batch-backend:<40-char-git-sha>
-export BATCH_FRONTEND_IMAGE=ghcr.io/abocha/esl-pipeline/batch-frontend:<40-char-git-sha>
+prefix="${ESL_ECR_REGISTRY:?Set the Singapore ECR registry host}/esl-pipeline"
+export BATCH_BACKEND_IMAGE="$prefix/batch-backend:${RELEASE_SHA:?Set the published 40-character SHA}"
+export BATCH_FRONTEND_IMAGE="$prefix/batch-frontend:$RELEASE_SHA"
 
 # Required only when the ops-bot profile is intentionally enabled.
-export TELEGRAM_OPS_BOT_IMAGE=ghcr.io/abocha/esl-pipeline/telegram-ops-bot:<40-char-git-sha>
+export TELEGRAM_OPS_BOT_IMAGE="$prefix/telegram-ops-bot:$RELEASE_SHA"
 ```
 
 Validate production Compose with placeholder image refs:
@@ -484,7 +484,7 @@ A reviewed production deployment should broadly follow:
 1. PR CI passes before merge.
 2. After a deployable merge (`release:patch`, `release:minor`, or `release:major`), `Release On
 Merge` revalidates the release decision, creates the release commit and `vX.Y.Z` tag, then
-   publishes a complete backend, frontend, and Telegram bot bundle to GHCR with the release commit
+   publishes a complete backend, frontend, and Telegram bot bundle to ECR with the release commit
    SHA tag and the `vX.Y.Z` tag. It checks `GET /meta/version` in the published backend image
    against the release tag and retags unchanged frontend and bot manifests from the previous
    version. A validated maintenance-only `release:none` merge creates no
@@ -503,17 +503,23 @@ Merge` revalidates the release decision, creates the release commit and `vX.Y.Z`
    retag, or repair historical releases. Such repairs require separate approval.
 
    If publication fails after the release commit and tag exist, do not deploy that release. After
-   confirming which images were already published, use the manually dispatched
-   `Recover Release Image Bundle` workflow to copy only unchanged frontend and bot images from the
-   last complete release. Recovery checks that the published backend reports the target version
-   before retagging either image. It verifies that the release-SHA and semantic-version refs resolve
-   to the same digest for all three production images before it succeeds. For example:
+   the publication run stops, inspect both ECR tags for each image. Confirm the release scope
+   permits reuse of each missing image from the last complete release. Its Git tag must point
+   to an ancestor of the target, and its ECR version and SHA digests must agree for each reused
+   image. Dispatch `Recover Release Image Bundle` on protected `main` only for those unchanged
+   frontend or bot images. Never retry a build over immutable tags. If a changed image has only
+   one tag, require separate approval to attach the missing tag to the same manifest after
+   matching its digest to the original build evidence. If that evidence or the image is missing,
+   or any tag conflicts, keep the known-good release in service and publish a new version that
+   rebuilds the affected images. Recovery checks the published backend version before filling
+   missing tags. Verify that both tags resolve to the same digest for each of the three images
+   before considering any repaired bundle complete. For a missing unchanged bot:
 
    ```bash
-   gh workflow run recover-release-image-bundle.yml \
-     -f release_sha=<40-char-release-sha> \
-     -f release_tag=<vX.Y.Z> \
-     -f previous_tag=<previous-vX.Y.Z> \
+   gh workflow run recover-release-image-bundle.yml --ref main \
+     -f release_sha="${RELEASE_SHA:?}" \
+     -f release_tag="${RELEASE_TAG:?}" \
+     -f previous_tag="${PREVIOUS_TAG:?}" \
      -f reuse_batch_frontend=false \
      -f reuse_telegram_ops_bot=true
    ```
@@ -531,8 +537,8 @@ Merge` revalidates the release decision, creates the release commit and `vX.Y.Z`
    Explicit shell exports still take precedence for one-off overrides. Do not put these values in
    the generated deploy state files under `/var/lib/esl-pipeline/deploy`.
 
-4. The script resolves all requested manifest digests. If a digest is already the current local
-   image, it adds the new SHA tag locally instead of downloading the layers. It records image refs,
+4. The script pulls the requested ECR images and resolves their digests. Docker can reuse
+   cached layers. The script records image refs,
    digests, application configuration digest and Caddy configuration digest under `/var/lib/esl-pipeline/deploy`, then prints its
    plan. Every deploy checks the requested backend's packaged migration inventory and compatibility
    metadata against the read-only PostgreSQL migration ledger. Backend digest changes trigger
@@ -548,31 +554,41 @@ Merge` revalidates the release decision, creates the release commit and `vX.Y.Z`
    It prints a command using `/var/lib/esl-pipeline/deploy/previous-images.env` only when that
    backend runtime supports the planned schema. An incompatible boundary blocks that command.
 
-### Singapore ECR with GHCR fallback
+### Singapore ECR
 
-`publish-images` can push a single build to both GHCR and private Singapore ECR. Configure
-`ESL_ECR_REGISTRY` and `ESL_ECR_PUBLISH_ROLE_ARN` together in GitHub Actions. The `ecr-release`
-environment permits only protected `main`; the AWS OIDC role trusts its exact repository and
-environment and is scoped to the three ESL repositories. ECR tags are immutable. The workflow
-verifies that the release SHA and version tags resolve to the same digest in both registries.
-A partial publication is not a successful release; do not deploy it.
+Release publication and recovery require the GitHub Actions variables `ESL_ECR_REGISTRY`
+and `ESL_ECR_PUBLISH_ROLE_ARN`. Keep the `ecr-release` environment restricted to protected
+`main`. The AWS OIDC role trusts this exact repository and environment and is scoped to the
+three ESL repositories. Confirm the publisher can read manifests (`ecr:BatchGetImage`) and
+apply missing tags (`ecr:PutImage`). Keep ECR tags immutable. Both workflows must verify
+the SHA and version tags against the same digest per image before the bundle is deployable.
 
 On the Lightsail host, the `esl-ecr` AWS profile is isolated in
 `/etc/esl-pipeline/ecr-credentials` (root-owned) (mode 0600, pull-only and restricted to the VPS static IPv4).
 Do not use this identity to push. Set `/etc/esl-pipeline/ecr-registry` to the Singapore registry host
-(root-owned, one line); the usual deployment then selects ECR automatically. To test explicitly:
+(root-owned, one line, `<account>.dkr.ecr.ap-southeast-1.amazonaws.com`). The deploy script
+also accepts this host through `ESL_ECR_REGISTRY`. To check a published bundle on the authorized host:
 
 ```bash
-ESL_ECR_REGISTRY=<account>.dkr.ecr.ap-southeast-1.amazonaws.com \
-  bash scripts/deploy/deploy-prod-images.sh <40-char-release-sha> --plan
+bash scripts/deploy/deploy-prod-images.sh "${RELEASE_SHA:?}" --plan
 ```
 
-Omit `--plan` only for an authorized deploy. The script tries the whole enabled image bundle from
-ECR with bounded timeouts. On failure, it uses GHCR for the _entire_ bundle before any database or
-service changes. To force GHCR, set `ESL_IMAGE_PREFIX=ghcr.io/abocha/esl-pipeline` for that run.
-A registry change alone does not restart services or run migrations when the digests are identical.
-Rollback still uses the retained image refs and the usual schema checks. Do not expire the current
-and previous production image digests; verify they are retained before changing ECR lifecycle rules.
+Omit `--plan` only for an authorized deploy. The script pulls the entire enabled bundle with
+bounded timeouts. A missing registry, failed authentication or incomplete pull stops the run
+before database or service changes. There is no alternate production registry. Reserve
+`ESL_IMAGE_PREFIX` for the disposable localhost rehearsal.
+
+Before cutover or lifecycle changes, compare ECR tags and digests against `current-images.env`,
+`previous-images.env` and any `known-good-images.env`. Check each repository's lifecycle policy
+and preview for expiry of these digests and the last complete release used for reuse. Confirm
+the VPS pull profile can fetch those SHA tags independently of the publishing role. Keep local
+rollback images available. A retained digest does not override schema compatibility, including
+the [0103 writer fence](#0103-recording-selection).
+
+The compatibility check reads the current backend locally. The printed rollback command also
+uses retained local images only. If a required image was evicted, use the isolated ECR pull
+profile to restore the exact recorded SHA and verify its repository digest against the state
+file before retrying. Stop if either is unavailable or differs.
 
 ### Schema compatibility and recovery
 
@@ -1064,11 +1080,8 @@ the explicit protocol setting as routine dependency cleanup.
 Read the [selected jobs and aggregate gate](../../.github/workflows/ci.yml) for the reviewed revision. Every selected job must succeed, including production backend packaging when selected. Local validation cannot substitute for the hosted gate.
 
 Production image publication is intentionally separate from PR validation. It runs only after the
-release bot creates the release commit and tag, and must publish:
-
-- `ghcr.io/abocha/esl-pipeline/batch-backend:<release-commit-sha>`
-- `ghcr.io/abocha/esl-pipeline/batch-frontend:<release-commit-sha>`
-- `ghcr.io/abocha/esl-pipeline/telegram-ops-bot:<release-commit-sha>`
+release bot creates the release commit and tag, and must publish and verify all three
+[production images](#production-compose-image-inputs) in ECR.
 
 CI must remain separate from the production VPS. Do not install a self-hosted GitHub Actions runner
 on the Lightsail server.

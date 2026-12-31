@@ -43,6 +43,7 @@ const NON_IMAGE_ROOT_FILES = new Set([
 // Named release/host utilities are not copied or executed by image builds.
 // New build tooling under these directories must acquire explicit ownership.
 const NON_IMAGE_TOOL_FILES = new Set([
+  'scripts/release/complete-ecr-bundle.mjs',
   'scripts/release/compute-next-version.mjs',
   'scripts/release/guard-orchestrator-library-boundary.mjs',
   'scripts/release/production-image-scope.mjs',

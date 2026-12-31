@@ -2,7 +2,7 @@ name: ${COMPOSE_PROJECT_NAME:-esl-pipeline-prod}
 
 services:
   batch-backend:
-    image: ${BATCH_BACKEND_IMAGE:?Set BATCH_BACKEND_IMAGE to a GHCR image reference tagged with the deployed Git SHA}
+    image: ${BATCH_BACKEND_IMAGE:?Set BATCH_BACKEND_IMAGE to an ECR image reference tagged with the deployed Git SHA}
     depends_on:
       postgres:
         condition: service_healthy
@@ -44,7 +44,7 @@ services:
       start_period: 20s
 
   batch-frontend:
-    image: ${BATCH_FRONTEND_IMAGE:?Set BATCH_FRONTEND_IMAGE to a GHCR image reference tagged with the deployed Git SHA}
+    image: ${BATCH_FRONTEND_IMAGE:?Set BATCH_FRONTEND_IMAGE to an ECR image reference tagged with the deployed Git SHA}
     depends_on:
       - batch-backend
     ports:
@@ -54,7 +54,7 @@ services:
     restart: unless-stopped
 
   batch-worker:
-    image: ${BATCH_BACKEND_IMAGE:?Set BATCH_BACKEND_IMAGE to a GHCR image reference tagged with the deployed Git SHA}
+    image: ${BATCH_BACKEND_IMAGE:?Set BATCH_BACKEND_IMAGE to an ECR image reference tagged with the deployed Git SHA}
     depends_on:
       postgres:
         condition: service_healthy
@@ -183,7 +183,7 @@ services:
       retries: 10
 
   student-memory-worker:
-    image: ${BATCH_BACKEND_IMAGE:?Set BATCH_BACKEND_IMAGE to a GHCR image reference tagged with the deployed Git SHA}
+    image: ${BATCH_BACKEND_IMAGE:?Set BATCH_BACKEND_IMAGE to an ECR image reference tagged with the deployed Git SHA}
     depends_on:
       postgres:
         condition: service_healthy
@@ -214,7 +214,7 @@ services:
     restart: unless-stopped
 
   telegram-ops-bot:
-    image: ${TELEGRAM_OPS_BOT_IMAGE:-ghcr.io/abocha/esl-pipeline/telegram-ops-bot:disabled}
+    image: ${TELEGRAM_OPS_BOT_IMAGE:-000000000000.dkr.ecr.ap-southeast-1.amazonaws.com/esl-pipeline/telegram-ops-bot:disabled}
     depends_on:
       - batch-backend
     environment:
@@ -227,7 +227,7 @@ services:
       - ops-bot
 
   transcribe-worker:
-    image: ${BATCH_BACKEND_IMAGE:?Set BATCH_BACKEND_IMAGE to a GHCR image reference tagged with the deployed Git SHA}
+    image: ${BATCH_BACKEND_IMAGE:?Set BATCH_BACKEND_IMAGE to an ECR image reference tagged with the deployed Git SHA}
     depends_on:
       postgres:
         condition: service_healthy

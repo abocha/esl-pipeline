@@ -143,12 +143,12 @@ test('missing application state triggers a one-time runtime refresh', () => {
 test('a registry-only move with the same manifest does not restart or migrate', () => {
   const a = 'a'.repeat(64);
   const b = 'b'.repeat(64);
-  const ghcr = 'ghcr.io/example/esl/batch-backend';
+  const legacy = 'legacy.invalid/example/esl/batch-backend';
   const ecr = '123456789012.dkr.ecr.ap-southeast-1.amazonaws.com/esl/batch-backend';
   const result = plan({
-    currentBackend: `${ghcr}@sha256:${a}`,
+    currentBackend: `${legacy}@sha256:${a}`,
     requestedBackend: `${ecr}@sha256:${a}`,
-    currentFrontend: `${ghcr}@sha256:${a}`,
+    currentFrontend: `${legacy}@sha256:${a}`,
     requestedFrontend: `${ecr}@sha256:${b}`,
   });
   assert.equal(result.database, 'false');

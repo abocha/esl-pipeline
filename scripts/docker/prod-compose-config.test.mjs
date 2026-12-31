@@ -7,8 +7,8 @@ import test, { before } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const placeholderSha = '0000000000000000000000000000000000000000';
-const placeholderBackendImage = `ghcr.io/abocha/esl-pipeline/batch-backend:${placeholderSha}`;
-const placeholderFrontendImage = `ghcr.io/abocha/esl-pipeline/batch-frontend:${placeholderSha}`;
+const placeholderBackendImage = `000000000000.dkr.ecr.ap-southeast-1.amazonaws.com/esl-pipeline/batch-backend:${placeholderSha}`;
+const placeholderFrontendImage = `000000000000.dkr.ecr.ap-southeast-1.amazonaws.com/esl-pipeline/batch-frontend:${placeholderSha}`;
 const productionComposeFile = fileURLToPath(
   new URL('../../docker-compose.prod.yml', import.meta.url),
 );
