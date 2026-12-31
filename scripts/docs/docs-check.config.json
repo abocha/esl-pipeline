@@ -2,14 +2,17 @@
   "core_docs": [
     "AGENTS.md",
     "docs/README.md",
-    "docs/PROJECT_OVERVIEW.md",
     "docs/QUICK_START.md",
-    "docs/reference/DOCS_IA_MAP.md",
     "docs/reference/DOCS_GOVERNANCE.md",
     "docs/reference/VERSIONING_MODEL.md",
     "docs/reference/agents-ssot.md",
-    "docs/backend-frontend/BATCH_SYSTEM.md",
-    "docs/backend-frontend/backend-frontend-alignment.md"
+    "docs/backend-frontend/backend-frontend-alignment.md",
+    "PRODUCT.md",
+    "README.md",
+    "docs/reference/SCHEDULE_BILLING_PRODUCT_DECISIONS.md",
+    "docs/design/CANONICAL_ASSIGNMENT_STATE.md",
+    "docs/reference/ASSIGNMENT_V1.md",
+    "docs/design/FIRST_PROFILE_ONBOARDING.md"
   ],
   "active_ops_docs": [
     "docs/operations/docker-host-paths.md",
@@ -21,7 +24,10 @@
     "docs/operations/pr-style-release-notes.md",
     "docs/operations/rollup-optional-binary-troubleshooting.md",
     "docs/operations/telegram-ops-control-panel.md",
-    "docs/operations/voice-alignment-v2-runbook.md"
+    "docs/operations/voice-alignment-v2-runbook.md",
+    "docs/operations/learner-pilot.md",
+    "docs/operations/homework-share-links.md",
+    "docs/operations/google-oauth-legal-readiness.md"
   ],
   "non_core_docs": [
     "docs/backend-frontend/DEPLOYMENT.md",
@@ -39,65 +45,34 @@
     "packages/provider-runtime/README.md"
   ],
   "exclude_docs": [],
-  "exclude_prefixes": ["docs/archive/"],
+  "exclude_prefixes": [],
   "meta_required_docs": [
-    "AGENTS.md",
-    "docs/README.md",
-    "docs/PROJECT_OVERVIEW.md",
-    "docs/QUICK_START.md",
-    "docs/reference/DOCS_IA_MAP.md",
-    "docs/reference/DOCS_GOVERNANCE.md",
-    "docs/reference/VERSIONING_MODEL.md",
-    "docs/reference/agents-ssot.md",
-    "docs/backend-frontend/BATCH_SYSTEM.md",
-    "docs/backend-frontend/backend-frontend-alignment.md",
-    "docs/operations/docker-host-paths.md",
-    "docs/operations/github-issue-intake-and-codex-work-selection.md",
-    "docs/operations/postgres-backup-restore.md",
-    "docs/operations/postgres-backup-s3.md",
-    "docs/operations/postgres-ops-health.md",
-    "docs/operations/prompt-gallery-bootstrap.md",
-    "docs/operations/pr-style-release-notes.md",
-    "docs/operations/rollup-optional-binary-troubleshooting.md",
     "docs/backend-frontend/DEPLOYMENT.md",
-    "docs/backend-frontend/batch-backend-ssot.md",
-    "docs/reference/env.md",
-    "docs/reference/pipeline-manifest.md",
-    "docs/reference/ORCHESTRATOR_SYSTEM_REVIEW.md",
+    "docs/reference/agents-ssot.md",
     "docs/reference/GENERATION_PROVIDER_POLICY.md",
-    "packages/orchestrator/README.md",
-    "packages/batch-backend/README.md",
-    "packages/batch-frontend/README.md",
-    "packages/provider-runtime/README.md"
+    "docs/reference/VERSIONING_MODEL.md"
   ],
-  "meta_required_fields": [
-    "Audience",
-    "Authority Level",
-    "Last Verified Against",
-    "Owner",
-    "Review Cadence",
-    "Status"
-  ],
+  "meta_required_fields": ["Authority Level", "Status"],
   "freshness_days": {
     "core": 30,
     "ops": 45,
-    "non_core": 45,
-    "ssot_warning": 60
+    "non_core": 45
   },
   "required_route_hints": [
     {
       "file": "AGENTS.md",
-      "hints": ["docs/README.md", "docs/reference/DOCS_IA_MAP.md", "docs/reference/agents-ssot.md"]
+      "hints": ["docs/README.md", "docs/reference/agents-ssot.md"]
     },
     {
       "file": "docs/README.md",
-      "hints": ["reference/DOCS_IA_MAP.md", "reference/agents-ssot.md"]
-    },
-    {
-      "file": "docs/reference/DOCS_IA_MAP.md",
       "hints": [
-        "docs/operations/postgres-ops-health.md",
-        "docs/operations/prompt-gallery-bootstrap.md"
+        "reference/agents-ssot.md",
+        "operations/postgres-ops-health.md",
+        "operations/prompt-gallery-bootstrap.md",
+        "reference/SCHEDULE_BILLING_PRODUCT_DECISIONS.md",
+        "operations/learner-pilot.md",
+        "design/CANONICAL_ASSIGNMENT_STATE.md",
+        "plans/README.md"
       ]
     }
   ],
@@ -116,28 +91,24 @@
   "docs_gardening": {
     "rolling_issue_title": "docs-gardening",
     "stale_scan_roots": ["docs"],
-    "stale_excluded_prefixes": ["docs/archive/", "docs/drafts/", "docs/templates/"],
+    "stale_excluded_prefixes": ["docs/generated/", "docs/operations/incidents/"],
     "low_signal_prefixes": [],
     "plan_lifecycle": {
       "route_source": "docs/plans/README.md",
       "allowed_active_statuses": ["active", "roadmap", "backlog", "draft"],
-      "archive_prefix": "docs/archive/plans/",
-      "noneditable_route_sources": [
-        "docs/README.md",
-        "docs/reference/DOCS_IA_MAP.md",
-        "docs/plans/README.md"
-      ]
+      "noneditable_route_sources": ["docs/README.md", "docs/plans/README.md"]
     },
     "route_sources": [
       "AGENTS.md",
       "docs/README.md",
-      "docs/reference/DOCS_IA_MAP.md",
+      "docs/operations/README.md",
+      "docs/design/README.md",
+      "docs/plans/README.md",
       "docs/reference/DOCS_GOVERNANCE.md"
     ],
     "golden_set_docs": [
       "AGENTS.md",
       "docs/README.md",
-      "docs/reference/DOCS_IA_MAP.md",
       "docs/reference/agents-ssot.md",
       "docs/backend-frontend/backend-frontend-alignment.md",
       "docs/reference/VERSIONING_MODEL.md"

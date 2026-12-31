@@ -70,7 +70,7 @@ Operators apply explicit voice overrides through runtime configuration such as
 
 Capabilities are model-scoped and voice-scoped:
 
-- `tts-core` owns static expressive capability descriptors for each provider model.
+- [Model descriptors](../../packages/tts-core/src/descriptors.ts) own supported models, defaults and planning modes. Never infer capabilities from a provider name.
 - Provider adapters own provider syntax and SDK request mapping.
 - Credentialed voice catalogs support runtime cast resolution, per-voice capabilities, and
   diagnostics.
@@ -205,7 +205,7 @@ Provider adapters consume the same neutral plan:
 - Inworld TTS-2 schema v1 remains byte-for-byte compatible with the historical compiler.
 - Inworld TTS 1.5 Max and Mini keep identity plans, render no steering tags, and retain their
   existing safe numeric SDK behavior, including natural `speakingRate: 1`.
-- ElevenLabs and Google initially synthesize clean source text from identity plans.
+- ElevenLabs and Google use identity plans. Gemini also uses identity planning. Its authored direction travels separately from the spoken transcript. Preserve the direction digest when deciding whether to reuse pronunciation audio. See [Gemini integrity and cache behavior](../../packages/tts-provider-gemini/README.md).
 
 Inworld automatic dialogue voice selection is credentialed-catalog aware. Explicit `voices.yml`
 mappings and configured defaults win first. Automatic selection then considers English voices only,
@@ -327,21 +327,7 @@ voice-capability snapshot provenance.
 ## Operational Notes
 
 - Planner enablement is opt-in because it adds a billable model call.
-- The first Luna schema-v2 envelope functionality proof is retained as historical connectivity
-  evidence in
-  [`../operations/study-text-performance-v3-luna-evidence-2026-08-01.md`](../operations/study-text-performance-v3-luna-evidence-2026-08-01.md).
-  It does not validate replacement bracket-annotation quality.
-- The replacement contextual bracket-annotation contract completed a blinded three-assignment
-  product trial with two enhancement wins, zero baseline wins, and one tie. The non-private evidence
-  is retained in
-  [`../operations/contextual-speech-annotation-luna-listening-evidence-2026-08-04.md`](../operations/contextual-speech-annotation-luna-listening-evidence-2026-08-04.md).
-- Planner model comparisons use the database-free, fail-closed harness documented in
-  [`../operations/speech-planner-evaluation.md`](../operations/speech-planner-evaluation.md). The
-  paid matrix contains prompted TTS-2 fixtures only; deterministic TTS 1.5 identity controls use the
-  same capability, identity-plan, renderer, and analysis boundaries without a remote planner call.
-  Those v1/v2 results are historical evidence, not evidence for schema v2 or Luna. The harness does
-  not change the production planner default; only complete ordinary-path listening evidence can
-  justify a separate configuration change.
+- The [offline historical evaluator](../operations/speech-planner-evaluation.md) can check rendering and word preservation. It rejects live requests. A past three-assignment listening trial favored contextual annotation twice with one tie. This bounded comparison cannot justify a provider or default change without current ordinary-path listening evidence.
 - Identity fallback is expected and observable; it is not a publish blocker.
 - Voice catalog refresh remains useful for provider assignment quality and diagnostics.
 - Explicit operator overrides remain supported outside authored Markdown.

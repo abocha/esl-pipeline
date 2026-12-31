@@ -10,7 +10,7 @@
 
 ## Purpose
 
-Use the smallest reliable local evidence for the change in progress. Hosted PR CI is the
+For changes to workflows, containers and scripts, check [which hygiene tools block CI](REPO_HYGIENE_LINTING.md). Use the smallest reliable local evidence for the change in progress. Hosted PR CI is the
 comprehensive merge gate. Local commands do not emulate the hosted gate and are not a substitute
 for a successful `CI gate`.
 
@@ -97,16 +97,16 @@ to a formatting audit or the hosted job that requires it, not the ordinary docs-
 Replace `<base>` and `<head>` with the actual comparison refs. PR mode validates the configured
 documents structurally and treats age-only findings as advisory; it is not a changed-files-only
 checker. It also compares local path/Markdown-anchor regressions in authored changed Markdown and
-directly affected unchanged consumers against the merge base, including skills and archive moves
+directly affected unchanged consumers against the merge base, including skills and document removals
 outside the configured set. Existing debt in that additional scope remains non-blocking; raw runtime
 prompt/fixture content is excluded. The [link checker](../../scripts/docs/pr-markdown-links.mjs)
 defines its supported syntax; literal source references and unsupported Markdown forms still need
 inspection when material. These checks do not establish semantic currentness.
-The comparison requires a non-empty committed diff; after a task commit exists, compare its
+PR mode also runs `node scripts/docs/generate-docs-indexes.mjs --check` and fails on stale output without rewriting it. The comparison requires a non-empty committed diff; after a task commit exists, compare its
 actual base and head. The checker reads current working-tree documents. Inspect the resulting Git
 diff after generation or formatting.
 
-Use `pnpm docs:check` for a full audit with repository-wide age enforcement, such as scheduled
+Use `pnpm docs:check` for a full configured audit with advisory age warnings, such as scheduled
 gardening. Before advancing an enforced document's `Last Verified Against` date, follow the
 [governed verification procedure](DOCS_GOVERNANCE.md#verification-procedure) and record what was
 reviewed; an ordinary docs-only PR does not itself satisfy that audit. Do not turn an unrelated age

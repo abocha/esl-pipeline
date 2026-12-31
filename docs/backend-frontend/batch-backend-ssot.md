@@ -1,27 +1,5 @@
 # Batch Backend SSOT (Current Architecture)
 
-## Meta
-
-- Audience: maintainers and implementing agents.
-- Read Time: 8 minutes.
-- Authority Level: Backend architecture and service-boundary reference.
-- Last Verified Against: 2026-09-12 repo state.
-- Owner: backend/frontend maintainers + automation agents.
-- Review Cadence: monthly or after major backend workflow changes.
-- Status: `reference`.
-
-## Purpose
-
-- Define the current service boundary and core invariants for `@esl-pipeline/batch-backend`.
-- Provide implementation-safe navigation without re-reading the full codebase.
-
-## Canonical Sources
-
-1. [`docs/reference/agents-ssot.md`](../reference/agents-ssot.md)
-2. [`docs/backend-frontend/backend-frontend-alignment.md`](backend-frontend-alignment.md)
-3. [`packages/batch-backend/src`](../../packages/batch-backend/src)
-4. [`packages/batch-backend/README.md`](../../packages/batch-backend/README.md)
-
 ## Service Role
 
 `@esl-pipeline/batch-backend` is the asynchronous execution and workflow API for batch mode.
@@ -60,47 +38,7 @@ Env reference: [`docs/reference/env.md`](../reference/env.md)
 
 ## Selected API Examples
 
-The routes below illustrate principal API areas; this list is intentionally not exhaustive. For a
-generated lookup of direct route registrations, including assignment-session routes, use the
-[backend route index](../generated/backend-route-index.md). It scans `app.<method>(...)` calls and
-may omit plugin or dynamically registered routes. For those surfaces, inspect the current route
-registration code (including `registerExtendedRoutes` and MCP registrations). Route registrations
-remain the source of truth.
-
-- Auth: `/auth/*`
-- Recordings/transcripts:
-  - `POST /recordings/upload`
-  - `GET /recordings/:id`
-  - `GET|PUT /recordings/:id/transcript`
-  - `POST /recordings/:id/transcribe`
-- Prompt and drafts:
-  - `GET /config/prompts`
-  - `POST /recordings/:id/prompt-package`
-  - `GET /prompt-packages/:id` - canonical prompt-package lineage and assignment-level memory provenance inspection surface
-  - `POST /prompt-packages/:id/draft`
-  - `GET /drafts/:id`
-  - `POST /drafts/:id/materialize`
-- Students and student memory:
-  - `GET /students/:id/memory`
-  - `GET /students/:id/memory/health`
-  - `GET /students/:id/lesson-memory`
-  - `GET /students/:id/homework-memory`
-  - `GET /students/:id/memory-snapshots`
-- Tutor business data:
-  - `GET|PUT /business/settings`
-  - `GET /business/schedule`
-  - `GET /business/stats`
-  - `GET /students/:id/surfaces/schedule-billing`
-- Jobs and events:
-  - `GET /jobs/:id`
-  - `POST /jobs/:id/approve`
-  - `POST /jobs/:id/actions`
-  - `GET /jobs/events`
-- Validation:
-  - `POST /validation/markdown`
-
-For live readiness/status and UI parity, use the alignment tracker:
-[`docs/backend-frontend/backend-frontend-alignment.md`](backend-frontend-alignment.md)
+Start at [HTTP registration](../../packages/batch-backend/src/transport/http-server.ts). Check actual handlers and plugin registration before inferring availability or permission. For example, [Markdown validation](../../packages/batch-backend/src/transport/extended-routes/config-routes.ts) returns a historical read-only error. Trace teacher publication from the [session route](../../packages/batch-backend/src/transport/extended-routes/auth-user-routes.ts) into [Share](../../packages/batch-backend/src/application/share-assignment-session.ts). A draft or preview never authorizes delivery.
 
 ## Prompt Catalog Model (DB-Canonical)
 
@@ -126,7 +64,7 @@ Runbook: [`docs/operations/prompt-gallery-bootstrap.md`](../operations/prompt-ga
 - Artifacts are ID-based (`recording`, `transcript`, `prompt package`, `draft`, `job`), not user-managed filesystem paths.
 - New structured assignments persist only validated AssignmentV1 JSON. API/durable references name
   format, schema/serialization version, working version, canonical hash and immutable JSON URI.
-  Invalid textarea state remains local; frozen AssignmentV1 is the native execution input. Historical
+  Incomplete workbook state remains local; frozen AssignmentV1 is the native execution input. Historical
   Markdown is read through explicit legacy dispatch. See [AssignmentV1 authority](../reference/ASSIGNMENT_V1.md)
   for confirmation, correction, memory and migration rollback boundaries.
 - Approval boundary is explicit: draft materialization precedes publish execution.
@@ -165,11 +103,7 @@ Runbook: [`docs/operations/prompt-gallery-bootstrap.md`](../operations/prompt-ga
 
 ## Local/CI Validation
 
-Recommended checks when changing backend behavior:
-
-1. `pnpm --filter @esl-pipeline/batch-backend typecheck`
-2. `pnpm --filter @esl-pipeline/batch-backend test`
-3. Postgres-backed tests in CI must remain green (`postgres tests`, `worker integration`).
+Select the [backend test project](../../packages/batch-backend/README.md#validation) for the boundary you changed. Use [hosted CI](../../.github/workflows/ci.yml) for the complete gate.
 
 Student-memory repair is described once in
 [`docs/operations/student-memory-replay-backfill.md`](../operations/student-memory-replay-backfill.md).
@@ -179,21 +113,8 @@ budget-guarded; manual full rebuild remains an explicit CLI replay/backfill acti
 
 ## Change Policy
 
-When modifying backend behavior:
-
-- Update this file when service boundaries or invariants change.
-- Update alignment status when capability readiness changes.
-- Update `docs/reference/env.md` when env contracts change.
-
-If this doc and code conflict, code plus tests are the immediate truth; then update docs in the same change.
+Update [client agreements](backend-frontend-alignment.md) and [configuration](../reference/env.md) when their contracts change. Report discrepancies with approved decisions before changing them.
 
 ### AssignmentV1 native execution (ESL-6)
 
-Structured jobs execute frozen, validated AssignmentV1 directly through orchestrator, TTS and native
-HTML; typed preview uses the same renderer. No active PMD projection or temporary Markdown source
-is created. Native React renderer 3 / manifest schema 6 carry canonical assignment and publication
-metadata; API 9 / validator 3 retire Markdown processing while manifest contract 4 keeps historical
-read semantics. Historical Markdown and renderer-1 manifests are read-only evidence under ABO-30.
-No correction, retry, rerun, resume, rendering, TTS, publication, memory processing or conversion is supported. Editable JSON authority, source authorization, CAS,
-lineage, cast/speech provenance and selected audio-family reuse remain unchanged. See
-[AssignmentV1](../reference/ASSIGNMENT_V1.md) for the canonical execution contract.
+Workers use [frozen AssignmentV1](../reference/ASSIGNMENT_V1.md#native-execution-esl-6--slice-3) directly. Preserve integrity checks before typed execution. Historical Markdown and renderer-1 manifests are read-only.

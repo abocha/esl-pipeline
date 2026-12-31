@@ -35,10 +35,8 @@ smuggled into the pedagogical learner profile.
 ## Locked MVP Decisions
 
 1. The MVP is a teacher operations ledger, not a full accounting system.
-2. The ownership boundary is a future `workspace`; authenticated users are actors/audit subjects,
-   not the long-term owner of student business records.
-3. The first UI remains single-workspace behavior while the database prepares for future account and
-   membership expansion.
+2. The workspace owns business records. Membership authorizes access. Keep actor IDs for audit.
+3. A teacher's view may span many learners. Do not infer student ownership from the last editor.
 4. Lesson credits are counted as lesson units. Duration is stored separately as lesson metadata.
 5. A credit is consumed when a lesson becomes `completed` and chargeable. Current session linking
    also completes an eligible elapsed scheduled lesson at Student confirmation/recovery, before
@@ -53,8 +51,7 @@ smuggled into the pedagogical learner profile.
    external payment or invoice URL.
 10. Generated invoices, tax/accounting automation, Stripe checkout, and payment collection are
     outside the MVP.
-11. Reminder delivery is Telegram-first in product direction, but the first slice stores and shows
-    reminder recommendations and copyable text only.
+11. General and payment reminders remain recommendations and copyable text. Telegram-first delivery is a direction for future work.
 12. Email reminders remain future-compatible and should not become a parallel reminder architecture.
 13. Google Calendar is required for scheduling. Other teaching, history, homework and billing
     operations remain usable without a connection.
@@ -79,31 +76,17 @@ smuggled into the pedagogical learner profile.
     surfaces may summarize that lineage to show whether homework is not started, in progress,
     publishing, published, or memory-ready.
 
+## Credit replay and private booking
+
+- [Credit adjustments](../../packages/batch-backend/src/application/student-schedule-billing.ts) bind a request UUID to workspace, student and intent. On a lost response replay the **same** ID and payload. Return the current surface without adding another event. Changed intent conflicts. Without an ID reconcile the ledger first. See [replay and completion cases](../../packages/batch-backend/tests/application.student-schedule-billing.test.ts) and [session linking](../../packages/batch-backend/src/application/assignment-sessions.ts).
+- Payment and package creation use their own billing request IDs. Keep the original request through recovery. In the payment pilot, preserve the same case-sensitive receipt reference across Business and Tutor even if the selected learner changes. An adjustment ID cannot deduplicate a payment. Follow [uncertain receipt recovery](../operations/tutor-payment-recording.md#handle-uncertain-results).
+- The [learner pilot](../operations/learner-pilot.md) permits individually enabled booking and opt-in homework and booking notices. A booking or move does not write a credit. General and payment reminders remain teacher actions. No card storage, collection, invoice generation or automatic publication.
+- [Availability](../../packages/batch-backend/src/application/portal-availability.ts) uses teacher-local half-hour starts. Fit the full duration and respect busy intervals and buffers. A draft preview cannot prove availability. [Booking](../../packages/batch-backend/src/application/portal-booking.ts) checks current state again before the Calendar write. Reconcile ambiguous outcomes against the original operation before attempting another write. Preserve accepted off-grid operations.
+- [Teacher scheduling](../../packages/batch-backend/src/application/calendar-scheduling.ts) warns on overlaps with learner bookings. Only an explicit **Schedule anyway** for the reviewed conflict set can proceed. Keep the learner booking intact. Reconfirm changed conflicts and discard confirmation after edits. See [UI cases](../../packages/batch-frontend/src/ui/calendar/CalendarSchedulingPanel.test.tsx).
+
 ## Future Account Model
 
-The target ownership model is:
-
-1. `workspaces` own students and their operational records.
-2. `workspace_memberships` attach users to workspaces with roles.
-3. student-level teaching responsibility may later be modeled as teacher/student assignments.
-4. user IDs on schedule, billing, payment, reminder, and lesson records are audit fields such as
-   `created_by`, `updated_by`, `voided_by`, or `completed_by`.
-
-The MVP may backfill existing data into one default workspace and keep current route visibility
-unchanged. That is an intentional bridge, not the final account authorization model.
-
-## Non-Goals
-
-The first implementation must not:
-
-1. generate invoices
-2. collect payment
-3. store card or bank data
-4. send custom reminder emails or Telegram messages (Google Calendar invitations are supported)
-5. support providers other than Google Calendar
-6. implement multi-tutor routing or private student self-booking
-7. alter learner-profile semantics
-8. auto-publish homework for elapsed lessons
+Whether multiple teachers need responsibility assignments within a workspace remains open. Keep that separate from learner portal access.
 
 ## Workspace scheduling timezone
 
@@ -127,8 +110,7 @@ student's DST change; the student's local time may change.
 The legacy student-plan timezone remains compatible historical metadata, not an active scheduling
 preference. Saving duration or notes does not incidentally rewrite it. Provider event/series/calendar
 timezone provenance stays separate from tutor display settings; a numeric offset does not establish
-an IANA region. No per-student/per-series selector is exposed; student booking under ABO-55 is the
-reconsideration trigger.
+an IANA region. Learner display preferences must not move the workspace availability grid.
 
 ## Recurrence Architecture
 
@@ -157,7 +139,7 @@ The first schedule-to-homework workflow is an in-app operator reminder:
 2. `Add homework` opens the assignment flow with `studentId` and `lessonId` context; navigation
    alone does not complete the lesson or consume credit. Confirming Student or successfully
    recovering a session with that lesson link completes an eligible elapsed scheduled lesson and
-   consumes one credit. Abandoning before linking leaves the ledger unchanged; abandoning after
+   applies the [reviewed charge](../../packages/batch-backend/README.md#lesson-charge-intent-and-completion). A planned free lesson stays free. Abandoning before linking leaves the ledger unchanged; abandoning after
    linking does not reverse the completed lesson. Explicit `Complete` remains a separate action.
 3. The assignment flow preserves the lesson link while prompt packages, drafts, publish jobs, and
    homework-memory extraction proceed through the normal review/publish pipeline.
@@ -174,5 +156,4 @@ The first schedule-to-homework workflow is an in-app operator reminder:
 
 - [`docs/reference/STUDENT_SYSTEM_ROADMAP.md`](STUDENT_SYSTEM_ROADMAP.md)
 - [`docs/reference/TEACHER_BUSINESS_DASHBOARD_PRODUCT_DRAFT.md`](TEACHER_BUSINESS_DASHBOARD_PRODUCT_DRAFT.md)
-- [Archived phase 5 design rationale](../archive/plans/student-area-redesign/phase-5-scheduling-billing-reminders-and-history.md)
 - [`docs/plans/student-area-redesign/README.md`](../plans/student-area-redesign/README.md)

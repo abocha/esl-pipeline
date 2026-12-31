@@ -1,6 +1,6 @@
 # @esl-pipeline/tts-core
 
-Provider-agnostic TTS core contracts and orchestration utilities.
+[Descriptors](src/descriptors.ts) bind models to planning capabilities. [Assignment input](src/assignment-input.ts) and [hashing](src/hash.ts) must distinguish spoken content from delivery instructions. Changes affecting cache identity require checking the [orchestrator rerun contract](../orchestrator/README.md#rerun-contract).
 
 ## Scope
 

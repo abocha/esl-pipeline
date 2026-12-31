@@ -1,28 +1,6 @@
 # @esl-pipeline/provider-runtime
 
-## Meta
-
-- Audience: maintainers and implementing agents.
-- Authority Level: package entrypoint and shared runtime policy guide.
-- Last Verified Against: 2026-09-13 repo state.
-- Owner: provider-runtime maintainers + automation agents.
-- Review Cadence: monthly or after major provider policy/runtime changes.
-- Status: `active`.
-
-Shared generation-provider runtime helpers.
-
-## Role
-
-This package centralizes reusable generation runtime behavior for backend flows:
-
-- provider/model error classification
-- retry and fallback hints
-- provider ladder helpers
-
-Policy remains canonical in:
-
-- [`docs/reference/GENERATION_PROVIDER_POLICY.md`](../../docs/reference/GENERATION_PROVIDER_POLICY.md)
-- [`packages/batch-backend/README.md`](../batch-backend/README.md)
+[Exports](src/index.ts) classify failures and expose retry hints and ladder helpers. These utilities confer no permission to switch a frozen workload. Follow [generation policy](../../docs/reference/GENERATION_PROVIDER_POLICY.md) and the [backend](../batch-backend/README.md) for admission, retries and budgets.
 
 ## Validation
 

@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
 import {
+  buildStaleActiveReport,
   composeDocsGardeningSnapshot,
   writeDocsGardeningArtifacts,
 } from './docs-gardening-lib.mjs';
@@ -318,4 +320,47 @@ test('docs gardening writer emits issue, health, and stale-active artifacts toge
   for (const artifactPath of Object.values(artifacts)) {
     assert.equal(fs.existsSync(artifactPath), true, artifactPath);
   }
+});
+
+test('stale triage reads committed dates for paths with spaces and apostrophes across shells', (t) => {
+  const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'docs-age-'));
+  t.after(() => fs.rmSync(repoRoot, { recursive: true, force: true }));
+  const file = "docs/tutor's guide.md";
+  fs.mkdirSync(path.join(repoRoot, 'docs'));
+  fs.writeFileSync(path.join(repoRoot, file), '# Guide');
+  const git = (...args) => execFileSync('git', args, { cwd: repoRoot, stdio: 'pipe' });
+  git('init', '--quiet');
+  git('add', '--', file);
+  git(
+    '-c',
+    'user.name=Test',
+    '-c',
+    'user.email=test@example.invalid',
+    '-c',
+    'commit.gpgSign=false',
+    'commit',
+    '-m',
+    'seed',
+  );
+  const report = buildStaleActiveReport({
+    repoRoot,
+    config: baseConfig,
+    now: new Date(Date.now() + 150 * 86400000),
+  });
+  assert.equal(report.topCandidates[0]?.path, file);
+  assert.ok(report.topCandidates[0].reasons.includes('stale-by-age'));
+  fs.writeFileSync(path.join(repoRoot, 'AGENTS.md'), "[other](<other/tutor's guide.md>)");
+  const config = {
+    ...baseConfig,
+    docs_gardening: { ...baseConfig.docs_gardening, route_sources: ['AGENTS.md'] },
+  };
+  assert.equal(buildStaleActiveReport({ repoRoot, config }).totalCandidates, 1);
+  fs.writeFileSync(path.join(repoRoot, 'docs', 'owner.md'), "[guide](<tutor's guide.md#usage>)");
+  const linked = buildStaleActiveReport({
+    repoRoot,
+    config,
+
+    now: new Date(Date.now() + 150 * 86400000),
+  });
+  assert.equal(linked.totalCandidates, 0);
 });

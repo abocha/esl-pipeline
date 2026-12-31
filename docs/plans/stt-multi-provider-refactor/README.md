@@ -8,7 +8,7 @@
 - Owner: founder-maintainer + speech-runtime maintainers.
 - Review Cadence: after STT provider or transcription pipeline PRs.
 - Status: `roadmap`.
-- Exit Trigger: archive after ordinary recording ingest is rollout-proven and captured in package READMEs, environment policy, and operations docs.
+- Exit Trigger: retire after ordinary recording ingest is rollout-proven and captured in package READMEs, environment policy, and operations docs.
 - Current Focus: preserve local closeout evidence and obtain hosted CI plus separately authorized rollout evidence; provider selection and benchmark decisions are closed.
 
 ## Summary
@@ -37,21 +37,7 @@ Current locked decisions:
 ## Active Implementation Plan
 
 1. [Ordinary lesson recording ingest readiness](2026-09-01-normal-user-audio-ingest-readiness.md)
-   owns the approved Goal Contract, architecture, slice order, migration, validation, rollout, and
-   documentation lifecycle for normal-user readiness.
-
-## Historical Trace
-
-Archived phase details remain available for rationale, but this README is the active edit surface.
-
-1. [phase-1-core-contracts.md](../../archive/plans/stt-multi-provider-refactor/phase-1-core-contracts.md)
-2. [phase-2-provider-adapters-deepgram-elevenlabs.md](../../archive/plans/stt-multi-provider-refactor/phase-2-provider-adapters-deepgram-elevenlabs.md)
-3. [phase-3-provider-adapter-google-v2.md](../../archive/plans/stt-multi-provider-refactor/phase-3-provider-adapter-google-v2.md)
-4. [phase-4-backend-integration-and-cache.md](../../archive/plans/stt-multi-provider-refactor/phase-4-backend-integration-and-cache.md)
-5. [phase-5-schema-backfill-and-cutover.md](../../archive/plans/stt-multi-provider-refactor/phase-5-schema-backfill-and-cutover.md)
-6. [phase-6-frontend-docs-and-ops.md](../../archive/plans/stt-multi-provider-refactor/phase-6-frontend-docs-and-ops.md)
-7. [verification-acceptance-and-assumptions.md](../../archive/plans/stt-multi-provider-refactor/verification-acceptance-and-assumptions.md)
-8. [ElevenLabs mixed-recording production adoption](../../archive/plans/stt-multi-provider-refactor/2026-08-30-elevenlabs-mixed-production-adoption.md)
+   owns the approved Goal Contract and remaining rollout gates.
 
 ## Acceptance Gates
 

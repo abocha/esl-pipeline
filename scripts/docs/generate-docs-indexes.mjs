@@ -1,49 +1,22 @@
-import { readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { generatePlansIndex } from './generate-plans-index.mjs';
+import { readWorkspacePackages } from '../check/workspace-change-scope.mjs';
+import { generatePlansIndex, writeIndex } from './generate-plans-index.mjs';
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const docsCheckConfigPath = path.join(rootDir, 'scripts', 'docs', 'docs-check.config.json');
 
 const docsCheckConfig = JSON.parse(await readFile(docsCheckConfigPath, 'utf8'));
 const enforcedDocs = new Set([
+  ...(docsCheckConfig.core_docs ?? []),
   ...(docsCheckConfig.non_core_docs ?? []),
   ...(docsCheckConfig.active_ops_docs ?? []),
 ]);
 
-async function walk(relativeDir, matcher) {
-  const absoluteDir = path.join(rootDir, relativeDir);
-  const entries = await readdir(absoluteDir, { withFileTypes: true });
-  const files = [];
-  for (const entry of entries) {
-    const relativePath = path.posix.join(relativeDir.replaceAll(path.sep, '/'), entry.name);
-    if (entry.isDirectory()) {
-      files.push(...(await walk(relativePath, matcher)));
-      continue;
-    }
-    if (!matcher(relativePath)) {
-      continue;
-    }
-    files.push(relativePath);
-  }
-  return files;
-}
-
-async function readMarkdownTitle(relativePath) {
-  const contents = await readFile(path.join(rootDir, relativePath), 'utf8');
-  const match = contents.match(/^#\s+(.+)$/m);
-  return match ? match[1].trim() : path.basename(relativePath);
-}
-
-async function writeGenerated(relativePath, contents) {
-  await writeFile(path.join(rootDir, relativePath), contents, 'utf8');
-}
-
-function posixRelative(relativePath) {
-  return relativePath.replaceAll(path.sep, '/');
-}
+const checkOnly = process.argv.includes('--check');
 
 function formatGeneratedHeader(title, purpose, sourceNote) {
   return [
@@ -60,47 +33,29 @@ function formatGeneratedHeader(title, purpose, sourceNote) {
 }
 
 async function generatePackageReadmeIndex() {
-  const packageDirs = (await readdir(path.join(rootDir, 'packages'), { withFileTypes: true }))
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => entry.name)
-    .sort((left, right) => left.localeCompare(right));
-
-  const rows = [];
-  for (const packageDir of packageDirs) {
-    const readmePath = posixRelative(path.join('packages', packageDir, 'README.md'));
-    const packageJsonPath = path.join(rootDir, 'packages', packageDir, 'package.json');
-    try {
-      await stat(path.join(rootDir, readmePath));
-    } catch {
-      continue;
-    }
-    const packageJson = JSON.parse(await readFile(packageJsonPath, 'utf8'));
-    const title = await readMarkdownTitle(readmePath);
-    rows.push({
-      packageName: packageJson.name ?? packageDir,
-      title,
-      path: readmePath,
-      enforced: enforcedDocs.has(readmePath) ? 'yes' : 'no',
-    });
-  }
+  const rows = readWorkspacePackages(rootDir)
+    .map(({ name, dir }) => ({
+      packageName: name,
+      path: `${dir}/README.md`,
+      enforced: enforcedDocs.has(`${dir}/README.md`) ? 'yes' : 'no',
+    }))
+    .filter((row) => existsSync(path.join(rootDir, row.path)));
 
   const lines = [
     formatGeneratedHeader(
       'Package README Index',
       'Provide a fast inventory of package-level README surfaces and whether they are part of the current docs enforcement scope.',
-      'Package names come from `packages/*/package.json`; enforcement scope comes from `scripts/docs/docs-check.config.json`.',
+      'Workspace discovery follows `pnpm-workspace.yaml`. Enforced means included in `scripts/docs/docs-check.config.json`.',
     ),
     '## Packages',
     '',
-    '| Package | README Title | Enforced | Path |',
-    '| --- | --- | --- | --- |',
-    ...rows.map(
-      (row) => `| \`${row.packageName}\` | ${row.title} | ${row.enforced} | \`${row.path}\` |`,
-    ),
+    '| Package README | Enforced |',
+    '| --- | --- |',
+    ...rows.map((row) => `| [\`${row.packageName}\`](../../${row.path}) | ${row.enforced} |`),
     '',
   ];
 
-  await writeGenerated('docs/generated/package-readme-index.md', lines.join('\n'));
+  await writeIndex(rootDir, 'package-readme-index.md', lines.join('\n'), checkOnly);
 }
 
 async function extractEnvKeysFromExample(relativePath) {
@@ -118,6 +73,9 @@ async function extractEnvKeysFromExample(relativePath) {
 }
 
 function classifyEnvSurface(key) {
+  if (key.startsWith('MCP_OAUTH_')) {
+    return { surface: 'mcp_oauth', details: 'docs/reference/env.md#batch-backend-service' };
+  }
   if (key.startsWith('TELEGRAM_OPS_BOT_') || key.startsWith('BATCH_BACKEND_OPS_CONTROL_')) {
     return {
       surface: 'telegram_ops',
@@ -217,115 +175,33 @@ function classifyEnvSurface(key) {
 }
 
 async function generateEnvSurfaceIndex() {
-  const exampleFiles = ['.env.example'];
-  const rows = [];
-
-  for (const exampleFile of exampleFiles) {
-    const keys = await extractEnvKeysFromExample(exampleFile);
-    for (const key of keys) {
-      const classification = classifyEnvSurface(key);
-      rows.push({
-        key,
-        exampleFile,
-        surface: classification.surface,
-        details: classification.details,
-      });
-    }
-  }
-
-  rows.sort((left, right) => {
-    const keyOrder = left.key.localeCompare(right.key);
-    if (keyOrder !== 0) return keyOrder;
-    return left.exampleFile.localeCompare(right.exampleFile);
-  });
+  const keys = await extractEnvKeysFromExample('.env.example');
 
   const lines = [
     formatGeneratedHeader(
       'Environment Surface Index',
-      'Provide an exhaustive lookup table for env keys surfaced in the checked example env files without duplicating the policy narrative from `docs/reference/env.md`.',
-      'Keys are extracted from `.env.example`; surface ownership is classified by prefix and documented next-hop links.',
+      'Keys declared in the tracked example, including commented assignments. Check the runtime parser for defaults and admission. See [learner configuration](../reference/env.md#learner-portal) for additional opt-in controls.',
+      'Source is [the example](../../.env.example). Suggested owners are inferred by key and prefix.',
     ),
     '## Environment Keys',
     '',
-    '| Key | Example File | Surface | Details |',
-    '| --- | --- | --- | --- |',
-    ...rows.map(
-      (row) => `| \`${row.key}\` | \`${row.exampleFile}\` | ${row.surface} | \`${row.details}\` |`,
-    ),
+    '| Key | Suggested owner |',
+    '| --- | --- |',
+    ...keys.map((key) => {
+      const { surface, details } = classifyEnvSurface(key);
+      return `| \`${key}\` | [${surface}](../../${details}) |`;
+    }),
     '',
   ];
 
-  await writeGenerated('docs/generated/env-surface-index.md', lines.join('\n'));
-}
-
-function collectRouteMatches(contents) {
-  const regex = /app\.(get|post|put|patch|delete)\(\s*['"`]([^'"`]+)['"`]/g;
-  const matches = [];
-  let match;
-  while ((match = regex.exec(contents)) !== null) {
-    matches.push({
-      method: match[1].toUpperCase(),
-      path: match[2],
-    });
-  }
-  return matches;
-}
-
-async function generateBackendRouteIndex() {
-  const routeFiles = (
-    await walk(
-      'packages/batch-backend/src/transport',
-      (relativePath) =>
-        relativePath.endsWith('.ts') && !relativePath.endsWith('auth-middleware.ts'),
-    )
-  )
-    .map(posixRelative)
-    .sort((left, right) => left.localeCompare(right));
-
-  const routeMap = new Map();
-  for (const relativePath of routeFiles) {
-    const contents = await readFile(path.join(rootDir, relativePath), 'utf8');
-    for (const route of collectRouteMatches(contents)) {
-      const key = `${route.method} ${route.path} ${relativePath}`;
-      routeMap.set(key, {
-        ...route,
-        source: relativePath,
-      });
-    }
-  }
-
-  const routes = [...routeMap.values()];
-
-  routes.sort((left, right) => {
-    const pathOrder = left.path.localeCompare(right.path);
-    if (pathOrder !== 0) return pathOrder;
-    const methodOrder = left.method.localeCompare(right.method);
-    if (methodOrder !== 0) return methodOrder;
-    return left.source.localeCompare(right.source);
-  });
-
-  const lines = [
-    formatGeneratedHeader(
-      'Batch Backend Route Index',
-      'Provide a quick inventory of Fastify route registrations in `@esl-pipeline/batch-backend` without repeating the contract semantics already described in SSOT and runbooks.',
-      'Routes are extracted from route registration files under `packages/batch-backend/src/transport/` by matching direct `app.<method>(...)` registrations.',
-    ),
-    '## Routes',
-    '',
-    '| Method | Path | Source |',
-    '| --- | --- | --- |',
-    ...routes.map((route) => `| ${route.method} | \`${route.path}\` | \`${route.source}\` |`),
-    '',
-  ];
-
-  await writeGenerated('docs/generated/backend-route-index.md', lines.join('\n'));
+  await writeIndex(rootDir, 'env-surface-index.md', lines.join('\n'), checkOnly);
 }
 
 await generatePackageReadmeIndex();
 await generatePlansIndex({
   repoRoot: rootDir,
   config: docsCheckConfig,
-  sourceCommand: 'pnpm docs:generate:indexes',
+  checkOnly,
 });
-await generateBackendRouteIndex();
+
 await generateEnvSurfaceIndex();

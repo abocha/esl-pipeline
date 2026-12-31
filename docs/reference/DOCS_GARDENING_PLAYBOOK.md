@@ -24,9 +24,9 @@ Start from the changed ESL behavior and affected agent task, then use the shared
 follow concrete claims and consumers. Ordinary isolated edits can update their owner directly.
 
 At task closure, apply the [plan lifecycle contract](../plans/README.md#lifecycle-contract):
-preserve still-useful procedure in its owner before archiving completed execution context,
+preserve still-useful procedure in its owner before removing completed plans to Git history,
 or retain an explicitly justified roadmap. Repair active routes in the same change. Do not
-archive based on age or missing inbound links alone; historical observations remain immutable.
+remove based on age or missing inbound links alone; historical observations remain immutable.
 
 ## Scoped semantic review
 
@@ -47,7 +47,7 @@ Reuse a relevant report while its revision and inputs apply. Run gardening when 
 answers the question; targeted upkeep does not require a full snapshot first. Read reported
 artifact paths and relevant findings rather than loading every artifact or adding a manual catalog.
 Prioritize active misleading guidance, recurring task confusion and recently changed ownership.
-Age/overlap/no-route heuristics remain investigation leads. Historical material and runtime
+Age alone is advisory and does not keep the rolling issue open. Investigate overlap and missing routes. The scan counts incoming local Markdown links from other scanned documents and configured entry points. A missing link may be a plain code path, and an incoming link alone cannot establish reachability from the root. Stale triage uses the last Git commit for each path. A shallow checkout or missing history can hide candidates. Current uncommitted changes affect structure checks but do not reset Git age. Historical material and runtime
 prompt/fixture content retain their separate roles.
 
 Keep the rolling issue as Governance's generated triage surface. Record durable planning or
@@ -78,7 +78,7 @@ tests, provider/data/production calls or tracker updates unless separately withi
 Follow the [docs-only recipe](TESTING_GUIDELINES.md#docs-only-changes), including affected generated
 references and explicit changed-path formatting. PR mode requires a non-empty committed comparison
 and reads current working-tree documents. Its structural/metadata/lifecycle gates remain blocking;
-age-only findings are advisory. [Checker implementation](../../scripts/docs/check-pr-docs.mjs) and
+age-only findings are advisory across PR, full and scheduled runs. Ordinary guides need no review stamp. [Checker implementation](../../scripts/docs/check-pr-docs.mjs) and
 tests own local-link coverage and limitations. Structural green cannot certify claims or live state.
 
 The [verification procedure](DOCS_GOVERNANCE.md#verification-procedure) remains required before

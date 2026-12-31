@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 
+import { execFileSync } from 'node:child_process';
+
 import { formatCheckResult, readChangedFiles, runDocsChecks } from './docs-check-lib.mjs';
 import { checkChangedMarkdownLinks } from './pr-markdown-links.mjs';
 
@@ -9,12 +11,11 @@ try {
   const from = requireOption('--from');
   const to = requireOption('--to');
   const changedFiles = readChangedFiles({ repoRoot, from, to });
-  const results = ['core', 'ops', 'non_core'].map((scope) =>
-    runDocsChecks(scope, {
-      repoRoot,
-      freshnessMode: 'pr',
-    }),
-  );
+  const results = ['core', 'ops', 'non_core'].map((scope) => runDocsChecks(scope, { repoRoot }));
+  execFileSync(process.execPath, ['scripts/docs/generate-docs-indexes.mjs', '--check'], {
+    cwd: repoRoot,
+    stdio: 'inherit',
+  });
   const output = results.map(formatCheckResult).join('\n\n');
   const markdownLinks = checkChangedMarkdownLinks({ repoRoot, from, to, changedFiles });
   const markdownLinkOutput = formatMarkdownLinkResult(markdownLinks);

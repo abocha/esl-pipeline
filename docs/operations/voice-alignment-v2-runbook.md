@@ -25,7 +25,7 @@ validation, and TTS execution.
 
 ## 1) Refresh Voice Catalog
 
-1. Sync voices from provider:
+1. With explicit provider authorization, sync voices:
    - One-time refresh: `pnpm voices:sync`
    - Long-running local refresher: `pnpm voices:sync:watch`
    - The watcher defaults to every 24 hours. Override with
@@ -34,8 +34,7 @@ validation, and TTS execution.
    - Both commands load canonical `.env` without overriding shell variables.
 2. Confirm catalog was written:
    - Check `generatedAt` and `voices` in `packages/orchestrator/configs/elevenlabs.voices.json`
-3. Commit updated catalog when intentional:
-   - Include `generatedAt` change rationale in PR notes.
+3. The default catalog is Git-ignored. Verify the runtime mount and configured path. Do not commit a provider catalog or credentials.
 
 ## 2) Verify Catalog Freshness
 
@@ -45,39 +44,13 @@ validation, and TTS execution.
 2. Confirm catalog recency:
    - Compare `generatedAt` with expected refresh cadence.
 3. Validate speech planning:
-   - Confirm generated Markdown contains provider-neutral speaker profiles.
-   - Confirm the orchestrator records `voice-plan` and `speech-plan` stages before `tts`.
-   - For Inworld TTS-2, inspect `voicePlans.studyText` and `speechPlans.studyText` manifest
-     provenance.
-   - Confirm selected voices record whether free-form direction is supported. Every TTS-2 voice
-     still supports metadata instructions, non-verbals, uppercase emphasis, breaks, and SDK
-     controls; only voices tagged `steerable` support free-form natural-language direction.
+   - Confirm AssignmentV1 speakers stay provider-neutral. Check the manifest for voice and speech planning before synthesis. Verify [model capabilities](../../packages/tts-core/src/descriptors.ts) rather than inferring steering from voice tags. Inworld TTS-2 uses validated annotation spans. Gemini receives directions separately.
 
 ## 3) Validation Progression Playbook
 
-Progress flags in this order:
+[ElevenLabs assignment](../../packages/tts-provider-elevenlabs/src/speakerAssignment.ts) applies the minimum score to eligible heuristic picks when both `VOICE_ALIGNMENT_V2_ENABLED` and `VOICE_ALIGNMENT_V2_STRICT_VALIDATION` are true. Compare the same approved canary with strict validation off and on. Review mismatches and explicit overrides. Missing required matches can still fail with strictness off. These flags do not activate a prompt, control other providers or guarantee shadow telemetry.
 
-1. Shadow validation only:
-   - `VOICE_ALIGNMENT_V2_ENABLED=true`
-   - `VOICE_ALIGNMENT_V2_STRICT_VALIDATION=false`
-   - Expected: non-blocking validation + `voiceDiagnostics.shadowMode` telemetry while the
-     current homework prompt remains the default runtime.
-2. Strict validation:
-   - `VOICE_ALIGNMENT_V2_ENABLED=true`
-   - `VOICE_ALIGNMENT_V2_STRICT_VALIDATION=true`
-   - Expected: unsupported metadata diagnostics block publish flow only when strict validation is enabled.
-3. Steady state:
-   - `VOICE_ALIGNMENT_V2_ENABLED=true`
-   - `VOICE_ALIGNMENT_V2_STRICT_VALIDATION=true`
-   - Expected: the current homework prompt is selected and provider catalogs are resolved during
-     TTS preparation rather than prompt packaging.
-
-Rollback:
-
-1. Disable strict first (`VOICE_ALIGNMENT_V2_STRICT_VALIDATION=false`).
-2. If needed, disable v2 entirely (`VOICE_ALIGNMENT_V2_ENABLED=false`).
-3. Prompt selection stays on the current homework snapshot; diagnose capability issues with
-   validation controls rather than a prompt-selection flag.
+For rollback disable strict validation first, then restore the prior enabled setting if needed. Keep the approved prompt revision stable.
 
 ## 4) Monitoring and Readiness Checks
 
@@ -99,11 +72,7 @@ The orchestrator emits these selection telemetry names when a metrics adapter is
 provider failure. The current metrics facade is a no-op by default, so code emission does not prove
 that a deployed metrics backend receives or exposes these streams.
 
-The former `esl.voice_alignment.validation_failures` and shadow-mismatch stream names are not emitted
-by the checked current sources. Do not configure alerts for them as active streams. The existing
-`VOICE_ALIGNMENT_V2_*` flags remain the controls for strictness and shadow behavior; flags do not
-imply that corresponding telemetry is exported. Confirm the deployed adapter and readiness source
-before making an operational decision from any signal.
+Check [readiness projection](../../packages/batch-backend/src/application/readiness-metrics.ts) and the deployed metrics adapter before configuring alerts. Neither a nullable count nor absent shadow telemetry establishes a zero failure rate.
 
 ## 5) Common Failures and Remediation
 
@@ -134,9 +103,6 @@ before making an operational decision from any signal.
 ## 6) Deployment Checklist
 
 1. Confirm successful hosted PR CI and `CI gate` for the target commit.
-2. Validate one canary assignment in each mode:
-   - compatibility shadow
-   - strict validation
-   - strict + active provider-neutral prompt
-3. Confirm readiness endpoint and logs emit expected voice-alignment counters.
+2. With separate provider authorization compare the two canary results under the same model and catalog.
+3. Verify readiness and the actual logs available for that runtime.
 4. Document rollout decision and rollback condition in deployment notes.

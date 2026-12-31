@@ -1,15 +1,6 @@
 # @esl-pipeline/telegram-ops-bot
 
-## Meta
-
-- Audience: maintainers and implementing agents.
-- Authority Level: package entrypoint and runtime usage guide.
-- Last Verified Against: 2026-05-12 repo state.
-- Owner: backend/ops maintainers + automation agents.
-- Review Cadence: monthly or after control-surface changes.
-- Status: `active`.
-
-Telegram control surface for internal ESL Pipeline operations.
+Internal operator controls only. Never reuse this bot for [learner sign-in or notifications](../../docs/operations/learner-pilot.md). Check [commands](src/commands.ts) and [approval replay storage](src/approval-replay-store.ts) before changing action handling.
 
 ## Role
 

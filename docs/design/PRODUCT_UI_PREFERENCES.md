@@ -266,9 +266,12 @@ Before accepting a new or revised product screen, ask:
 - Did the change preserve established product vocabulary around it?
 - Would removing any decorative element leave the task equally clear? If yes, remove it.
 
-## Source Record
+## Resume recent work
 
-The concrete decisions that produced this guidance are documented in
-[`2026-07-16-assignment-resume-list-design.md`](../superpowers/specs/2026-07-16-assignment-resume-list-design.md).
-That specification remains authoritative for the Step 1 resume list; this document carries only the
-cross-screen lessons.
+Step 1 is short-term recovery. Start with four recent assignment lineages, sorted by latest activity. Show the learner, what can be recovered and a separate state/time indicator. Use the saved stage for sessions and proven artifact references for jobs. Omit unknown anchors and raw IDs. Never fetch learner content just to decorate a row.
+
+Group reruns only along proven source-job links. Missing parents, cycles or conflicting learner identity cannot establish a family. The latest loaded version heads the group. Call a version Original only when its own lineage proves it. Expanding history is a keyboard-accessible disclosure with visible focus and expanded state, independent of the selection radio. Opening always targets the selected exact job.
+
+Load older work in small batches from both sources. Merge and deduplicate before grouping. Raw totals are not lineage counts. Keep visible rows and selection on page errors, retry in place and expand a regrouped family to keep a selected child visible. Never hide a selection through automatic collapse. Keep state, time and actions usable at narrow widths without relying on color or nested scrolling.
+
+See [the entry step](../../packages/batch-frontend/src/ui/assignments/steps/AssignmentEntryStep.tsx). These choices belong to recovery and do not prescribe unrelated lists.

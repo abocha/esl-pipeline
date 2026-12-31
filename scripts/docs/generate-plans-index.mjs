@@ -10,7 +10,7 @@ const defaultRootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url))
 export async function generatePlansIndex({
   repoRoot = defaultRootDir,
   config,
-  sourceCommand = 'pnpm docs:generate:plans-index',
+  checkOnly = false,
 } = {}) {
   const docsConfig =
     config ??
@@ -22,9 +22,9 @@ export async function generatePlansIndex({
   const lines = [
     formatGeneratedHeader(
       'Plans Index',
-      'Provide a lifecycle-aware inventory of plan docs so agents can distinguish editable execution plans from archived historical trace.',
-      'Plan lifecycle, routing, editability, and current focus come from `docs/plans/README.md`, plan metadata, and archive location.',
-      sourceCommand,
+      'Find editable plans and distinguish linked drafts.',
+      'Plan lifecycle, routing, editability, and current focus come from `docs/plans/README.md`, and plan metadata.',
+      'pnpm docs:generate:plans-index',
     ),
     '## Plan Files',
     '',
@@ -37,9 +37,15 @@ export async function generatePlansIndex({
     '',
   ];
 
-  await writeFile(path.join(repoRoot, 'docs', 'generated', 'plans-index.md'), lines.join('\n'), {
-    encoding: 'utf8',
-  });
+  await writeIndex(repoRoot, 'plans-index.md', lines.join('\n'), checkOnly);
+}
+
+export async function writeIndex(repoRoot, name, contents, checkOnly) {
+  const file = path.join(repoRoot, 'docs', 'generated', name);
+  if (!checkOnly) return writeFile(file, contents, 'utf8');
+  if ((await readFile(file, 'utf8')).replaceAll('\r\n', '\n') !== contents) {
+    throw new Error(`Stale ${name}. Run pnpm docs:generate:indexes.`);
+  }
 }
 
 function formatGeneratedHeader(title, purpose, sourceNote, sourceCommand) {

@@ -4,326 +4,326 @@
 
 ## Purpose
 
-- Provide an exhaustive lookup table for env keys surfaced in the checked example env files without duplicating the policy narrative from `docs/reference/env.md`.
-- Keys are extracted from `.env.example`; surface ownership is classified by prefix and documented next-hop links.
+- Keys declared in the tracked example, including commented assignments. Check the runtime parser for defaults and admission. See [learner configuration](../reference/env.md#learner-portal) for additional opt-in controls.
+- Source is [the example](../../.env.example). Suggested owners are inferred by key and prefix.
 
 ## Environment Keys
 
-| Key | Example File | Surface | Details |
-| --- | --- | --- | --- |
-| `ALLOWED_MIME_TYPES` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `AWS_ACCESS_KEY_ID` | `.env.example` | shared_runtime | `docs/reference/env.md` |
-| `AWS_REGION` | `.env.example` | shared_runtime | `docs/reference/env.md` |
-| `AWS_SECRET_ACCESS_KEY` | `.env.example` | shared_runtime | `docs/reference/env.md` |
-| `BATCH_BACKEND_ENABLE_EXTENDED_API` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `BATCH_BACKEND_ENABLE_OPS_CONTROL` | `.env.example` | misc | `docs/reference/env.md` |
-| `BATCH_BACKEND_HOST_PORT` | `.env.example` | misc | `docs/reference/env.md` |
-| `BATCH_BACKEND_HTTP_PORT` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `BATCH_BACKEND_JOB_OPTIONS_ALLOW_STATIC_FALLBACK` | `.env.example` | misc | `docs/reference/env.md` |
-| `BATCH_BACKEND_OPS_CONTROL_ACTION_HISTORY_LIMIT` | `.env.example` | telegram_ops | `docs/operations/telegram-ops-control-panel.md` |
-| `BATCH_BACKEND_OPS_CONTROL_ACTION_RETENTION_DAYS` | `.env.example` | telegram_ops | `docs/operations/telegram-ops-control-panel.md` |
-| `BATCH_BACKEND_OPS_CONTROL_ACTION_TIMEOUT_MS` | `.env.example` | telegram_ops | `docs/operations/telegram-ops-control-panel.md` |
-| `BATCH_BACKEND_OPS_CONTROL_ARTIFACT_INTEGRITY_COMMAND` | `.env.example` | telegram_ops | `docs/operations/telegram-ops-control-panel.md` |
-| `BATCH_BACKEND_OPS_CONTROL_BACKUP_COMMAND` | `.env.example` | telegram_ops | `docs/operations/telegram-ops-control-panel.md` |
-| `BATCH_BACKEND_OPS_CONTROL_BOT_SECRET` | `.env.example` | telegram_ops | `docs/operations/telegram-ops-control-panel.md` |
-| `BATCH_BACKEND_OPS_CONTROL_STATUS_COMMAND` | `.env.example` | telegram_ops | `docs/operations/telegram-ops-control-panel.md` |
-| `BATCH_BACKEND_TEST_PG` | `.env.example` | misc | `docs/reference/env.md` |
-| `BATCH_FRONTEND_BIND_ADDR` | `.env.example` | misc | `docs/reference/env.md` |
-| `BATCH_FRONTEND_HOST_PORT` | `.env.example` | misc | `docs/reference/env.md` |
-| `BATCH_JOBS_QUEUE_NAME` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `BATCH_TTS_CACHE_DIR` | `.env.example` | misc | `docs/reference/env.md` |
-| `BATCH_TTS_CACHE_MAINTENANCE_INTERVAL_MINUTES` | `.env.example` | misc | `docs/reference/env.md` |
-| `BATCH_TTS_CACHE_MAINTENANCE_LOCK_KEY` | `.env.example` | misc | `docs/reference/env.md` |
-| `BATCH_TTS_CACHE_MAX_AGE_DAYS` | `.env.example` | misc | `docs/reference/env.md` |
-| `BATCH_TTS_CACHE_MAX_BYTES` | `.env.example` | misc | `docs/reference/env.md` |
-| `BCRYPT_ROUNDS` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `CADDY_ACME_EMAIL` | `.env.example` | misc | `docs/reference/env.md` |
-| `CADDY_HOMEWORK_MODE` | `.env.example` | misc | `docs/reference/env.md` |
-| `CADDY_PUBLIC_HOSTNAME` | `.env.example` | misc | `docs/reference/env.md` |
-| `CADDY_TRANSITION_HOSTNAME` | `.env.example` | misc | `docs/reference/env.md` |
-| `CADDY_TRANSITION_MODE` | `.env.example` | misc | `docs/reference/env.md` |
-| `COMPOSE_PROJECT_NAME` | `.env.example` | misc | `docs/reference/env.md` |
-| `CORS_CREDENTIALS` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `CORS_ORIGIN` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `DEPLOY_INCLUDE_EDGE` | `.env.example` | misc | `docs/reference/env.md` |
-| `DEPLOY_INCLUDE_OPS_BOT` | `.env.example` | misc | `docs/reference/env.md` |
-| `DRAFT_LOCAL_EXPORT` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `ENABLE_CORS` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `ENABLE_FILE_SANITIZATION` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `ENABLE_FILE_VALIDATION` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `ENABLE_MULTIPART_UPLOADS` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `ENABLE_RATE_LIMITING` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `ENABLE_SECURITY_LOGGING` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `ESL_HOMEWORK_SHARE_BUCKET` | `.env.example` | misc | `docs/reference/env.md` |
-| `ESL_HOST_HEALTH_ALERT_COOLDOWN_MINUTES` | `.env.example` | misc | `docs/reference/env.md` |
-| `ESL_HOST_HEALTH_COMPOSE_PROJECT` | `.env.example` | misc | `docs/reference/env.md` |
-| `ESL_HOST_HEALTH_CPU_PSI_SOME_CRITICAL_PERCENT` | `.env.example` | misc | `docs/reference/env.md` |
-| `ESL_HOST_HEALTH_CPU_PSI_SOME_WARN_PERCENT` | `.env.example` | misc | `docs/reference/env.md` |
-| `ESL_HOST_HEALTH_DISK_CRITICAL_MB` | `.env.example` | misc | `docs/reference/env.md` |
-| `ESL_HOST_HEALTH_DISK_WARN_MB` | `.env.example` | misc | `docs/reference/env.md` |
-| `ESL_HOST_HEALTH_HTTP_TIMEOUT_MS` | `.env.example` | misc | `docs/reference/env.md` |
-| `ESL_HOST_HEALTH_INODES_CRITICAL_PERCENT` | `.env.example` | misc | `docs/reference/env.md` |
-| `ESL_HOST_HEALTH_INODES_WARN_PERCENT` | `.env.example` | misc | `docs/reference/env.md` |
-| `ESL_HOST_HEALTH_LOG_RETENTION_DAYS` | `.env.example` | misc | `docs/reference/env.md` |
-| `ESL_HOST_HEALTH_MEMORY_AVAILABLE_CRITICAL_PERCENT` | `.env.example` | misc | `docs/reference/env.md` |
-| `ESL_HOST_HEALTH_MEMORY_AVAILABLE_WARN_PERCENT` | `.env.example` | misc | `docs/reference/env.md` |
-| `ESL_HOST_HEALTH_MEMORY_PSI_FULL_CRITICAL_PERCENT` | `.env.example` | misc | `docs/reference/env.md` |
-| `ESL_HOST_HEALTH_MEMORY_PSI_SOME_WARN_PERCENT` | `.env.example` | misc | `docs/reference/env.md` |
-| `ESL_HOST_HEALTH_RESTART_WINDOW_MINUTES` | `.env.example` | misc | `docs/reference/env.md` |
-| `ESL_MATERIAL_TRANSCRIPT_API_KEY` | `.env.example` | misc | `docs/reference/env.md` |
-| `ESL_MATERIAL_TRANSCRIPT_TIMEOUT_MS` | `.env.example` | misc | `docs/reference/env.md` |
-| `ESL_PIPELINE_CONFIG_CACHE_STALE_IF_ERROR_MS` | `.env.example` | shared_runtime | `docs/reference/env.md` |
-| `ESL_PIPELINE_CONFIG_CACHE_TTL_MS` | `.env.example` | shared_runtime | `docs/reference/env.md` |
-| `ESL_PIPELINE_CONFIG_CONDITIONAL_REQUESTS` | `.env.example` | shared_runtime | `docs/reference/env.md` |
-| `ESL_PIPELINE_CONFIG_DIR` | `.env.example` | shared_runtime | `docs/reference/env.md` |
-| `ESL_PIPELINE_CONFIG_ENDPOINT` | `.env.example` | shared_runtime | `docs/reference/env.md` |
-| `ESL_PIPELINE_CONFIG_PROVIDER` | `.env.example` | shared_runtime | `docs/reference/env.md` |
-| `ESL_PIPELINE_CONFIG_TOKEN` | `.env.example` | shared_runtime | `docs/reference/env.md` |
-| `ESL_PIPELINE_MANIFEST_BUCKET` | `.env.example` | shared_runtime | `docs/reference/env.md` |
-| `ESL_PIPELINE_MANIFEST_PREFIX` | `.env.example` | shared_runtime | `docs/reference/env.md` |
-| `ESL_PIPELINE_MANIFEST_ROOT` | `.env.example` | shared_runtime | `docs/reference/env.md` |
-| `ESL_PIPELINE_MANIFEST_STORE` | `.env.example` | shared_runtime | `docs/reference/env.md` |
-| `ESL_STT_ACOUSTIC_BACKEND` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_STT_ACOUSTIC_JOB_BUCKET` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_STT_ACOUSTIC_JOB_CREDENTIALS_FILE` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_STT_ACOUSTIC_JOB_DAILY_LAUNCH_LIMIT` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_STT_ACOUSTIC_JOB_IMAGE` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_STT_ACOUSTIC_JOB_NAME` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_STT_ACOUSTIC_JOB_PROJECT_ID` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_STT_ACOUSTIC_JOB_PROJECT_NUMBER` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_STT_ACOUSTIC_JOB_REGION` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_STT_ACOUSTIC_JOB_SERVICE_ACCOUNT` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_STT_DEFAULT_PROVIDER` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_STT_PROVIDER_DEEPGRAM_ACCESS_TOKEN` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_STT_PROVIDER_DEEPGRAM_API_KEY` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_STT_PROVIDER_DEEPGRAM_LANGUAGE` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_STT_PROVIDER_DEEPGRAM_MODEL` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_STT_PROVIDER_ELEVENLABS_API_KEY` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_STT_PROVIDER_ELEVENLABS_API_TOKEN` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_STT_PROVIDER_ELEVENLABS_FALLBACK_API_KEY` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_STT_PROVIDER_ELEVENLABS_MODEL` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_STT_PROVIDER_ORDER` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_STT_STORE_RAW_RESPONSE` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_STT_TRUSTED_SPLIT_PROVIDER` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_STT_VOICE_LAB_DIR` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_TTS_DEBUG` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_TTS_DEFAULT_PROVIDER` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_TTS_PROVIDER_ELEVENLABS_API_KEY` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_TTS_PROVIDER_ELEVENLABS_API_TOKEN` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_TTS_PROVIDER_ELEVENLABS_MAX_CHARS` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_TTS_PROVIDER_ELEVENLABS_MODEL_ID` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_TTS_PROVIDER_ELEVENLABS_OUTPUT_FORMAT` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_TTS_PROVIDER_ELEVENLABS_SILENCE_TAIL_SECONDS` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_TTS_PROVIDER_ELEVENLABS_STRATEGY` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_TTS_PROVIDER_ELEVENLABS_VOICES_PATH` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_TTS_PROVIDER_GEMINI_CREDENTIALS_FILE` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_TTS_PROVIDER_GEMINI_MODEL` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_TTS_PROVIDER_GEMINI_PROJECT_ID` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_TTS_PROVIDER_GEMINI_TIMEOUT_MS` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_TTS_PROVIDER_GOOGLE_API_ENDPOINT` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_TTS_PROVIDER_GOOGLE_LANGUAGE_CODE` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_TTS_PROVIDER_GOOGLE_LOCATION` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_TTS_PROVIDER_GOOGLE_MAX_BYTES` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_TTS_PROVIDER_GOOGLE_MODEL` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_TTS_PROVIDER_GOOGLE_MODEL_NAME` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_TTS_PROVIDER_GOOGLE_VOICE_CHIRP3_HD` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_TTS_PROVIDER_GOOGLE_VOICE_NEURAL2` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_TTS_PROVIDER_GOOGLE_VOICE_STUDIO` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_TTS_PROVIDER_GOOGLE_VOICE_WAVENET` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_TTS_PROVIDER_INWORLD_API_KEY` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_TTS_PROVIDER_INWORLD_MODEL` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_TTS_PROVIDER_INWORLD_RETRY_MAX` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_TTS_PROVIDER_INWORLD_SAMPLE_RATE_HERTZ` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_TTS_PROVIDER_INWORLD_TIMEOUT_MS` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_TTS_PROVIDER_INWORLD_VOICE` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_TTS_PROVIDER_ORDER` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_TTS_SPEECH_PLANNER_DAILY_REQUEST_BUDGET` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_TTS_SPEECH_PLANNER_DEBUG_LOG_PLAN` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_TTS_SPEECH_PLANNER_ENABLED` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_TTS_SPEECH_PLANNER_MAX_OUTPUT_TOKENS` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_TTS_SPEECH_PLANNER_MODEL` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_TTS_SPEECH_PLANNER_PROVIDER` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_TTS_SPEECH_PLANNER_RPM_BUDGET` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_TTS_VOICE_RANKER_DAILY_REQUEST_BUDGET` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_TTS_VOICE_RANKER_DEBUG_LOG_PLAN` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_TTS_VOICE_RANKER_ENABLED` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_TTS_VOICE_RANKER_MAX_OUTPUT_TOKENS` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_TTS_VOICE_RANKER_MODEL` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `ESL_TTS_VOICE_RANKER_RPM_BUDGET` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `FILESYSTEM_UPLOAD_DIR` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `GEN_ALLOWED_MODELS_OPENAI` | `.env.example` | generation_runtime | `docs/reference/GENERATION_PROVIDER_POLICY.md` |
-| `GEN_ASSIGNMENT_MODEL` | `.env.example` | generation_runtime | `docs/reference/GENERATION_PROVIDER_POLICY.md` |
-| `GEN_ASSIGNMENT_PROVIDER` | `.env.example` | generation_runtime | `docs/reference/GENERATION_PROVIDER_POLICY.md` |
-| `GEN_HOMEWORK_MEMORY_MODEL` | `.env.example` | generation_runtime | `docs/reference/GENERATION_PROVIDER_POLICY.md` |
-| `GEN_HOMEWORK_MEMORY_PROVIDER` | `.env.example` | generation_runtime | `docs/reference/GENERATION_PROVIDER_POLICY.md` |
-| `GEN_LESSON_MEMORY_MODEL` | `.env.example` | generation_runtime | `docs/reference/GENERATION_PROVIDER_POLICY.md` |
-| `GEN_LESSON_MEMORY_PROVIDER` | `.env.example` | generation_runtime | `docs/reference/GENERATION_PROVIDER_POLICY.md` |
-| `GEN_MAX_OUTPUT_TOKENS_HARD` | `.env.example` | generation_runtime | `docs/reference/GENERATION_PROVIDER_POLICY.md` |
-| `GEN_OPENAI_DAILY_REQUEST_BUDGET` | `.env.example` | generation_runtime | `docs/reference/GENERATION_PROVIDER_POLICY.md` |
-| `GEN_OPENAI_EFFICIENT_DAILY_TOKEN_BUDGET` | `.env.example` | generation_runtime | `docs/reference/GENERATION_PROVIDER_POLICY.md` |
-| `GEN_OPENAI_LARGER_DAILY_TOKEN_BUDGET` | `.env.example` | generation_runtime | `docs/reference/GENERATION_PROVIDER_POLICY.md` |
-| `GEN_OPENAI_MODEL` | `.env.example` | generation_runtime | `docs/reference/GENERATION_PROVIDER_POLICY.md` |
-| `GEN_OPENAI_REQUEST_TIMEOUT_MS` | `.env.example` | generation_runtime | `docs/reference/GENERATION_PROVIDER_POLICY.md` |
-| `GEN_OPENAI_RETRY_BACKOFF_MS` | `.env.example` | generation_runtime | `docs/reference/GENERATION_PROVIDER_POLICY.md` |
-| `GEN_OPENAI_RETRY_MAX` | `.env.example` | generation_runtime | `docs/reference/GENERATION_PROVIDER_POLICY.md` |
-| `GEN_OPENAI_RPM_BUDGET` | `.env.example` | generation_runtime | `docs/reference/GENERATION_PROVIDER_POLICY.md` |
-| `GEN_OPENAI_TPM_BUDGET` | `.env.example` | generation_runtime | `docs/reference/GENERATION_PROVIDER_POLICY.md` |
-| `GEN_PROFILE_DRAFT_MODEL` | `.env.example` | generation_runtime | `docs/reference/GENERATION_PROVIDER_POLICY.md` |
-| `GEN_PROFILE_DRAFT_PROVIDER` | `.env.example` | generation_runtime | `docs/reference/GENERATION_PROVIDER_POLICY.md` |
-| `GEN_QUOTA_SOURCE_MODE` | `.env.example` | generation_runtime | `docs/reference/GENERATION_PROVIDER_POLICY.md` |
-| `GEN_SAFETY_MODE` | `.env.example` | generation_runtime | `docs/reference/GENERATION_PROVIDER_POLICY.md` |
-| `GEN_STUDENT_MEMORY_SNAPSHOT_MODEL` | `.env.example` | generation_runtime | `docs/reference/GENERATION_PROVIDER_POLICY.md` |
-| `GEN_STUDENT_MEMORY_SNAPSHOT_PROVIDER` | `.env.example` | generation_runtime | `docs/reference/GENERATION_PROVIDER_POLICY.md` |
-| `GOOGLE_APPLICATION_CREDENTIALS` | `.env.example` | misc | `docs/reference/env.md` |
-| `GOOGLE_CALENDAR_CLIENT_ID` | `.env.example` | misc | `docs/reference/env.md` |
-| `GOOGLE_CALENDAR_CLIENT_SECRET` | `.env.example` | misc | `docs/reference/env.md` |
-| `GOOGLE_CALENDAR_ENABLED` | `.env.example` | misc | `docs/reference/env.md` |
-| `GOOGLE_CALENDAR_REDIRECT_URI` | `.env.example` | misc | `docs/reference/env.md` |
-| `GOOGLE_STT_GCS_STAGING_BUCKET` | `.env.example` | misc | `docs/reference/env.md` |
-| `GOOGLE_STT_GCS_STAGING_PREFIX` | `.env.example` | misc | `docs/reference/env.md` |
-| `GOOGLE_STT_LANGUAGE_CODES` | `.env.example` | misc | `docs/reference/env.md` |
-| `GOOGLE_STT_LOCATION` | `.env.example` | misc | `docs/reference/env.md` |
-| `GOOGLE_STT_MODEL` | `.env.example` | misc | `docs/reference/env.md` |
-| `GOOGLE_STT_PROJECT_ID` | `.env.example` | misc | `docs/reference/env.md` |
-| `GOOGLE_STT_RECOGNIZER` | `.env.example` | misc | `docs/reference/env.md` |
-| `HSTS_MAX_AGE` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `INTEGRATION_CREDENTIAL_ACTIVE_KEY_ID` | `.env.example` | misc | `docs/reference/env.md` |
-| `INTEGRATION_CREDENTIAL_KEYS` | `.env.example` | misc | `docs/reference/env.md` |
-| `INWORLD_API_KEY` | `.env.example` | misc | `docs/reference/env.md` |
-| `JOB_SUBMISSION_RATE_LIMIT` | `.env.example` | misc | `docs/reference/env.md` |
-| `JWT_EXPIRES_IN` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `JWT_SECRET` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `LOG_LEVEL` | `.env.example` | shared_runtime | `docs/reference/env.md` |
-| `MAIL_ENABLED` | `.env.example` | shared_runtime | `docs/reference/env.md` |
-| `MAIL_FROM` | `.env.example` | shared_runtime | `docs/reference/env.md` |
-| `MAIL_HOST` | `.env.example` | shared_runtime | `docs/reference/env.md` |
-| `MAIL_PASSWORD` | `.env.example` | shared_runtime | `docs/reference/env.md` |
-| `MAIL_PORT` | `.env.example` | shared_runtime | `docs/reference/env.md` |
-| `MAIL_SECURE` | `.env.example` | shared_runtime | `docs/reference/env.md` |
-| `MAIL_USER` | `.env.example` | shared_runtime | `docs/reference/env.md` |
-| `MAX_CONCURRENT_FFMPEG` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `MAX_FILE_SIZE` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `MAX_MULTIPART_SIZE` | `.env.example` | misc | `docs/reference/env.md` |
-| `MCP_OAUTH_COOKIE_KEYS` | `.env.example` | misc | `docs/reference/env.md` |
-| `MCP_OAUTH_ENABLED` | `.env.example` | misc | `docs/reference/env.md` |
-| `MCP_OAUTH_ISSUER` | `.env.example` | misc | `docs/reference/env.md` |
-| `MCP_OAUTH_JWKS` | `.env.example` | misc | `docs/reference/env.md` |
-| `MCP_OAUTH_RESOURCE` | `.env.example` | misc | `docs/reference/env.md` |
-| `NODE_ENV` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `OPENAI_ADMIN_KEY` | `.env.example` | misc | `docs/reference/env.md` |
-| `OPENAI_API_KEY` | `.env.example` | generation_runtime | `docs/reference/GENERATION_PROVIDER_POLICY.md` |
-| `PG_APPLICATION_NAME` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `PG_AUTO_MIGRATE_ON_BOOT` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `PG_BACKUP_ALERT_COOLDOWN_MINUTES` | `.env.example` | postgres_ops | `docs/operations/postgres-backup-restore.md` |
-| `PG_BACKUP_ALERT_TELEGRAM_BOT_TOKEN` | `.env.example` | postgres_ops | `docs/operations/postgres-backup-restore.md` |
-| `PG_BACKUP_ALERT_TELEGRAM_CHAT_ID` | `.env.example` | postgres_ops | `docs/operations/postgres-backup-restore.md` |
-| `PG_BACKUP_ALERT_TELEGRAM_DISABLE` | `.env.example` | postgres_ops | `docs/operations/postgres-backup-restore.md` |
-| `PG_BACKUP_ALERT_TELEGRAM_THREAD_ID` | `.env.example` | postgres_ops | `docs/operations/postgres-backup-restore.md` |
-| `PG_BACKUP_ALLOW_EMPTY_SOURCE` | `.env.example` | postgres_ops | `docs/operations/postgres-backup-restore.md` |
-| `PG_BACKUP_HEALTH_MAX_BACKUP_AGE_HOURS` | `.env.example` | postgres_ops | `docs/operations/postgres-backup-restore.md` |
-| `PG_BACKUP_HEALTH_MAX_DRILL_AGE_DAYS` | `.env.example` | postgres_ops | `docs/operations/postgres-backup-restore.md` |
-| `PG_BACKUP_HEALTH_MAX_INTEGRITY_AGE_DAYS` | `.env.example` | postgres_ops | `docs/operations/postgres-backup-restore.md` |
-| `PG_BACKUP_HOST_STATE_DIR` | `.env.example` | postgres_ops | `docs/operations/postgres-backup-restore.md` |
-| `PG_BACKUP_LOCAL_RETENTION_DAYS` | `.env.example` | postgres_ops | `docs/operations/postgres-backup-restore.md` |
-| `PG_BACKUP_LOG_RETENTION_DAYS` | `.env.example` | postgres_ops | `docs/operations/postgres-backup-restore.md` |
-| `PG_BACKUP_REMOTE_RESTORE_RETENTION_DAYS` | `.env.example` | postgres_ops | `docs/operations/postgres-backup-restore.md` |
-| `PG_BACKUP_RESTORE_DRILL_EXPECTED_VERSION` | `.env.example` | postgres_ops | `docs/operations/postgres-backup-restore.md` |
-| `PG_BACKUP_RESTORE_DRILL_IMAGE` | `.env.example` | postgres_ops | `docs/operations/postgres-backup-restore.md` |
-| `PG_BACKUP_S3_BUCKET` | `.env.example` | postgres_ops | `docs/operations/postgres-backup-restore.md` |
-| `PG_BACKUP_S3_ENV` | `.env.example` | postgres_ops | `docs/operations/postgres-backup-restore.md` |
-| `PG_BACKUP_S3_KMS_KEY_ID` | `.env.example` | postgres_ops | `docs/operations/postgres-backup-restore.md` |
-| `PG_BACKUP_S3_PREFIX` | `.env.example` | postgres_ops | `docs/operations/postgres-backup-restore.md` |
-| `PG_BACKUP_S3_PROFILE` | `.env.example` | postgres_ops | `docs/operations/postgres-backup-restore.md` |
-| `PG_BACKUP_S3_REGION` | `.env.example` | postgres_ops | `docs/operations/postgres-backup-restore.md` |
-| `PG_BACKUP_S3_SSE` | `.env.example` | postgres_ops | `docs/operations/postgres-backup-restore.md` |
-| `PG_COMPOSE_FILE` | `.env.example` | postgres_ops | `docs/operations/postgres-backup-restore.md` |
-| `PG_COMPOSE_PROJECT` | `.env.example` | postgres_ops | `docs/operations/postgres-backup-restore.md` |
-| `PG_CONNECTION_STRING` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `PG_CONNECTION_TIMEOUT_MS` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `PG_CONTAINER_NAME` | `.env.example` | postgres_ops | `docs/operations/postgres-backup-restore.md` |
-| `PG_DATABASE` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `PG_ENABLED` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `PG_HOST` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `PG_IDLE_TIMEOUT_MS` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `PG_MIGRATION_LOCK_KEY` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `PG_MIGRATIONS_DIR` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `PG_PASSWORD` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `PG_POOL_MAX` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `PG_PORT` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `PG_USER` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `PIPELINE_CWD` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `PRESIGNED_URL_EXPIRES_IN` | `.env.example` | misc | `docs/reference/env.md` |
-| `PROMPT_TEMPLATE_PATH` | `.env.example` | misc | `docs/reference/env.md` |
-| `RECORDING_AUDIO_CLEANUP_ENABLED` | `.env.example` | misc | `docs/reference/env.md` |
-| `RECORDING_AUDIO_RECOVERY_TTL_DAYS` | `.env.example` | misc | `docs/reference/env.md` |
-| `RECORDINGS_DISK_RESERVE_BYTES` | `.env.example` | misc | `docs/reference/env.md` |
-| `RECORDINGS_MAX_FILE_SIZE` | `.env.example` | shared_runtime | `docs/reference/env.md` |
-| `REDIS_ENABLED` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `REDIS_HOST` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `REDIS_PASSWORD` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `REDIS_PORT` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `REFRESH_COOKIE_DOMAIN` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `REFRESH_COOKIE_NAME` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `REFRESH_COOKIE_PATH` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `REFRESH_COOKIE_SAMESITE` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `REFRESH_COOKIE_SECURE` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `REFRESH_TOKEN_EXPIRES_IN` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `S3_ACCESS_KEY_ID` | `.env.example` | shared_runtime | `docs/reference/env.md` |
-| `S3_BUCKET` | `.env.example` | shared_runtime | `docs/reference/env.md` |
-| `S3_BUCKET_NAME` | `.env.example` | shared_runtime | `docs/reference/env.md` |
-| `S3_ENDPOINT` | `.env.example` | shared_runtime | `docs/reference/env.md` |
-| `S3_FORCE_PATH_STYLE` | `.env.example` | shared_runtime | `docs/reference/env.md` |
-| `S3_PATH_PREFIX` | `.env.example` | shared_runtime | `docs/reference/env.md` |
-| `S3_PREFIX` | `.env.example` | shared_runtime | `docs/reference/env.md` |
-| `S3_REGION` | `.env.example` | shared_runtime | `docs/reference/env.md` |
-| `S3_SECRET_ACCESS_KEY` | `.env.example` | shared_runtime | `docs/reference/env.md` |
-| `S3_UPLOAD_MAX_MB` | `.env.example` | shared_runtime | `docs/reference/env.md` |
-| `SECURITY_HEADERS_ENABLED` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `STORAGE_BUCKET_NAME` | `.env.example` | shared_runtime | `docs/reference/env.md` |
-| `STORAGE_PATH_PREFIX` | `.env.example` | shared_runtime | `docs/reference/env.md` |
-| `STORAGE_PROVIDER` | `.env.example` | shared_runtime | `docs/reference/env.md` |
-| `STT_PROVIDER` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `STUDENT_MEMORY_MAX_CONCURRENCY` | `.env.example` | misc | `docs/reference/env.md` |
-| `STUDENT_MEMORY_OPENAI_BATCH_ENABLED` | `.env.example` | misc | `docs/reference/env.md` |
-| `STUDENT_MEMORY_QUEUE_NAME` | `.env.example` | misc | `docs/reference/env.md` |
-| `TELEGRAM_OPS_BOT_ALLOWED_USER_IDS` | `.env.example` | telegram_ops | `docs/operations/telegram-ops-control-panel.md` |
-| `TELEGRAM_OPS_BOT_API_BASE_URL` | `.env.example` | telegram_ops | `docs/operations/telegram-ops-control-panel.md` |
-| `TELEGRAM_OPS_BOT_APP_BASE_URL` | `.env.example` | telegram_ops | `docs/operations/telegram-ops-control-panel.md` |
-| `TELEGRAM_OPS_BOT_APPROVAL_REPLAY_DATABASE_URL` | `.env.example` | telegram_ops | `docs/operations/telegram-ops-control-panel.md` |
-| `TELEGRAM_OPS_BOT_APPROVAL_REPLAY_PRUNE_INTERVAL_MS` | `.env.example` | telegram_ops | `docs/operations/telegram-ops-control-panel.md` |
-| `TELEGRAM_OPS_BOT_BACKEND_EMAIL` | `.env.example` | telegram_ops | `docs/operations/telegram-ops-control-panel.md` |
-| `TELEGRAM_OPS_BOT_BACKEND_PASSWORD` | `.env.example` | telegram_ops | `docs/operations/telegram-ops-control-panel.md` |
-| `TELEGRAM_OPS_BOT_BACKEND_SHARED_SECRET` | `.env.example` | telegram_ops | `docs/operations/telegram-ops-control-panel.md` |
-| `TELEGRAM_OPS_BOT_BACKEND_TIMEOUT_MS` | `.env.example` | telegram_ops | `docs/operations/telegram-ops-control-panel.md` |
-| `TELEGRAM_OPS_BOT_BACKEND_URL` | `.env.example` | telegram_ops | `docs/operations/telegram-ops-control-panel.md` |
-| `TELEGRAM_OPS_BOT_CHAT_ID` | `.env.example` | telegram_ops | `docs/operations/telegram-ops-control-panel.md` |
-| `TELEGRAM_OPS_BOT_COMMAND_WINDOW_MS` | `.env.example` | telegram_ops | `docs/operations/telegram-ops-control-panel.md` |
-| `TELEGRAM_OPS_BOT_DEFAULT_THREAD_ID` | `.env.example` | telegram_ops | `docs/operations/telegram-ops-control-panel.md` |
-| `TELEGRAM_OPS_BOT_ENABLE_ACTION_COMMANDS` | `.env.example` | telegram_ops | `docs/operations/telegram-ops-control-panel.md` |
-| `TELEGRAM_OPS_BOT_ENABLED` | `.env.example` | telegram_ops | `docs/operations/telegram-ops-control-panel.md` |
-| `TELEGRAM_OPS_BOT_LEADER_ELECTION_ENABLED` | `.env.example` | telegram_ops | `docs/operations/telegram-ops-control-panel.md` |
-| `TELEGRAM_OPS_BOT_MAX_COMMANDS_PER_WINDOW` | `.env.example` | telegram_ops | `docs/operations/telegram-ops-control-panel.md` |
-| `TELEGRAM_OPS_BOT_MODE` | `.env.example` | telegram_ops | `docs/operations/telegram-ops-control-panel.md` |
-| `TELEGRAM_OPS_BOT_POLL_INTERVAL_MS` | `.env.example` | telegram_ops | `docs/operations/telegram-ops-control-panel.md` |
-| `TELEGRAM_OPS_BOT_POLL_TIMEOUT_SECONDS` | `.env.example` | telegram_ops | `docs/operations/telegram-ops-control-panel.md` |
-| `TELEGRAM_OPS_BOT_SKIP_PENDING_UPDATES_ON_STARTUP` | `.env.example` | telegram_ops | `docs/operations/telegram-ops-control-panel.md` |
-| `TELEGRAM_OPS_BOT_TOKEN` | `.env.example` | telegram_ops | `docs/operations/telegram-ops-control-panel.md` |
-| `TELEGRAM_OPS_BOT_TOPIC_AUTO_CREATE` | `.env.example` | telegram_ops | `docs/operations/telegram-ops-control-panel.md` |
-| `TELEGRAM_OPS_BOT_TOPIC_NAME_ALERTS` | `.env.example` | telegram_ops | `docs/operations/telegram-ops-control-panel.md` |
-| `TELEGRAM_OPS_BOT_TOPIC_NAME_JOBS` | `.env.example` | telegram_ops | `docs/operations/telegram-ops-control-panel.md` |
-| `TELEGRAM_OPS_BOT_TOPIC_NAME_OPS` | `.env.example` | telegram_ops | `docs/operations/telegram-ops-control-panel.md` |
-| `TELEGRAM_OPS_BOT_TOPICS_STATE_FILE` | `.env.example` | telegram_ops | `docs/operations/telegram-ops-control-panel.md` |
-| `TELEGRAM_OPS_BOT_WEBHOOK_HOST` | `.env.example` | telegram_ops | `docs/operations/telegram-ops-control-panel.md` |
-| `TELEGRAM_OPS_BOT_WEBHOOK_PATH` | `.env.example` | telegram_ops | `docs/operations/telegram-ops-control-panel.md` |
-| `TELEGRAM_OPS_BOT_WEBHOOK_PORT` | `.env.example` | telegram_ops | `docs/operations/telegram-ops-control-panel.md` |
-| `TELEGRAM_OPS_BOT_WEBHOOK_SECRET_TOKEN` | `.env.example` | telegram_ops | `docs/operations/telegram-ops-control-panel.md` |
-| `TRANSCRIBE_MAX_CONCURRENCY` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `TRANSCRIBE_MODE` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `TRANSCRIBE_QUEUE_NAME` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `UPLOAD_BURST_LIMIT` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `UPLOAD_QUOTA_PER_USER` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `UPLOAD_RATE_LIMIT` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
-| `VOICE_ALIGNMENT_V2_ENABLED` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `VOICE_ALIGNMENT_V2_MIN_SCORE` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `VOICE_ALIGNMENT_V2_STRICT_VALIDATION` | `.env.example` | speech_runtime | `docs/reference/env.md` |
-| `WORKER_CONCURRENCY` | `.env.example` | batch_backend | `packages/batch-backend/README.md` |
+| Key | Suggested owner |
+| --- | --- |
+| `ALLOWED_MIME_TYPES` | [batch_backend](../../packages/batch-backend/README.md) |
+| `AWS_ACCESS_KEY_ID` | [shared_runtime](../../docs/reference/env.md) |
+| `AWS_REGION` | [shared_runtime](../../docs/reference/env.md) |
+| `AWS_SECRET_ACCESS_KEY` | [shared_runtime](../../docs/reference/env.md) |
+| `BATCH_BACKEND_ENABLE_EXTENDED_API` | [batch_backend](../../packages/batch-backend/README.md) |
+| `BATCH_BACKEND_ENABLE_OPS_CONTROL` | [misc](../../docs/reference/env.md) |
+| `BATCH_BACKEND_HOST_PORT` | [misc](../../docs/reference/env.md) |
+| `BATCH_BACKEND_HTTP_PORT` | [batch_backend](../../packages/batch-backend/README.md) |
+| `BATCH_BACKEND_JOB_OPTIONS_ALLOW_STATIC_FALLBACK` | [misc](../../docs/reference/env.md) |
+| `BATCH_BACKEND_OPS_CONTROL_ACTION_HISTORY_LIMIT` | [telegram_ops](../../docs/operations/telegram-ops-control-panel.md) |
+| `BATCH_BACKEND_OPS_CONTROL_ACTION_RETENTION_DAYS` | [telegram_ops](../../docs/operations/telegram-ops-control-panel.md) |
+| `BATCH_BACKEND_OPS_CONTROL_ACTION_TIMEOUT_MS` | [telegram_ops](../../docs/operations/telegram-ops-control-panel.md) |
+| `BATCH_BACKEND_OPS_CONTROL_ARTIFACT_INTEGRITY_COMMAND` | [telegram_ops](../../docs/operations/telegram-ops-control-panel.md) |
+| `BATCH_BACKEND_OPS_CONTROL_BACKUP_COMMAND` | [telegram_ops](../../docs/operations/telegram-ops-control-panel.md) |
+| `BATCH_BACKEND_OPS_CONTROL_BOT_SECRET` | [telegram_ops](../../docs/operations/telegram-ops-control-panel.md) |
+| `BATCH_BACKEND_OPS_CONTROL_STATUS_COMMAND` | [telegram_ops](../../docs/operations/telegram-ops-control-panel.md) |
+| `BATCH_BACKEND_TEST_PG` | [misc](../../docs/reference/env.md) |
+| `BATCH_FRONTEND_BIND_ADDR` | [misc](../../docs/reference/env.md) |
+| `BATCH_FRONTEND_HOST_PORT` | [misc](../../docs/reference/env.md) |
+| `BATCH_JOBS_QUEUE_NAME` | [batch_backend](../../packages/batch-backend/README.md) |
+| `BATCH_TTS_CACHE_DIR` | [misc](../../docs/reference/env.md) |
+| `BATCH_TTS_CACHE_MAINTENANCE_INTERVAL_MINUTES` | [misc](../../docs/reference/env.md) |
+| `BATCH_TTS_CACHE_MAINTENANCE_LOCK_KEY` | [misc](../../docs/reference/env.md) |
+| `BATCH_TTS_CACHE_MAX_AGE_DAYS` | [misc](../../docs/reference/env.md) |
+| `BATCH_TTS_CACHE_MAX_BYTES` | [misc](../../docs/reference/env.md) |
+| `BCRYPT_ROUNDS` | [batch_backend](../../packages/batch-backend/README.md) |
+| `CADDY_ACME_EMAIL` | [misc](../../docs/reference/env.md) |
+| `CADDY_HOMEWORK_MODE` | [misc](../../docs/reference/env.md) |
+| `CADDY_PUBLIC_HOSTNAME` | [misc](../../docs/reference/env.md) |
+| `CADDY_TRANSITION_HOSTNAME` | [misc](../../docs/reference/env.md) |
+| `CADDY_TRANSITION_MODE` | [misc](../../docs/reference/env.md) |
+| `COMPOSE_PROJECT_NAME` | [misc](../../docs/reference/env.md) |
+| `CORS_CREDENTIALS` | [batch_backend](../../packages/batch-backend/README.md) |
+| `CORS_ORIGIN` | [batch_backend](../../packages/batch-backend/README.md) |
+| `DEPLOY_INCLUDE_EDGE` | [misc](../../docs/reference/env.md) |
+| `DEPLOY_INCLUDE_OPS_BOT` | [misc](../../docs/reference/env.md) |
+| `DRAFT_LOCAL_EXPORT` | [batch_backend](../../packages/batch-backend/README.md) |
+| `ENABLE_CORS` | [batch_backend](../../packages/batch-backend/README.md) |
+| `ENABLE_FILE_SANITIZATION` | [batch_backend](../../packages/batch-backend/README.md) |
+| `ENABLE_FILE_VALIDATION` | [batch_backend](../../packages/batch-backend/README.md) |
+| `ENABLE_MULTIPART_UPLOADS` | [batch_backend](../../packages/batch-backend/README.md) |
+| `ENABLE_RATE_LIMITING` | [batch_backend](../../packages/batch-backend/README.md) |
+| `ENABLE_SECURITY_LOGGING` | [batch_backend](../../packages/batch-backend/README.md) |
+| `ESL_HOMEWORK_SHARE_BUCKET` | [misc](../../docs/reference/env.md) |
+| `ESL_HOST_HEALTH_ALERT_COOLDOWN_MINUTES` | [misc](../../docs/reference/env.md) |
+| `ESL_HOST_HEALTH_COMPOSE_PROJECT` | [misc](../../docs/reference/env.md) |
+| `ESL_HOST_HEALTH_CPU_PSI_SOME_CRITICAL_PERCENT` | [misc](../../docs/reference/env.md) |
+| `ESL_HOST_HEALTH_CPU_PSI_SOME_WARN_PERCENT` | [misc](../../docs/reference/env.md) |
+| `ESL_HOST_HEALTH_DISK_CRITICAL_MB` | [misc](../../docs/reference/env.md) |
+| `ESL_HOST_HEALTH_DISK_WARN_MB` | [misc](../../docs/reference/env.md) |
+| `ESL_HOST_HEALTH_HTTP_TIMEOUT_MS` | [misc](../../docs/reference/env.md) |
+| `ESL_HOST_HEALTH_INODES_CRITICAL_PERCENT` | [misc](../../docs/reference/env.md) |
+| `ESL_HOST_HEALTH_INODES_WARN_PERCENT` | [misc](../../docs/reference/env.md) |
+| `ESL_HOST_HEALTH_LOG_RETENTION_DAYS` | [misc](../../docs/reference/env.md) |
+| `ESL_HOST_HEALTH_MEMORY_AVAILABLE_CRITICAL_PERCENT` | [misc](../../docs/reference/env.md) |
+| `ESL_HOST_HEALTH_MEMORY_AVAILABLE_WARN_PERCENT` | [misc](../../docs/reference/env.md) |
+| `ESL_HOST_HEALTH_MEMORY_PSI_FULL_CRITICAL_PERCENT` | [misc](../../docs/reference/env.md) |
+| `ESL_HOST_HEALTH_MEMORY_PSI_SOME_WARN_PERCENT` | [misc](../../docs/reference/env.md) |
+| `ESL_HOST_HEALTH_RESTART_WINDOW_MINUTES` | [misc](../../docs/reference/env.md) |
+| `ESL_MATERIAL_TRANSCRIPT_API_KEY` | [misc](../../docs/reference/env.md) |
+| `ESL_MATERIAL_TRANSCRIPT_TIMEOUT_MS` | [misc](../../docs/reference/env.md) |
+| `ESL_PIPELINE_CONFIG_CACHE_STALE_IF_ERROR_MS` | [shared_runtime](../../docs/reference/env.md) |
+| `ESL_PIPELINE_CONFIG_CACHE_TTL_MS` | [shared_runtime](../../docs/reference/env.md) |
+| `ESL_PIPELINE_CONFIG_CONDITIONAL_REQUESTS` | [shared_runtime](../../docs/reference/env.md) |
+| `ESL_PIPELINE_CONFIG_DIR` | [shared_runtime](../../docs/reference/env.md) |
+| `ESL_PIPELINE_CONFIG_ENDPOINT` | [shared_runtime](../../docs/reference/env.md) |
+| `ESL_PIPELINE_CONFIG_PROVIDER` | [shared_runtime](../../docs/reference/env.md) |
+| `ESL_PIPELINE_CONFIG_TOKEN` | [shared_runtime](../../docs/reference/env.md) |
+| `ESL_PIPELINE_MANIFEST_BUCKET` | [shared_runtime](../../docs/reference/env.md) |
+| `ESL_PIPELINE_MANIFEST_PREFIX` | [shared_runtime](../../docs/reference/env.md) |
+| `ESL_PIPELINE_MANIFEST_ROOT` | [shared_runtime](../../docs/reference/env.md) |
+| `ESL_PIPELINE_MANIFEST_STORE` | [shared_runtime](../../docs/reference/env.md) |
+| `ESL_STT_ACOUSTIC_BACKEND` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_STT_ACOUSTIC_JOB_BUCKET` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_STT_ACOUSTIC_JOB_CREDENTIALS_FILE` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_STT_ACOUSTIC_JOB_DAILY_LAUNCH_LIMIT` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_STT_ACOUSTIC_JOB_IMAGE` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_STT_ACOUSTIC_JOB_NAME` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_STT_ACOUSTIC_JOB_PROJECT_ID` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_STT_ACOUSTIC_JOB_PROJECT_NUMBER` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_STT_ACOUSTIC_JOB_REGION` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_STT_ACOUSTIC_JOB_SERVICE_ACCOUNT` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_STT_DEFAULT_PROVIDER` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_STT_PROVIDER_DEEPGRAM_ACCESS_TOKEN` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_STT_PROVIDER_DEEPGRAM_API_KEY` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_STT_PROVIDER_DEEPGRAM_LANGUAGE` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_STT_PROVIDER_DEEPGRAM_MODEL` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_STT_PROVIDER_ELEVENLABS_API_KEY` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_STT_PROVIDER_ELEVENLABS_API_TOKEN` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_STT_PROVIDER_ELEVENLABS_FALLBACK_API_KEY` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_STT_PROVIDER_ELEVENLABS_MODEL` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_STT_PROVIDER_ORDER` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_STT_STORE_RAW_RESPONSE` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_STT_TRUSTED_SPLIT_PROVIDER` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_STT_VOICE_LAB_DIR` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_TTS_DEBUG` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_TTS_DEFAULT_PROVIDER` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_TTS_PROVIDER_ELEVENLABS_API_KEY` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_TTS_PROVIDER_ELEVENLABS_API_TOKEN` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_TTS_PROVIDER_ELEVENLABS_MAX_CHARS` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_TTS_PROVIDER_ELEVENLABS_MODEL_ID` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_TTS_PROVIDER_ELEVENLABS_OUTPUT_FORMAT` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_TTS_PROVIDER_ELEVENLABS_SILENCE_TAIL_SECONDS` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_TTS_PROVIDER_ELEVENLABS_STRATEGY` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_TTS_PROVIDER_ELEVENLABS_VOICES_PATH` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_TTS_PROVIDER_GEMINI_CREDENTIALS_FILE` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_TTS_PROVIDER_GEMINI_MODEL` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_TTS_PROVIDER_GEMINI_PROJECT_ID` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_TTS_PROVIDER_GEMINI_TIMEOUT_MS` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_TTS_PROVIDER_GOOGLE_API_ENDPOINT` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_TTS_PROVIDER_GOOGLE_LANGUAGE_CODE` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_TTS_PROVIDER_GOOGLE_LOCATION` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_TTS_PROVIDER_GOOGLE_MAX_BYTES` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_TTS_PROVIDER_GOOGLE_MODEL` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_TTS_PROVIDER_GOOGLE_MODEL_NAME` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_TTS_PROVIDER_GOOGLE_VOICE_CHIRP3_HD` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_TTS_PROVIDER_GOOGLE_VOICE_NEURAL2` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_TTS_PROVIDER_GOOGLE_VOICE_STUDIO` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_TTS_PROVIDER_GOOGLE_VOICE_WAVENET` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_TTS_PROVIDER_INWORLD_API_KEY` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_TTS_PROVIDER_INWORLD_MODEL` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_TTS_PROVIDER_INWORLD_RETRY_MAX` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_TTS_PROVIDER_INWORLD_SAMPLE_RATE_HERTZ` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_TTS_PROVIDER_INWORLD_TIMEOUT_MS` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_TTS_PROVIDER_INWORLD_VOICE` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_TTS_PROVIDER_ORDER` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_TTS_SPEECH_PLANNER_DAILY_REQUEST_BUDGET` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_TTS_SPEECH_PLANNER_DEBUG_LOG_PLAN` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_TTS_SPEECH_PLANNER_ENABLED` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_TTS_SPEECH_PLANNER_MAX_OUTPUT_TOKENS` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_TTS_SPEECH_PLANNER_MODEL` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_TTS_SPEECH_PLANNER_PROVIDER` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_TTS_SPEECH_PLANNER_RPM_BUDGET` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_TTS_VOICE_RANKER_DAILY_REQUEST_BUDGET` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_TTS_VOICE_RANKER_DEBUG_LOG_PLAN` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_TTS_VOICE_RANKER_ENABLED` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_TTS_VOICE_RANKER_MAX_OUTPUT_TOKENS` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_TTS_VOICE_RANKER_MODEL` | [speech_runtime](../../docs/reference/env.md) |
+| `ESL_TTS_VOICE_RANKER_RPM_BUDGET` | [speech_runtime](../../docs/reference/env.md) |
+| `FILESYSTEM_UPLOAD_DIR` | [batch_backend](../../packages/batch-backend/README.md) |
+| `GEN_ALLOWED_MODELS_OPENAI` | [generation_runtime](../../docs/reference/GENERATION_PROVIDER_POLICY.md) |
+| `GEN_ASSIGNMENT_MODEL` | [generation_runtime](../../docs/reference/GENERATION_PROVIDER_POLICY.md) |
+| `GEN_ASSIGNMENT_PROVIDER` | [generation_runtime](../../docs/reference/GENERATION_PROVIDER_POLICY.md) |
+| `GEN_HOMEWORK_MEMORY_MODEL` | [generation_runtime](../../docs/reference/GENERATION_PROVIDER_POLICY.md) |
+| `GEN_HOMEWORK_MEMORY_PROVIDER` | [generation_runtime](../../docs/reference/GENERATION_PROVIDER_POLICY.md) |
+| `GEN_LESSON_MEMORY_MODEL` | [generation_runtime](../../docs/reference/GENERATION_PROVIDER_POLICY.md) |
+| `GEN_LESSON_MEMORY_PROVIDER` | [generation_runtime](../../docs/reference/GENERATION_PROVIDER_POLICY.md) |
+| `GEN_MAX_OUTPUT_TOKENS_HARD` | [generation_runtime](../../docs/reference/GENERATION_PROVIDER_POLICY.md) |
+| `GEN_OPENAI_DAILY_REQUEST_BUDGET` | [generation_runtime](../../docs/reference/GENERATION_PROVIDER_POLICY.md) |
+| `GEN_OPENAI_EFFICIENT_DAILY_TOKEN_BUDGET` | [generation_runtime](../../docs/reference/GENERATION_PROVIDER_POLICY.md) |
+| `GEN_OPENAI_LARGER_DAILY_TOKEN_BUDGET` | [generation_runtime](../../docs/reference/GENERATION_PROVIDER_POLICY.md) |
+| `GEN_OPENAI_MODEL` | [generation_runtime](../../docs/reference/GENERATION_PROVIDER_POLICY.md) |
+| `GEN_OPENAI_REQUEST_TIMEOUT_MS` | [generation_runtime](../../docs/reference/GENERATION_PROVIDER_POLICY.md) |
+| `GEN_OPENAI_RETRY_BACKOFF_MS` | [generation_runtime](../../docs/reference/GENERATION_PROVIDER_POLICY.md) |
+| `GEN_OPENAI_RETRY_MAX` | [generation_runtime](../../docs/reference/GENERATION_PROVIDER_POLICY.md) |
+| `GEN_OPENAI_RPM_BUDGET` | [generation_runtime](../../docs/reference/GENERATION_PROVIDER_POLICY.md) |
+| `GEN_OPENAI_TPM_BUDGET` | [generation_runtime](../../docs/reference/GENERATION_PROVIDER_POLICY.md) |
+| `GEN_PROFILE_DRAFT_MODEL` | [generation_runtime](../../docs/reference/GENERATION_PROVIDER_POLICY.md) |
+| `GEN_PROFILE_DRAFT_PROVIDER` | [generation_runtime](../../docs/reference/GENERATION_PROVIDER_POLICY.md) |
+| `GEN_QUOTA_SOURCE_MODE` | [generation_runtime](../../docs/reference/GENERATION_PROVIDER_POLICY.md) |
+| `GEN_SAFETY_MODE` | [generation_runtime](../../docs/reference/GENERATION_PROVIDER_POLICY.md) |
+| `GEN_STUDENT_MEMORY_SNAPSHOT_MODEL` | [generation_runtime](../../docs/reference/GENERATION_PROVIDER_POLICY.md) |
+| `GEN_STUDENT_MEMORY_SNAPSHOT_PROVIDER` | [generation_runtime](../../docs/reference/GENERATION_PROVIDER_POLICY.md) |
+| `GOOGLE_APPLICATION_CREDENTIALS` | [misc](../../docs/reference/env.md) |
+| `GOOGLE_CALENDAR_CLIENT_ID` | [misc](../../docs/reference/env.md) |
+| `GOOGLE_CALENDAR_CLIENT_SECRET` | [misc](../../docs/reference/env.md) |
+| `GOOGLE_CALENDAR_ENABLED` | [misc](../../docs/reference/env.md) |
+| `GOOGLE_CALENDAR_REDIRECT_URI` | [misc](../../docs/reference/env.md) |
+| `GOOGLE_STT_GCS_STAGING_BUCKET` | [misc](../../docs/reference/env.md) |
+| `GOOGLE_STT_GCS_STAGING_PREFIX` | [misc](../../docs/reference/env.md) |
+| `GOOGLE_STT_LANGUAGE_CODES` | [misc](../../docs/reference/env.md) |
+| `GOOGLE_STT_LOCATION` | [misc](../../docs/reference/env.md) |
+| `GOOGLE_STT_MODEL` | [misc](../../docs/reference/env.md) |
+| `GOOGLE_STT_PROJECT_ID` | [misc](../../docs/reference/env.md) |
+| `GOOGLE_STT_RECOGNIZER` | [misc](../../docs/reference/env.md) |
+| `HSTS_MAX_AGE` | [batch_backend](../../packages/batch-backend/README.md) |
+| `INTEGRATION_CREDENTIAL_ACTIVE_KEY_ID` | [misc](../../docs/reference/env.md) |
+| `INTEGRATION_CREDENTIAL_KEYS` | [misc](../../docs/reference/env.md) |
+| `INWORLD_API_KEY` | [misc](../../docs/reference/env.md) |
+| `JOB_SUBMISSION_RATE_LIMIT` | [misc](../../docs/reference/env.md) |
+| `JWT_EXPIRES_IN` | [batch_backend](../../packages/batch-backend/README.md) |
+| `JWT_SECRET` | [batch_backend](../../packages/batch-backend/README.md) |
+| `LOG_LEVEL` | [shared_runtime](../../docs/reference/env.md) |
+| `MAIL_ENABLED` | [shared_runtime](../../docs/reference/env.md) |
+| `MAIL_FROM` | [shared_runtime](../../docs/reference/env.md) |
+| `MAIL_HOST` | [shared_runtime](../../docs/reference/env.md) |
+| `MAIL_PASSWORD` | [shared_runtime](../../docs/reference/env.md) |
+| `MAIL_PORT` | [shared_runtime](../../docs/reference/env.md) |
+| `MAIL_SECURE` | [shared_runtime](../../docs/reference/env.md) |
+| `MAIL_USER` | [shared_runtime](../../docs/reference/env.md) |
+| `MAX_CONCURRENT_FFMPEG` | [batch_backend](../../packages/batch-backend/README.md) |
+| `MAX_FILE_SIZE` | [batch_backend](../../packages/batch-backend/README.md) |
+| `MAX_MULTIPART_SIZE` | [misc](../../docs/reference/env.md) |
+| `MCP_OAUTH_COOKIE_KEYS` | [mcp_oauth](../../docs/reference/env.md#batch-backend-service) |
+| `MCP_OAUTH_ENABLED` | [mcp_oauth](../../docs/reference/env.md#batch-backend-service) |
+| `MCP_OAUTH_ISSUER` | [mcp_oauth](../../docs/reference/env.md#batch-backend-service) |
+| `MCP_OAUTH_JWKS` | [mcp_oauth](../../docs/reference/env.md#batch-backend-service) |
+| `MCP_OAUTH_RESOURCE` | [mcp_oauth](../../docs/reference/env.md#batch-backend-service) |
+| `NODE_ENV` | [batch_backend](../../packages/batch-backend/README.md) |
+| `OPENAI_ADMIN_KEY` | [misc](../../docs/reference/env.md) |
+| `OPENAI_API_KEY` | [generation_runtime](../../docs/reference/GENERATION_PROVIDER_POLICY.md) |
+| `PG_APPLICATION_NAME` | [batch_backend](../../packages/batch-backend/README.md) |
+| `PG_AUTO_MIGRATE_ON_BOOT` | [batch_backend](../../packages/batch-backend/README.md) |
+| `PG_BACKUP_ALERT_COOLDOWN_MINUTES` | [postgres_ops](../../docs/operations/postgres-backup-restore.md) |
+| `PG_BACKUP_ALERT_TELEGRAM_BOT_TOKEN` | [postgres_ops](../../docs/operations/postgres-backup-restore.md) |
+| `PG_BACKUP_ALERT_TELEGRAM_CHAT_ID` | [postgres_ops](../../docs/operations/postgres-backup-restore.md) |
+| `PG_BACKUP_ALERT_TELEGRAM_DISABLE` | [postgres_ops](../../docs/operations/postgres-backup-restore.md) |
+| `PG_BACKUP_ALERT_TELEGRAM_THREAD_ID` | [postgres_ops](../../docs/operations/postgres-backup-restore.md) |
+| `PG_BACKUP_ALLOW_EMPTY_SOURCE` | [postgres_ops](../../docs/operations/postgres-backup-restore.md) |
+| `PG_BACKUP_HEALTH_MAX_BACKUP_AGE_HOURS` | [postgres_ops](../../docs/operations/postgres-backup-restore.md) |
+| `PG_BACKUP_HEALTH_MAX_DRILL_AGE_DAYS` | [postgres_ops](../../docs/operations/postgres-backup-restore.md) |
+| `PG_BACKUP_HEALTH_MAX_INTEGRITY_AGE_DAYS` | [postgres_ops](../../docs/operations/postgres-backup-restore.md) |
+| `PG_BACKUP_HOST_STATE_DIR` | [postgres_ops](../../docs/operations/postgres-backup-restore.md) |
+| `PG_BACKUP_LOCAL_RETENTION_DAYS` | [postgres_ops](../../docs/operations/postgres-backup-restore.md) |
+| `PG_BACKUP_LOG_RETENTION_DAYS` | [postgres_ops](../../docs/operations/postgres-backup-restore.md) |
+| `PG_BACKUP_REMOTE_RESTORE_RETENTION_DAYS` | [postgres_ops](../../docs/operations/postgres-backup-restore.md) |
+| `PG_BACKUP_RESTORE_DRILL_EXPECTED_VERSION` | [postgres_ops](../../docs/operations/postgres-backup-restore.md) |
+| `PG_BACKUP_RESTORE_DRILL_IMAGE` | [postgres_ops](../../docs/operations/postgres-backup-restore.md) |
+| `PG_BACKUP_S3_BUCKET` | [postgres_ops](../../docs/operations/postgres-backup-restore.md) |
+| `PG_BACKUP_S3_ENV` | [postgres_ops](../../docs/operations/postgres-backup-restore.md) |
+| `PG_BACKUP_S3_KMS_KEY_ID` | [postgres_ops](../../docs/operations/postgres-backup-restore.md) |
+| `PG_BACKUP_S3_PREFIX` | [postgres_ops](../../docs/operations/postgres-backup-restore.md) |
+| `PG_BACKUP_S3_PROFILE` | [postgres_ops](../../docs/operations/postgres-backup-restore.md) |
+| `PG_BACKUP_S3_REGION` | [postgres_ops](../../docs/operations/postgres-backup-restore.md) |
+| `PG_BACKUP_S3_SSE` | [postgres_ops](../../docs/operations/postgres-backup-restore.md) |
+| `PG_COMPOSE_FILE` | [postgres_ops](../../docs/operations/postgres-backup-restore.md) |
+| `PG_COMPOSE_PROJECT` | [postgres_ops](../../docs/operations/postgres-backup-restore.md) |
+| `PG_CONNECTION_STRING` | [batch_backend](../../packages/batch-backend/README.md) |
+| `PG_CONNECTION_TIMEOUT_MS` | [batch_backend](../../packages/batch-backend/README.md) |
+| `PG_CONTAINER_NAME` | [postgres_ops](../../docs/operations/postgres-backup-restore.md) |
+| `PG_DATABASE` | [batch_backend](../../packages/batch-backend/README.md) |
+| `PG_ENABLED` | [batch_backend](../../packages/batch-backend/README.md) |
+| `PG_HOST` | [batch_backend](../../packages/batch-backend/README.md) |
+| `PG_IDLE_TIMEOUT_MS` | [batch_backend](../../packages/batch-backend/README.md) |
+| `PG_MIGRATION_LOCK_KEY` | [batch_backend](../../packages/batch-backend/README.md) |
+| `PG_MIGRATIONS_DIR` | [batch_backend](../../packages/batch-backend/README.md) |
+| `PG_PASSWORD` | [batch_backend](../../packages/batch-backend/README.md) |
+| `PG_POOL_MAX` | [batch_backend](../../packages/batch-backend/README.md) |
+| `PG_PORT` | [batch_backend](../../packages/batch-backend/README.md) |
+| `PG_USER` | [batch_backend](../../packages/batch-backend/README.md) |
+| `PIPELINE_CWD` | [batch_backend](../../packages/batch-backend/README.md) |
+| `PRESIGNED_URL_EXPIRES_IN` | [misc](../../docs/reference/env.md) |
+| `PROMPT_TEMPLATE_PATH` | [misc](../../docs/reference/env.md) |
+| `RECORDING_AUDIO_CLEANUP_ENABLED` | [misc](../../docs/reference/env.md) |
+| `RECORDING_AUDIO_RECOVERY_TTL_DAYS` | [misc](../../docs/reference/env.md) |
+| `RECORDINGS_DISK_RESERVE_BYTES` | [misc](../../docs/reference/env.md) |
+| `RECORDINGS_MAX_FILE_SIZE` | [shared_runtime](../../docs/reference/env.md) |
+| `REDIS_ENABLED` | [batch_backend](../../packages/batch-backend/README.md) |
+| `REDIS_HOST` | [batch_backend](../../packages/batch-backend/README.md) |
+| `REDIS_PASSWORD` | [batch_backend](../../packages/batch-backend/README.md) |
+| `REDIS_PORT` | [batch_backend](../../packages/batch-backend/README.md) |
+| `REFRESH_COOKIE_DOMAIN` | [batch_backend](../../packages/batch-backend/README.md) |
+| `REFRESH_COOKIE_NAME` | [batch_backend](../../packages/batch-backend/README.md) |
+| `REFRESH_COOKIE_PATH` | [batch_backend](../../packages/batch-backend/README.md) |
+| `REFRESH_COOKIE_SAMESITE` | [batch_backend](../../packages/batch-backend/README.md) |
+| `REFRESH_COOKIE_SECURE` | [batch_backend](../../packages/batch-backend/README.md) |
+| `REFRESH_TOKEN_EXPIRES_IN` | [batch_backend](../../packages/batch-backend/README.md) |
+| `S3_ACCESS_KEY_ID` | [shared_runtime](../../docs/reference/env.md) |
+| `S3_BUCKET` | [shared_runtime](../../docs/reference/env.md) |
+| `S3_BUCKET_NAME` | [shared_runtime](../../docs/reference/env.md) |
+| `S3_ENDPOINT` | [shared_runtime](../../docs/reference/env.md) |
+| `S3_FORCE_PATH_STYLE` | [shared_runtime](../../docs/reference/env.md) |
+| `S3_PATH_PREFIX` | [shared_runtime](../../docs/reference/env.md) |
+| `S3_PREFIX` | [shared_runtime](../../docs/reference/env.md) |
+| `S3_REGION` | [shared_runtime](../../docs/reference/env.md) |
+| `S3_SECRET_ACCESS_KEY` | [shared_runtime](../../docs/reference/env.md) |
+| `S3_UPLOAD_MAX_MB` | [shared_runtime](../../docs/reference/env.md) |
+| `SECURITY_HEADERS_ENABLED` | [batch_backend](../../packages/batch-backend/README.md) |
+| `STORAGE_BUCKET_NAME` | [shared_runtime](../../docs/reference/env.md) |
+| `STORAGE_PATH_PREFIX` | [shared_runtime](../../docs/reference/env.md) |
+| `STORAGE_PROVIDER` | [shared_runtime](../../docs/reference/env.md) |
+| `STT_PROVIDER` | [speech_runtime](../../docs/reference/env.md) |
+| `STUDENT_MEMORY_MAX_CONCURRENCY` | [misc](../../docs/reference/env.md) |
+| `STUDENT_MEMORY_OPENAI_BATCH_ENABLED` | [misc](../../docs/reference/env.md) |
+| `STUDENT_MEMORY_QUEUE_NAME` | [misc](../../docs/reference/env.md) |
+| `TELEGRAM_OPS_BOT_ALLOWED_USER_IDS` | [telegram_ops](../../docs/operations/telegram-ops-control-panel.md) |
+| `TELEGRAM_OPS_BOT_API_BASE_URL` | [telegram_ops](../../docs/operations/telegram-ops-control-panel.md) |
+| `TELEGRAM_OPS_BOT_APP_BASE_URL` | [telegram_ops](../../docs/operations/telegram-ops-control-panel.md) |
+| `TELEGRAM_OPS_BOT_APPROVAL_REPLAY_DATABASE_URL` | [telegram_ops](../../docs/operations/telegram-ops-control-panel.md) |
+| `TELEGRAM_OPS_BOT_APPROVAL_REPLAY_PRUNE_INTERVAL_MS` | [telegram_ops](../../docs/operations/telegram-ops-control-panel.md) |
+| `TELEGRAM_OPS_BOT_BACKEND_EMAIL` | [telegram_ops](../../docs/operations/telegram-ops-control-panel.md) |
+| `TELEGRAM_OPS_BOT_BACKEND_PASSWORD` | [telegram_ops](../../docs/operations/telegram-ops-control-panel.md) |
+| `TELEGRAM_OPS_BOT_BACKEND_SHARED_SECRET` | [telegram_ops](../../docs/operations/telegram-ops-control-panel.md) |
+| `TELEGRAM_OPS_BOT_BACKEND_TIMEOUT_MS` | [telegram_ops](../../docs/operations/telegram-ops-control-panel.md) |
+| `TELEGRAM_OPS_BOT_BACKEND_URL` | [telegram_ops](../../docs/operations/telegram-ops-control-panel.md) |
+| `TELEGRAM_OPS_BOT_CHAT_ID` | [telegram_ops](../../docs/operations/telegram-ops-control-panel.md) |
+| `TELEGRAM_OPS_BOT_COMMAND_WINDOW_MS` | [telegram_ops](../../docs/operations/telegram-ops-control-panel.md) |
+| `TELEGRAM_OPS_BOT_DEFAULT_THREAD_ID` | [telegram_ops](../../docs/operations/telegram-ops-control-panel.md) |
+| `TELEGRAM_OPS_BOT_ENABLE_ACTION_COMMANDS` | [telegram_ops](../../docs/operations/telegram-ops-control-panel.md) |
+| `TELEGRAM_OPS_BOT_ENABLED` | [telegram_ops](../../docs/operations/telegram-ops-control-panel.md) |
+| `TELEGRAM_OPS_BOT_LEADER_ELECTION_ENABLED` | [telegram_ops](../../docs/operations/telegram-ops-control-panel.md) |
+| `TELEGRAM_OPS_BOT_MAX_COMMANDS_PER_WINDOW` | [telegram_ops](../../docs/operations/telegram-ops-control-panel.md) |
+| `TELEGRAM_OPS_BOT_MODE` | [telegram_ops](../../docs/operations/telegram-ops-control-panel.md) |
+| `TELEGRAM_OPS_BOT_POLL_INTERVAL_MS` | [telegram_ops](../../docs/operations/telegram-ops-control-panel.md) |
+| `TELEGRAM_OPS_BOT_POLL_TIMEOUT_SECONDS` | [telegram_ops](../../docs/operations/telegram-ops-control-panel.md) |
+| `TELEGRAM_OPS_BOT_SKIP_PENDING_UPDATES_ON_STARTUP` | [telegram_ops](../../docs/operations/telegram-ops-control-panel.md) |
+| `TELEGRAM_OPS_BOT_TOKEN` | [telegram_ops](../../docs/operations/telegram-ops-control-panel.md) |
+| `TELEGRAM_OPS_BOT_TOPIC_AUTO_CREATE` | [telegram_ops](../../docs/operations/telegram-ops-control-panel.md) |
+| `TELEGRAM_OPS_BOT_TOPIC_NAME_ALERTS` | [telegram_ops](../../docs/operations/telegram-ops-control-panel.md) |
+| `TELEGRAM_OPS_BOT_TOPIC_NAME_JOBS` | [telegram_ops](../../docs/operations/telegram-ops-control-panel.md) |
+| `TELEGRAM_OPS_BOT_TOPIC_NAME_OPS` | [telegram_ops](../../docs/operations/telegram-ops-control-panel.md) |
+| `TELEGRAM_OPS_BOT_TOPICS_STATE_FILE` | [telegram_ops](../../docs/operations/telegram-ops-control-panel.md) |
+| `TELEGRAM_OPS_BOT_WEBHOOK_HOST` | [telegram_ops](../../docs/operations/telegram-ops-control-panel.md) |
+| `TELEGRAM_OPS_BOT_WEBHOOK_PATH` | [telegram_ops](../../docs/operations/telegram-ops-control-panel.md) |
+| `TELEGRAM_OPS_BOT_WEBHOOK_PORT` | [telegram_ops](../../docs/operations/telegram-ops-control-panel.md) |
+| `TELEGRAM_OPS_BOT_WEBHOOK_SECRET_TOKEN` | [telegram_ops](../../docs/operations/telegram-ops-control-panel.md) |
+| `TRANSCRIBE_MAX_CONCURRENCY` | [speech_runtime](../../docs/reference/env.md) |
+| `TRANSCRIBE_MODE` | [speech_runtime](../../docs/reference/env.md) |
+| `TRANSCRIBE_QUEUE_NAME` | [speech_runtime](../../docs/reference/env.md) |
+| `UPLOAD_BURST_LIMIT` | [batch_backend](../../packages/batch-backend/README.md) |
+| `UPLOAD_QUOTA_PER_USER` | [batch_backend](../../packages/batch-backend/README.md) |
+| `UPLOAD_RATE_LIMIT` | [batch_backend](../../packages/batch-backend/README.md) |
+| `VOICE_ALIGNMENT_V2_ENABLED` | [speech_runtime](../../docs/reference/env.md) |
+| `VOICE_ALIGNMENT_V2_MIN_SCORE` | [speech_runtime](../../docs/reference/env.md) |
+| `VOICE_ALIGNMENT_V2_STRICT_VALIDATION` | [speech_runtime](../../docs/reference/env.md) |
+| `WORKER_CONCURRENCY` | [batch_backend](../../packages/batch-backend/README.md) |

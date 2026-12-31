@@ -13,13 +13,11 @@
 
 Homework generation uses the active PostgreSQL revision of
 [`hw_prompt_assignment_v1.md`](../../packages/batch-backend/prompt-assets/templates/hw_prompt_assignment_v1.md).
-The checked-in file is a shipped import asset, not evidence of production activation. The first
-line declares `Assignment output contract: assignment_v1`; fresh packages require this dedicated
-template ID and declaration. The existing immutable package stores the actual revision ID/hash,
-preview text and request envelope with the pinned strict AssignmentV1 schema/name/version.
+The checked-in file is a shipped import asset, not evidence of production activation. The first line must match the generation identity in [the contract](../../packages/contracts/src/assignment-v1.ts). The immutable package pins the schema, instructions, revision and validation context. Recreate stale packages after [coordinated activation](ASSIGNMENT_V1.md#required-sections-in-the-provider-schema-esl-174).
 
-OpenAI GPT-6.1 Sol receives trusted instructions separately from labeled source data, with medium
-reasoning and medium verbosity. Completed non-refusal direct JSON is validated locally and returned
+The [selected homework model](GENERATION_PROVIDER_POLICY.md) receives trusted instructions separately from labeled source data.
+
+Completed non-refusal direct JSON is validated locally and returned
 as AssignmentV1. The orchestrator publishes the typed assignment as native HTML. Old packages
 require recreation. Historical Markdown remains read-only under the explicit compatibility
 boundaries in [AssignmentV1](ASSIGNMENT_V1.md); it is not the current draft, publication, or memory
@@ -49,7 +47,7 @@ intent and source preferences; the profile owns stable learner constraints; rece
 specific repetition avoidance; lesson memory, snapshot and unresolved issues support relevant
 continuity. The canonical display name is independently checked against trusted package context.
 Input/media URLs must be safe URLs actually supplied in teacher notes or the current transcript.
-Authentic requests without usable source content may fall back to a generated parallel scenario.
+Never substitute generated material for a confirmed Authentic selection. Missing usable source text blocks context confirmation.
 
 ## Prompt authoring
 

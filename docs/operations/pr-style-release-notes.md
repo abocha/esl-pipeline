@@ -1,4 +1,4 @@
-# PR-Style Release Notes (Direct Push Workflow)
+# Draft release notes from commits
 
 ## Meta
 

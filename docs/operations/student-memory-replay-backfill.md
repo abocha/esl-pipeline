@@ -508,5 +508,4 @@ Verification rule:
 ## Related
 
 - [`docs/plans/student-memory-system-upgrade/README.md`](../plans/student-memory-system-upgrade/README.md)
-- [`docs/backend-frontend/BATCH_SYSTEM.md`](../backend-frontend/BATCH_SYSTEM.md)
 - [`packages/batch-backend/README.md`](../../packages/batch-backend/README.md)

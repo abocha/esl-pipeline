@@ -184,14 +184,14 @@ function main() {
     const docsSyncPaths = [
       'AGENTS.md',
       'README.md',
-      'docs/PROJECT_OVERVIEW.md',
+      'docs/README.md',
       'docs/QUICK_START.md',
       'docs/reference/env.md',
       'packages/orchestrator/README.md',
       'docs/reference/agents-ssot.md',
       'docs/reference/ORCHESTRATOR_SYSTEM_REVIEW.md',
-      'docs/reference/ORCHESTRATOR_OWNERSHIP_LEDGER.md',
-      'docs/reference/ORCHESTRATOR_API_V2_MIGRATION.md',
+      'docs/reference/pipeline-manifest.md',
+      'docs/reference/ASSIGNMENT_V1.md',
       'docs/backend-frontend/backend-frontend-alignment.md',
     ];
 

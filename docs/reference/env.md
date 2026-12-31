@@ -13,7 +13,7 @@
 ## Purpose
 
 - Define the canonical env surfaces for the repo.
-- Keep policy and defaults here while pushing exhaustive key lookup to the generated env index.
+- Keep policy and defaults here while using the generated index for keys declared in the example.
 
 ## Canonical Files
 
@@ -115,7 +115,7 @@ Read next:
 
 - [`packages/orchestrator/README.md`](../../packages/orchestrator/README.md)
 - [`docs/reference/GENERATION_PROVIDER_POLICY.md`](GENERATION_PROVIDER_POLICY.md)
-- [`docs/PIPELINE_INTEGRATION_VISION.md`](../PIPELINE_INTEGRATION_VISION.md)
+- [`docs/design/CANONICAL_ASSIGNMENT_STATE.md`](../design/CANONICAL_ASSIGNMENT_STATE.md)
 
 ### Batch backend service
 
@@ -232,7 +232,6 @@ Primary groups:
 Read next:
 
 - [`packages/batch-backend/README.md`](../../packages/batch-backend/README.md)
-- [`docs/generated/backend-route-index.md`](../generated/backend-route-index.md)
 
 ### Direct generation policy
 
@@ -337,9 +336,7 @@ Read next:
   `BATCH_BACKEND_OPS_CONTROL_*_COMMAND` values and must not depend on Docker/AWS tooling inside the
   long-running backend container.
 
-## Exhaustive Lookup
-
-### Google Calendar scheduling
+## Google Calendar scheduling
 
 `GOOGLE_CALENDAR_ENABLED` defaults off. Calendar uses `GOOGLE_CALENDAR_CLIENT_ID`,
 `GOOGLE_CALENDAR_CLIENT_SECRET`, the exact `GOOGLE_CALENDAR_REDIRECT_URI`,
@@ -351,7 +348,7 @@ remain available. Never reuse JWT/settings encryption keys or log the keyring.
 See the [Calendar cutover runbook](../operations/google-calendar-cutover.md) for callback-cookie,
 scope/offline, ingress logging, rotation and separately authorized provider/operator evidence.
 
-For full key-by-key lookup, ownership, and next-hop docs, use:
+For example keys and suggested owners, use the index. Confirm defaults and conditional requirements in the owning parser.
 
 - [`docs/generated/env-surface-index.md`](../generated/env-surface-index.md)
 
@@ -382,7 +379,7 @@ cannot enable runtime DDL. Remove both obsolete settings when reconciling enviro
   claiming live provider evidence. Mock tests do not verify account credit or provider availability.
   Protocol: [TranscriptAPI reference](https://transcriptapi.com/docs/api/).
 
-### Learner portal
+## Learner portal
 
 All feature switches are opt-in (literal `true`). See [controlled rollout](../operations/learner-pilot.md).
 

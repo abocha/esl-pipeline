@@ -24,13 +24,18 @@ authority boundaries. It is not an implementation plan.
 The browser must never be responsible for assembling structural relationships among an assignment,
 source, transcript, profile revision, prompt package, draft, preview, or published job.
 
-For new structured assignments, AssignmentV1 is the sole durable editable content authority. The
-ABO-29 Slice 2 bridge exposes pretty-printed JSON in the existing whole-document editor. Invalid
-syntax/schema/domain state stays local and cannot autosave, preview, confirm, correct or publish.
+For new structured assignments, AssignmentV1 is the sole durable editable content authority. The workbook edits that object. Learner view is a projection. Invalid intermediate edits remain local and cannot autosave, preview, confirm, correct or publish. Switching views never confirms a step.
+
 Resume loads the latest valid durable object. Formatting does not change canonical identity.
 Historical Markdown remains behind explicit read-only compatibility paths. AssignmentV1 is published
 through the native HTML renderer described in [AssignmentV1](../reference/ASSIGNMENT_V1.md); it does
 not create a Markdown projection or another editable authority.
+
+## Confirmation and recovery
+
+Only an explicit tutor action moves the visible step after hydration. Back and completed-step navigation never commit work. Readiness and autosave cannot confirm a decision. Use expected session revision for recovery and confirmation, expected working version for transcript and draft. Apply the complete returned session with its next revision. Restore newer recovery data as editable unconfirmed input. On failure preserve step and typing. Bound automatic retries to idempotent operations.
+
+Forward confirmation owns downstream invalidation and must succeed before progression. Lesson memory reads the confirmed immutable URI/hash, never a pending transcript save. Changing active lineage cannot revoke an existing shared URL. Homework completes through confirmed Share. Transcript-only finish is a distinct explicit outcome, with promotion on the same owner. See [session authority](../reference/agents-ssot.md#schema-and-persistence).
 
 ## One Canonical Owner Per Lesson Source
 
@@ -132,6 +137,11 @@ Lesson-memory intents carry the confirming assignment session. Worker commits, c
 lesson-memory reads, and student-memory snapshot eligibility all revalidate the session's current
 confirmed binding and exact source provenance. A binding remap therefore changes authority
 immediately without rewriting historical sessions, jobs, memories, or handouts.
+
+For an authorized, reviewed historical source-owner correction, use the backend's
+`pnpm --filter @esl-pipeline/batch-backend assignment-source:remap -- --apply --user-id <user-id> --target-session-id <session-id> --reason <reviewed-reason>`.
+The target's confirmed source provenance must match durable source identity, the existing owner must
+be present, and every change is audited. Never run this mutation without explicit authorization.
 
 Frontend requests may echo server-issued versions, hashes, or opaque lineage tokens to prove what
 the tutor saw. They may not use hidden identifiers to dictate arbitrary structural combinations.
@@ -272,6 +282,5 @@ first-profile experience to remain the simple teaching workflow defined by the p
 
 - [`First-profile onboarding`](FIRST_PROFILE_ONBOARDING.md)
 - [`Product UI preferences`](PRODUCT_UI_PREFERENCES.md)
-- [`Assignment confirmation contract`](../superpowers/specs/2026-07-18-assignment-step-confirmation-contract-design.md)
 - [`Assignment reconciliation incident`](../operations/incidents/2026-07-22-assignment-reconciliation.md)
 - [`Hosted MVP evidence`](../operations/hosted-mvp-evidence.md)

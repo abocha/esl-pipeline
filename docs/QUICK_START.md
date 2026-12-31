@@ -129,6 +129,5 @@ For procedures not listed here, start with the
 
 ## Related
 
-- [`docs/backend-frontend/BATCH_SYSTEM.md`](backend-frontend/BATCH_SYSTEM.md)
 - [`docs/backend-frontend/backend-frontend-alignment.md`](backend-frontend/backend-frontend-alignment.md)
 - [`docs/operations/docker-host-paths.md`](operations/docker-host-paths.md)

@@ -1,55 +1,25 @@
-# Documentation Router
+# Find the owner
 
-## Meta
+Start at the affected package or use this table. Read [product intent](../PRODUCT.md) for tradeoffs and [cross-package invariants](reference/agents-ssot.md) for changes crossing a trust or persistence boundary. Compare the actual handler and its tests before editing a contract.
 
-- Audience: AI agents and maintainers.
-- Read Time: 1 minute.
-- Authority Level: router.
-- Last Verified Against: 2026-09-12 repository routes.
-- Owner: founder-maintainer + automation agents.
-- Review Cadence: biweekly or after documentation-topology changes.
-- Status: `router`.
+| Task                                     | Decision or procedure                                                                                                                      | Implementation or evidence                                                                              |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
+| Lesson timing, charge, credit retry      | [Schedule and billing](reference/SCHEDULE_BILLING_PRODUCT_DECISIONS.md#credit-replay-and-private-booking)                                  | [Ledger cases](../packages/batch-backend/tests/application.student-schedule-billing.test.ts)            |
+| Learner grant, withdrawal, notifications | [Pilot gates](operations/learner-pilot.md#2-individual-access-and-optional-sign-in-codes)                                                  | [Grant cases](../packages/batch-backend/tests/portal-access.postgres.test.ts)                           |
+| Source, edit, resume or Share            | [Assignment ownership](design/CANONICAL_ASSIGNMENT_STATE.md)                                                                               | [Client and API agreement](backend-frontend/backend-frontend-alignment.md#assignment-workflow-boundary) |
+| Change generated teaching material       | [Pedagogy](reference/HOMEWORK_PEDAGOGY_AND_TEMPLATE_SPEC.md) and [schema](../packages/contracts/src/assignment-v1.ts)                      | [Activation gates](reference/ASSIGNMENT_V1.md#required-sections-in-the-provider-schema-esl-174)         |
+| Speech                                   | [Transcription](design/TRANSCRIPTION_PIPELINE_SPEC.md) or [synthesis](reference/TTS_SPEECH_PERFORMANCE_SYSTEM.md)                          | [Orchestrator](../packages/orchestrator/README.md)                                                      |
+| Setup, checks, UI                        | [Quick start](QUICK_START.md), [evidence selection](reference/TESTING_GUIDELINES.md#choose-the-evidence-route), [design](design/README.md) | [Package guides](generated/package-readme-index.md)                                                     |
+| Release or recovery                      | [Operations](operations/README.md)                                                                                                         | [Deployment](backend-frontend/DEPLOYMENT.md)                                                            |
 
-## Start Here
+## Other entry points
 
-1. Read [`AGENTS.md`](../AGENTS.md), then this router.
-2. Read the smallest category entrypoint below.
-3. Use the detailed [`Documentation IA map`](reference/DOCS_IA_MAP.md) only when the category does
-   not resolve the task.
-4. Read [`agents-ssot.md`](reference/agents-ssot.md) whenever contracts, invariants, validation,
-   production, or repository administration are involved.
+- Start at [the server](../packages/batch-backend/src/transport/http-server.ts) or [worker](../packages/batch-backend/src/transport/worker-runner.ts). The backend owns authorization, durable work and queues. The [orchestrator](../packages/orchestrator/README.md) owns pipeline execution and the [manifest](reference/pipeline-manifest.md). [Contracts](../packages/contracts/README.md) owns shared shapes.
+- [Profile changes](design/FIRST_PROFILE_ONBOARDING.md), [memory replay](operations/student-memory-replay-backfill.md), [Calendar cutover](operations/google-calendar-cutover.md), [payment confirmation](operations/tutor-payment-recording.md) and [income reads](operations/tutor-income-reporting.md) have distinct authority and evidence requirements.
+- [Generation policy](reference/GENERATION_PROVIDER_POLICY.md), [prompt activation](operations/prompt-gallery-bootstrap.md), [configuration](reference/env.md) and [generated lookups](generated/README.md) distinguish shipped inputs from active settings.
+- [Postgres health](operations/postgres-ops-health.md), [backup](operations/postgres-backup-restore.md), [Telegram operations](operations/telegram-ops-control-panel.md), [local rehearsal](operations/local-product-smoke.md) and [host paths](operations/docker-host-paths.md) cover operational questions.
+- [Readiness](reference/PRODUCT_NORTH_STAR_AND_READINESS.md) describes goals. Linear owns decisions and priority. Use [intake](operations/github-issue-intake-and-codex-work-selection.md), [active plans](plans/README.md), [restart guidance](playbooks/RESTART_TOMORROW.md), [versioning](reference/VERSIONING_MODEL.md) and [documentation upkeep](reference/DOCS_GARDENING_PLAYBOOK.md) as needed.
 
-## Categories
+## Historical recovery
 
-| Need                                          | Start with                                                                                                      |
-| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| Repository orientation or local development   | [`PROJECT_OVERVIEW.md`](PROJECT_OVERVIEW.md) or [`QUICK_START.md`](QUICK_START.md)                              |
-| Product/runtime contracts and system behavior | [`reference/`](reference/) and the owning package README                                                        |
-| Operations or a current procedure             | [`operations/README.md`](operations/README.md)                                                                  |
-| Product/design work                           | [`design/README.md`](design/README.md)                                                                          |
-| Planning priorities, backlog, or decisions    | [`github-issue-intake-and-codex-work-selection.md`](operations/github-issue-intake-and-codex-work-selection.md) |
-| Approved repository execution plans           | [`plans/README.md`](plans/README.md)                                                                            |
-| Documentation upkeep and routing              | [`reference/DOCS_GARDENING_PLAYBOOK.md`](reference/DOCS_GARDENING_PLAYBOOK.md)                                  |
-| Named-task execution context                  | [`superpowers/README.md`](superpowers/README.md)                                                                |
-| Unfinished/disposable exploration             | [`drafts/README.md`](drafts/README.md)                                                                          |
-| Historical rationale or prior execution       | [`archive/README.md`](archive/README.md)                                                                        |
-| Generated inventories                         | [`generated/README.md`](generated/README.md)                                                                    |
-
-## Lifecycle Boundaries
-
-- Linear owns the planning backlog and durable decisions. The `ESL Execution` team tracks bounded
-  repository work and syncs to GitHub Issues; use [`the intake runbook`](operations/github-issue-intake-and-codex-work-selection.md)
-  to select work. `docs/plans/**` holds approved repository execution plans when a multi-step task
-  benefits from one; it is not the planning backlog.
-- `docs/superpowers/**` is named-task execution context, not general current truth.
-- `docs/drafts/**` is non-authoritative and excluded from normal task routing.
-- Dated operational evidence records a bounded observation; it never replaces the current procedure.
-- `docs/archive/**` is historical and non-authoritative.
-
-## Routing Rules
-
-- Prefer current references, runbooks, and package READMEs over task artifacts or archive material.
-- Re-read the exact active plan after context loss; use the recovery procedure in
-  [`playbooks/RESTART_TOMORROW.md`](playbooks/RESTART_TOMORROW.md), not a stale handoff record.
-- Current source establishes implementation; [`agents-ssot.md`](reference/agents-ssot.md) owns
-  binding invariants. Diagnose a disagreement before rewriting either as current truth.
+The annotated tag `v25.24.6` resolves to `bd7d628f0067be3a480cba381331212af36b13e7`, including the former `docs/archive` and `docs/superpowers`. Inspect paths with `git ls-tree -r --name-only v25.24.6 docs` and read one with `git show v25.24.6:<path>`. For later removals use `git log --diff-filter=D -- <path>` and `git show <deletion-commit>^:<path>`. Removing files from the current tree leaves public Git history intact. Historical evidence cannot establish current behavior or authorize action.

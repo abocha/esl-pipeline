@@ -9,6 +9,8 @@ eligible for attribution, or whether a deployed cutover is complete. No learner 
 state was inspected. Do not infer retirement from the migration or source; require current,
 separately authorized restored-backup evidence before cleanup and preserve lineage/recovery data.
 
+Migration 0059 carries explicit provenance only. Keep unknown provenance unknown. The former `profile:provenance-backfill` command is retired. Never run it against frozen tables or infer enrichment or ownership from creator identity.
+
 ## Meta
 
 - Audience: maintainers and operators.

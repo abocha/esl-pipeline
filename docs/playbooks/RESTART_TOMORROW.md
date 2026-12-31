@@ -33,4 +33,3 @@ chunk, release state, task priority, or next implementation step.
 
 - [`docs/reference/PRODUCT_NORTH_STAR_AND_READINESS.md`](../reference/PRODUCT_NORTH_STAR_AND_READINESS.md)
 - [`docs/operations/README.md`](../operations/README.md)
-- [`docs/archive/plans/standalone/2026-06-15-production-readiness-restart-chunks.md`](../archive/plans/standalone/2026-06-15-production-readiness-restart-chunks.md)
