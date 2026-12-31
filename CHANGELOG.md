@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.25.3] - 2026-12-31
+
+### Changed
+
+- Automated release from PR #659: ESL-191, ESL-192: ECR-only releases and scoped recovery rehearsal (https://github.com/abocha/esl-pipeline/pull/659)
+
 ## [25.25.2] - 2026-12-31
 
 ### Changed
