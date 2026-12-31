@@ -22,18 +22,26 @@ export function TimeZoneSelect({
   en,
   value,
   onChange,
+  emptyLabel,
 }: {
   en: boolean;
   value: string;
   onChange: (zone: string) => void;
+  emptyLabel?: string;
 }) {
   const device = deviceZone();
   return (
     <select value={value} onChange={(event) => onChange(event.target.value)}>
       <option value="">
-        {en ? 'Device time' : 'Время устройства'}: {zoneCity(device)} (
-        {zoneOffset(device, new Date())})
+        {emptyLabel ??
+          `${en ? 'Device time' : 'Время устройства'}: ${zoneCity(device)} (${zoneOffset(device, new Date())})`}
       </option>
+      {emptyLabel && <option value="UTC">UTC</option>}
+      {value &&
+        value !== 'UTC' &&
+        !zoneGroups().some(([, zones]) => zones.some(({ zone }) => zone === value)) && (
+          <option value={value}>{value}</option>
+        )}
       {zoneGroups().map(([region, zones]) => (
         <optgroup key={region} label={region}>
           {zones.map(({ zone, label }) => (

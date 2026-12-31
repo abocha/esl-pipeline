@@ -328,6 +328,14 @@ message stays in this outbox and its email copy is a `learner_notices` row. See
 An uncertain outcome can therefore leave a message undelivered. Terminal rows remain while
 the job and enrollment exist. `accepted` means provider acceptance only.
 
+ESL-184 stores notice language and time zone on the enrollment. The authenticated
+`/api/student/account/notice-content` GET/PUT endpoint updates only the fields supplied.
+`STUDENT_DETAILED_NOTICES_ENABLED` is off by default. When enabled, detailed delivery still
+requires a separate learner grant that matches from enqueue through every attempt. Email on
+either queue retains its rendered content while retrying and clears it on a terminal outcome.
+The payment balance is the committed ledger balance at first delivery preparation. Homework
+uses the protected lesson page. The assignment title is free text and stays inside the portal.
+
 To try locally, use the [validation prerequisites](#validation) and a fresh disposable
 `BATCH_BACKEND_TEST_PG` database ending in `_test`. The test supplies synthetic enrollments,
 a fake key and a fake HTTP transport. No Redis, Google login or outbound mail is needed.

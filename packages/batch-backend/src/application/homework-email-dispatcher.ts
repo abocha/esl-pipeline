@@ -1,30 +1,12 @@
 import { dispatchHomeworkEmail, type SendHomeworkEmail } from '../domain/homework-email.js';
+import { sendNoticeEmail } from '../infrastructure/learner-notice-email.js';
 import { logger } from '../infrastructure/logger.js';
 import { botAvailable } from '../infrastructure/student-telegram.js';
 import { dispatchLearnerNotice, enabledNotices, planLessonReminders } from './portal-notices.js';
 
 export function resendHomeworkEmail(apiKey: string, request = fetch): SendHomeworkEmail {
-  return async (jobId, email) => {
-    const response = await request('https://api.resend.com/emails', {
-      method: 'POST',
-      redirect: 'error',
-      signal: AbortSignal.timeout(10000),
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-        'Idempotency-Key': `homework-published/${jobId}`,
-      },
-      body: JSON.stringify({
-        from: 'notifications@eslpipeline.com',
-        to: [email],
-        subject: 'Домашнее задание опубликовано',
-        text: 'Откройте задание в личном кабинете: https://learner.eslpipeline.com/portal',
-      }),
-    });
-    await response.body?.cancel();
-    if (response.ok) return 'accepted';
-    return response.status >= 500 || [408, 409, 429].includes(response.status) ? 'retry' : 'failed';
-  };
+  return (jobId, email, content) =>
+    sendNoticeEmail(apiKey, 'homework-published/' + jobId, email, content, request);
 }
 
 export function startHomeworkEmailDispatcher() {

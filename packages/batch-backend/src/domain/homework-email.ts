@@ -2,14 +2,20 @@ import type { PoolClient } from 'pg';
 
 import { withPgClient, withSanitizedPgLogging } from '../infrastructure/db.js';
 import { botAvailable, sendStudentTelegram } from '../infrastructure/student-telegram.js';
-import { permitted } from './portal-access.js';
-import { portalPublications, portalTokenHash, worksheetPattern } from './student-portal-store.js';
+import { calendarTransaction } from './calendar-repository.js';
+import {
+  detailedNoticesAvailable,
+  type NoticeEmail,
+  renderLearnerNotice,
+} from './learner-notice-content.js';
+import { noticeTargets, permitted } from './portal-access.js';
+import { portalPublications, worksheetPattern } from './student-portal-store.js';
 
 // $1 is the job. Resolve only its enrolled learner's visible lesson, both at
 // publication and again at dispatch. Never use the teacher's contact book.
 const eligible = `visible_lessons AS (
   SELECT l.id, l.student_id, e.id AS enrollment_id, e.email,CASE WHEN e.telegram_messages AND e.notice_delivery<>'email' THEN e.telegram_chat_id::text END AS chat,
-    e.notice_delivery
+    e.notice_delivery,e.detailed_notice_grant
   FROM jobs target JOIN student_lessons l
     ON l.id=target.lesson_id AND l.student_id=target.student_id
   JOIN student_portal_enrollments e ON e.student_id=l.student_id
@@ -27,129 +33,160 @@ export async function enqueueHomeworkEmail(db: PoolClient, jobId: string, rootId
         lag(published_content_hash) OVER (ORDER BY publication_sequence, id) AS previous
       FROM publications WHERE root=$3 AND publication_sequence>0 AND html_url ~ $2
     ), queued AS (
-    INSERT INTO homework_email_outbox (job_id,enrollment_id,mailbox_hash,telegram_recipient_hash)
+    INSERT INTO homework_email_outbox
+      (job_id,enrollment_id,mailbox_hash,telegram_recipient_hash,detailed_notice_grant)
     SELECT v.id,l.enrollment_id,sha256(convert_to(l.email,'UTF8')),
-      CASE WHEN $4 AND l.chat IS NOT NULL THEN encode(sha256(convert_to(l.chat,'UTF8')),'hex') END
+      CASE WHEN $4 AND l.chat IS NOT NULL THEN encode(sha256(convert_to(l.chat,'UTF8')),'hex') END,
+      CASE WHEN $5 THEN l.detailed_notice_grant END
     FROM versions v JOIN visible_lessons l ON l.id=v.lesson_id
     WHERE v.id=$1 AND v.published_content_hash IS DISTINCT FROM v.previous
-    ON CONFLICT (job_id) DO NOTHING RETURNING job_id,telegram_recipient_hash)
+    ON CONFLICT (job_id) DO NOTHING RETURNING job_id,enrollment_id,telegram_recipient_hash,detailed_notice_grant)
     -- A learner who chose both places gets an email of its own next to the bot message.
-    INSERT INTO learner_notices(enrollment_id,kind,job_id,channel,recipient_hash)
-    SELECT l.enrollment_id,'homework',q.job_id,'email',encode(sha256(convert_to(l.email,'UTF8')),'hex')
-    FROM queued q CROSS JOIN visible_lessons l
+    INSERT INTO learner_notices(enrollment_id,kind,job_id,channel,recipient_hash,detailed_notice_grant)
+    SELECT l.enrollment_id,'homework',q.job_id,'email',encode(sha256(convert_to(l.email,'UTF8')),'hex'),
+      q.detailed_notice_grant
+    FROM queued q JOIN visible_lessons l USING (enrollment_id)
     WHERE q.telegram_recipient_hash IS NOT NULL AND l.notice_delivery='both'
     ON CONFLICT DO NOTHING`,
-    [jobId, worksheetPattern, rootId, botAvailable()],
+    [jobId, worksheetPattern, rootId, botAvailable(), detailedNoticesAvailable()],
   );
 }
 
-export async function homeworkStillVisible(db: PoolClient, jobId: string, enrollmentId: string) {
-  const { rowCount } = await db.query(
-    `WITH RECURSIVE ${eligible} SELECT 1 FROM visible_lessons l
+export async function homeworkNoticeLesson(
+  db: PoolClient,
+  jobId: string,
+  enrollmentId: string,
+  currentOnly: boolean,
+) {
+  const { rows } = await db.query<{ id: string }>(
+    `WITH RECURSIVE ${eligible} SELECT l.id FROM visible_lessons l
      JOIN publications p ON p.lesson_id=l.id
-     WHERE p.id=$1 AND p.publication_sequence>0 AND p.html_url ~ $2 AND l.enrollment_id=$3`,
-    [jobId, worksheetPattern, enrollmentId],
+     WHERE p.id=$1 AND p.publication_sequence>0 AND p.html_url ~ $2 AND l.enrollment_id=$3
+       AND (NOT $4 OR NOT EXISTS (SELECT 1 FROM publications newer WHERE newer.root=p.root
+         AND newer.publication_sequence>p.publication_sequence AND newer.html_url ~ $2))`,
+    [jobId, worksheetPattern, enrollmentId, currentOnly],
   );
-  return Boolean(rowCount);
+  return rows[0]?.id;
 }
-
 type Claim = { job_id: string; attempts: number };
 export type SendHomeworkEmail = (
   jobId: string,
   email: string,
+  content: NoticeEmail,
 ) => Promise<'accepted' | 'retry' | 'failed'>;
 
 export async function dispatchHomeworkEmail(send: SendHomeworkEmail) {
   // Commit the lease and the start of the retry window BEFORE any network I/O.
   // Keep the network call outside withPgClient, which can replay its callback.
-  const claim = await withPgClient(async (db) => {
+  const ready = await calendarTransaction(async (db) => {
     // Until the first attempt due_at is the time of publication. Delivery may have been paused
     // since then, so drop the whole old backlog instead of sending it on resume.
     await db.query(
-      `UPDATE homework_email_outbox SET status='expired'
-       WHERE status='pending' AND first_attempt_at IS NULL AND due_at<=now()-interval '23 hours'`,
+      `UPDATE homework_email_outbox SET status='expired',email_content=NULL
+       WHERE status='pending' AND coalesce(first_attempt_at,due_at)<=now()-interval '23 hours'`,
     );
-    const { rows } = await db.query<Claim>(
-      `UPDATE homework_email_outbox SET first_attempt_at=coalesce(first_attempt_at,now()),
-       due_at=now()+interval '2 minutes', attempts=attempts+1
+    const claim = (
+      await db.query<Claim>(
+        `UPDATE homework_email_outbox SET due_at=now()+interval '2 minutes', attempts=attempts+1
      WHERE job_id=(SELECT job_id FROM homework_email_outbox
        WHERE status='pending' AND due_at<=now() ORDER BY due_at LIMIT 1 FOR UPDATE SKIP LOCKED)
      RETURNING job_id, attempts`,
-    );
-    return rows[0];
-  });
-  if (!claim) return;
-  const { job_id, attempts } = claim;
-  const target = await withSanitizedPgLogging(() =>
-    withPgClient(async (db) => {
-      const { rows } = await db.query<{
-        email: string | null;
-        expired: boolean;
+      )
+    ).rows[0];
+    if (!claim) return;
+    const { job_id, attempts } = claim;
+    const target = (
+      await db.query<{
+        enrollment_id: string;
+        email: string;
         student_id: string;
-        chat: string | null;
-        telegram_recipient_hash: string | null;
+        recipient: string | null;
+        recipient_matches: boolean | null;
+        telegram: boolean;
+        detailed_notice_grant: string | null;
+        consent_current: boolean | null;
+        notice_language: 'ru' | 'en';
+        notice_time_zone: string | null;
+        email_content: NoticeEmail | null;
+        first_attempt_at: Date | null;
       }>(
         `WITH RECURSIVE ${eligible}
-       SELECT (SELECT student_id FROM visible_lessons LIMIT 1) AS student_id,
-        (SELECT chat FROM visible_lessons LIMIT 1) AS chat,o.telegram_recipient_hash,o.first_attempt_at <= now()-interval '23 hours' AS expired,
-         (SELECT l.email FROM visible_lessons l JOIN publications p ON p.lesson_id=l.id
-          WHERE p.id=o.job_id AND p.publication_sequence>0 AND p.html_url ~ $2
-            AND l.enrollment_id=o.enrollment_id AND sha256(convert_to(l.email,'UTF8'))=o.mailbox_hash) AS email
-       FROM homework_email_outbox o WHERE o.job_id=$1 AND o.attempts=$3 AND o.status='pending' AND o.due_at>now()`,
-        [job_id, worksheetPattern, attempts],
-      );
-      return rows[0];
-    }),
-  );
-  if (!target) return;
-  let outcome: 'accepted' | 'failed' | 'retry' | 'expired' | 'suppressed';
-  if (target.expired) outcome = 'expired';
-  else if (!target.email || !permitted(target.student_id, target.email)) outcome = 'suppressed';
-  else if (target.telegram_recipient_hash) {
-    if (
-      !botAvailable() ||
-      !target.chat ||
-      portalTokenHash(target.chat) !== target.telegram_recipient_hash
-    )
-      outcome = 'suppressed';
-    else {
-      // Persist the uncertain terminal claim before any bot I/O. A timeout is not a refusal.
-      const claimed = await withPgClient((db) =>
-        db.query(
-          `UPDATE homework_email_outbox SET status='unknown' WHERE job_id=$1 AND attempts=$2 AND status='pending'`,
-          [job_id, attempts],
-        ),
-      );
-      if (!claimed.rowCount) return;
-      const delivery = await sendStudentTelegram(
-        target.chat,
-        'Домашнее задание опубликовано. Открыть кабинет: https://learner.eslpipeline.com/portal',
-      );
-      if (delivery !== 'unknown')
-        await withPgClient((db) =>
-          db.query(
-            `UPDATE homework_email_outbox SET status=$3,accepted_at=CASE WHEN $3='accepted' THEN now() END
-            WHERE job_id=$1 AND attempts=$2 AND status='unknown'`,
-            [job_id, attempts, delivery],
-          ),
-        );
-      return;
-    }
-  } else {
-    try {
-      outcome = await send(job_id, target.email);
-    } catch {
-      // A lost response may mean Resend already accepted the request.
-      outcome = 'retry';
-    }
-  }
-  await withPgClient((db) =>
-    db.query(
-      `UPDATE homework_email_outbox SET status=$3,
+       SELECT e.id AS enrollment_id,e.student_id,e.email,e.notice_language,e.notice_time_zone,
+         o.email_content,o.detailed_notice_grant,o.first_attempt_at,
+         (o.detailed_notice_grant IS NULL OR ($4 AND e.detailed_notice_grant=o.detailed_notice_grant))
+           AS consent_current,
+         o.telegram_recipient_hash IS NOT NULL AS telegram,t.recipient,
+         CASE WHEN o.telegram_recipient_hash IS NULL
+           THEN sha256(convert_to(t.recipient,'UTF8'))=o.mailbox_hash
+           ELSE encode(sha256(convert_to(t.recipient,'UTF8')),'hex')=o.telegram_recipient_hash END AS recipient_matches
+       FROM homework_email_outbox o JOIN student_portal_enrollments e ON e.id=o.enrollment_id
+       LEFT JOIN LATERAL (SELECT t.* FROM (SELECT 1) one ${noticeTargets('$3')}) t
+         ON t.channel=CASE WHEN o.telegram_recipient_hash IS NOT NULL THEN 'telegram' ELSE 'email' END
+         AND EXISTS (SELECT 1 FROM visible_lessons l JOIN publications p ON p.lesson_id=l.id
+           WHERE p.id=o.job_id AND p.publication_sequence>0 AND p.html_url ~ $2
+             AND l.enrollment_id=o.enrollment_id AND sha256(convert_to(l.email,'UTF8'))=o.mailbox_hash)
+       WHERE o.job_id=$1 FOR NO KEY UPDATE OF e`,
+        [job_id, worksheetPattern, botAvailable(), detailedNoticesAvailable()],
+      )
+    ).rows[0];
+    if (!target) return;
+    const lessonId = target.detailed_notice_grant
+      ? await homeworkNoticeLesson(db, job_id, target.enrollment_id, true)
+      : undefined;
+    const allowed =
+      target.consent_current &&
+      target.recipient_matches &&
+      target.recipient &&
+      permitted(target.student_id, target.email) &&
+      (!target.detailed_notice_grant || lessonId);
+    const content = allowed
+      ? renderLearnerNotice(
+          'homework',
+          target.notice_language,
+          target.notice_time_zone,
+          lessonId ? { kind: 'homework', lessonId } : undefined,
+        )
+      : null;
+    const email =
+      content && !target.telegram
+        ? (target.email_content ??
+          (target.first_attempt_at
+            ? {
+                subject: 'Домашнее задание опубликовано',
+                text: 'Откройте задание в личном кабинете: https://learner.eslpipeline.com/portal',
+              }
+            : content.email))
+        : null;
+    await db.query(
+      `UPDATE homework_email_outbox SET status=$2,email_content=$3,
+         first_attempt_at=coalesce(first_attempt_at,now()) WHERE job_id=$1`,
+      [job_id, !allowed ? 'suppressed' : target.telegram ? 'unknown' : 'pending', email],
+    );
+    return allowed && target.recipient && content
+      ? { job_id, attempts, recipient: target.recipient, content, email }
+      : null;
+  });
+  if (!ready) return;
+  const { job_id, attempts } = ready;
+  const outcome = ready.email
+    ? await send(job_id, ready.recipient, ready.email).catch(() => 'retry' as const)
+    : await sendStudentTelegram(ready.recipient, ready.content.telegram);
+  if (outcome === 'unknown') return;
+  await withSanitizedPgLogging(() =>
+    withPgClient((db) =>
+      db.query(
+        `UPDATE homework_email_outbox SET status=$3,
        accepted_at=CASE WHEN $3='accepted' THEN now() END,
+       email_content=CASE WHEN $3='pending' THEN email_content END,
        due_at=now()+$4::integer * interval '1 minute'
-     WHERE job_id=$1 AND attempts=$2 AND status='pending'`,
-      [job_id, attempts, outcome === 'retry' ? 'pending' : outcome, 2 ** Math.min(6, attempts - 1)],
+     WHERE job_id=$1 AND attempts=$2 AND status IN ('pending','unknown')`,
+        [
+          job_id,
+          attempts,
+          outcome === 'retry' ? 'pending' : outcome,
+          2 ** Math.min(6, attempts - 1),
+        ],
+      ),
     ),
   );
 }

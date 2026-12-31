@@ -24,6 +24,7 @@ import {
   useSearchParams,
 } from 'react-router-dom';
 
+import { LearnerNoticeContentSettings } from './LearnerNoticeContentSettings';
 import { PortalBooking } from './PortalBooking';
 import { StudentAccount, StudentSignIn } from './PortalControls';
 import { LessonMaterials, PortalMaterials } from './PortalMaterials';
@@ -553,6 +554,7 @@ export function StudentPortal() {
               </small>
             </section>
             <StudentAccount key={`${location.key} ${load.count}`} en={en} />
+            <LearnerNoticeContentSettings key={`${location.key} ${load.count}`} en={en} />
           </>
         );
       case 'payments':

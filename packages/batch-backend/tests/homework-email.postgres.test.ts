@@ -3,6 +3,8 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import cookie from '@fastify/cookie';
+import Fastify from 'fastify';
 import { afterAll, afterEach, expect, it, vi } from 'vitest';
 
 import {
@@ -10,12 +12,18 @@ import {
   startHomeworkEmailDispatcher,
 } from '../src/application/homework-email-dispatcher.js';
 import { dispatchLearnerNotice, planLessonReminders } from '../src/application/portal-notices.js';
-import { recordStudentPayment } from '../src/application/student-schedule-billing.js';
+import {
+  addStudentPackage,
+  adjustStudentCredits,
+  recordStudentPayment,
+} from '../src/application/student-schedule-billing.js';
 import { dispatchHomeworkEmail } from '../src/domain/homework-email.js';
 import { updateJobStateAndResult } from '../src/domain/job-repository.js';
 import { saveMaterial } from '../src/domain/student-materials.js';
 import { portalStore, readMaterialFile } from '../src/domain/student-portal-store.js';
 import { closePgPool, withPgClient } from '../src/infrastructure/db.js';
+import { sessionCookie } from '../src/transport/student-account-routes.js';
+import { registerStudentNoticePreferences } from '../src/transport/student-notice-preferences.js';
 import { seedPortalPair } from './support/student-portal-fixture.js';
 
 afterAll(closePgPool);
@@ -116,13 +124,15 @@ it('only queues new visible content for a verified opt-in and survives a lost re
   for (const [url, init] of request.mock.calls) {
     expect(url).toBe('https://api.resend.com/emails');
     expect(init?.headers).toMatchObject({ 'Idempotency-Key': 'homework-published/' + first.id });
-    expect(JSON.parse(String(init?.body))).toEqual({
+    expect(JSON.parse(String(init?.body))).toMatchObject({
       from: 'notifications@eslpipeline.com',
       to: [a.identity.email],
       subject: 'Домашнее задание опубликовано',
-      text: 'Откройте задание в личном кабинете: https://learner.eslpipeline.com/portal',
+      text: expect.stringContaining('https://learner.eslpipeline.com/portal?tab=homework'),
+      html: expect.stringContaining('<html lang="ru" dir="ltr">'),
     });
   }
+  expect(request.mock.calls[0]![1]?.body).toBe(request.mock.calls[1]![1]?.body);
   expect(await rows()).toEqual([{ job_id: first.id, status: 'accepted' }]);
   const changed = await draft('c', first.id);
   await changed.publish();
@@ -389,6 +399,70 @@ it('announces a recorded payment once, only after opt-in, without the amount', a
   await deliver();
   expect(await notices()).toEqual(['payment email accepted', 'payment email suppressed']);
   expect(wire).toHaveBeenCalledTimes(1);
+});
+
+it('freezes payment details across account and ledger changes and honors a withdrawn grant', async () => {
+  const { a, sql, set, notices, deliver, wire } = await noticeFixture();
+  vi.stubEnv('STUDENT_DETAILED_NOTICES_ENABLED', 'true');
+  await set('payment_notifications=true');
+  const server = Fastify();
+  await server.register(cookie);
+  registerStudentNoticePreferences(server);
+  const token = randomBytes(32).toString('base64url');
+  await portalStore.startSession(a.identity, token);
+  const change = async (payload: object) => {
+    const response = await server.inject({
+      method: 'PUT',
+      url: '/account/notice-content',
+      cookies: { [sessionCookie]: token },
+      payload,
+    });
+    expect(response.statusCode).toBe(200);
+    return response.json();
+  };
+  try {
+    const payment = { amountMinor: 12345, currency: 'USD' };
+    const pay = () => recordStudentPayment(a.workspace, a.student, payment);
+    await pay();
+    expect(await change({ language: 'en', detailed: true })).toMatchObject({
+      language: 'en',
+      timeZone: null,
+      detailed: true,
+    });
+    await deliver();
+    expect(String(wire.mock.calls[0]![1]?.body)).not.toContain('USD');
+    wire.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    const surface = await addStudentPackage(a.workspace, a.student, { lessons: 2, payment });
+    await deliver();
+    const attempted = String(wire.mock.calls[1]![1]?.body);
+    expect(attempted).toContain('123.45 USD');
+    expect(attempted).toContain(
+      'Lesson balance when this notice was prepared: ' + surface.creditSummary.remaining,
+    );
+
+    await change({ language: 'ru', timeZone: 'Asia/Tokyo' });
+    await adjustStudentCredits(a.workspace, a.student, { quantityDelta: -3 });
+    await sql("UPDATE learner_notices SET due_at=now() WHERE status='pending'");
+    await deliver();
+    expect(wire.mock.calls[2]![1]?.body).toBe(attempted);
+
+    wire.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    await pay();
+    await deliver();
+    const attempts = wire.mock.calls.length;
+    await change({ detailed: false });
+    await change({ detailed: true });
+    await sql("UPDATE learner_notices SET due_at=now() WHERE status='pending'");
+    await deliver();
+    expect(await notices()).toEqual([
+      'payment email accepted',
+      'payment email accepted',
+      'payment email suppressed',
+    ]);
+    expect(wire).toHaveBeenCalledTimes(attempts);
+  } finally {
+    await server.close();
+  }
 });
 
 it('uses one place by default and two only when chosen, where a lost bot reply never adds email', async () => {

@@ -1306,7 +1306,6 @@ export async function insertReceivedStudentPayment(
   }
   const paymentId = randomUUID();
   await insertPayment(client, context, paymentId, payment, actorUserId, requireReceiptReference);
-  await enqueuePaymentNotice(client, context.id, paymentId);
   const creditEventId = creditPackage
     ? await insertCreditEvent(client, {
         context,
@@ -1318,6 +1317,7 @@ export async function insertReceivedStudentPayment(
         actorUserId,
       })
     : null;
+  await enqueuePaymentNotice(client, context, paymentId);
   return { paymentId, creditEventId };
 }
 

@@ -17,6 +17,7 @@ import {
   sessionCookie,
   sessionToken,
 } from './student-account-routes.js';
+import { registerStudentNoticePreferences } from './student-notice-preferences.js';
 import { portalLimits } from './student-portal-rate.js';
 import {
   registerTelegramPairing,
@@ -79,6 +80,7 @@ export function registerStudentPortal(
       if (telegram) registerTelegram(portal, telegram, !!pairing);
       if (pairing) registerTelegramPairing(portal, pairing);
       registerStudentAccount(portal, !!telegram, undefined, !!pairing);
+      registerStudentNoticePreferences(portal);
       registerPortalBooking(portal);
       portal.get('/auth/google', async (_request, reply) => {
         const attempt = {

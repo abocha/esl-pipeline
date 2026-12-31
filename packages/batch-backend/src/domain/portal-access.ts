@@ -184,7 +184,8 @@ export async function manageEnrollment(
     const result = await db.query(
       `UPDATE student_portal_enrollments SET revoked_at=now(),homework_email_enabled=false,
     booking_enabled=false,telegram_messages=false,schedule_notifications=false,
-    payment_notifications=false,lesson_reminders=false,soon_reminder=false,notice_delivery='auto'
+    payment_notifications=false,lesson_reminders=false,soon_reminder=false,notice_delivery='auto',
+    detailed_notice_grant=NULL
     WHERE student_id=$1 AND workspace_id=$2 AND id=$3 AND revoked_at IS NULL`,
       [studentId, workspaceId, change.id],
     );

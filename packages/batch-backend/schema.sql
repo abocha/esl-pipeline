@@ -1445,6 +1445,8 @@ CREATE TABLE public.homework_email_outbox (
     attempts integer DEFAULT 0 NOT NULL,
     accepted_at timestamp with time zone,
     telegram_recipient_hash text,
+    detailed_notice_grant uuid,
+    email_content jsonb,
     CONSTRAINT homework_email_outbox_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'accepted'::text, 'suppressed'::text, 'expired'::text, 'failed'::text, 'unknown'::text])))
 );
 
@@ -1611,6 +1613,11 @@ CREATE TABLE public.learner_notices (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     due_at timestamp with time zone DEFAULT now() NOT NULL,
     first_attempt_at timestamp with time zone,
+    detailed_notice_grant uuid,
+    lesson_id uuid,
+    previous_starts_at timestamp with time zone,
+    duration_minutes integer,
+    email_content jsonb,
     CONSTRAINT learner_notice_subject CHECK ((((kind = 'homework'::text) = (job_id IS NOT NULL)) AND ((kind = 'payment'::text) = (payment_id IS NOT NULL)) AND ((kind = ANY (ARRAY['homework'::text, 'payment'::text])) = (starts_at IS NULL)))),
     CONSTRAINT learner_notices_channel_check CHECK ((channel = ANY (ARRAY['email'::text, 'telegram'::text]))),
     CONSTRAINT learner_notices_kind_check CHECK ((kind = ANY (ARRAY['homework'::text, 'booked'::text, 'moved'::text, 'canceled'::text, 'schedule'::text, 'payment'::text, 'reminder'::text, 'reminder_soon'::text]))),
@@ -2248,7 +2255,11 @@ CREATE TABLE public.student_portal_enrollments (
     lesson_reminders boolean DEFAULT false NOT NULL,
     soon_reminder boolean DEFAULT false NOT NULL,
     notice_delivery text DEFAULT 'auto'::text NOT NULL,
+    notice_language text DEFAULT 'ru'::text NOT NULL,
+    notice_time_zone text,
+    detailed_notice_grant uuid,
     CONSTRAINT learner_notice_delivery CHECK ((notice_delivery = ANY (ARRAY['auto'::text, 'email'::text, 'both'::text]))),
+    CONSTRAINT learner_notice_language CHECK ((notice_language = ANY (ARRAY['ru'::text, 'en'::text]))),
     CONSTRAINT linked_telegram_account CHECK ((((telegram_chat_id IS NULL) OR ((telegram_chat_id > 0) AND (telegram_subject IS NOT NULL))) AND ((NOT telegram_messages) OR (telegram_chat_id IS NOT NULL)))),
     CONSTRAINT portal_attestation_actor_requires_time CHECK (((access_attested_by IS NULL) OR (access_attested_at IS NOT NULL))),
     CONSTRAINT student_portal_enrollments_email_check CHECK (((email = lower(btrim(email))) AND (email <> ''::text))),
@@ -4216,5 +4227,6 @@ VALUES
   ('0097_learner_enrollment_attestation', '047d8e5834a7a1f47944aa7f66a9416b06e963766512c66629990c03ca53ac2c', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0098_student_material_create', '1b32dce7cce9cb515c6e6e9a7a308afed6e9cb373b15ea9ab61ca34b448b964f', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0099_student_credit_adjustment_requests', '98074b038686867cc67cf16f9b7960933f00681a59b5d126b7239fcb196a2319', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
-  ('0100_learner_notices', '1b8edd1a4e1ee1d8b6fffa06355e2d603c3e1eb8f2d8757633290cf5dc4638ab', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
+  ('0100_learner_notices', '1b8edd1a4e1ee1d8b6fffa06355e2d603c3e1eb8f2d8757633290cf5dc4638ab', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
+  ('0101_detailed_learner_notices', '1d3d185a79a469629a846ce46fd84530fc33ab1d38d9bebc11579344ceaebba1', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
 ON CONFLICT (id) DO NOTHING;
