@@ -13,7 +13,7 @@
 
 The maintainer approved the [Privacy Policy](../../deploy/landing/privacy/index.html) and
 [Terms of Service](../../deploy/landing/terms/index.html) for the small free, invite-only alpha,
-originally dated 20 October 2026. Both deployment files now carry **29 December 2026** as their effective date.
+originally dated 20 October 2026. Terms remain dated **29 December 2026**; the updated Privacy Policy is dated **31 December 2026**.
 
 [ABO-58](https://linear.app/abocha/issue/ABO-58) remains the legal/product decision record.
 The bounded PR/CI execution record is [ESL-65](https://linear.app/abocha/issue/ESL-65).
@@ -24,32 +24,12 @@ On 29 December 2026 the maintainer approved the exact learner revisions in the l
 
 For any revision, compare disclosures against [the implementation evidence](#where-each-statement-comes-from), obtain exact wording approval and check matching effective dates, no draft markers or noindex, and hosted CI. Deploy only under separate authorization. Signed out, check the actual public pages and links from learner sign-in. Verify grant enforcement on the released version before the [separate pilot gates](learner-pilot.md#4-before-opening-access-beyond-the-pilot).
 
-## Draft: learner notices (0100–0102)
+## Approved learner notices (0100-0102)
 
-**Not approved and not published.** The live policy describes homework and booking notices sent to one
-place. Recorded payments, lesson reminders, a second place and detailed notices need this wording
-approved first, with a new effective date. Proposed replacement for the first paragraph under Notifications:
-
-> Homework, schedule, payment and reminder notifications are optional where offered. We send them to your
-> confirmed email through Resend or to your connected Telegram bot, according to your delivery settings.
-> You can choose both. The provider receives the destination and the message.
->
-> Standard notices identify the event and link to your portal. If you enable Detailed notifications, your
-> selected channels may receive dates, times and durations in schedule notices, the published homework
-> title and existing icon with the completed lesson date and signed-in portal link in homework notices,
-> and payment amounts, currencies and lesson balances. The balance reflects the time the notice was
-> prepared. Notices use the notification language and time zone saved to your account. If you have not
-> selected a time zone, notices label any dates and times in UTC. We do not include separately stored
-> names, homework text, private notes or transcripts.
->
-> If a lesson in Google Calendar has invited guests, we keep a hash of their email addresses so that we
-> do not repeat a message Google sends to the learner. Google Calendar invitations are sent by Google
-> and are not controlled by these settings.
-
-Under Retention and your choices, add:
-
-> Turning off Detailed notifications stops pending detailed deliveries. Messages already sent may still
-> be available through your provider.
+On 31 December 2026 the maintainer approved the exact revised Privacy Policy in the
+[deployment source](../../deploy/landing/privacy/index.html), to publish with the combined
+ESL-183/184 release. Detailed notices remain learner-opt-in; verify the served policy before
+activation and follow the learner pilot rollout gates. Approval is not deployment evidence.
 
 ## Public URLs and hosting
 

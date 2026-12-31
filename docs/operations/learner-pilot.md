@@ -212,7 +212,7 @@ Roll out in this order:
    a learner chose and could send twice.
 3. Before enabling reminders for a learner, turn off that learner's reminders in the external legacy
    bot. Otherwise the same lesson is announced twice.
-4. Publish the approved [privacy wording](google-oauth-legal-readiness.md#draft-learner-notices-0100)
+4. Publish the approved [privacy wording](google-oauth-legal-readiness.md#approved-learner-notices-0100-0102)
    before enabling payment notices, reminders or two places.
 5. Turn on one switch at a time after a test send.
 
