@@ -4,6 +4,7 @@ import { calendarTransaction } from '../domain/calendar-repository.js';
 import { homeworkNoticeLesson } from '../domain/homework-email.js';
 import {
   detailedNoticesAvailable,
+  type HomeworkNoticeDisplay,
   legacyLearnerNotice,
   type NoticeDetails,
   type NoticeEmail,
@@ -219,6 +220,7 @@ type Claim = {
   amount_minor: number | null;
   currency: string | null;
   email_content: NoticeEmail | null;
+  homework_display: HomeworkNoticeDisplay | null;
   first_attempt_at: Date | null;
 };
 
@@ -229,7 +231,7 @@ export async function dispatchLearnerNotice(key?: string): Promise<boolean> {
   const row = await calendarTransaction(async (db) => {
     // Until the first attempt due_at is when the notice was queued. Drop a backlog left by a pause.
     await db.query(
-      `UPDATE learner_notices SET status='suppressed',email_content=NULL
+      `UPDATE learner_notices SET status='suppressed',email_content=NULL,homework_display=NULL
        WHERE status='pending' AND coalesce(first_attempt_at,due_at)<=now()-interval '23 hours'`,
     );
     const n = (
@@ -241,7 +243,7 @@ export async function dispatchLearnerNotice(key?: string): Promise<boolean> {
              THEN (SELECT coalesce(sum(c.quantity_delta),0) FROM student_credit_events c
                WHERE c.student_id=e.student_id AND c.voided_at IS NULL
                  AND coalesce(c.workspace_id,'00000000-0000-4000-8000-000000000001'::uuid)=e.workspace_id)
-           END AS payment_balance,p.amount_minor,p.currency,n.email_content,n.first_attempt_at,
+           END AS payment_balance,p.amount_minor,p.currency,n.email_content,n.homework_display,n.first_attempt_at,
            (e.revoked_at IS NULL
              AND (n.detailed_notice_grant IS NULL OR
                ($3 AND e.detailed_notice_grant=n.detailed_notice_grant))
@@ -309,7 +311,7 @@ export async function dispatchLearnerNotice(key?: string): Promise<boolean> {
               balance: n.payment_balance,
             }
           : lesson
-            ? { kind: 'homework', ...lesson }
+            ? { kind: 'homework', ...lesson, display: n.homework_display }
             : undefined
       : undefined;
     const content = allowed
@@ -322,7 +324,7 @@ export async function dispatchLearnerNotice(key?: string): Promise<boolean> {
         : null;
     // Commit the email payload and Telegram uncertainty before provider I/O.
     await db.query(
-      `UPDATE learner_notices SET status=$2,first_attempt_at=coalesce(first_attempt_at,now()),
+      `UPDATE learner_notices SET status=$2,homework_display=NULL,first_attempt_at=coalesce(first_attempt_at,now()),
          due_at=now()+interval '2 minutes',email_content=$3 WHERE id=$1`,
       [n.id, !allowed ? 'suppressed' : n.channel === 'telegram' ? 'unknown' : 'pending', email],
     );

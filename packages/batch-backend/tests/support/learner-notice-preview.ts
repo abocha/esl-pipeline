@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
+  homeworkNoticeDisplay,
   type NoticeDetails,
   type NoticeKind,
   renderLearnerNotice,
@@ -38,7 +39,20 @@ export function renderNoticeExample(language: string, example: string) {
   if ((language !== 'en' && language !== 'ru') || !Object.hasOwn(examples, example)) return;
   const fixture = examples[example]!;
   const timeZone = fixture.utc ? null : language === 'ru' ? 'Europe/Moscow' : 'Europe/London';
-  return renderLearnerNotice(fixture.kind, language, timeZone, fixture.details);
+  const details = fixture.details;
+  const display =
+    example === 'homework' &&
+    homeworkNoticeDisplay(
+      language === 'ru'
+        ? { title: 'Что спросить на ресепшене?', icon: '🌦️' }
+        : { title: ' Is a Second Monitor Worth It?', icon: '🌦️' },
+    );
+  return renderLearnerNotice(
+    fixture.kind,
+    language,
+    timeZone,
+    display && details?.kind === 'homework' ? { ...details, display } : details,
+  );
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

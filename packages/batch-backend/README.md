@@ -346,8 +346,10 @@ ESL-184 stores notice language and time zone on the enrollment. The authenticate
 requires a separate learner grant that matches from enqueue through every attempt. Email on
 either queue retains its rendered content while retrying and clears it on a terminal outcome.
 The payment balance is the committed ledger balance at first delivery preparation. Detailed
-homework notices link to the protected lesson page and show its date when the lesson was
-completed. The assignment title stays inside the portal.
+homework notices use the confirmed publication's title and existing icon, link to the protected
+lesson page, and show its date when the lesson was completed.
+Apply migrations 0101 and 0102 before first enabling detailed notices, so learners see the
+disclosure that covers titles and icons when they opt in.
 
 To try locally, use the [validation prerequisites](#validation) and a fresh disposable
 `BATCH_BACKEND_TEST_PG` database ending in `_test`. The test supplies synthetic enrollments,

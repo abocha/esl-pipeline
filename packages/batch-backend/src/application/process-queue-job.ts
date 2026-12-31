@@ -431,6 +431,10 @@ export async function processQueueJob(payload: QueueJobPayload): Promise<void> {
       manifestPath: result.manifestPath ?? null,
       htmlUrl: result.htmlUrl ?? null,
       publishedContentHash: markdownInput.contentHash,
+      homeworkDisplay: {
+        title: markdownInput.assignment.metadata.title,
+        icon: markdownInput.assignment.metadata.icon,
+      },
       finishedAt: new Date(),
     });
 

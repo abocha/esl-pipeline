@@ -108,8 +108,8 @@ export function LearnerNoticeContentSettings({ en }: { en: boolean }) {
                 </label>
                 <small id="notice-content-disclosure">
                   {copy(
-                    'Разрешаю отправлять через выбранные каналы (Telegram или email через Resend) расписание с датами, временем и длительностью уроков, даты уроков и ссылки в уведомлениях о заданиях, суммы оплат с валютой и остаток занятий.',
-                    'Allow my selected channels (Telegram or email via Resend) to receive lesson dates, times and durations in schedule notices, lesson dates and portal links in homework notices, and payment amounts, currencies and lesson balances.',
+                    'Разрешаю отправлять через выбранные каналы (Telegram или email через Resend) даты, время и длительность уроков, названия и иконки заданий с датами уроков и ссылками на кабинет, суммы и валюты оплат и остаток занятий.',
+                    'Allow my selected channels (Telegram or email via Resend) to receive lesson dates, times and durations, homework titles and icons with lesson dates and portal links, and payment amounts, currencies and lesson balances.',
                   )}
                 </small>
               </>

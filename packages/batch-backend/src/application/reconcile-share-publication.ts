@@ -134,6 +134,7 @@ export type ShareEvidenceVerificationResult =
       manifestPath: string;
       htmlUrl: string;
       publishedContentHash: string;
+      homeworkDisplay: { title: string; icon?: string };
     }
   | { verdict: 'missing_manifest'; reason: string }
   | { verdict: 'untracked'; reason: string }
@@ -693,6 +694,7 @@ export async function verifySharePublicationEvidence(args: {
     manifestPath,
     htmlUrl: manifest.htmlUrl,
     publishedContentHash: artifact.contentHash,
+    homeworkDisplay: { title: manifest.publication.title, icon: assignment.metadata.icon },
   };
 }
 
@@ -802,6 +804,7 @@ async function reconcileCandidate(
       id: job.id,
       attempt: shareAttemptId,
       contentHash: verification.publishedContentHash,
+      homeworkDisplay: verification.homeworkDisplay,
       manifestPath: verification.manifestPath,
       htmlUrl: verification.htmlUrl,
       expectedUserId: job.userId ?? null,

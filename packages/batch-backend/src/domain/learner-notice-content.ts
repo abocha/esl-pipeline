@@ -1,10 +1,45 @@
 export type ScheduleKind = 'booked' | 'moved' | 'canceled' | 'schedule';
 export type NoticeKind = 'homework' | 'payment' | 'reminder' | 'reminder_soon' | ScheduleKind;
 type Language = 'ru' | 'en';
+export type HomeworkNoticeDisplay = { title?: string; icon?: string };
+
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
+function compactDisplay(value: string | undefined, max: number) {
+  if (!value) return;
+  const text = value
+    // Keep emoji joiners while removing control characters and bidi overrides.
+    .replace(/[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, ' ')
+    .replace(/\p{Cs}/gu, '\uFFFD')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (text.length <= max) return text || undefined;
+  let end = 0;
+  for (const { index, segment } of graphemes.segment(text)) {
+    if (index + segment.length >= max) break;
+    end = index + segment.length;
+  }
+  return end ? `${text.slice(0, end).trimEnd()}…` : undefined;
+}
+
+export function homeworkNoticeDisplay(
+  metadata: HomeworkNoticeDisplay,
+): HomeworkNoticeDisplay | null {
+  const title = compactDisplay(metadata.title, 160);
+  // AssignmentV1 admits up to 32 code points, which may use 64 UTF-16 units.
+  const icon = compactDisplay(metadata.icon, 64);
+  return title || icon ? { title, icon } : null;
+}
+
 export type NoticeDetails =
   | { kind: 'lesson'; start: Date; previous?: Date; duration?: number }
   | { kind: 'payment'; amountMinor: number; currency: string; balance: string }
-  | { kind: 'homework'; lessonId: string; lessonDate: Date | null };
+  | {
+      kind: 'homework';
+      lessonId: string;
+      lessonDate: Date | null;
+      display?: HomeworkNoticeDisplay | null;
+    };
 
 export type NoticeEmail = {
   subject: string;
@@ -146,13 +181,17 @@ export function renderLearnerNotice(
     lines.push(
       `${labels.balance}: ${new Intl.NumberFormat(locale).format(BigInt(details.balance))} (${labels.asOf})`,
     );
-  } else if (details?.kind === 'homework' && details.lessonDate) {
-    const date = new Intl.DateTimeFormat(locale, {
-      dateStyle: 'long',
-      timeZone: timeZone ?? 'UTC',
-    }).format(details.lessonDate);
-    lines.push(`${labels.lessonDate}: ${date}`);
-    if (!timeZone) lines.push(labels.dateFallback);
+  } else if (details?.kind === 'homework') {
+    const heading = [details.display?.icon, details.display?.title].filter(Boolean).join(' ');
+    if (heading) lines.push(heading);
+    if (details.lessonDate) {
+      const date = new Intl.DateTimeFormat(locale, {
+        dateStyle: 'long',
+        timeZone: timeZone ?? 'UTC',
+      }).format(details.lessonDate);
+      lines.push(`${labels.lessonDate}: ${date}`);
+      if (!timeZone) lines.push(labels.dateFallback);
+    }
   }
   const telegram = [subject, ...lines, '', action + ': ' + href].join('\n');
   const email: NoticeEmail = {

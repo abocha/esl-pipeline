@@ -55,12 +55,13 @@ async function fixture() {
     );
     return {
       id,
-      publish: () =>
+      publish: (homeworkDisplay?: { title: string; icon?: string }) =>
         updateJobStateAndResult({
           id,
           expectedState: 'running',
           nextState: 'succeeded',
           publishedContentHash: hash,
+          homeworkDisplay,
           htmlUrl: 'https://homework.eslpipeline.com/' + randomBytes(16).toString('base64url'),
         }),
     };
@@ -97,7 +98,9 @@ it('only queues new visible content for a verified opt-in and survives a lost re
   await portalStore.startSession(b.identity, randomUUID());
   const first = await draft('b');
   expect(await rows()).toEqual([]);
-  await Promise.all([first.publish(), first.publish()]);
+  vi.stubEnv('STUDENT_DETAILED_NOTICES_ENABLED', 'true');
+  const display = { title: 'Is a Second Monitor Worth It?', icon: '🌦️' };
+  await Promise.all([first.publish(display), first.publish(display)]);
   await (await draft('b', first.id)).publish();
   expect(await rows()).toEqual([{ job_id: first.id, status: 'pending' }]);
   const request = vi
@@ -124,6 +127,8 @@ it('only queues new visible content for a verified opt-in and survives a lost re
   for (const [url, init] of request.mock.calls) {
     expect(url).toBe('https://api.resend.com/emails');
     expect(init?.headers).toMatchObject({ 'Idempotency-Key': 'homework-published/' + first.id });
+    expect(String(init?.body)).not.toContain(display.title);
+    expect(String(init?.body)).not.toContain(display.icon);
     expect(JSON.parse(String(init?.body))).toMatchObject({
       from: 'notifications@eslpipeline.com',
       to: [a.identity.email],
@@ -419,29 +424,57 @@ it.each(['email', 'both'])(
         : Response.json({ ok: true }),
     );
     const work = await draft('b');
-    await work.publish();
+    await work.publish({ title: '  A <B> & C\r\n题  ', icon: '🧑‍💻' });
     await dispatchHomeworkEmail(resendHomeworkEmail('fake'));
     await deliver();
     const attempts = delivery === 'both' ? 2 : 1;
     expect(wire).toHaveBeenCalledTimes(attempts);
     for (const [, init] of wire.mock.calls) {
-      const { text, homeworkLessonDate } = JSON.parse(String(init?.body));
+      const { text, html, homeworkLessonDate } = JSON.parse(String(init?.body));
+      expect(text).toContain('🧑‍💻 A <B> & C 题');
+      if (html) {
+        expect(html).toContain('🧑‍💻 A &lt;B&gt; &amp; C 题');
+        expect(html).not.toContain('A <B>');
+      }
       expect(text).toContain('Lesson date: 9 January 2020');
       expect(text).toContain(`/portal/lessons/${a.lesson}?tab=homework`);
       expect(text).not.toContain('https://homework.eslpipeline.com');
       expect(homeworkLessonDate).toBeUndefined();
     }
-    await sql("UPDATE student_lessons SET status='no_show' WHERE id=$1", [a.lesson]);
-    await sql(
-      "UPDATE homework_email_outbox SET due_at=now() WHERE job_id=$1 AND status='pending'",
-      [work.id],
-    );
-    await sql("UPDATE learner_notices SET due_at=now() WHERE job_id=$1 AND status='pending'", [
-      work.id,
-    ]);
+    const expireLease = async () => {
+      await sql(
+        "UPDATE homework_email_outbox SET due_at=now() WHERE job_id=$1 AND status='pending'",
+        [work.id],
+      );
+      await sql("UPDATE learner_notices SET due_at=now() WHERE job_id=$1 AND status='pending'", [
+        work.id,
+      ]);
+    };
+    const initialEmail = wire.mock.calls.find(([url]) =>
+      String(url).includes('api.resend.com'),
+    )?.[1];
+    await set("notice_language='ru'");
+    await expireLease();
     await dispatchHomeworkEmail(resendHomeworkEmail('fake'));
     await deliver();
-    expect(wire).toHaveBeenCalledTimes(attempts);
+    expect(wire).toHaveBeenCalledTimes(attempts + 1);
+    const retriedEmail = wire.mock.calls.at(-1)?.[1];
+    expect(retriedEmail?.body).toBe(initialEmail?.body);
+    expect(retriedEmail?.headers).toEqual(initialEmail?.headers);
+
+    await sql("UPDATE student_lessons SET status='no_show' WHERE id=$1", [a.lesson]);
+    await expireLease();
+    await dispatchHomeworkEmail(resendHomeworkEmail('fake'));
+    await deliver();
+    expect(wire).toHaveBeenCalledTimes(attempts + 1);
+
+    const correction = await draft('c', work.id);
+    await correction.publish({ title: 'Another published title', icon: '🌦️' });
+    await set('detailed_notice_grant=NULL');
+    await set('detailed_notice_grant=gen_random_uuid()');
+    await dispatchHomeworkEmail(resendHomeworkEmail('fake'));
+    await deliver();
+    expect(wire).toHaveBeenCalledTimes(attempts + 1);
   },
 );
 

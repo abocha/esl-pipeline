@@ -1447,6 +1447,7 @@ CREATE TABLE public.homework_email_outbox (
     telegram_recipient_hash text,
     detailed_notice_grant uuid,
     email_content jsonb,
+    homework_display jsonb,
     CONSTRAINT homework_email_outbox_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'accepted'::text, 'suppressed'::text, 'expired'::text, 'failed'::text, 'unknown'::text])))
 );
 
@@ -1618,6 +1619,7 @@ CREATE TABLE public.learner_notices (
     previous_starts_at timestamp with time zone,
     duration_minutes integer,
     email_content jsonb,
+    homework_display jsonb,
     CONSTRAINT learner_notice_subject CHECK ((((kind = 'homework'::text) = (job_id IS NOT NULL)) AND ((kind = 'payment'::text) = (payment_id IS NOT NULL)) AND ((kind = ANY (ARRAY['homework'::text, 'payment'::text])) = (starts_at IS NULL)))),
     CONSTRAINT learner_notices_channel_check CHECK ((channel = ANY (ARRAY['email'::text, 'telegram'::text]))),
     CONSTRAINT learner_notices_kind_check CHECK ((kind = ANY (ARRAY['homework'::text, 'booked'::text, 'moved'::text, 'canceled'::text, 'schedule'::text, 'payment'::text, 'reminder'::text, 'reminder_soon'::text]))),
@@ -4228,5 +4230,6 @@ VALUES
   ('0098_student_material_create', '1b32dce7cce9cb515c6e6e9a7a308afed6e9cb373b15ea9ab61ca34b448b964f', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0099_student_credit_adjustment_requests', '98074b038686867cc67cf16f9b7960933f00681a59b5d126b7239fcb196a2319', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0100_learner_notices', '1b8edd1a4e1ee1d8b6fffa06355e2d603c3e1eb8f2d8757633290cf5dc4638ab', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
-  ('0101_detailed_learner_notices', '1d3d185a79a469629a846ce46fd84530fc33ab1d38d9bebc11579344ceaebba1', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
+  ('0101_detailed_learner_notices', '1d3d185a79a469629a846ce46fd84530fc33ab1d38d9bebc11579344ceaebba1', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
+  ('0102_homework_notice_display', 'b2567c15b60db57149c0c018357bd18171a17647808c0abe2cbd6da427e97c50', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
 ON CONFLICT (id) DO NOTHING;

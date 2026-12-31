@@ -5,6 +5,8 @@ import { botAvailable, sendStudentTelegram } from '../infrastructure/student-tel
 import { calendarTransaction } from './calendar-repository.js';
 import {
   detailedNoticesAvailable,
+  type HomeworkNoticeDisplay,
+  homeworkNoticeDisplay,
   type NoticeEmail,
   renderLearnerNotice,
 } from './learner-notice-content.js';
@@ -26,7 +28,13 @@ const eligible = `visible_lessons AS (
 
 // Called under the existing root lock, before the successful job transition commits.
 // Compare adjacent visible publications, including those made before opt-in.
-export async function enqueueHomeworkEmail(db: PoolClient, jobId: string, rootId: string) {
+export async function enqueueHomeworkEmail(
+  db: PoolClient,
+  jobId: string,
+  rootId: string,
+  metadata?: HomeworkNoticeDisplay,
+) {
+  const detailsEnabled = detailedNoticesAvailable();
   await db.query(
     `WITH RECURSIVE ${eligible}, versions AS (
       SELECT id, lesson_id, published_content_hash,
@@ -34,21 +42,30 @@ export async function enqueueHomeworkEmail(db: PoolClient, jobId: string, rootId
       FROM publications WHERE root=$3 AND publication_sequence>0 AND html_url ~ $2
     ), queued AS (
     INSERT INTO homework_email_outbox
-      (job_id,enrollment_id,mailbox_hash,telegram_recipient_hash,detailed_notice_grant)
+      (job_id,enrollment_id,mailbox_hash,telegram_recipient_hash,detailed_notice_grant,homework_display)
     SELECT v.id,l.enrollment_id,sha256(convert_to(l.email,'UTF8')),
       CASE WHEN $4 AND l.chat IS NOT NULL THEN encode(sha256(convert_to(l.chat,'UTF8')),'hex') END,
-      CASE WHEN $5 THEN l.detailed_notice_grant END
+      CASE WHEN $5 THEN l.detailed_notice_grant END,
+      CASE WHEN $5 AND l.detailed_notice_grant IS NOT NULL THEN $6::jsonb END
     FROM versions v JOIN visible_lessons l ON l.id=v.lesson_id
     WHERE v.id=$1 AND v.published_content_hash IS DISTINCT FROM v.previous
-    ON CONFLICT (job_id) DO NOTHING RETURNING job_id,enrollment_id,telegram_recipient_hash,detailed_notice_grant)
+    ON CONFLICT (job_id) DO NOTHING
+      RETURNING job_id,enrollment_id,telegram_recipient_hash,detailed_notice_grant,homework_display)
     -- A learner who chose both places gets an email of its own next to the bot message.
-    INSERT INTO learner_notices(enrollment_id,kind,job_id,channel,recipient_hash,detailed_notice_grant)
+    INSERT INTO learner_notices(enrollment_id,kind,job_id,channel,recipient_hash,detailed_notice_grant,homework_display)
     SELECT l.enrollment_id,'homework',q.job_id,'email',encode(sha256(convert_to(l.email,'UTF8')),'hex'),
-      q.detailed_notice_grant
+      q.detailed_notice_grant,q.homework_display
     FROM queued q JOIN visible_lessons l USING (enrollment_id)
     WHERE q.telegram_recipient_hash IS NOT NULL AND l.notice_delivery='both'
     ON CONFLICT DO NOTHING`,
-    [jobId, worksheetPattern, rootId, botAvailable(), detailedNoticesAvailable()],
+    [
+      jobId,
+      worksheetPattern,
+      rootId,
+      botAvailable(),
+      detailsEnabled,
+      detailsEnabled && metadata ? homeworkNoticeDisplay(metadata) : null,
+    ],
   );
 }
 
@@ -86,7 +103,7 @@ export async function dispatchHomeworkEmail(send: SendHomeworkEmail) {
     // Until the first attempt due_at is the time of publication. Delivery may have been paused
     // since then, so drop the whole old backlog instead of sending it on resume.
     await db.query(
-      `UPDATE homework_email_outbox SET status='expired',email_content=NULL
+      `UPDATE homework_email_outbox SET status='expired',email_content=NULL,homework_display=NULL
        WHERE status='pending' AND coalesce(first_attempt_at,due_at)<=now()-interval '23 hours'`,
     );
     const claim = (
@@ -112,11 +129,12 @@ export async function dispatchHomeworkEmail(send: SendHomeworkEmail) {
         notice_language: 'ru' | 'en';
         notice_time_zone: string | null;
         email_content: NoticeEmail | null;
+        homework_display: HomeworkNoticeDisplay | null;
         first_attempt_at: Date | null;
       }>(
         `WITH RECURSIVE ${eligible}
        SELECT e.id AS enrollment_id,e.student_id,e.email,e.notice_language,e.notice_time_zone,
-         o.email_content,o.detailed_notice_grant,o.first_attempt_at,
+         o.email_content,o.homework_display,o.detailed_notice_grant,o.first_attempt_at,
          (o.detailed_notice_grant IS NULL OR ($4 AND e.detailed_notice_grant=o.detailed_notice_grant))
            AS consent_current,
          o.telegram_recipient_hash IS NOT NULL AS telegram,t.recipient,
@@ -150,7 +168,7 @@ export async function dispatchHomeworkEmail(send: SendHomeworkEmail) {
           'homework',
           target.notice_language,
           target.notice_time_zone,
-          lesson ? { kind: 'homework', ...lesson } : undefined,
+          lesson ? { kind: 'homework', ...lesson, display: target.homework_display } : undefined,
         )
       : null;
     const email =
@@ -164,7 +182,7 @@ export async function dispatchHomeworkEmail(send: SendHomeworkEmail) {
             : content.email))
         : null;
     await db.query(
-      `UPDATE homework_email_outbox SET status=$2,email_content=$3,
+      `UPDATE homework_email_outbox SET status=$2,email_content=$3,homework_display=NULL,
          first_attempt_at=coalesce(first_attempt_at,now()) WHERE job_id=$1`,
       [job_id, !allowed ? 'suppressed' : target.telegram ? 'unknown' : 'pending', email],
     );
