@@ -1448,14 +1448,16 @@ export function AssignmentStageSection({
   const hasDraft = draftText.trim().length > 0;
   const studioV2 = useStudioV2();
   const checkOnly = generationError?.next === 'check';
+  // A check sends nothing to the AI, so it needs none of what a new generation needs.
   const canGenerateAssignment =
-    transcriptReady &&
-    promptOptionsReady &&
-    generationOptionsAvailable &&
     !assignmentBusy &&
     !savingDraft &&
     !draftConflict &&
-    !generationBlockedByQuota;
+    (checkOnly ||
+      (transcriptReady &&
+        promptOptionsReady &&
+        generationOptionsAvailable &&
+        !generationBlockedByQuota));
   const regenerateAction =
     !readOnly && allowGenerate && hasDraft ? (
       <button
@@ -1531,6 +1533,23 @@ export function AssignmentStageSection({
           ) : null}
           {generationSuccess && hasDraft ? (
             <p className="minimal-success">{generationSuccess}</p>
+          ) : null}
+          {!readOnly && allowGenerate && hasDraft && onRestoreDraft ? (
+            <div className="minimal-alert warning">
+              <strong>Two versions are saved.</strong>
+              <p>
+                The draft was edited while a new version was being generated, so both were kept. You
+                can switch between them until you continue to Review.
+              </p>
+              <button
+                type="button"
+                className="minimal-secondary"
+                onClick={onRestoreDraft}
+                disabled={assignmentBusy || draftDirty || savingDraft}
+              >
+                Open the other version
+              </button>
+            </div>
           ) : null}
           {!readOnly && allowGenerate && !hasDraft ? (
             <div className="minimal-empty-draft-action">

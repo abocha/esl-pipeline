@@ -5,15 +5,22 @@ import { Link } from 'react-router-dom';
 import type { StudentLessonDto } from '@esl-pipeline/contracts';
 
 import { useWorkspaceTimezone } from '../../context/WorkspaceTimezoneContext';
-import { fetchStudentOptions, getStudentLesson, listAssignmentSessions } from '../../utils/api';
+import {
+  type AssignmentSession,
+  fetchStudentOptions,
+  getStudentLesson,
+  listAssignmentSessions,
+} from '../../utils/api';
 import { LessonSummary } from '../lessons/LessonSummary';
 import type { RecentAssignmentItem } from '../minimal/MinimalAssignment.entry-state';
 import { buildRecentAssignmentItems } from '../minimal/MinimalAssignment.resume-presentation';
+import { useGenerationRefresh } from '../minimal/use-generation-refresh';
 import { LoadingPlaceholder } from '../system/LoadingPlaceholder';
 
 export function ContinueAssignments() {
   const timezone = useWorkspaceTimezone();
   const [items, setItems] = useState<RecentAssignmentItem[] | null>(null);
+  const [sessions, setSessions] = useState<AssignmentSession[]>([]);
   const [lessons, setLessons] = useState<ReadonlyMap<string, StudentLessonDto>>(new Map());
   const [error, setError] = useState(false);
   const requestId = useRef(0);
@@ -21,12 +28,13 @@ export function ContinueAssignments() {
     const request = ++requestId.current;
     setError(false);
     try {
-      const [sessions, students] = await Promise.all([
+      const [listed, students] = await Promise.all([
         listAssignmentSessions(4),
         fetchStudentOptions(),
       ]);
       if (request !== requestId.current) return;
-      const unfinished = sessions.sessions.filter((session) => session.confirmedStep !== 'share');
+      const unfinished = listed.sessions.filter((session) => session.confirmedStep !== 'share');
+      setSessions(unfinished);
       setItems(
         buildRecentAssignmentItems(
           unfinished,
@@ -63,6 +71,7 @@ export function ContinueAssignments() {
       window.removeEventListener('focus', refresh);
     };
   }, [load]);
+  useGenerationRefresh(sessions, load);
   const empty = !error && items?.length === 0;
   const renderItem = (item: RecentAssignmentItem) => {
     const lesson = lessons.get(item.id);

@@ -22,6 +22,7 @@ vi.mock('../../utils/api', async () => ({
   generateDraft: vi.fn(),
   fetchDraftGenerationStatus: vi.fn(),
   createDraft: vi.fn(),
+  createPromptPackage: vi.fn(),
 }));
 
 const assignment: AssignmentV1 = {
@@ -148,8 +149,12 @@ function hydration(
     ...overrides,
   } as unknown as AuthoringHydrationSnapshot;
 }
-function setup(saved = draft(), overrides: Partial<AuthoringHydrationSnapshot> = {}) {
-  const hook = renderHook(() => useMinimalAssignmentAuthoringController(params));
+function setup(
+  saved = draft(),
+  overrides: Partial<AuthoringHydrationSnapshot> = {},
+  extra: { openSavedGeneration?: () => Promise<boolean> } = {},
+) {
+  const hook = renderHook(() => useMinimalAssignmentAuthoringController({ ...params, ...extra }));
   act(() => hook.result.current.applyHydrationSnapshot(hydration(saved, overrides)));
   return hook;
 }
@@ -605,9 +610,6 @@ describe('AssignmentV1 authoring and historical access', () => {
       expect(result.current.draftValid).toBe(true);
       expect(result.current.draft?.assignment).toEqual(saveSucceeds ? assignment : undefined);
       expect(result.current.draftError).toBe(saveSucceeds ? null : 'Draft save failed');
-      const id = vi.mocked(api.generateDraft).mock.lastCall![0].runId;
-      expect(Object.values(sessionStorage).includes(id)).toBe(!saveSucceeds);
-      sessionStorage.clear();
       act(() => result.current.setDraftText(''));
       expect(result.current.assignmentValidationError).toContain('syntax error');
       expect(result.current.draftValid).toBe(false);
@@ -621,10 +623,13 @@ describe('AssignmentV1 authoring and historical access', () => {
     act(() => {
       void first.result.current.generateDraft();
     });
-    const runId = vi.mocked(api.generateDraft).mock.lastCall![0].runId;
+    const { runId, promptPackageId } = vi.mocked(api.generateDraft).mock.lastCall![0];
     first.unmount();
     vi.mocked(api.fetchDraftGenerationStatus).mockRejectedValue(new Error('offline'));
     const offline = setup();
+    act(() => {
+      void offline.result.current.resumeGeneration(runId!, promptPackageId);
+    });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(14000);
     });
@@ -636,6 +641,7 @@ describe('AssignmentV1 authoring and historical access', () => {
     });
     const resumed = setup();
     await act(async () => {
+      void resumed.result.current.resumeGeneration(runId!, promptPackageId);
       await vi.advanceTimersByTimeAsync(1);
     });
     expect(api.fetchDraftGenerationStatus).toHaveBeenLastCalledWith(runId, expect.any(String));
@@ -654,7 +660,6 @@ describe('AssignmentV1 authoring and historical access', () => {
       void result.current.generateDraft();
     });
     const { runId, promptPackageId } = vi.mocked(api.generateDraft).mock.lastCall![0];
-    expect(sessionStorage.getItem(`homework-run:${promptPackageId}::`)).toBe(runId);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(14000);
     });
@@ -684,6 +689,84 @@ describe('AssignmentV1 authoring and historical access', () => {
     expect(api.fetchDraftGenerationStatus).toHaveBeenLastCalledWith(runId, promptPackageId);
     expect(api.createDraft).toHaveBeenCalledWith(promptPackageId, replacement.text?.trim());
     expect(api.generateDraft).toHaveBeenCalledTimes(1);
+    unmount();
+  });
+
+  it('names the version it replaces and shows what the server saved instead of saving again', async () => {
+    const openSavedGeneration = vi.fn().mockResolvedValue(true);
+    const { result, unmount } = setup(undefined, undefined, { openSavedGeneration });
+    vi.mocked(api.createPromptPackage).mockResolvedValueOnce({ id: 'prompt-2' } as never);
+    vi.mocked(api.generateDraft).mockResolvedValueOnce({
+      text: draft().text,
+      format: 'assignment_v1',
+      validationContext: context,
+      provider: 'openai',
+      model: 'test-model',
+      quota: { source: 'configured', lastUpdatedAt: '2026-10-17T00:00:00Z' },
+      delivery: { state: 'attached', draftId: draft().id },
+    });
+    await act(async () => {
+      await result.current.generateAssignment({
+        replacesDraft: true,
+        prepareGeneration: async () => 'session-1',
+      });
+    });
+    expect(api.generateDraft).toHaveBeenCalledWith({
+      promptPackageId: 'prompt-2',
+      runId: expect.any(String),
+      assignment: {
+        sessionId: 'session-1',
+        replaces: { draftId: draft().id, workingVersion: draft().workingVersion },
+      },
+    });
+    expect(openSavedGeneration).toHaveBeenCalledTimes(1);
+    expect(api.createDraft).not.toHaveBeenCalled();
+    expect(api.updateDraft).not.toHaveBeenCalled();
+    // Until then the draft that was open keeps its own prompt.
+    expect(result.current.promptPackage?.id).not.toBe('prompt-2');
+    unmount();
+  });
+
+  it('saves edits made while the outcome is unknown before it opens the saved assignment', async () => {
+    const lost = new Error('offline');
+    lost.name = 'GenerationConnectionError';
+    const openSavedGeneration = vi.fn().mockResolvedValue(true);
+    const { result, unmount } = setup(undefined, undefined, { openSavedGeneration });
+    vi.mocked(api.createPromptPackage).mockResolvedValueOnce({ id: 'prompt-2' } as never);
+    vi.mocked(api.generateDraft).mockRejectedValueOnce(lost);
+    vi.mocked(api.fetchDraftGenerationStatus).mockRejectedValue(lost);
+    await act(async () => {
+      void result.current.generateAssignment({
+        replacesDraft: true,
+        prepareGeneration: async () => 'session-1',
+      });
+      await vi.advanceTimersByTimeAsync(14000);
+    });
+    expect(result.current.generationError?.next).toBe('check');
+    const edited = { ...assignment, mission: { ...assignment.mission, goal: 'My own goal' } };
+    act(() => result.current.setDraftText(JSON.stringify(edited, null, 2)));
+    vi.mocked(api.fetchDraftGenerationStatus).mockResolvedValue({
+      status: 'succeeded',
+      durationMs: 18000,
+      delivery: { state: 'set_aside', draftId: 'run-1' },
+    });
+    // An edit that could not be saved stays on the page.
+    vi.mocked(api.updateDraft).mockRejectedValueOnce(new Error('offline'));
+    await act(async () => {
+      await result.current.checkGeneration();
+    });
+    expect(openSavedGeneration).not.toHaveBeenCalled();
+    expect(result.current.draftText).toContain('My own goal');
+    vi.mocked(api.updateDraft).mockResolvedValueOnce(draft(edited, 2));
+    await act(async () => {
+      await result.current.checkGeneration();
+    });
+    expect(api.updateDraft).toHaveBeenLastCalledWith(
+      'draft-1',
+      expect.stringContaining('My own goal'),
+      1,
+    );
+    expect(openSavedGeneration).toHaveBeenCalledTimes(1);
     unmount();
   });
 

@@ -1185,6 +1185,10 @@ export function setupMinimalAssignmentTest() {
         ...base,
         revision: request.expectedRevision + 1,
         confirmedStep: 'context',
+        // Like the server, changed teaching context discards the prompt and the draft.
+        ...((base.confirmed.context?.teacherNotes ?? null) === (request.teacherNotes ?? null)
+          ? {}
+          : { promptPackageId: null, draftId: null }),
         teacherNotes: request.teacherNotes,
         material: request.material,
         selectedProfileId: base.studentId,

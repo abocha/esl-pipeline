@@ -33,13 +33,10 @@ export interface InsertDraftParams {
 }
 
 export async function insertDraft(params: InsertDraftParams): Promise<DraftRecord> {
-  const id = params.id ?? randomUUID();
-  const now = new Date();
-
-  const row = await withPgClient(async (client: PoolClient) => {
+  const draft = await withPgClient(async (client: PoolClient) => {
     await client.query('BEGIN');
     try {
-      const saved = await insertOrReuse(client);
+      const saved = await insertOrReuseDraft(client, params);
       await client.query('COMMIT');
       return saved;
     } catch (error) {
@@ -47,75 +44,79 @@ export async function insertDraft(params: InsertDraftParams): Promise<DraftRecor
       throw error;
     }
   });
+  logger.info('Draft inserted', { draftId: draft.id });
+  return draft;
+}
 
-  async function insertOrReuse(client: PoolClient): Promise<DraftRow> {
-    // Two tabs, or a tab and its reload, can save the same answer. They must share one draft, or
-    // edits in the tab that attached second would go to a draft nobody opens again.
-    await client.query('SELECT 1 FROM prompt_packages WHERE id = $1 FOR NO KEY UPDATE', [
+/** Runs inside the caller's transaction. */
+export async function insertOrReuseDraft(
+  client: PoolClient,
+  params: InsertDraftParams,
+): Promise<DraftRecord> {
+  const now = new Date();
+  // Two tabs, or a tab and its reload, can save the same answer. They must share one draft, or
+  // edits in the tab that attached second would go to a draft nobody opens again.
+  await client.query('SELECT 1 FROM prompt_packages WHERE id = $1 FOR NO KEY UPDATE', [
+    params.promptPackageId,
+  ]);
+  const existing = await client.query(
+    `SELECT id, prompt_package_id, student_id, lesson_id, format, storage_uri,
+            working_version, content_hash, created_by, created_at, updated_at
+     FROM drafts WHERE prompt_package_id = $1 AND content_hash = $2 AND working_version = 1
+       AND format = $3 AND created_by IS NOT DISTINCT FROM $4
+     ORDER BY created_at LIMIT 1`,
+    [
       params.promptPackageId,
-    ]);
-    const existing = await client.query(
-      `SELECT id, prompt_package_id, student_id, lesson_id, format, storage_uri,
-              working_version, content_hash, created_by, created_at, updated_at
-       FROM drafts WHERE prompt_package_id = $1 AND content_hash = $2 AND working_version = 1
-         AND format = $3 AND created_by IS NOT DISTINCT FROM $4
-       ORDER BY created_at LIMIT 1`,
-      [
-        params.promptPackageId,
-        params.contentHash,
-        params.format ?? 'markdown',
-        params.createdBy ?? null,
-      ],
-    );
-    if (existing.rows[0]) return existing.rows[0];
-    const result = await client.query(
-      `
-      INSERT INTO drafts (
-        id,
-        prompt_package_id,
-        student_id,
-        lesson_id,
-        format,
-        storage_uri,
-        working_version,
-        content_hash,
-        created_by,
-        created_at,
-        updated_at
-      )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-      RETURNING
-        id,
-        prompt_package_id,
-        student_id,
-        lesson_id,
-        format,
-        storage_uri,
-        working_version,
-        content_hash,
-        created_by,
-        created_at,
-        updated_at
-      `,
-      [
-        id,
-        params.promptPackageId,
-        params.studentId ?? null,
-        params.lessonId ?? null,
-        params.format ?? 'markdown',
-        params.storageUri,
-        params.workingVersion,
-        params.contentHash,
-        params.createdBy ?? null,
-        now,
-        now,
-      ],
-    );
-    return result.rows[0];
-  }
-
-  logger.info('Draft inserted', { draftId: row.id });
-  return mapRowToDraft(row);
+      params.contentHash,
+      params.format ?? 'markdown',
+      params.createdBy ?? null,
+    ],
+  );
+  if (existing.rows[0]) return mapRowToDraft(existing.rows[0]);
+  const result = await client.query(
+    `
+    INSERT INTO drafts (
+      id,
+      prompt_package_id,
+      student_id,
+      lesson_id,
+      format,
+      storage_uri,
+      working_version,
+      content_hash,
+      created_by,
+      created_at,
+      updated_at
+    )
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+    RETURNING
+      id,
+      prompt_package_id,
+      student_id,
+      lesson_id,
+      format,
+      storage_uri,
+      working_version,
+      content_hash,
+      created_by,
+      created_at,
+      updated_at
+    `,
+    [
+      params.id ?? randomUUID(),
+      params.promptPackageId,
+      params.studentId ?? null,
+      params.lessonId ?? null,
+      params.format ?? 'markdown',
+      params.storageUri,
+      params.workingVersion,
+      params.contentHash,
+      params.createdBy ?? null,
+      now,
+      now,
+    ],
+  );
+  return mapRowToDraft(result.rows[0]);
 }
 
 export async function getDraftById(id: string): Promise<DraftRecord | null> {
@@ -156,40 +157,54 @@ export interface UpdateDraftParams {
   expectedWorkingVersion: number;
   storageUri: string;
   contentHash: string;
+  /** The prompt that produced this version, when it is not the one of the previous version. */
+  promptPackageId?: string;
+}
+
+/** Writes the next version only over the expected one. Runs on the caller's client. */
+export async function advanceDraft(
+  client: PoolClient,
+  params: UpdateDraftParams,
+): Promise<DraftRecord | null> {
+  const result = await client.query(
+    `
+    UPDATE drafts
+    SET
+      storage_uri = $3,
+      content_hash = $4,
+      working_version = working_version + 1,
+      updated_at = $5,
+      prompt_package_id = COALESCE($6, prompt_package_id)
+    WHERE id = $1 AND working_version = $2
+    RETURNING
+      id,
+      prompt_package_id,
+      student_id,
+      lesson_id,
+      format,
+      storage_uri,
+      working_version,
+      content_hash,
+      created_by,
+      created_at,
+      updated_at
+    `,
+    [
+      params.id,
+      params.expectedWorkingVersion,
+      params.storageUri,
+      params.contentHash,
+      new Date(),
+      params.promptPackageId ?? null,
+    ],
+  );
+  return result.rows[0] ? mapRowToDraft(result.rows[0]) : null;
 }
 
 export async function updateDraftWorkingContent(params: UpdateDraftParams): Promise<DraftRecord> {
-  const now = new Date();
+  const updated = await withPgClient((client) => advanceDraft(client, params));
 
-  const row = await withPgClient(async (client: PoolClient) => {
-    const result = await client.query(
-      `
-      UPDATE drafts
-      SET
-        storage_uri = $3,
-        content_hash = $4,
-        working_version = working_version + 1,
-        updated_at = $5
-      WHERE id = $1 AND working_version = $2
-      RETURNING
-        id,
-        prompt_package_id,
-        student_id,
-        lesson_id,
-        format,
-        storage_uri,
-        working_version,
-        content_hash,
-        created_by,
-        created_at,
-        updated_at
-      `,
-      [params.id, params.expectedWorkingVersion, params.storageUri, params.contentHash, now],
-    );
-    return result.rows[0];
-  });
-
-  if (!row) {
+  if (!updated) {
     const latest = await getDraftById(params.id);
     if (!latest) throw new Error(`Draft not found: ${params.id}`);
     // A transient failure can lose the acknowledgement after the CAS commits.
@@ -205,7 +220,7 @@ export async function updateDraftWorkingContent(params: UpdateDraftParams): Prom
     throw new ArtifactWorkingConflictError(latest);
   }
   logger.info('Draft updated', { draftId: params.id });
-  return mapRowToDraft(row);
+  return updated;
 }
 
 export async function getDraftByIdForUpdate(

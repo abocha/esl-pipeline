@@ -214,6 +214,14 @@ export function registerConfigRoutes(app: FastifyInstance, context: ExtendedRout
         model: z.string().min(1).optional(),
         maxOutputTokens: z.number().int().positive().optional(),
         stream: z.boolean().optional(),
+        assignment: z
+          .object({
+            sessionId: z.string().uuid(),
+            replaces: z
+              .object({ draftId: z.string().uuid(), workingVersion: z.number().int().positive() })
+              .nullable(),
+          })
+          .optional(),
       });
 
       try {

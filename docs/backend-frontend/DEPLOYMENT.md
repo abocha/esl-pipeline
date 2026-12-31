@@ -737,6 +737,21 @@ UPDATE recording_upload_operations SET source_selection = 'superseded', updated_
 WHERE source_selection IN ('pending', 'withdrawn');
 ```
 
+#### 0104 Generated draft delivery
+
+`0104_generated_draft_delivery` adds nullable columns and an index. It is compatible: earlier code
+leaves the columns empty and keeps saving drafts from the page. Earlier code neither attaches nor
+protects an answer that still waits for its draft, and clears its content one hour after it finished.
+Before returning to an earlier image, this count should be zero. Opening the assignment retries the
+delivery:
+
+```sql
+SELECT count(*) FROM homework_generations WHERE status = 'succeeded' AND delivery = 'pending';
+```
+
+A cleared answer is reported as a failed generation after the next upgrade, so it cannot block a new
+one.
+
 #### Schema deployment plan and recovery
 
 The pre-mutation output lists pending migrations, incompatible/unclassified boundaries, required

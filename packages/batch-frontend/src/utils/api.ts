@@ -3599,7 +3599,7 @@ export async function fetchAssignmentSession(sessionId: string): Promise<Assignm
 }
 
 export type AssignmentLearnerContext = ContractAssignmentLearnerContextDto;
-export type { AssignmentGenerationRecovery };
+export type { AssignmentGenerationRecovery, DraftGenerationStatus };
 
 export async function fetchAssignmentLearnerContext(
   sessionId: string,

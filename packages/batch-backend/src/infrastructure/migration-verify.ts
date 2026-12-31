@@ -58,6 +58,8 @@ const REQUIRED_CONSTRAINTS = [
   'homework_generations_pkey',
   'homework_generations_user_id_fkey',
   'homework_generations_prompt_package_id_fkey',
+  'homework_generations_base_draft_id_fkey',
+  'homework_generations_draft_id_fkey',
   'homework_memory_handoffs_pkey',
   'homework_memory_handoffs_job_id_fkey',
   'homework_memory_handoffs_assignment_lineage_key_fkey',
@@ -133,6 +135,7 @@ const REQUIRED_CONSTRAINTS = [
 const REQUIRED_INDEXES = [
   'idx_homework_generation_running',
   'idx_homework_generation_recent',
+  'idx_homework_generations_prompt_package',
   'idx_homework_memory_handoffs_retry',
   'idx_jobs_state_created_at',
   'idx_jobs_source_job_id',

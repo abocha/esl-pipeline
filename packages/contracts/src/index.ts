@@ -206,13 +206,39 @@ export interface DraftGenerationStatus {
   durationMs: number;
   failureCode?: HomeworkGeneration['failureCode'];
   result?: GenerateDraftResponse;
+  delivery?: GeneratedDraftDelivery;
 }
 
-/** What a tab can safely do while an assignment has no draft attached. */
+/**
+ * What the server did with the draft of a generation started for an assignment.
+ * - `pending`: the answer is stored and still has to be attached. Never generate again for it.
+ * - `attached`: it is the assignment's current draft.
+ * - `set_aside`: the assignment or its draft changed meanwhile, so it was saved next to them.
+ */
+export interface GeneratedDraftDelivery {
+  state: 'pending' | 'attached' | 'set_aside';
+  draftId: string | null;
+}
+
+/** The newest generation of an assignment's current prompt while it still needs attention. */
+export interface AssignmentGenerationSummary {
+  runId: string;
+  /** The prompt of this run. It differs from the assignment's while a draft is being replaced. */
+  promptPackageId: string;
+  /** `answered` has a stored answer that is not attached yet; rejoin the run to attach it. */
+  status: 'running' | 'checking' | 'answered' | 'set_aside' | 'failed' | 'interrupted';
+}
+
+/** What a tab can safely do when it opens an assignment. */
 export interface AssignmentGenerationRecovery {
   /** Running, or answered but not attached. Rejoin it instead of paying for another. */
   runId: string | null;
-  /** A saved draft of the same lesson and context. Offer it; never attach it unasked. */
+  /** The prompt of that run. */
+  runPromptPackageId?: string;
+  /**
+   * A saved draft of the same lesson and context, or the version that a generation could not put in
+   * place of the attached draft. Offer it; never attach it unasked.
+   */
   draft: { id: string; promptPackageId: string } | null;
 }
 
@@ -223,6 +249,16 @@ export interface GenerateDraftRequest {
   model?: string;
   maxOutputTokens?: number;
   stream?: boolean;
+  /**
+   * Makes the server save the draft and attach it to this assignment. Without it the client saves
+   * the answer itself. Nothing is sent to the AI unless the assignment still matches. A draft that
+   * is being replaced stays attached, with its own prompt, until the new one is ready.
+   */
+  assignment?: {
+    sessionId: string;
+    /** The exact draft that the tutor agreed to replace, or null when the assignment has none. */
+    replaces: { draftId: string; workingVersion: number } | null;
+  };
 }
 
 export interface GenerateDraftUsage {
@@ -244,6 +280,8 @@ export interface GenerateDraftResponse {
   usage?: GenerateDraftUsage;
   providerRequestId?: string;
   errorCategory?: GenerationErrorCategory;
+  /** Present when the server saves the draft. The client must not save it again. */
+  delivery?: GeneratedDraftDelivery;
 }
 
 export interface JobOptionsPayload {
@@ -391,6 +429,7 @@ export interface AssignmentSessionDto {
    * GET /recording-upload-operations/:id.
    */
   pendingSourceUploadId?: string | null;
+  generation?: AssignmentGenerationSummary | null;
   createdAt: string;
   updatedAt: string;
 }

@@ -6,6 +6,7 @@ import type {
   AssignmentConfirmedSnapshot,
   AssignmentConfirmedStep,
   AssignmentGenerationRecovery,
+  AssignmentGenerationSummary,
   AssignmentInvalidatedArtifact,
   AssignmentMaterial,
   ConfirmAssignmentSessionStepRequest,
@@ -40,7 +41,7 @@ import {
 } from './assignment-session-model.js';
 import type { DraftRecord } from './draft-model.js';
 import { getDraftByIdForUpdate } from './draft-repository.js';
-import { findUnsettledHomeworkRun } from './homework-generations.js';
+import { assignmentGenerationSql, findUnsettledHomeworkRun } from './homework-generations.js';
 import { CORRECTION_RESERVATION_MESSAGE } from './job-action-history-model.js';
 import { insertJobActionHistory } from './job-action-history-repository.js';
 import { JobActionType } from './job-actions.js';
@@ -112,6 +113,7 @@ interface AssignmentSessionRow {
   selected_profile_revision_hash: string | null;
   share_job_id: string | null;
   pending_source_upload_id: string | null;
+  generation: AssignmentGenerationSummary | null;
   created_at: Date;
   updated_at: Date;
 }
@@ -235,6 +237,7 @@ const RETURNING_COLUMNS = `
    WHERE upload.assignment_session_id = assignment_sessions.id
      AND upload.source_selection = 'pending'
    ORDER BY upload.source_selection_order DESC LIMIT 1) AS pending_source_upload_id,
+  ${assignmentGenerationSql} AS generation,
   created_at, updated_at
 `;
 
@@ -2546,7 +2549,6 @@ export async function getAssignmentGenerationRecovery(
     if (
       !context ||
       !session.promptPackageId ||
-      session.draftId ||
       session.shareJobId ||
       session.confirmedStep === 'share' ||
       session.homeworkIntent === 'none'
@@ -2555,7 +2557,26 @@ export async function getAssignmentGenerationRecovery(
     const run = await findUnsettledHomeworkRun(client, id);
     // Only the person who started a run may read it.
     const runId = run?.userId === userId ? run.id : null;
-    if (run && !run.answered) return { runId, draft: null };
+    const runPromptPackageId = runId ? run?.promptPackageId : undefined;
+    if (run && !run.answered) return { runId, runPromptPackageId, draft: null };
+    if (session.draftId) {
+      // Either version can be opened again until one is confirmed.
+      const other =
+        session.generation?.status === 'set_aside'
+          ? await client.query<{ id: string; prompt_package_id: string }>(
+              `SELECT d.id, d.prompt_package_id FROM homework_generations g
+               JOIN drafts d ON d.id = CASE WHEN g.draft_id = $2 THEN g.base_draft_id ELSE g.draft_id END
+               WHERE g.id = $1`,
+              [session.generation.runId, session.draftId],
+            )
+          : null;
+      const version = other?.rows[0];
+      return {
+        runId,
+        runPromptPackageId,
+        draft: version ? { id: version.id, promptPackageId: version.prompt_package_id } : null,
+      };
+    }
     const drafts = await client.query<
       PackageContextRow & { draft_id: string; prompt_package_id: string; updated_at: Date }
     >(
@@ -2583,12 +2604,94 @@ export async function getAssignmentGenerationRecovery(
     );
     const draft = drafts.rows.find((candidate) => packageMatchesContext(candidate, context));
     // A stored answer comes first, unless it already became a draft that may hold later edits.
-    if (run && draft?.prompt_package_id !== session.promptPackageId) return { runId, draft: null };
+    if (run && draft?.prompt_package_id !== session.promptPackageId)
+      return { runId, runPromptPackageId, draft: null };
     return {
       runId: null,
       draft: draft ? { id: draft.draft_id, promptPackageId: draft.prompt_package_id } : null,
     };
   });
+}
+
+export interface GenerationTarget {
+  session: AssignmentSessionRecord;
+  draft: DraftRecord | null;
+  /** An answer to this package still fits the confirmed lesson, context and choice of homework. */
+  current: boolean;
+}
+
+/**
+ * Locks the assignment that a generation writes to, in the order that confirmation uses. The caller
+ * compares the draft with the one that the tutor agreed to replace.
+ */
+export async function lockGenerationTarget(
+  client: PoolClient,
+  params: { sessionId: string; userId: string; promptPackageId: string },
+): Promise<GenerationTarget | null> {
+  const locked = await client.query<AssignmentSessionRow>(
+    `SELECT ${RETURNING_COLUMNS} FROM assignment_sessions WHERE id = $1 AND user_id = $2 FOR UPDATE`,
+    [params.sessionId, params.userId],
+  );
+  if (!locked.rows[0]) return null;
+  const session = mapRow(locked.rows[0]);
+  const current = await packageIsCurrent(client, session, params);
+  const draft = session.draftId ? await getDraftByIdForUpdate(client, session.draftId) : null;
+  return { session, draft, current };
+}
+
+async function packageIsCurrent(
+  client: PoolClient,
+  session: AssignmentSessionRecord,
+  params: { userId: string; promptPackageId: string },
+): Promise<boolean> {
+  const context = session.confirmed.context;
+  if (
+    !context ||
+    session.homeworkIntent !== 'create' ||
+    session.confirmedStep === 'share' ||
+    session.shareJobId ||
+    (await isHistoricalAssignmentSession(session, client))
+  )
+    return false;
+  try {
+    await assertConfirmedSourceIsCurrent(client, session, params.userId);
+  } catch (error) {
+    if (
+      error instanceof AssignmentSessionConfirmationError ||
+      error instanceof ArtifactWorkingConflictError ||
+      error instanceof AssignmentSourceIdentityRequiredError
+    )
+      return false;
+    throw error;
+  }
+  const found = await client.query<PackageContextRow>(
+    `SELECT p.notes, p.resolved_profile_id, p.resolved_profile_revision_id, p.resolved_profile_hash,
+       pr.content_hash AS resolved_profile_revision_content_hash
+     FROM prompt_packages p
+     JOIN assignment_sessions a ON a.id = p.assignment_session_id
+     LEFT JOIN student_profile_revisions pr
+       ON pr.student_id = p.student_id AND (pr.id = p.resolved_profile_revision_id OR pr.legacy_revision_id = p.resolved_profile_revision_id)
+     WHERE p.id = $1 AND a.id = $2 AND p.student_id = a.student_id
+       AND p.recording_id = a.recording_id AND p.transcript_id = a.transcript_id
+       AND p.lesson_id IS NOT DISTINCT FROM a.lesson_id AND ${assignmentPackageSourceSql}`,
+    [params.promptPackageId, session.id],
+  );
+  return found.rows[0] !== undefined && packageMatchesContext(found.rows[0], context);
+}
+
+/** Makes a generated draft the working draft. The tutor has not confirmed it, so Review waits. */
+export async function attachGeneratedDraft(
+  client: PoolClient,
+  sessionId: string,
+  draft: DraftRecord,
+): Promise<void> {
+  await client.query(
+    `UPDATE assignment_sessions SET draft_id = $2, prompt_package_id = $3, revision = revision + 1, updated_at = NOW(),
+       confirmed_step = CASE confirmed_step WHEN 'create' THEN 'context' ELSE confirmed_step END,
+       confirmed_snapshot = jsonb_set(confirmed_snapshot, '{create}', 'null')
+     WHERE id = $1`,
+    [sessionId, draft.id, draft.promptPackageId],
+  );
 }
 
 /** Recover a Source confirmation that waited for an older provider submission to settle. */
@@ -2995,6 +3098,7 @@ function mapRow(row: AssignmentSessionRow): AssignmentSessionRecord {
     selectedProfileRevisionHash: row.selected_profile_revision_hash ?? null,
     shareJobId: row.share_job_id ?? null,
     pendingSourceUploadId: row.pending_source_upload_id ?? null,
+    generation: row.generation ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

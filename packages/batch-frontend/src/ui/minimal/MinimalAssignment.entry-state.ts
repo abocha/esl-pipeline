@@ -1,3 +1,5 @@
+import type { AssignmentGenerationSummary } from '@esl-pipeline/contracts';
+
 import type { AssignmentSession, JobState } from '../../utils/api';
 import type { AssignmentStepId } from '../assignments/assignment-workflow';
 import { deriveResumeDestination } from './MinimalAssignment.confirmation';
@@ -97,6 +99,47 @@ export function getJobRecentAssignmentPresentation(
   };
 }
 
+export function isRunningGeneration(
+  generation: AssignmentGenerationSummary | null | undefined,
+): boolean {
+  return isUnsettledGeneration(generation) && generation?.status !== 'set_aside';
+}
+
+/** The server is still working on this generation, or the tutor has to look at its outcome. */
+export function isUnsettledGeneration(
+  generation: AssignmentGenerationSummary | null | undefined,
+): boolean {
+  return Boolean(
+    generation && generation.status !== 'failed' && generation.status !== 'interrupted',
+  );
+}
+
+function describeGeneration(
+  { status }: AssignmentGenerationSummary,
+  hasDraft: boolean,
+): Pick<RecentAssignmentPresentation, 'activityLabel' | 'statusLabel' | 'statusTone'> {
+  const [activityLabel, statusLabel, statusTone] = (
+    {
+      running: ['Generating draft', 'Generating', 'progress'],
+      checking: ['Checking generation', 'Generating', 'progress'],
+      answered: ['Saving generated draft', 'Generating', 'progress'],
+      // Without a draft the lesson or context changed before the answer arrived.
+      set_aside: [
+        hasDraft ? 'Two draft versions saved' : 'Lesson changed during generation',
+        'Needs attention',
+        'warning',
+      ],
+      failed: [hasDraft ? 'New version failed' : 'Generation failed', 'Needs attention', 'warning'],
+      interrupted: [
+        hasDraft ? 'New version interrupted' : 'Generation interrupted',
+        'Needs attention',
+        'warning',
+      ],
+    } as const
+  )[status];
+  return { activityLabel, statusLabel, statusTone };
+}
+
 export function getSessionRecentAssignmentPresentation(
   session: AssignmentSession,
 ): RecentAssignmentPresentation {
@@ -120,7 +163,9 @@ export function getSessionRecentAssignmentPresentation(
       : destination === 'context'
         ? 'Teaching context in progress'
         : destination === 'assignment'
-          ? 'Draft in progress'
+          ? session.draftId
+            ? 'Draft ready'
+            : 'Ready to generate'
           : destination === 'review'
             ? 'Ready to preview or share'
             : 'Learner selection in progress';
@@ -131,6 +176,9 @@ export function getSessionRecentAssignmentPresentation(
     statusLabel: 'Unfinished',
     statusTone: 'progress',
     actionLabel: 'Continue assignment',
+    ...(session.generation && (destination === 'assignment' || destination === 'review')
+      ? describeGeneration(session.generation, Boolean(session.draftId))
+      : {}),
     destination,
   };
 }
