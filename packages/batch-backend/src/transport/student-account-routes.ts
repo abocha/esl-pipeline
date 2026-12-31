@@ -100,17 +100,18 @@ export function registerStudentAccount(
         .send();
     });
   }
-  // A tab opened before these choices existed sends only the first two. The rest stay as they are.
+  // Older clients send homework and schedule together. New clients send just the edited choice.
   const changes = z
     .object({
-      homework: z.boolean(),
-      schedule: z.boolean(),
+      homework: z.boolean().optional(),
+      schedule: z.boolean().optional(),
       payments: z.boolean().optional(),
       reminders: z.boolean().optional(),
       soonReminder: z.boolean().optional(),
       delivery: z.enum(['auto', 'email', 'both']).optional(),
     })
-    .strict();
+    .strict()
+    .refine((fields) => Object.keys(fields).length > 0);
   portal.route({
     method: ['GET', 'PUT'],
     url: '/account',
@@ -125,8 +126,9 @@ export function registerStudentAccount(
           if (!e.verified && !e.telegram_messages) return false;
           // There is a place to choose only while both are connected.
           if (delivery !== 'auto' && !(e.verified && e.telegram_messages)) return false;
-          e.homework_email_enabled = body.data.homework;
-          e.schedule_notifications = body.data.schedule;
+          // getEnrollment holds the row lock until commit, including across different sessions.
+          e.homework_email_enabled = body.data.homework ?? e.homework_email_enabled;
+          e.schedule_notifications = body.data.schedule ?? e.schedule_notifications;
           e.payment_notifications = body.data.payments ?? e.payment_notifications;
           e.lesson_reminders = body.data.reminders ?? e.lesson_reminders;
           e.soon_reminder = e.lesson_reminders && (body.data.soonReminder ?? e.soon_reminder);

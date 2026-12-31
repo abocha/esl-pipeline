@@ -320,6 +320,10 @@ retries with backoff (1–64 minutes). After 23 hours from first claim, unresolv
 expire to avoid replay outside [Resend's 24-hour window](https://resend.com/docs/dashboard/emails/idempotency-keys).
 A row that has waited 23 hours without a first attempt also expires, so a long pause does not
 release old notices. Until the first attempt, `due_at` holds the time the row was queued.
+`PUT /student/account` accepts a nonempty subset of the notification choices. It merges them under
+the enrollment row lock and returns the current account. Omitted choices survive edits on other
+devices. Turning off lesson reminders also clears the extra one-hour reminder.
+
 Schedule, payment and reminder notices live in `learner_notices` (0100), one row per event and place,
 with the same two limits. They are rechecked against the current schedule, payment and learner choices
 before sending; a stale one ends as `suppressed`. When a learner chose both places, the homework bot

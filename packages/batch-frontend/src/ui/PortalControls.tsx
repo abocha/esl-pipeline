@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import './PortalControls.css';
 
 import { portalRequest } from './portalRequest';
@@ -153,24 +153,53 @@ type Account = {
   remindersAvailable: boolean;
 };
 type Topic = 'homework' | 'schedule' | 'payments' | 'reminders' | 'soonReminder';
+type Choice = Partial<Pick<Account, Topic | 'delivery'>>;
 type Pairing =
   { state: 'idle' | 'pending' } | { state: 'confirm'; account: string; pairing: string };
 
-export function StudentAccount({ en }: { en: boolean }) {
+export function StudentAccount({
+  en,
+  leaving = false,
+  onSaveState,
+}: {
+  en: boolean;
+  leaving?: boolean;
+  onSaveState?: (state: 'saving' | 'failed' | 'saved') => void;
+}) {
   const t = (ru: string, eng: string) => (en ? eng : ru);
-  const [account, setAccount] = useState<Account>(),
-    [pending, setPending] = useState(false),
-    [error, fail] = useState(new URLSearchParams(location.search).has('error')),
+  const [saved, setAccount] = useState<Account>(),
+    [queue, setQueue] = useState<Choice[]>([]),
+    [saveError, setSaveError] = useState<'topics' | 'delivery'>(),
+    [telegramPending, setTelegramPending] = useState(false),
+    [error, fail] = useState<'load' | 'telegram' | 'action' | null>(() =>
+      new URLSearchParams(location.search).get('error') === 'telegram' ? 'telegram' : null,
+    ),
     [pairing, setPairing] = useState<Pairing>({ state: 'idle' }),
     [botUrl, setBotUrl] = useState('');
+  const nextChoice = queue[0];
+  const alertRef = useRef<HTMLParagraphElement>(null);
+  const pending = leaving || telegramPending || !!nextChoice;
+  // Keep later taps visible over each server response. Turning reminders off clears both.
+  const account = saved && { ...saved };
+  if (account) {
+    for (const change of queue) {
+      Object.assign(account, change);
+      if (!account.reminders) account.soonReminder = false;
+    }
+  }
   const canPair = !!(account?.linked && account.canMessage && !account.messages);
   const waitingForBot = pairing.state === 'pending';
   useEffect(() => {
+    const url = new URL(location.href);
+    if (url.searchParams.get('error') === 'telegram') {
+      url.searchParams.delete('error');
+      history.replaceState(history.state, '', url);
+    }
     const c = new AbortController();
     portalRequest<Account>('account', 'GET', undefined, c.signal)
       .then(setAccount)
       .catch(() => {
-        if (!c.signal.aborted) fail(true);
+        if (!c.signal.aborted) fail('load');
       });
     return () => c.abort();
   }, []);
@@ -193,12 +222,58 @@ export function StudentAccount({ en }: { en: boolean }) {
       if (interval !== undefined) window.clearInterval(interval);
     };
   }, [canPair, waitingForBot]);
-  async function update(
-    mode: 'link' | 'messages' | 'confirm' | 'unlink' | 'mute' | Partial<Account>,
-  ) {
+  function choose(change: Choice) {
+    if (!nextChoice) setSaveError(undefined);
+    setQueue((choices) => [...choices, change]);
+  }
+  useEffect(() => {
+    onSaveState?.(nextChoice ? 'saving' : saveError ? 'failed' : 'saved');
+  }, [nextChoice, saveError, onSaveState]);
+  useEffect(() => () => onSaveState?.('saved'), [onSaveState]);
+  useEffect(() => {
+    if (saveError) alertRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [saveError]);
+  // Appending a choice never restarts the PUT in flight.
+  useEffect(() => {
+    // A hidden portal rechecks the session and remounts Settings on return.
+    if (!nextChoice || document.hidden) return;
+    const c = new AbortController();
+    // AbortSignal.any/timeout are newer than the portal's supported browser targets.
+    let disposed = false;
+    const timeout = window.setTimeout(() => c.abort(), 15000);
+    void portalRequest<Account>('account', 'PUT', nextChoice, c.signal)
+      .then((account) => {
+        if (!disposed) setAccount(account);
+      })
+      .catch((err: unknown) => {
+        if (disposed) return;
+        if (err instanceof Error && err.message === '401') setQueue([]);
+        setSaveError(nextChoice.delivery ? 'delivery' : 'topics');
+      })
+      .finally(() => {
+        window.clearTimeout(timeout);
+        if (!disposed) setQueue((choices) => choices.slice(1));
+      });
+    return () => {
+      disposed = true;
+      window.clearTimeout(timeout);
+      c.abort();
+    };
+  }, [nextChoice]);
+  async function update(mode: 'link' | 'messages' | 'confirm' | 'unlink' | 'mute') {
     if (!account || pending) return;
-    setPending(true);
-    fail(false);
+    if (
+      mode === 'unlink' &&
+      !window.confirm(
+        t(
+          'Отвязать Telegram? Вход через Telegram и бот отключатся. Для уведомлений останется только почта. На других устройствах нужно будет войти снова.',
+          'Disconnect Telegram? This disables Telegram sign-in and the bot, leaving only email for notifications. You’ll need to sign in again on other devices.',
+        ),
+      )
+    )
+      return;
+    setTelegramPending(true);
+    fail(null);
     try {
       if (mode === 'messages') {
         const { url } = await portalRequest<{ url: string }>('auth/telegram/pairing', 'POST', {});
@@ -215,24 +290,16 @@ export function StudentAccount({ en }: { en: boolean }) {
           mode,
         });
         window.location.assign(url);
-      } else if (mode === 'unlink' || mode === 'mute') {
+      } else {
         await portalRequest('auth/telegram/remove', 'POST', { messagesOnly: mode === 'mute' });
         setPairing({ state: 'idle' });
         setBotUrl('');
         setAccount(await portalRequest<Account>('account'));
-      } else {
-        setAccount(
-          await portalRequest<Account>('account', 'PUT', {
-            homework: account.homework,
-            schedule: account.schedule,
-            ...mode,
-          }),
-        );
       }
     } catch {
-      fail(true);
+      fail('action');
     } finally {
-      setPending(false);
+      setTelegramPending(false);
     }
   }
   // Settings stay focusable while saving, so the keyboard does not lose its place.
@@ -241,21 +308,39 @@ export function StudentAccount({ en }: { en: boolean }) {
       <input
         type="checkbox"
         checked={account?.[name] ?? false}
-        disabled={!account?.verified}
-        onChange={(ev) => void update({ [name]: ev.target.checked })}
+        disabled={!account?.verified || telegramPending || leaving}
+        onChange={(ev) => choose({ [name]: ev.target.checked })}
       />
       <span>{label}</span>
     </label>
+  );
+  const saveAlert = (
+    <p role="alert" ref={alertRef}>
+      {t(
+        'Не все изменения удалось сохранить. Обновите страницу и проверьте настройки.',
+        'Some changes may not have been saved. Refresh the page and check your settings.',
+      )}
+    </p>
   );
   return (
     <section className="sp-controls" aria-busy={pending}>
       <h2>{t('Вход и уведомления', 'Sign-in and notifications')}</h2>
       {error && (
         <p role="alert">
-          {t(
-            'Не получилось сохранить изменения. Обновите страницу.',
-            'Could not update settings. Refresh this page.',
-          )}
+          {error === 'telegram'
+            ? t(
+                'Не удалось подключить вход через Telegram. Попробуйте ещё раз.',
+                'Could not connect Telegram sign-in. Try again.',
+              )
+            : error === 'load'
+              ? t(
+                  'Не удалось загрузить настройки. Обновите страницу.',
+                  'Could not load settings. Refresh this page.',
+                )
+              : t(
+                  'Не удалось обновить настройки Telegram. Обновите страницу.',
+                  'Could not update Telegram settings. Refresh this page.',
+                )}
         </p>
       )}
       {account && (
@@ -271,7 +356,7 @@ export function StudentAccount({ en }: { en: boolean }) {
           {account.telegram && (
             <div className="sp-choice">
               <button
-                className="sp-action"
+                className={account.linked ? 'sp-quiet' : 'sp-action'}
                 disabled={pending || (!account.verified && !account.linked)}
                 onClick={() => void update(account.linked ? 'unlink' : 'link')}
               >
@@ -279,9 +364,17 @@ export function StudentAccount({ en }: { en: boolean }) {
                   ? t('Отвязать Telegram', 'Disconnect Telegram')
                   : t('Подключить вход через Telegram', 'Connect Telegram sign-in')}
               </button>
+              {!account.linked && account.canMessage && (
+                <small>
+                  {t(
+                    'После этого можно будет подключить уведомления в Telegram.',
+                    'You can then connect the bot for Telegram notifications.',
+                  )}
+                </small>
+              )}
               {account.messages && (
                 <button disabled={pending} onClick={() => void update('mute')}>
-                  {t('Не писать в Telegram', 'Stop bot messages')}
+                  {t('Отключить бота', 'Disconnect bot')}
                 </button>
               )}
               {canPair && (
@@ -338,14 +431,14 @@ export function StudentAccount({ en }: { en: boolean }) {
                 {account.scheduleAvailable && (
                   <>
                     {topic('schedule', t('Изменения в расписании', 'Schedule changes'))}
-                    {account.schedule && account.delivery !== 'both' && (
-                      <small>
-                        {t(
-                          'Если вас пригласили на урок в Google Календаре, об изменениях обычно пишет Google. Мы это не дублируем.',
-                          'If you are invited to a lesson in Google Calendar, Google usually tells you about changes, so we do not repeat them.',
-                        )}
-                      </small>
-                    )}
+                    <small>
+                      {t(
+                        'Если вас пригласили на урок в Google Календаре, Google может сообщать об изменениях независимо от этих настроек.',
+                        'If you’re invited to a lesson in Google Calendar, Google may send updates regardless of these settings.',
+                      )}
+                      {account.delivery !== 'both' &&
+                        t(' Мы их не дублируем.', ' We don’t duplicate those updates.')}
+                    </small>
                   </>
                 )}
                 {account.paymentsAvailable &&
@@ -360,6 +453,9 @@ export function StudentAccount({ en }: { en: boolean }) {
                       topic('soonReminder', t('И ещё одно за час', 'And another an hour before'))}
                   </>
                 )}
+                {(saveError === 'topics' ||
+                  (saveError === 'delivery' && !(account.messages && account.verified))) &&
+                  saveAlert}
               </fieldset>
               {account.messages && account.verified ? (
                 <fieldset>
@@ -382,22 +478,23 @@ export function StudentAccount({ en }: { en: boolean }) {
                         type="radio"
                         name="delivery"
                         checked={account.delivery === delivery}
-                        onChange={() => void update({ delivery })}
+                        disabled={telegramPending || leaving}
+                        onChange={() => choose({ delivery })}
                       />
                       <span>{label}</span>
                     </label>
                   ))}
+                  {saveError === 'delivery' && saveAlert}
                 </fieldset>
-              ) : (
+              ) : account.verified ? (
                 <small>
-                  {account.messages
-                    ? t('Уведомления приходят в Telegram.', 'Notifications go to Telegram.')
-                    : t(
-                        'Уведомления приходят на подтверждённую почту.',
-                        'Notifications go to your verified email.',
-                      )}
+                  {t(
+                    'Выбранные уведомления будут приходить на подтверждённую почту.',
+                    'Selected notifications will go to your verified email.',
+                  )}
                 </small>
-              )}
+              ) : null}
+              {nextChoice && <small>{t('Сохраняем…', 'Saving…')}</small>}
             </>
           ) : (
             <small>{t('Уведомления отключены.', 'Notifications are turned off.')}</small>

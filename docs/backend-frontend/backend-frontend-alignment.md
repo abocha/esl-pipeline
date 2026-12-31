@@ -32,6 +32,9 @@ Resolve workspace-local days and exact occurrence IDs. Never infer a replacement
 
 Treat the learner origin as an independent client. Clear stale data on learner change. Verify grants again on private reads. A public homework link is independent of portal access. Preview rules never guarantee availability. Booking is separately enabled and changes no credits. Release replay-capable writers before clients depend on them.
 
+Learner Settings sends only the edited notification field. Deploy support for partial account
+updates before the client. Older clients can still send homework and schedule together.
+
 ## Evidence
 
 Rehearse lost responses, concurrent tabs and learner switching in the [sandbox](../../packages/batch-frontend/README.md#local-rehearsal). Use [backend projects](../../packages/batch-backend/README.md#validation) for actual authorization, persistence, contention and worker effects. Check [deployment compatibility](DEPLOYMENT.md) independently of local UI evidence.

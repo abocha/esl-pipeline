@@ -92,6 +92,10 @@ again to reuse its key. Reloading the document clears this state. Settings check
 pairing with the server on return. A replacement link invalidates the previous one and delivery
 still requires confirmation of the named account.
 
+Notification choices apply across devices. Settings shows each edit immediately and saves only that
+field, in order. Portal navigation waits for pending saves. After a session recheck, inspect the
+current account before trying an interrupted edit again.
+
 Attachments are visible immediately. On an uncertain add preserve draft, file and `Idempotency-Key` in page memory across dialog close. Reuse them only for an explicit retry. Warn before replacement or navigation. After leaving or signing out, check the list before adding again. Release the [compatible writer](../batch-backend/README.md#private-student-materials) first and keep it available.
 
 ## Local rehearsal
