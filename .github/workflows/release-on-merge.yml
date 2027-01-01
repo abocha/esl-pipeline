@@ -199,6 +199,8 @@ jobs:
       RELEASE_SHA: ${{ needs.release.outputs.release_sha }}
       RELEASE_TAG: ${{ needs.release.outputs.release_tag }}
       PREVIOUS_TAG: ${{ needs.release.outputs.previous_tag }}
+      REUSE_BATCH_FRONTEND: ${{ needs.release-decision.outputs.build_frontend == 'false' }}
+      REUSE_TELEGRAM_OPS_BOT: ${{ needs.release-decision.outputs.build_bot == 'false' }}
     steps:
       - name: Checkout release commit
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
@@ -268,25 +270,25 @@ jobs:
         shell: bash
         run: aws ecr get-login-password --region ap-southeast-1 | docker login --username AWS --password-stdin "$ECR_REGISTRY"
 
-      - name: Build and publish backend
-        id: backend
-        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a
+      # JavaScript actions receive the runner's GHA cache credentials. Plain run steps do not.
+      - name: Bake and publish selected release images
+        id: bake
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         with:
-          context: .
-          file: packages/batch-backend/Dockerfile
-          platforms: linux/amd64
-          pull: true
-          push: true
-          provenance: false
-          sbom: false
-          tags: |
-            ${{ env.ECR_REGISTRY }}/esl-pipeline/batch-backend:${{ env.RELEASE_SHA }}
-            ${{ env.ECR_REGISTRY }}/esl-pipeline/batch-backend:${{ env.RELEASE_TAG }}
-          labels: |
-            org.opencontainers.image.revision=${{ env.RELEASE_SHA }}
-            org.opencontainers.image.version=${{ env.RELEASE_TAG }}
-            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-          cache-from: type=gha,scope=batch-backend
+          script: |
+            const { ACTIONS_RUNTIME_TOKEN, ACTIONS_RESULTS_URL, RUNNER_TEMP } = process.env;
+            if (!ACTIONS_RUNTIME_TOKEN || !ACTIONS_RESULTS_URL) {
+              throw new Error('GitHub Actions cache credentials unavailable');
+            }
+            const file = RUNNER_TEMP + '/release-images.json';
+            await exec.exec('docker', [
+              'buildx', 'bake', '-f', 'docker-bake.release.hcl', '--push',
+              '--metadata-file', file, 'release',
+            ]);
+            const metadata = JSON.parse(require('node:fs').readFileSync(file, 'utf8'));
+            for (const [image, result] of Object.entries(metadata)) {
+              core.setOutput(image, result['containerimage.digest']);
+            }
 
       - name: Verify published backend reports the release version
         run: |
@@ -295,55 +297,11 @@ jobs:
           docker pull "$backend_image"
           node scripts/check/verify-backend-image-version.mjs "$backend_image" "${RELEASE_TAG#v}"
 
-      - name: Build and publish frontend
-        if: needs.release-decision.outputs.build_frontend == 'true'
-        id: frontend
-        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a
-        with:
-          context: .
-          file: packages/batch-frontend/Dockerfile
-          platforms: linux/amd64
-          pull: true
-          push: true
-          provenance: false
-          sbom: false
-          tags: |
-            ${{ env.ECR_REGISTRY }}/esl-pipeline/batch-frontend:${{ env.RELEASE_SHA }}
-            ${{ env.ECR_REGISTRY }}/esl-pipeline/batch-frontend:${{ env.RELEASE_TAG }}
-          labels: |
-            org.opencontainers.image.revision=${{ env.RELEASE_SHA }}
-            org.opencontainers.image.version=${{ env.RELEASE_TAG }}
-            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-          cache-from: type=gha,scope=batch-frontend
-
-      - name: Build and publish Telegram bot
-        if: needs.release-decision.outputs.build_bot == 'true'
-        id: bot
-        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a
-        with:
-          context: .
-          file: packages/telegram-ops-bot/Dockerfile
-          platforms: linux/amd64
-          pull: true
-          push: true
-          provenance: false
-          sbom: false
-          tags: |
-            ${{ env.ECR_REGISTRY }}/esl-pipeline/telegram-ops-bot:${{ env.RELEASE_SHA }}
-            ${{ env.ECR_REGISTRY }}/esl-pipeline/telegram-ops-bot:${{ env.RELEASE_TAG }}
-          labels: |
-            org.opencontainers.image.revision=${{ env.RELEASE_SHA }}
-            org.opencontainers.image.version=${{ env.RELEASE_TAG }}
-            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-          cache-from: type=gha,scope=telegram-ops-bot
-
       - name: Complete and verify ECR release bundle
         env:
-          BACKEND_DIGEST: ${{ steps.backend.outputs.digest }}
-          FRONTEND_DIGEST: ${{ steps.frontend.outputs.digest }}
-          BOT_DIGEST: ${{ steps.bot.outputs.digest }}
-          REUSE_BATCH_FRONTEND: ${{ needs.release-decision.outputs.build_frontend == 'false' }}
-          REUSE_TELEGRAM_OPS_BOT: ${{ needs.release-decision.outputs.build_bot == 'false' }}
+          BACKEND_DIGEST: ${{ steps.bake.outputs.batch-backend }}
+          FRONTEND_DIGEST: ${{ steps.bake.outputs.batch-frontend }}
+          BOT_DIGEST: ${{ steps.bake.outputs.telegram-ops-bot }}
         run: node scripts/release/complete-ecr-bundle.mjs publish
 
       - name: Record published release images

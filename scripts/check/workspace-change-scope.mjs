@@ -407,6 +407,7 @@ function isCiTelegramPath(file) {
 function isCiPackagingPath(file) {
   return (
     file === '.dockerignore' ||
+    file === 'docker-bake.release.hcl' ||
     /^(?:Dockerfile|docker-compose(?:\.[^/]+)?\.ya?ml)$/u.test(file) ||
     /^(?:docker|scripts\/deploy)\//u.test(file)
   );

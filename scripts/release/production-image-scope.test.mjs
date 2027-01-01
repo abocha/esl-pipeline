@@ -135,9 +135,10 @@ test('PR #274 workflow maintenance diff, including role renames, selects no prod
   assert.ok(result.changedFiles.includes('.codex/agents/explorer.toml'));
 });
 
-test('root dependency inputs rebuild every production image', () => {
+test('shared packaging inputs rebuild every production image', () => {
   for (const filename of [
     '.dockerignore',
+    'docker-bake.release.hcl',
     'package.json',
     'pnpm-lock.yaml',
     'pnpm-workspace.yaml',

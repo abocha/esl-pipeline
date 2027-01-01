@@ -377,18 +377,20 @@ lookup for the generated deployment lock. Frontend runtime copies the built `dis
 scope follows semantic workspace dependencies rather than every file in that build context.
 `scripts/release/production-image-scope.mjs` unions changed-package transitive dependents into the
 backend, frontend and Telegram targets. Each package's Dockerfile and runtime assets select its
-own image through that same ownership. `.dockerignore` and the four shared root inputs above select
-all three images. `.env.example`, `.nvmrc`, Compose, docs and known repository/release tooling select
-no images: deployment importance does not imply image build ownership. Named release/host utilities
+own image through that same ownership. `.dockerignore`, `docker-bake.release.hcl` and the four shared
+root inputs above select all three images. `.env.example`, `.nvmrc`, Compose, docs and known
+repository/release tooling select no images. Named release/host utilities
 are explicit non-image inputs; arbitrary new scripts are not exempt. Unknown paths or incomplete,
 malformed changed-file/workspace metadata fail closed to all images. The release summary retains
 every contributing reason, including mixed package/shared/unknown impacts. The backend is built
 for each release because `GET /meta/version` reads the version packaged in that image. Unaffected
 frontend and bot images reuse the previous manifests.
 
-Changed-image release builds use `pull: true`, commit-pinned Docker actions, persistent per-image GHA
-build caches, and digest-pinned Node and nginx bases. GHA cache export is best-effort
-because it is only a build acceleration; image pushes and unchanged-image reuse remain fatal.
+One Buildx Bake invocation builds the selected targets in
+[`docker-bake.release.hcl`](../../docker-bake.release.hcl) with `pull = true` and digest-pinned Node
+and nginx bases. The pinned JavaScript action gives Buildx access to the runner's GHA cache
+credentials for per-image imports. Release builds do not export caches. Publication verifies each
+built image's manifest digest from Bake metadata against both ECR tags.
 Reusing frontend and bot manifests does not download or upload their layers. Do not build production
 images on the Lightsail VPS, introduce a second worker image,
 or change the PostgreSQL base family without a separate data/collation migration design.
