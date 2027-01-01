@@ -38,6 +38,7 @@ import {
   confirmStudentAssignmentSession,
   fetchAssignmentLearnerContext,
   fetchAssignmentSession,
+  fetchDraftVersions,
   fetchGenerationRecovery,
   fetchJobOptions,
   fetchPromptOptions,
@@ -3430,6 +3431,36 @@ export const MinimalAssignment: React.FC = () => {
     !activeAssignmentSession?.shareJobId
       ? activeAssignmentSession
       : null;
+  // History appears once the assignment has a version. A version is never taken away, so the answer
+  // is remembered and the button stays while a changed context or a refresh empties Create.
+  const [versionedSessionId, setVersionedSessionId] = useState<string | null>(null);
+  const historyAvailable = Boolean(
+    historySession &&
+      (historySession.draftId || hasSavedAlternative || versionedSessionId === historySession.id),
+  );
+  const historyUnknownSessionId =
+    historySession && versionedSessionId !== historySession.id ? historySession.id : null;
+  const historyDraftId = historySession?.draftId;
+  const historyRevision = historySession?.revision;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a changed assignment asks again.
+  useEffect(() => {
+    if (!historyUnknownSessionId) return;
+    if (historyDraftId) {
+      setVersionedSessionId(historyUnknownSessionId);
+      return;
+    }
+    let current = true;
+    const remember = () => {
+      if (current) setVersionedSessionId(historyUnknownSessionId);
+    };
+    // After a failed check the button is offered, because the dialog can try again.
+    void fetchDraftVersions(historyUnknownSessionId).then(({ versions }) => {
+      if (versions.length) remember();
+    }, remember);
+    return () => {
+      current = false;
+    };
+  }, [historyUnknownSessionId, historyDraftId, historyRevision, generation?.status]);
   // A focus refresh or a finishing generation can replace the work behind the dialog.
   // Discard the preview and its consent whenever that happens.
   const historyKey =
@@ -4511,7 +4542,7 @@ export const MinimalAssignment: React.FC = () => {
               draftDirty={authoring.draftDirty}
               generationOptionsAvailable={Boolean(generationOptions)}
               onGenerateAssignment={() => void handleGenerateAssignment()}
-              onOpenHistory={historySession ? () => setHistoryOpen(true) : undefined}
+              onOpenHistory={historyAvailable ? () => setHistoryOpen(true) : undefined}
               hasSavedAlternative={hasSavedAlternative || generation?.status === 'set_aside'}
               restoringVersion={restoringVersion}
               generatingDraft={authoringOperationBusy}

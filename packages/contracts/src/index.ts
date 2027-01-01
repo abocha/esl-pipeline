@@ -252,6 +252,8 @@ export type AssignmentDraftVersionAction = 'restore' | 'use_as_basis';
 export interface AssignmentDraftVersion {
   /** Opaque and safe in a URL. */
   id: string;
+  /** Place in the whole history, counted from the oldest, so a newer version does not renumber it. */
+  number: number;
   /** `saved` is a working draft that was replaced or left behind. It can hold the tutor's edits. */
   origin: 'generated' | 'saved';
   /** When the answer finished, or when the draft was last saved. */

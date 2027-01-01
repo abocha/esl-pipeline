@@ -45,7 +45,9 @@ function VersionLabel({ version }: { version: AssignmentDraftVersion }) {
   ].filter(Boolean);
   return (
     <span>
-      <strong>{version.origin === 'generated' ? 'Generated' : 'Saved draft'}</strong>
+      <strong>Version {version.number}</strong>
+      {' · '}
+      {version.origin === 'generated' ? 'Generated' : 'Saved draft'}
       {' · '}
       {formatTutorTime(version.createdAt, timezone ?? 'UTC')}
       {!timezone && ' UTC'}

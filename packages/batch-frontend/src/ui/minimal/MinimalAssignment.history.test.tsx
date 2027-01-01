@@ -15,6 +15,7 @@ import { makeAssignmentText, typedDraftFields } from './MinimalAssignment.typed-
 
 const version: AssignmentDraftVersion = {
   id: 'saved-7',
+  number: 7,
   origin: 'saved',
   createdAt: now,
   model: null,
@@ -35,7 +36,9 @@ beforeEach(() => {
 
 async function openPreview() {
   fireEvent.click(await screen.findByRole('button', { name: 'History' }));
-  fireEvent.click(await screen.findByRole('button', { name: /^(Saved draft|Generated).*Preview/ }));
+  fireEvent.click(
+    await screen.findByRole('button', { name: /^Version 7.*(Saved draft|Generated).*Preview/ }),
+  );
   const dialog = within(screen.getByRole('dialog'));
   await dialog.findByText('Earlier draft');
   return dialog;
@@ -230,4 +233,25 @@ it('paginates past unavailable and redacted versions and only previews changed t
   await dialog.findByText('Earlier draft');
   expect(api.fetchDraftVersions).toHaveBeenLastCalledWith('session-resumed', 'older');
   expect(dialog.queryByRole('button', { name: /^Use/ })).toBeNull();
+});
+
+it('offers only Generate until the assignment has a version', async () => {
+  vi.mocked(api.fetchDraftVersions).mockResolvedValue({ versions: [], nextCursor: null });
+  await renderResumedAssignment();
+  await waitFor(() => expect(api.fetchDraftVersions).toHaveBeenCalled());
+  expect(screen.getByRole('button', { name: 'Generate' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'History' })).toBeNull();
+});
+
+it.each([
+  ['a version and no current draft', false],
+  ['a history that could not be checked', true],
+])('puts History above Generate for %s', async (_, fails) => {
+  if (fails) vi.mocked(api.fetchDraftVersions).mockRejectedValue(new Error('offline'));
+  await renderResumedAssignment();
+  const history = await screen.findByRole('button', { name: 'History' });
+  expect(history.closest('.minimal-stage-panel-header')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Generate' }).parentElement?.textContent).toBe(
+    'Generate',
+  );
 });
