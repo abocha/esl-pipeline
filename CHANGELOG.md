@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.26.5] - 2027-01-01
+
+### Changed
+
+- Automated release from PR #684: ESL-196: make learner selection direct and searchable (https://github.com/abocha/esl-pipeline/pull/684)
+
 ## [25.26.4] - 2027-01-01
 
 ### Changed
