@@ -75,23 +75,15 @@ test('production images use pinned Docker actions and preserve a complete releas
   assert.match(images, /environment: ecr-release/u);
   assert.match(images, /id-token: write/u);
   assert.doesNotMatch(release, /ghcr|packages: write/iu);
-  assert.match(images, /docker\/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a/u);
-  for (const target of ['batch-backend', 'batch-frontend', 'telegram-ops-bot']) {
-    assert.match(images, new RegExp(`scope=${target}`, 'u'));
-  }
+  assert.match(images, /actions\/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd/u);
   assert.match(images, /complete-ecr-bundle\.mjs publish/u);
-  for (const step of ['backend', 'frontend', 'bot']) {
-    assert.ok(images.includes(`steps.${step}.outputs.digest`));
+  for (const target of ['batch-backend', 'batch-frontend', 'telegram-ops-bot']) {
+    assert.ok(images.includes(`steps.bake.outputs.${target}`));
   }
-  assert.match(images, /PREVIOUS_TAG/u);
 });
 
 test('every release publishes a fresh backend and verifies its commit-addressed version', () => {
   const images = jobBlock(release, 'publish-images');
-  assert.match(
-    images,
-    /- name: Build and publish backend\n\s+id: backend\n\s+uses: docker\/build-push-action@/u,
-  );
   assert.doesNotMatch(images, /reuse_image batch-backend|BUILD_BACKEND/u);
   assert.match(
     images,

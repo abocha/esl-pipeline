@@ -122,9 +122,9 @@ image tags. ESL-44's v21.0.0 mismatch came from the later ABO-50 rewrite: public
 rewritten SHA a published image identity. Preserve original publication evidence; historical
 retagging, rebuilding, or Git-tag repair requires explicit approval.
 
-GHA build-cache export is best-effort because it is only a build acceleration. Image pushes and
-unchanged-image reuse remain fail-closed. If publication fails after the release commit and tag
-exist, do not deploy the incomplete bundle. Use the manual recovery workflow documented in
+Buildx Bake publishes the selected images in one invocation and only imports GHA caches.
+Image pushes and unchanged-image reuse remain fail-closed. If publication fails after the release
+commit and tag exist, do not deploy the incomplete bundle. Use the manual recovery workflow documented in
 [`DEPLOYMENT.md`](../backend-frontend/DEPLOYMENT.md) to restore only the missing unchanged manifests
 and verify the complete three-image bundle.
 

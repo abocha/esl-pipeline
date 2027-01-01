@@ -129,6 +129,7 @@ test('hosted scope classifies only explicit repository-maintenance paths', () =>
 test('packaging scope inputs do not select application lanes alone or widen a frontend change', () => {
   for (const file of [
     '.dockerignore',
+    'docker-bake.release.hcl',
     'scripts/release/production-image-scope.mjs',
     'scripts/release/production-image-scope.test.mjs',
   ]) {

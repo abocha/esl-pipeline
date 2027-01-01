@@ -7,9 +7,10 @@ const TARGETS = Object.freeze({
   '@esl-pipeline/telegram-ops-bot': 'bot',
 });
 
-// Repository inputs consumed by every production Dockerfile/root build context.
+// Shared packaging inputs for all production images.
 const SHARED_IMAGE_INPUTS = new Set([
   '.dockerignore',
+  'docker-bake.release.hcl',
   'package.json',
   'pnpm-lock.yaml',
   'pnpm-workspace.yaml',

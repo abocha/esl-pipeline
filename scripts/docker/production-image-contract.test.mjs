@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 
@@ -13,7 +14,6 @@ const dockerfiles = new Map([
 const workspace = read('pnpm-workspace.yaml');
 const backendPackage = JSON.parse(read('packages/batch-backend/package.json'));
 const compose = read('docker-compose.prod.yml').replaceAll('\r\n', '\n');
-const releaseWorkflow = read('.github/workflows/release-on-merge.yml');
 const orchestratorPackage = JSON.parse(read('packages/orchestrator/package.json'));
 const nodeVersion = read('.nvmrc').trim();
 
@@ -177,16 +177,64 @@ test('production infrastructure stays on controlled official image lines', () =>
   }
 });
 
-test('release publication pulls refreshed upstream bases', () => {
-  assert.match(
-    releaseWorkflow,
-    /docker\/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a/u,
-  );
-  assert.match(releaseWorkflow, /^\s+pull: true$/mu);
-  assert.match(releaseWorkflow, /cache-from: type=gha,scope=batch-backend/u);
-  assert.match(releaseWorkflow, /cache-from: type=gha,scope=batch-frontend/u);
-  assert.match(releaseWorkflow, /cache-from: type=gha,scope=telegram-ops-bot/u);
-  assert.doesNotMatch(releaseWorkflow, /^\s+cache-to:/mu);
+test('Bake resolves exactly the release images selected for publication', (t) => {
+  if (!process.env.CI && spawnSync('docker', ['buildx', 'version']).status !== 0) {
+    return t.skip('Docker Buildx unavailable');
+  }
+  const registry = '000000000000.dkr.ecr.ap-southeast-1.amazonaws.com';
+  const sha = 'a'.repeat(40);
+  const version = 'v1.2.3';
+  for (const [reuseFrontend, reuseBot, optional] of [
+    [true, true, []],
+    [false, true, ['batch-frontend']],
+    [true, false, ['telegram-ops-bot']],
+    [false, false, ['batch-frontend', 'telegram-ops-bot']],
+  ]) {
+    const { target } = JSON.parse(
+      execFileSync(
+        'docker',
+        ['buildx', 'bake', '-f', 'docker-bake.release.hcl', '--print', '--push', 'release'],
+        {
+          cwd: root,
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+          env: {
+            ...process.env,
+            ECR_REGISTRY: registry,
+            RELEASE_SHA: sha,
+            RELEASE_TAG: version,
+            GITHUB_SERVER_URL: 'https://github.com',
+            GITHUB_REPOSITORY: 'example/repo',
+            REUSE_BATCH_FRONTEND: String(reuseFrontend),
+            REUSE_TELEGRAM_OPS_BOT: String(reuseBot),
+          },
+        },
+      ),
+    );
+    assert.deepEqual(Object.keys(target).sort(), ['batch-backend', ...optional]);
+    for (const [name, image] of Object.entries(target)) {
+      assert.equal(image.context, '.');
+      assert.equal(image.dockerfile, `packages/${name}/Dockerfile`);
+      assert.deepEqual(image.platforms, ['linux/amd64']);
+      assert.equal(image.pull, true);
+      assert.deepEqual(image.output, [{ type: 'image', push: 'true' }]);
+      assert.deepEqual(image['cache-from'], [{ type: 'gha', scope: name }]);
+      assert.equal(image['cache-to'], undefined);
+      assert.deepEqual(image.attest, [
+        { type: 'provenance', disabled: true },
+        { type: 'sbom', disabled: true },
+      ]);
+      assert.deepEqual(
+        image.tags,
+        [sha, version].map((tag) => `${registry}/esl-pipeline/${name}:${tag}`),
+      );
+      assert.deepEqual(image.labels, {
+        'org.opencontainers.image.revision': sha,
+        'org.opencontainers.image.version': version,
+        'org.opencontainers.image.source': 'https://github.com/example/repo',
+      });
+    }
+  }
 });
 
 test('library-only orchestrator has no standalone image surface', () => {
