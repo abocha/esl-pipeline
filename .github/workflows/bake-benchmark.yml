@@ -38,7 +38,7 @@ jobs:
           t1=$(date +%s%3N)
           docker buildx build --builder sequential-bench "${common[@]}" --tag esl-bake-bench:frontend-seq --file packages/batch-frontend/Dockerfile --output "type=docker,dest=$OUT_DIR/seq-frontend.tar" --progress plain .
           t2=$(date +%s%3N)
-          docker buildx bake --builder parallel-bench -f docker-bake.bench.hcl --provenance=false --sbom=false --progress plain
+          docker buildx bake --allow="fs.write=$OUT_DIR" --builder parallel-bench -f docker-bake.bench.hcl --provenance=false --sbom=false --progress plain
           t3=$(date +%s%3N)
           printf 'BENCHMARK sequential_backend_ms=%s sequential_frontend_ms=%s sequential_total_ms=%s bake_total_ms=%s\n' "$((t1-t0))" "$((t2-t1))" "$((t2-t0))" "$((t3-t2))"
           du -m "$OUT_DIR"/*.tar
