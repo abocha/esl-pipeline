@@ -37,6 +37,8 @@ Only an explicit tutor action moves the visible step after hydration. Back and c
 
 Forward confirmation owns downstream invalidation and must succeed before progression. Lesson memory reads the confirmed immutable URI/hash, never a pending transcript save. Changing active lineage cannot revoke an existing shared URL. Homework completes through confirmed Share. Transcript-only finish is a distinct explicit outcome, with promotion on the same owner. See [session authority](../reference/agents-ssot.md#schema-and-persistence).
 
+The unfinished list and its total leave out a session in which only the learner and perhaps the lesson were chosen. The session stays stored: its link, its lesson and a retried start still reach it. Any source, upload, artifact, memory reference, tutor setting or note keeps it listed, as does a recording that may belong to it without a link. The [list predicate](../../packages/batch-backend/src/domain/assignment-session-repository.ts) owns the exact rule.
+
 ## One Canonical Owner Per Lesson Source
 
 For one tutor, one student, and one classified canonical lesson source, there is at most one current

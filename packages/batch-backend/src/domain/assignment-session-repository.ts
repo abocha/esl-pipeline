@@ -63,6 +63,55 @@ import { getTranscriptByIdForUpdateForUser } from './transcript-repository.js';
 
 export const ACTIVE_ASSIGNMENT_SESSION_SQL = `confirmed_step <> 'share' AND transcript_completed_at IS NULL`;
 
+// Uploads name their assignment since migration 0103 (ESL-188). Before this instant, which is
+// after that release, an uploaded recording may belong to a session that holds no link to it.
+const UNLINKED_UPLOAD_CUTOFF = '2027-01-01T00:00:00Z';
+
+// A session in which only the learner (and perhaps the lesson) was chosen. It stays stored and
+// opens by link or from its lesson; only the unfinished list and its total leave it out. Any
+// doubt keeps a session listed. The selected profile revision and the default material are
+// ignored because the editor saves them by itself. A pasted transcript has no upload record, so
+// an unlinked one close to the session keeps it listed regardless of the cutoff.
+const EMPTY_ASSIGNMENT_SESSION_SQL = `confirmed_step = 'student'
+  AND homework_intent = 'create'
+  AND homework_started_from_revision IS NULL
+  AND jsonb_array_length(transcript_completion_history) = 0
+  AND num_nonnulls(recording_id, transcript_id, prompt_package_id, draft_id, share_job_id,
+    publish_target, selected_profile_id, selected_preset, selected_tts_provider,
+    selected_tts_strategy, selected_tts_model, selected_generation_provider,
+    selected_generation_model) = 0
+  AND NULLIF(btrim(teacher_notes), '') IS NULL
+  AND (material IS NULL
+    OR material = '{"mode":"generated","sourceUrl":"","sourceText":"","sourceTextUrl":""}'::jsonb)
+  AND NOT EXISTS (SELECT 1 FROM recording_upload_operations u
+    WHERE u.assignment_session_id = assignment_sessions.id)
+  AND NOT EXISTS (SELECT 1 FROM recording_upload_operations u
+    WHERE u.canonical_assignment_session_id = assignment_sessions.id)
+  AND NOT EXISTS (SELECT 1 FROM prompt_packages p
+    WHERE p.assignment_session_id = assignment_sessions.id)
+  AND NOT EXISTS (SELECT 1 FROM assignment_draft_versions v
+    WHERE v.assignment_session_id = assignment_sessions.id)
+  AND NOT EXISTS (SELECT 1 FROM assignment_source_bindings b
+    WHERE b.assignment_session_id = assignment_sessions.id)
+  AND NOT EXISTS (SELECT 1 FROM lesson_memory_entries m
+    WHERE m.assignment_session_id = assignment_sessions.id)
+  AND NOT EXISTS (SELECT 1 FROM profile_initial_enrichment_operations e
+    WHERE e.student_id = assignment_sessions.student_id
+      AND e.assignment_session_id = assignment_sessions.id)
+  AND NOT EXISTS (SELECT 1 FROM recordings r
+    WHERE r.student_id = assignment_sessions.student_id
+      AND r.created_at >= assignment_sessions.created_at
+      AND r.created_at < assignment_sessions.created_at + INTERVAL '24 hours'
+      AND (r.source = 'manual_transcript' OR r.created_at < '${UNLINKED_UPLOAD_CUTOFF}')
+      AND NOT EXISTS (SELECT 1 FROM assignment_source_bindings b WHERE b.recording_id = r.id)
+      AND NOT EXISTS (SELECT 1 FROM recording_upload_operations u
+        WHERE u.final_recording_id = r.id AND u.assignment_session_id IS NOT NULL))`;
+
+const ASSIGNMENT_SESSION_LIST_SQL = {
+  active: `${ACTIVE_ASSIGNMENT_SESSION_SQL} AND NOT (${EMPTY_ASSIGNMENT_SESSION_SQL})`,
+  history: `(confirmed_step = 'share' OR jsonb_array_length(transcript_completion_history) > 0)`,
+};
+
 // Once publication is authorized, a Share keeps that phase or its URL token through failure,
 // cancellation and retry, so a page may exist. Jobs without a typed artifact predate these
 // checkpoints and prove nothing.
@@ -2986,7 +3035,7 @@ export async function listAssignmentSessionsForUser(
       `
       SELECT ${RETURNING_COLUMNS}
       FROM assignment_sessions
-      WHERE user_id = $1 AND ${scope === 'history' ? "(confirmed_step = 'share' OR jsonb_array_length(transcript_completion_history) > 0)" : ACTIVE_ASSIGNMENT_SESSION_SQL}
+      WHERE user_id = $1 AND ${ASSIGNMENT_SESSION_LIST_SQL[scope]}
       ORDER BY updated_at DESC, id DESC
       LIMIT $2
       OFFSET $3
@@ -3005,7 +3054,7 @@ export async function countAssignmentSessionsForUser(
   const count = await withPgClient(async (client) => {
     const result = await client.query(
       `SELECT COUNT(*) AS count FROM assignment_sessions
-       WHERE user_id = $1 AND ${scope === 'history' ? "(confirmed_step = 'share' OR jsonb_array_length(transcript_completion_history) > 0)" : ACTIVE_ASSIGNMENT_SESSION_SQL}`,
+       WHERE user_id = $1 AND ${ASSIGNMENT_SESSION_LIST_SQL[scope]}`,
       [userId],
     );
     return result.rows[0]?.count ?? '0';

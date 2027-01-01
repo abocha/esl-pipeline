@@ -1707,9 +1707,7 @@ export const MinimalAssignment: React.FC = () => {
         console.warn('Unable to start assignment', error);
         setAssignmentSaveState('error');
         if (studioV2)
-          setAssignmentRecoveryError(
-            'Could not confirm that the assignment was saved. Try again, or check recent work before starting another.',
-          );
+          setAssignmentRecoveryError('Could not confirm that the assignment was saved. Try again.');
       } finally {
         startingAssignmentRef.current = false;
         setStartingAssignment(false);
