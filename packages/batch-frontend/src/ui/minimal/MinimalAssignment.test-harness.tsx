@@ -496,10 +496,7 @@ export async function previewCurrentDraft(user: ReturnType<typeof userEvent.setu
   await screen.findByTitle('Draft preview', {}, { timeout: UI_WAIT_TIMEOUT_MS });
 }
 
-export async function startNewAssignmentForLearner(
-  user: ReturnType<typeof userEvent.setup>,
-  learnerId = 'student-alex',
-) {
+export async function startNewAssignmentForLearner(user: ReturnType<typeof userEvent.setup>) {
   const startButton = await screen.findByRole(
     'button',
     { name: /Start new assignment/i },
@@ -509,12 +506,9 @@ export async function startNewAssignmentForLearner(
     timeout: UI_WAIT_TIMEOUT_MS,
   });
   await user.click(startButton);
-  const learnerSelect = await screen.findByRole(
-    'combobox',
-    { name: /Choose learner/i },
-    { timeout: UI_WAIT_TIMEOUT_MS },
+  await user.click(
+    await screen.findByRole('button', { name: 'Alex' }, { timeout: UI_WAIT_TIMEOUT_MS }),
   );
-  await user.selectOptions(learnerSelect, learnerId);
   await waitFor(
     () =>
       expect(

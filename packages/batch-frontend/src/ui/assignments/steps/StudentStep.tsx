@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { LoadingPlaceholder } from '../../system/LoadingPlaceholder';
+import { ProductButton } from '../../system/ProductButton';
 import type { StudentStepProps } from '../assignment-step-props';
 
 export function StudentStep({
@@ -11,28 +12,37 @@ export function StudentStep({
   loading = false,
   error,
   onSelect,
+  onContinue,
 }: StudentStepProps) {
   const [isChangingStudent, setIsChangingStudent] = useState(false);
-  const studentSelectRef = useRef<HTMLSelectElement>(null);
+  const [query, setQuery] = useState('');
+  const searchRef = useRef<HTMLInputElement>(null);
+  const optionRef = useRef<HTMLButtonElement>(null);
   const changeStudentRef = useRef<HTMLButtonElement>(null);
-  const returnFocusToSummary = useRef(false);
+  const restoreFocus = useRef(false);
   const selectedStudent = students.find((student) => student.id === selectedStudentId) ?? null;
   const showSelector = !selectedStudent || isChangingStudent;
 
+  const focusOption = selectedStudent ?? students[0];
+  const searchable = students.length > 6;
+  const filter = searchable ? query.trim().toLowerCase() : '';
+  const matches = filter
+    ? students.filter((student) => student.name.toLowerCase().includes(filter))
+    : students;
+
   useEffect(() => {
-    if (isChangingStudent) {
-      studentSelectRef.current?.focus();
-    } else if (!showSelector && returnFocusToSummary.current) {
-      returnFocusToSummary.current = false;
-      changeStudentRef.current?.focus();
-    }
+    if (!isChangingStudent && !restoreFocus.current) return;
+    restoreFocus.current = false;
+    const target = showSelector
+      ? (searchRef.current ?? optionRef.current)
+      : changeStudentRef.current;
+    target?.focus();
   }, [isChangingStudent, showSelector]);
 
   const handleStudentChange = (studentId: string) => {
-    if (students.some((student) => student.id === studentId)) {
-      returnFocusToSummary.current = document.activeElement === studentSelectRef.current;
-      setIsChangingStudent(false);
-    }
+    setQuery('');
+    restoreFocus.current = true;
+    setIsChangingStudent(false);
     onSelect(studentId);
   };
 
@@ -54,23 +64,60 @@ export function StudentStep({
           className="assignment-student-choice assignment-student-choice--open"
           aria-labelledby="assignment-student-heading"
         >
-          <div className="assignment-student-choice__copy">
+          <div className="assignment-student-choice__header">
             <h3 id="assignment-student-heading">Choose learner</h3>
+            {selectedStudent && (
+              <button
+                type="button"
+                className="product-button product-button--quiet assignment-student-choice__clear"
+                disabled={selectionLocked}
+                onClick={() => handleStudentChange('')}
+              >
+                Clear {selectedStudent.name}
+              </button>
+            )}
           </div>
-          <select
-            ref={studentSelectRef}
-            aria-label="Choose learner"
-            value={selectedStudentId}
-            disabled={selectionLocked}
-            onChange={(event) => handleStudentChange(event.target.value)}
-          >
-            <option value="">Select…</option>
-            {students.map((student) => (
-              <option key={student.id} value={student.id}>
-                {student.name}
-              </option>
-            ))}
-          </select>
+          {searchable && (
+            <input
+              type="search"
+              id="assignment-learner-search"
+              ref={searchRef}
+              aria-label="Search learners"
+              placeholder="Search by name"
+              disabled={selectionLocked}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+                event.preventDefault();
+                const onlyMatch = matches.length === 1 ? matches[0] : null;
+                if (onlyMatch) handleStudentChange(onlyMatch.id);
+              }}
+            />
+          )}
+          {matches.length ? (
+            <div className="assignment-student-choice__list">
+              {matches.map((student) => (
+                <button
+                  key={student.id}
+                  className="assignment-student-choice__option"
+                  type="button"
+                  ref={student === focusOption ? optionRef : null}
+                  aria-pressed={student === selectedStudent}
+                  disabled={selectionLocked}
+                  onClick={() => handleStudentChange(student.id)}
+                >
+                  <span className="assignment-choice-summary__avatar" aria-hidden="true">
+                    {student.name.trim().charAt(0).toUpperCase()}
+                  </span>
+                  {student.name}
+                  {student === selectedStudent && <span aria-hidden="true">✓</span>}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <p role="status">{filter ? 'No matching learners' : 'No learners available'}</p>
+          )}
           {error ? <p className="assignment-source-pane__error">{error}</p> : null}
         </section>
       ) : (
@@ -100,6 +147,14 @@ export function StudentStep({
           {error ? <p className="assignment-source-pane__error">{error}</p> : null}
         </section>
       )}
+      <ProductButton
+        type="button"
+        busy={selectionLocked}
+        disabled={showSelector}
+        onClick={onContinue}
+      >
+        {selectionLocked ? 'Starting…' : 'Continue'}
+      </ProductButton>
     </div>
   );
 }

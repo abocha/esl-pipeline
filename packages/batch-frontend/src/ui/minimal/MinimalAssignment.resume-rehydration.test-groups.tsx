@@ -41,13 +41,13 @@ async function openNewRoute(user: ReturnType<typeof createMinimalUser>) {
   await user.click(newButton);
   await waitFor(() =>
     expect(
-      screen.queryByRole('combobox', { name: /Choose learner/i }) ??
+      screen.queryByRole('region', { name: /Choose learner/i }) ??
         screen.queryByRole('button', { name: /Change student/i }),
     ).toBeTruthy(),
   );
   const changeStudentButton = screen.queryByRole('button', { name: /Change student/i });
   if (changeStudentButton) await user.click(changeStudentButton);
-  return screen.findByRole('combobox', { name: /Choose learner/i });
+  return screen.findByRole('button', { name: 'Alex' });
 }
 
 export function registerResumeBasicTests() {
@@ -1409,9 +1409,9 @@ export function registerResumeBasicTests() {
     it('clears stale session query params when starting a fresh assignment', async () => {
       const user = createMinimalUser();
       renderMinimalAssignment();
-      const studentSelect = await openNewRoute(user);
+      const alex = await openNewRoute(user);
       globalThis.history.replaceState(null, '', '/?sessionId=session-stale');
-      await user.selectOptions(studentSelect, 'student-alex');
+      await user.click(alex);
       await user.click(screen.getByRole('button', { name: /^Continue$/i }));
 
       expect(new URL(globalThis.location.href).searchParams.get('sessionId')).toBeNull();
@@ -1422,10 +1422,8 @@ export function registerResumeBasicTests() {
       const user = createMinimalUser();
       renderMinimalAssignment();
 
-      const studentSelect = (await openNewRoute(user)) as HTMLSelectElement;
-
-      fireEvent.change(studentSelect, { target: { value: 'student-alex' } });
-      expect(studentSelect.value).toBe('student-alex');
+      await user.click(await openNewRoute(user));
+      expect(screen.getByRole('heading', { name: 'Alex' })).toBeTruthy();
       await waitFor(() => {
         expect(api.confirmStudentAssignmentSession).not.toHaveBeenCalled();
       });

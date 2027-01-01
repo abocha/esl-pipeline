@@ -14,6 +14,7 @@ export interface StudentStepProps extends FocusedStepProps {
   loading?: boolean;
   error: string | null;
   onSelect: (studentId: string) => void;
+  onContinue: () => void;
 }
 
 export interface LessonSourceStepProps extends FocusedStepProps {

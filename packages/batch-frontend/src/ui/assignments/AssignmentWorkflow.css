@@ -259,6 +259,7 @@
   gap: 1rem;
 }
 .assignment-entry-step > .product-button--quiet:first-child,
+.assignment-step--student > .product-button,
 .assignment-entry-step > .product-button:last-child {
   justify-self: end;
 }
@@ -483,10 +484,64 @@
   background: var(--cs-surface-muted);
 }
 .assignment-student-choice--open {
-  grid-template-columns: minmax(0, 1fr) minmax(240px, 0.8fr);
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.65rem;
+}
+.assignment-student-choice__header {
+  display: flex;
   align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.assignment-student-choice__clear {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.assignment-student-choice__list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(13rem, 100%), 1fr));
+  grid-auto-rows: max-content;
+  gap: 0.5rem;
+  max-height: 19rem;
+  overflow-y: auto;
+  padding: 4px;
+  margin: -4px;
+}
+.assignment-student-choice input {
+  min-width: 0;
+  padding: 0 0.75rem;
+}
+.assignment-student-choice input,
+.assignment-student-choice__option {
+  min-height: var(--cs-control-primary);
+  border: 1px solid var(--cs-border);
+  border-radius: var(--cs-radius-control);
+  background: var(--cs-surface);
+  color: var(--cs-ink);
+  font: inherit;
+}
+.assignment-student-choice__option {
+  display: flex;
+  justify-content: flex-start;
+  gap: 0.65rem;
+  align-items: center;
+  padding: 0.5rem 0.75rem;
+  text-align: start;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.assignment-student-choice__option:is(:hover, [aria-pressed="true"]) {
+  border-color: var(--cs-action);
+  background: color-mix(in srgb, var(--cs-action) 6%, var(--cs-surface));
+}
+.assignment-student-choice :is(input, button):focus-visible {
+  outline: 2px solid var(--cs-action);
+  outline-offset: 2px;
 }
 .assignment-student-choice h3 {
+  overflow-wrap: anywhere;
   margin: 0 0 0.2rem;
   font: 750 var(--cs-text-body) / 1.3 var(--font-sans);
 }
@@ -494,15 +549,6 @@
   margin: 0;
   color: var(--cs-ink-muted);
   font-size: var(--cs-text-support);
-}
-.assignment-student-choice select {
-  min-height: var(--cs-control-primary);
-  padding: 0 0.65rem;
-  border: 1px solid var(--cs-border);
-  border-radius: var(--cs-radius-control);
-  background: var(--cs-surface);
-  color: var(--cs-ink);
-  font: inherit;
 }
 .assignment-choice-summary__identity {
   display: flex;
@@ -521,6 +567,13 @@
   background: var(--cs-surface);
   color: var(--cs-action);
   font-weight: 800;
+}
+.assignment-student-choice__list .assignment-choice-summary__avatar {
+  width: 2rem;
+  height: 2rem;
+  border: none;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--cs-action) 10%, var(--cs-surface));
 }
 .assignment-source-choice {
   margin: 0;
@@ -615,9 +668,8 @@
     position: static;
     grid-row: 1;
   }
-  .assignment-student-choice,
-  .assignment-student-choice--open {
-    grid-template-columns: 1fr;
+  .assignment-student-choice {
+    grid-template-columns: minmax(0, 1fr);
     align-items: stretch;
   }
   .assignment-entry-step__choices,

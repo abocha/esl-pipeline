@@ -122,10 +122,7 @@ describe('V2 assignment entry in the browser router', () => {
     const prompt = vi.mocked(globalThis.confirm).mockReturnValue(false);
     const chooseBella = async () => {
       await user.click(screen.getByRole('button', { name: 'Change student' }));
-      await user.selectOptions(
-        screen.getByRole('combobox', { name: 'Choose learner' }),
-        'student-bella',
-      );
+      await user.click(await screen.findByRole('button', { name: 'Bella' }));
     };
     // Looking at the student keeps the lesson. Only choosing someone else lets go of it.
     await user.click(screen.getByRole('button', { name: 'Student' }));

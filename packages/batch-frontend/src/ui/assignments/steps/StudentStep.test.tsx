@@ -26,6 +26,7 @@ function StudentHarness({
       selectionLocked={selectionLocked}
       error={null}
       onSelect={setStudentId}
+      onContinue={() => undefined}
     >
       <div>Assignment setup</div>
     </StudentStep>
@@ -42,36 +43,28 @@ describe('StudentStep', () => {
         loading
         error={null}
         onSelect={() => undefined}
+        onContinue={() => undefined}
       >
         <div>Assignment setup</div>
       </StudentStep>,
     );
 
     expect(screen.getByRole('status', { name: 'Loading learners' })).toBeTruthy();
-    expect(screen.queryByRole('combobox', { name: /Choose learner/i })).toBeNull();
+    expect(screen.queryByRole('region', { name: /Choose learner/i })).toBeNull();
     expect(screen.queryByText('Assignment setup')).toBeNull();
-  });
-
-  it('uses concise picker copy without repeating the step name', () => {
-    render(<StudentHarness />);
-
-    expect(screen.getByRole('heading', { name: 'Choose learner' })).toBeTruthy();
-    expect(screen.getByRole('combobox', { name: 'Choose learner' })).toBeTruthy();
-    expect(screen.getByRole('option', { name: 'Select…' })).toBeTruthy();
-    expect(screen.queryByText(/^Student$/i)).toBeNull();
   });
 
   it('collapses immediately after a valid selection and reopens through Change student', async () => {
     const user = userEvent.setup();
     render(<StudentHarness />);
 
-    const picker = screen.getByRole('combobox', { name: /Choose learner/i });
-    picker.focus();
-    await user.selectOptions(picker, 'student-alex');
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Alex' }));
+    await user.keyboard('{Enter}');
 
     expect(screen.getByRole('heading', { name: 'Alex' })).toBeTruthy();
     expect(screen.getByText('Selected for this assignment')).toBeTruthy();
-    expect(screen.queryByRole('combobox', { name: /Choose learner/i })).toBeNull();
+    expect(screen.queryByRole('region', { name: /Choose learner/i })).toBeNull();
     expect(screen.getByText('Change')).toBeTruthy();
     expect(screen.queryByText(/^Student$/i)).toBeNull();
 
@@ -79,9 +72,11 @@ describe('StudentStep', () => {
     expect(document.activeElement).toBe(changeStudent);
     await user.keyboard('{Enter}');
 
-    const studentSelect = screen.getByRole('combobox', { name: /Choose learner/i });
-    expect((studentSelect as HTMLSelectElement).value).toBe('student-alex');
-    await waitFor(() => expect(document.activeElement).toBe(studentSelect));
+    const selected = screen.getByRole('button', { name: 'Alex', pressed: true });
+    await waitFor(() => expect(document.activeElement).toBe(selected));
+    await user.tab();
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('heading', { name: 'Bella' })).toBeTruthy();
   });
 
   it('does not expose manual refresh or learner-context reassurance', () => {
@@ -99,6 +94,6 @@ describe('StudentStep', () => {
     expect((changeButton as HTMLButtonElement).disabled).toBe(true);
 
     await user.click(changeButton);
-    expect(screen.queryByRole('combobox', { name: /Choose learner/i })).toBeNull();
+    expect(screen.queryByRole('region', { name: /Choose learner/i })).toBeNull();
   });
 });

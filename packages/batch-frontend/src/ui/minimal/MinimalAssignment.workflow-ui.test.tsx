@@ -74,11 +74,7 @@ describe('MinimalAssignment - staged workflow UI', () => {
     ).toBeNull();
 
     await user.click(screen.getByRole('button', { name: 'Start new assignment' }));
-    await screen.findByRole('option', { name: 'Alex' });
-    await user.selectOptions(
-      screen.getByRole('combobox', { name: /Choose learner/i }),
-      'student-alex',
-    );
+    await user.click(await screen.findByRole('button', { name: 'Alex' }));
     await user.click(screen.getByRole('button', { name: 'Continue' }));
 
     expect(screen.getByRole('heading', { name: /Add lesson source/i })).toBeTruthy();
@@ -452,11 +448,7 @@ describe('MinimalAssignment - staged workflow UI', () => {
     renderMinimalAssignment();
 
     await user.click(screen.getByRole('button', { name: /Start new assignment/i }));
-    await screen.findByRole('option', { name: 'Alex' });
-    await user.selectOptions(
-      screen.getByRole('combobox', { name: /Choose learner/i }),
-      'student-alex',
-    );
+    await user.click(await screen.findByRole('button', { name: 'Alex' }));
     await user.click(screen.getByRole('button', { name: /^Continue$/i }));
     await screen.findByText('Saving needs attention');
 
@@ -1202,10 +1194,7 @@ describe('MinimalAssignment - staged workflow UI', () => {
       navigationGuard = guard;
     });
     await user.click(screen.getByRole('button', { name: /Start new assignment/i }));
-    await user.selectOptions(
-      await screen.findByRole('combobox', { name: /Choose learner/i }),
-      'student-alex',
-    );
+    await user.click(await screen.findByRole('button', { name: 'Alex' }));
     await user.click(screen.getByRole('button', { name: 'Continue' }));
     fireEvent.click(screen.getByRole('button', { name: /Drop audio file/i }));
     const transcript = await screen.findByRole('textbox', { name: /Transcript text/i });
@@ -1277,9 +1266,7 @@ describe('MinimalAssignment - staged workflow UI', () => {
     fireEvent.click(screen.getByRole('button', { name: /Step 1Student/i }));
     fireEvent.click(screen.getByRole('button', { name: /Change assignment/i }));
     fireEvent.click(screen.getByRole('button', { name: /Start new assignment/i }));
-    fireEvent.change(await screen.findByRole('combobox', { name: /Choose learner/i }), {
-      target: { value: 'student-bella' },
-    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Bella' }));
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
 
     vi.useFakeTimers();
@@ -1324,9 +1311,7 @@ describe('MinimalAssignment - staged workflow UI', () => {
     fireEvent.click(screen.getByRole('button', { name: /Step 1Student/i }));
     fireEvent.click(screen.getByRole('button', { name: /Change assignment/i }));
     fireEvent.click(screen.getByRole('button', { name: /Start new assignment/i }));
-    fireEvent.change(await screen.findByRole('combobox', { name: /Choose learner/i }), {
-      target: { value: 'student-bella' },
-    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Bella' }));
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     await screen.findByRole('heading', { name: /Add lesson source/i });
 
@@ -1452,11 +1437,7 @@ describe('MinimalAssignment - staged workflow UI', () => {
       expect(screen.queryByText(/STT provider/i)).toBeNull();
 
       await user.click(screen.getByRole('button', { name: /Start new assignment/i }));
-      await screen.findByRole('option', { name: 'Alex' });
-      await user.selectOptions(
-        screen.getByRole('combobox', { name: /Choose learner/i }),
-        'student-alex',
-      );
+      await user.click(await screen.findByRole('button', { name: 'Alex' }));
       await user.click(screen.getByRole('button', { name: 'Continue' }));
       expect(screen.getByRole('heading', { name: /Add lesson source/i })).toBeTruthy();
       expect(
@@ -1566,11 +1547,7 @@ describe('MinimalAssignment - staged workflow UI', () => {
       renderMinimalAssignment();
 
       await user.click(screen.getByRole('button', { name: /Start new assignment/i }));
-      await screen.findByRole('option', { name: 'Alex' });
-      await user.selectOptions(
-        screen.getByRole('combobox', { name: /Choose learner/i }),
-        'student-alex',
-      );
+      await user.click(await screen.findByRole('button', { name: 'Alex' }));
       await user.click(screen.getByRole('button', { name: 'Continue' }));
       await user.click(screen.getByRole('button', { name: /Drop audio file/i }));
       await screen.findByDisplayValue('Student transcript text');
@@ -1650,11 +1627,7 @@ describe('MinimalAssignment - staged workflow UI', () => {
 
       renderMinimalAssignment();
       await user.click(screen.getByRole('button', { name: /Start new assignment/i }));
-      await screen.findByRole('option', { name: 'Cora' });
-      await user.selectOptions(
-        screen.getByRole('combobox', { name: /Choose learner/i }),
-        'student-cora',
-      );
+      await user.click(await screen.findByRole('button', { name: 'Cora' }));
       await user.click(screen.getByRole('button', { name: 'Continue' }));
       await user.click(screen.getByRole('button', { name: /Drop audio file/i }));
       await screen.findByDisplayValue('Student transcript text');
@@ -1764,11 +1737,7 @@ describe('MinimalAssignment - staged workflow UI', () => {
 
       renderMinimalAssignment();
       await user.click(screen.getByRole('button', { name: /Start new assignment/i }));
-      await screen.findByRole('option', { name: 'Cora' });
-      await user.selectOptions(
-        screen.getByRole('combobox', { name: /Choose learner/i }),
-        'student-cora',
-      );
+      await user.click(await screen.findByRole('button', { name: 'Cora' }));
       await user.click(screen.getByRole('button', { name: 'Continue' }));
       await user.click(screen.getByRole('button', { name: /Drop audio file/i }));
       await screen.findByDisplayValue('Student transcript text');
@@ -1825,11 +1794,7 @@ describe('MinimalAssignment - staged workflow UI', () => {
 
       renderMinimalAssignment();
       await user.click(screen.getByRole('button', { name: /Start new assignment/i }));
-      await screen.findByRole('option', { name: 'Cora' });
-      await user.selectOptions(
-        screen.getByRole('combobox', { name: /Choose learner/i }),
-        'student-cora',
-      );
+      await user.click(await screen.findByRole('button', { name: 'Cora' }));
       await user.click(screen.getByRole('button', { name: 'Continue' }));
       await user.click(screen.getByRole('button', { name: /Drop audio file/i }));
       await screen.findByDisplayValue('Student transcript text');
@@ -1943,11 +1908,7 @@ describe('MinimalAssignment - staged workflow UI', () => {
 
     renderMinimalAssignment();
     await user.click(screen.getByRole('button', { name: /Start new assignment/i }));
-    await screen.findByRole('option', { name: 'Alex' });
-    await user.selectOptions(
-      screen.getByRole('combobox', { name: /Choose learner/i }),
-      'student-alex',
-    );
+    await user.click(await screen.findByRole('button', { name: 'Alex' }));
     await user.click(screen.getByRole('button', { name: 'Continue' }));
     await user.click(screen.getByRole('button', { name: /Drop audio file/i }));
     await screen.findByDisplayValue('Student transcript text');
@@ -1983,11 +1944,7 @@ describe('MinimalAssignment - staged workflow UI', () => {
 
     renderMinimalAssignment();
     await user.click(screen.getByRole('button', { name: /Start new assignment/i }));
-    await screen.findByRole('option', { name: 'Alex' });
-    await user.selectOptions(
-      screen.getByRole('combobox', { name: /Choose learner/i }),
-      'student-alex',
-    );
+    await user.click(await screen.findByRole('button', { name: 'Alex' }));
     await user.click(screen.getByRole('button', { name: 'Continue' }));
     await user.click(screen.getByRole('button', { name: /Drop audio file/i }));
 
@@ -2547,11 +2504,7 @@ describe('MinimalAssignment - staged workflow UI', () => {
     renderMinimalAssignment();
 
     await user.click(screen.getByRole('button', { name: /Start new assignment/i }));
-    await screen.findByRole('option', { name: 'Alex' });
-    await user.selectOptions(
-      screen.getByRole('combobox', { name: /Choose learner/i }),
-      'student-alex',
-    );
+    await user.click(await screen.findByRole('button', { name: 'Alex' }));
     await user.click(screen.getByRole('button', { name: 'Continue' }));
     expect(screen.getByRole('heading', { name: /Add lesson source/i })).toBeTruthy();
     scrollIntoView.mockClear();
@@ -2760,11 +2713,7 @@ describe('MinimalAssignment - staged workflow UI', () => {
 
       expect(screen.queryByRole('button', { name: /Resume recent work/i })).toBeNull();
 
-      await screen.findByRole('option', { name: 'Alex' });
-      await user.selectOptions(
-        screen.getByRole('combobox', { name: /Choose learner/i }),
-        'student-alex',
-      );
+      await user.click(await screen.findByRole('button', { name: 'Alex' }));
       expect(screen.getByRole('heading', { name: 'Alex' })).toBeTruthy();
 
       await user.click(screen.getByRole('button', { name: /Change choice/i }));
@@ -2882,12 +2831,12 @@ describe('MinimalAssignment - staged workflow UI', () => {
       expect(api.fetchJobOptions).toHaveBeenCalledTimes(1);
       expect(api.fetchStudentOptions).toHaveBeenCalledTimes(1);
     });
-    expect(screen.queryByRole('combobox', { name: /Choose learner/i })).toBeNull();
+    expect(screen.queryByRole('region', { name: /Choose learner/i })).toBeNull();
     expect(screen.queryByText(/Share the assignment once to unlock updates/i)).toBeNull();
     expect(screen.queryByText(/Available after sharing\./i)).toBeNull();
 
     await user.click(screen.getByRole('button', { name: /Start new assignment/i }));
-    await screen.findByRole('option', { name: 'Alex' });
+    await screen.findByRole('button', { name: 'Alex' });
 
     expect(screen.queryByText(/Share the assignment once to unlock updates/i)).toBeNull();
     expect(screen.queryByRole('button', { name: /Show advanced actions/i })).toBeNull();
@@ -2914,11 +2863,7 @@ describe('MinimalAssignment - staged workflow UI', () => {
 
     renderMinimalAssignment();
     await user.click(screen.getByRole('button', { name: /Start new assignment/i }));
-    await screen.findByRole('option', { name: 'Alex' });
-    await user.selectOptions(
-      screen.getByRole('combobox', { name: /Choose learner/i }),
-      'student-alex',
-    );
+    await user.click(await screen.findByRole('button', { name: 'Alex' }));
     await user.click(screen.getByRole('button', { name: 'Continue' }));
     await user.click(screen.getByRole('button', { name: /Drop audio file/i }));
 
