@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.26.2] - 2027-01-01
+
+### Changed
+
+- Automated release from PR #669: ESL-195: hide proven-empty unfinished assignments (https://github.com/abocha/esl-pipeline/pull/669)
+
 ## [25.26.1] - 2027-01-01
 
 ### Changed
