@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.26.4] - 2027-01-01
+
+### Changed
+
+- Automated release from PR #683: ESL-209: publish selected release images with Buildx Bake (https://github.com/abocha/esl-pipeline/pull/683)
+
 ## [25.26.3] - 2027-01-01
 
 ### Changed
