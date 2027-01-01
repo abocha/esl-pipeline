@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.26.1] - 2027-01-01
+
+### Changed
+
+- Automated release from PR #668: ESL-194: show History only when versions exist and number them (https://github.com/abocha/esl-pipeline/pull/668)
+
 ## [25.26.0] - 2027-01-01
 
 ### Changed

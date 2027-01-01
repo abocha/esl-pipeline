@@ -57,8 +57,9 @@ not resubmit the generation. While a replacement is running or awaiting a status
 previous draft cannot autosave into the new prompt.
 An assignment whose current prompt has no attached draft asks the server what is recoverable, so a
 refresh or a new tab needs no local record. A running or answered run is rejoined and its result is
-attached without another AI call. **History** in Create lists earlier generations and displaced
-saved drafts. Opening a preview never changes the assignment. Only an explicit choice restores an
+attached without another AI call. **History** appears in the top bar of Create once the assignment
+has a version, also while a changed context leaves no current draft. It lists numbered earlier
+generations and displaced saved drafts. Opening a preview never changes the assignment. Only an explicit choice restores an
 editable copy and clears Create confirmation. Changed teaching context requires **Use as basis for
 current notes** and may need a fresh prompt package. This does not run generation or share the draft.
 Restore uses the displayed session revision and draft version. Pending generation, unsaved edits
