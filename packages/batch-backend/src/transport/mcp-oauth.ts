@@ -287,7 +287,7 @@ export function createMcpOAuthProvider(config: McpOAuthConfig, authService: Auth
       userinfo: { enabled: false },
       clientIdMetadataDocument: {
         enabled: true,
-        ack: 'draft-02',
+        ack: 'draft-03',
         allowFetch: (_ctx, clientId) =>
           clientId === CHATGPT_CODEX_CLIENT || !!expectedRedirect(clientId),
         allowClient: (_ctx, client) =>
