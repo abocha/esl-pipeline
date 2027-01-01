@@ -1515,6 +1515,7 @@ export function AssignmentStageSection({
               <h3>Assignment draft</h3>
             </div>
             <div className="minimal-inline">
+              {!hasDraft && historyAction}
               {!structuredDraft && regenerateAction}
               {!structuredDraft && (
                 <span
@@ -1564,7 +1565,6 @@ export function AssignmentStageSection({
               {hasSavedAlternative && (
                 <p>Open History to check saved versions. Restoring a draft doesn’t use AI.</p>
               )}
-              {historyAction}
               <button
                 ref={generateDraftButtonRef}
                 type="button"

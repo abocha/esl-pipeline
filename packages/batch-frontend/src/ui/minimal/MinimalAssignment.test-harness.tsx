@@ -93,7 +93,7 @@ vi.mock('../../utils/api', () => ({
   createManualTranscriptSource: vi.fn(),
   createPromptPackage: vi.fn(),
   fetchDraft: vi.fn(),
-  fetchDraftVersions: vi.fn(),
+  fetchDraftVersions: vi.fn(async () => ({ versions: [], nextCursor: null })),
   fetchDraftVersion: vi.fn(),
   restoreDraftVersion: vi.fn(),
   fetchAssignmentSession: vi.fn(),

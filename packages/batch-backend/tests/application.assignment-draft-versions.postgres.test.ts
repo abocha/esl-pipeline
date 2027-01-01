@@ -670,12 +670,15 @@ it('reaches every version page by page', async () => {
   );
   const target = { userId: a.user, sessionId: a.id };
   const seen: string[] = [];
+  const numbers: number[] = [];
   let after = null;
   do {
     const page = await listAssignmentDraftVersions({ ...target, after }, 2);
     seen.push(...page.versions.map(({ id }) => id));
+    numbers.push(...page.versions.map(({ number }) => number));
     after = page.next;
   } while (after);
+  expect(numbers).toEqual([5, 4, 3, 2, 1]);
   expect(seen).toHaveLength(5);
   expect(new Set(seen)).toEqual(new Set(all));
 
@@ -684,4 +687,11 @@ it('reaches every version page by page', async () => {
   const last = cursor({ at: '2026-12-31T10:00:00.123456Z', id: [...seen].sort()[1] });
   expect((await a.get(last)).json()).toMatchObject({ versions: [{ id: [...seen].sort()[0] }] });
   expect((await a.get(cursor({ at: 'now()', id: '' }))).statusCode).toBe(400);
+
+  // A newer version takes the next number and leaves the others alone, also in a single preview.
+  const newest = await a.generate('Six');
+  expect((await a.list()).map(({ id, number }) => [id, number])).toEqual(
+    [newest, ...seen].map((id, index) => [id, 6 - index]),
+  );
+  expect((await a.get(`/${seen[4]}`)).json()).toMatchObject({ version: { number: 1 } });
 });

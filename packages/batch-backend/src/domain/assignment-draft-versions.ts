@@ -92,6 +92,10 @@ const historySql = `
       AND v.prompt_package_id = d.prompt_package_id AND v.content_hash = d.content_hash)
     AND NOT EXISTS (SELECT 1 FROM homework_generations g WHERE ${heldByRunSql} AND g.user_id = $2)`;
 
+/** Numbers the whole history, so that a page or a single version keeps the same numbers. */
+const numberedHistorySql = `SELECT h.*, (row_number() OVER (ORDER BY h.at, h.id))::int AS number
+  FROM (${historySql}) h`;
+
 /** Compares the prompt package of each row of `history` with the assignment ($1) of the user ($2). */
 const comparedSql = (history: string) => `
   WITH history AS (${history})
@@ -129,6 +133,7 @@ const comparedSql = (history: string) => `
 
 interface ComparedRow extends PackageContextRow {
   id: string;
+  number: number;
   run_id: string | null;
   prompt_package_id: string;
   storage_uri: string | null;
@@ -169,6 +174,7 @@ function toRecord(row: ComparedRow, session: AssignmentSessionRecord): DraftVers
   return {
     view: {
       id: row.id,
+      number: row.number,
       origin: row.run_id ? 'generated' : 'saved',
       createdAt: row.at.toISOString(),
       model: row.actual_model,
@@ -195,7 +201,7 @@ export async function listDraftVersions(
 ): Promise<{ versions: DraftVersionRecord[]; next: DraftVersionCursor | null }> {
   const { rows } = await withPgClient((client) =>
     client.query<ComparedRow>(
-      `${comparedSql(historySql)}
+      `${comparedSql(numberedHistorySql)}
        WHERE $3::timestamptz IS NULL OR (h.at, h.id) < ($3::timestamptz, $4::text)
        ORDER BY h.at DESC, h.id DESC LIMIT $5`,
       [session.id, session.userId, after?.at ?? null, after?.id ?? null, limit + 1],
@@ -214,11 +220,10 @@ export async function findDraftVersion(
   session: AssignmentSessionRecord,
   versionId: string,
 ): Promise<DraftVersionRecord | null> {
-  const { rows } = await client.query<ComparedRow>(`${comparedSql(historySql)} WHERE h.id = $3`, [
-    session.id,
-    session.userId,
-    versionId,
-  ]);
+  const { rows } = await client.query<ComparedRow>(
+    `${comparedSql(numberedHistorySql)} WHERE h.id = $3`,
+    [session.id, session.userId, versionId],
+  );
   return rows[0] ? toRecord(rows[0], session) : null;
 }
 

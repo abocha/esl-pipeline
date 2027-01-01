@@ -32,6 +32,10 @@
   text-align: left;
 }
 
+.assignment-history__row > span + span {
+  flex-shrink: 0;
+}
+
 .assignment-history__row:enabled {
   cursor: pointer;
 }
