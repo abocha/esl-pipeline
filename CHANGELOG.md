@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.26.0] - 2027-01-01
+
+### Changed
+
+- Automated release from PR #663: ESL-193: recover previous homework generations (https://github.com/abocha/esl-pipeline/pull/663)
+
 ## [25.25.5] - 2026-12-31
 
 ### Changed
