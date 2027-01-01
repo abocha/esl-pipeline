@@ -571,26 +571,15 @@ export function AssignmentEntryStep({
             <Link to="/students">Manage learners</Link>
           </div>
         ) : (
-          <>
-            <StudentStep
-              students={learners}
-              selectedStudentId={selectedLearnerId}
-              selectionLocked={starting}
-              loading={learnerLoading}
-              error={null}
-              onSelect={onSelectLearner}
-            />
-            {!learnerLoading && (
-              <ProductButton
-                type="button"
-                busy={starting}
-                disabled={!selectedLearner}
-                onClick={() => onStartNew()}
-              >
-                {starting ? 'Starting…' : 'Continue'}
-              </ProductButton>
-            )}
-          </>
+          <StudentStep
+            students={learners}
+            selectedStudentId={selectedLearnerId}
+            selectionLocked={starting}
+            loading={learnerLoading}
+            error={null}
+            onSelect={onSelectLearner}
+            onContinue={() => onStartNew()}
+          />
         )}
       </section>
     );

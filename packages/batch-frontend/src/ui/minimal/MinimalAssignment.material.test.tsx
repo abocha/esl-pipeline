@@ -185,9 +185,7 @@ describe('assignment material workflow', () => {
       fireEvent.click(screen.getByRole('button', { name: /Step 1Student/ }));
       fireEvent.click(screen.getByRole('button', { name: /Change assignment/ }));
       fireEvent.click(screen.getByRole('button', { name: /Start new assignment/ }));
-      fireEvent.change(await screen.findByRole('combobox', { name: /Choose learner/ }), {
-        target: { value: 'student-bella' },
-      });
+      fireEvent.click(await screen.findByRole('button', { name: 'Bella' }));
       fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
       await screen.findByRole('heading', { name: /Add lesson source/ });
       await act(async () => resolveOld());

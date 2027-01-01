@@ -170,7 +170,7 @@ describe('AssignmentEntryStep', () => {
     expect(
       (screen.getByRole('button', { name: 'Start new assignment' }) as HTMLButtonElement).disabled,
     ).toBe(true);
-    expect(screen.queryByRole('combobox', { name: /Choose learner/i })).toBeNull();
+    expect(screen.queryByRole('region', { name: /Choose learner/i })).toBeNull();
   });
 
   it('opens recent-work recovery by keyboard when the failed list returned no rows', async () => {
@@ -222,12 +222,12 @@ describe('AssignmentEntryStep', () => {
     await user.click(screen.getByRole('button', { name: 'Resume recent work' }));
     expect(screen.getByRole('radio', { name: /Cora.*Published/i })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Start new assignment' })).toBeNull();
-    expect(screen.queryByRole('combobox', { name: /Choose learner/i })).toBeNull();
+    expect(screen.queryByRole('region', { name: /Choose learner/i })).toBeNull();
     expect(screen.queryByRole('button', { name: /Confirm and continue/i })).toBeNull();
 
     await user.click(screen.getByRole('button', { name: 'Change choice' }));
     await user.click(screen.getByRole('button', { name: 'Start new assignment' }));
-    expect(screen.getByRole('combobox', { name: /Choose learner/i })).toBeTruthy();
+    expect(screen.getByRole('region', { name: /Choose learner/i })).toBeTruthy();
     expect(screen.queryByRole('radio', { name: /Cora.*Published/i })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Resume recent work' })).toBeNull();
   });
@@ -362,10 +362,7 @@ describe('AssignmentEntryStep', () => {
 
     const continueButton = screen.getByRole('button', { name: 'Continue' });
     expect((continueButton as HTMLButtonElement).disabled).toBe(true);
-    await user.selectOptions(
-      screen.getByRole('combobox', { name: /Choose learner/i }),
-      'student-cora',
-    );
+    await user.click(await screen.findByRole('button', { name: 'Cora' }));
     expect(screen.getByRole('heading', { name: 'Cora' })).toBeTruthy();
     expect((screen.getByRole('button', { name: 'Continue' }) as HTMLButtonElement).disabled).toBe(
       false,
@@ -416,10 +413,7 @@ describe('AssignmentEntryStep', () => {
     const user = userEvent.setup();
     const { rerender } = render(<EntryHarness initialView="new" />);
 
-    await user.selectOptions(
-      screen.getByRole('combobox', { name: /Choose learner/i }),
-      'student-cora',
-    );
+    await user.click(await screen.findByRole('button', { name: 'Cora' }));
     rerender(<EntryHarness initialView="new" starting />);
 
     expect(screen.getByRole('heading', { name: 'Cora' })).toBeTruthy();

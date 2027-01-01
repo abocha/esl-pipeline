@@ -67,7 +67,7 @@ describe('V2 assignment intent', () => {
 
   it('opens the picker only on explicit new intent and can return to choice', async () => {
     const user = open('/assignments/new?intent=new');
-    await screen.findByRole('combobox', { name: 'Choose learner' });
+    await screen.findByRole('region', { name: 'Choose learner' });
     expect((screen.getByRole('button', { name: 'Continue' }) as HTMLButtonElement).disabled).toBe(
       true,
     );
@@ -77,13 +77,46 @@ describe('V2 assignment intent', () => {
     expectReadOnly();
   });
 
+  it('filters locally and starts only the explicitly chosen learner on Continue', async () => {
+    vi.mocked(api.fetchStudentOptions).mockResolvedValue({
+      students: ['Alex', 'Alice', 'Bella', 'Cora', 'Drew', 'Eli', 'Fran'].map((name) => ({
+        id: 'student-' + name.toLowerCase(),
+        name,
+      })),
+    });
+    const user = open('/assignments/new?intent=new');
+    const search = await screen.findByRole('searchbox', { name: 'Search learners' });
+    await user.type(search, 'AL{Enter}');
+    expect(screen.queryByRole('button', { name: 'Bella' })).toBeNull();
+    expect(location.search).not.toContain('studentId');
+    expectReadOnly();
+    await user.type(search, 'z');
+    expect(screen.queryByRole('button', { name: 'Alex' })).toBeNull();
+    await user.clear(search);
+    await user.type(search, 'ell{Enter}');
+    expect(screen.getByRole('heading', { name: 'Bella' })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Change student' }));
+    await user.keyboard('cora');
+    const proceed = screen.getByRole('button', { name: 'Continue' });
+    expect((proceed as HTMLButtonElement).disabled).toBe(true);
+    await user.click(proceed);
+    expectReadOnly();
+    await user.click(screen.getByRole('button', { name: 'Cora' }));
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(api.confirmStudentAssignmentSession).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ studentId: 'student-cora' }),
+    );
+  });
+
   it('keeps correction explicit, even after clearing the student selection', async () => {
     const user = open('/?studentId=student-alex');
-    await user.click(await screen.findByRole('button', { name: 'Change student' }));
-    const picker = screen.getByRole('combobox', { name: 'Choose learner' });
-    await user.selectOptions(picker, '');
+    await screen.findByRole('heading', { name: 'Alex' });
+    expectReadOnly();
+    await user.click(screen.getByRole('button', { name: 'Change student' }));
+    await user.click(screen.getByRole('button', { name: 'Clear Alex' }));
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Alex' }));
     expect(location.search).not.toContain('student-alex');
-    await user.selectOptions(picker, 'student-bella');
+    await user.click(screen.getByRole('button', { name: 'Bella' }));
     expect(screen.getByRole('heading', { name: 'Bella' })).toBeTruthy();
     expectReadOnly();
     await user.click(screen.getByRole('button', { name: 'Continue' }));
@@ -143,10 +176,7 @@ describe('V2 assignment intent', () => {
     await screen.findByRole('button', { name: chooseSource });
     await user.click(screen.getByRole('button', { name: 'Student' }));
     await user.click(screen.getByRole('button', { name: 'Change student' }));
-    await user.selectOptions(
-      screen.getByRole('combobox', { name: 'Choose learner' }),
-      'student-bella',
-    );
+    await user.click(await screen.findByRole('button', { name: 'Bella' }));
     await screen.findByRole('heading', { name: 'Bella' });
     expect(screen.queryByRole('link', { name: /^Open the lesson for/ })).toBeNull();
     expect(location.search).toBe('?studentId=student-bella');

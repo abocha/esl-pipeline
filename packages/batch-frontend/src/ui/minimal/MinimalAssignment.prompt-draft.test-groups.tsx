@@ -905,8 +905,7 @@ export function registerPromptStudentSelectionTests() {
       await waitFor(() => expect((startButton as HTMLButtonElement).disabled).toBe(false));
       await user.click(startButton);
 
-      const studentSelect = await screen.findByRole('combobox', { name: /Choose learner/i });
-      expect((studentSelect as HTMLSelectElement).value).toBe('');
+      await screen.findByRole('button', { name: 'Alex', pressed: false });
       expect(
         (screen.getByRole('button', { name: /^Continue$/i }) as HTMLButtonElement).disabled,
       ).toBe(true);
