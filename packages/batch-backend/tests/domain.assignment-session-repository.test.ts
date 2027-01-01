@@ -303,6 +303,13 @@ describe('domain/assignment-session-repository persistence contract', () => {
     await insertUserAndStudent(otherUserId, otherStudentId);
     const ownIds = [randomUUID(), randomUUID(), randomUUID()].sort().reverse();
     for (const id of ownIds) await insertStudentConfirmedSession({ id, userId, studentId });
+    await withPgClientSessionContext({ rlsBypass: true }, async (client) => {
+      // A session with nothing but its learner is not listed.
+      await client.query(
+        `UPDATE assignment_sessions SET teacher_notes = 'Keep' WHERE user_id = $1`,
+        [userId],
+      );
+    });
     await insertStudentConfirmedSession({
       id: randomUUID(),
       userId: otherUserId,
@@ -5872,5 +5879,169 @@ describe('unfinished lesson assignment session uniqueness', () => {
       patch: { teacherNotes: 'Preserved legacy draft' },
     });
     expect(editedLegacy.teacherNotes).toBe('Preserved legacy draft');
+  });
+});
+
+describe('empty sessions in the unfinished list', () => {
+  beforeEach(resetTables);
+
+  async function setup() {
+    const userId = randomUUID();
+    const studentId = randomUUID();
+    await insertUserAndStudent(userId, studentId);
+    const repository = await import('../src/domain/assignment-session-repository.js');
+    const start = (lessonId: string | null = null, requestId: string = randomUUID()) =>
+      repository.confirmStudentAssignmentSession({ userId, requestId, studentId, lessonId });
+    const listed = async () => {
+      const sessions = await repository.listAssignmentSessionsForUser(userId, 50);
+      expect(await repository.countAssignmentSessionsForUser(userId)).toBe(sessions.length);
+      return sessions.map((session) => session.id).sort();
+    };
+    return { userId, studentId, repository, start, listed };
+  }
+
+  const sql = (text: string, values: unknown[]) =>
+    withPgClientSessionContext({ rlsBypass: true }, (client) => client.query(text, values));
+
+  async function insertRecording(
+    studentId: string,
+    source: 'upload' | 'manual_transcript',
+    createdAt: string,
+  ) {
+    const id = randomUUID();
+    await sql(
+      `INSERT INTO recordings (id, source, student_id, storage_uri, bytes, status, created_at)
+       VALUES ($1, $2, $3, 'local://recordings/x', 12, 'ingested', $4)`,
+      [id, source, studentId, createdAt],
+    );
+    return id;
+  }
+
+  it('hides an empty session from the list, total and pages but keeps it reachable', async () => {
+    const { userId, studentId, repository, start, listed } = await setup();
+    const lessonId = randomUUID();
+    await sql(
+      `INSERT INTO student_lessons (id, student_id, workspace_id, starts_at)
+       SELECT $1, id, workspace_id, '2027-02-01T10:00:00Z' FROM students WHERE id = $2`,
+      [lessonId, studentId],
+    );
+    const requestId = randomUUID();
+    const empty = await start(lessonId, requestId);
+    const older = await start();
+    const newer = await start();
+    for (const session of [older, newer]) {
+      await repository.updateAssignmentSessionRecovery({
+        id: session.id,
+        userId,
+        expectedRevision: 1,
+        patch: { teacherNotes: 'Past tense' },
+      });
+    }
+    // The editor saves the default material by itself.
+    await repository.updateAssignmentSessionRecovery({
+      id: empty.id,
+      userId,
+      expectedRevision: 1,
+      patch: {
+        teacherNotes: null,
+        material: { mode: 'generated', sourceUrl: '', sourceText: '', sourceTextUrl: '' },
+      },
+    });
+    await start();
+
+    expect(await listed()).toEqual([older.id, newer.id].sort());
+    const pages = [
+      ...(await repository.listAssignmentSessionsForUser(userId, 1, 'active', 0)),
+      ...(await repository.listAssignmentSessionsForUser(userId, 1, 'active', 1)),
+    ];
+    expect(pages.map((session) => session.id)).toEqual([newer.id, older.id]);
+    expect((await repository.getAssignmentSessionByIdForUser(empty.id, userId))?.id).toBe(empty.id);
+    expect((await start(lessonId, requestId)).id).toBe(empty.id);
+    await expect(start(lessonId)).rejects.toMatchObject({ session: { id: empty.id } });
+  });
+
+  it.each([
+    ['notes', `teacher_notes = 'Past tense'`],
+    [
+      'authentic material',
+      `material = '{"mode":"authentic","sourceUrl":"","sourceText":"","sourceTextUrl":""}'`,
+    ],
+    [
+      'support language',
+      `material = '{"mode":"generated","sourceUrl":"","sourceText":"","sourceTextUrl":"","supportLanguage":"ru"}'`,
+    ],
+    ['no homework', `homework_intent = 'none'`],
+    ['a chosen preset', `selected_preset = 'default'`],
+    ['a chosen profile', `selected_profile_id = 'teen'`],
+  ])('keeps a session with %s', async (_name, assignment) => {
+    const { start, listed } = await setup();
+    const session = await start();
+    await sql(`UPDATE assignment_sessions SET ${assignment} WHERE id = $1`, [session.id]);
+    expect(await listed()).toEqual([session.id]);
+  });
+
+  it('keeps a session with an upload that has only been selected', async () => {
+    const { studentId, start, listed } = await setup();
+    const session = await start();
+    const { reserveRecordingUploadOperation } = await import(
+      '../src/domain/recording-upload-operation-repository.js'
+    );
+    const workspace = await sql('SELECT workspace_id FROM students WHERE id = $1', [studentId]);
+    await reserveRecordingUploadOperation({
+      workspaceId: workspace.rows[0].workspace_id,
+      operationUuid: randomUUID(),
+      studentId,
+      audioTopology: 'mixed_recording',
+      requestedProvider: null,
+      requestProfile: 'test',
+      assignmentSessionId: session.id,
+    });
+    expect(await listed()).toEqual([session.id]);
+  });
+
+  it('keeps a session whose source was attached, and hides another for the same learner', async () => {
+    const source = await createMixedSourceConfirmationFixture({
+      workingVersion: 1,
+      contentHash: 'a'.repeat(64),
+      mappingWorkingVersion: 1,
+      mappingContentHash: 'a'.repeat(64),
+    });
+    const repository = await import('../src/domain/assignment-session-repository.js');
+    await repository.confirmStudentAssignmentSession({
+      userId: source.userId,
+      requestId: randomUUID(),
+      studentId: source.studentId,
+      lessonId: null,
+    });
+    const listedIds = async () =>
+      (await repository.listAssignmentSessionsForUser(source.userId, 50)).map((item) => item.id);
+    expect(await listedIds()).toEqual([source.sessionId]);
+    await confirmMixedSource(repository, source);
+    expect(await listedIds()).toEqual([source.sessionId]);
+    expect(await repository.countAssignmentSessionsForUser(source.userId)).toBe(1);
+  });
+
+  it('keeps a session that an unlinked recording may belong to', async () => {
+    const { studentId, start, listed } = await setup();
+    const session = await start();
+    const createdAt = (value: string) =>
+      sql('UPDATE assignment_sessions SET created_at = $2 WHERE id = $1', [session.id, value]);
+    const forget = () => sql('DELETE FROM recordings WHERE student_id = $1', [studentId]);
+
+    await createdAt('2026-12-30T10:00:00Z');
+    await insertRecording(studentId, 'upload', '2026-12-30T11:00:00Z');
+    expect(await listed()).toEqual([session.id]);
+    await forget();
+    await insertRecording(studentId, 'upload', '2026-12-31T11:00:00Z');
+    expect(await listed()).toEqual([]);
+
+    // Uploads after the cutoff name their assignment, so an unnamed one is someone else's.
+    await createdAt('2027-01-02T10:00:00Z');
+    await forget();
+    await insertRecording(studentId, 'upload', '2027-01-02T11:00:00Z');
+    expect(await listed()).toEqual([]);
+    // A pasted transcript has no upload record at any date.
+    await insertRecording(studentId, 'manual_transcript', '2027-01-02T11:00:00Z');
+    expect(await listed()).toEqual([session.id]);
   });
 });

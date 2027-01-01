@@ -191,7 +191,7 @@ describe('V2 assignment intent', () => {
     vi.mocked(globalThis.confirm).mockReturnValue(true);
     const user = open(linked);
     await user.click(await screen.findByRole('button', { name: chooseSource }));
-    await screen.findByText(/Could not confirm that the assignment was saved/);
+    await screen.findByText(/Could not confirm that the assignment was saved. Try again.$/);
     vi.mocked(api.listAssignmentSessions).mockResolvedValue({
       sessions: [makeAssignmentSession({ studentId: lesson.studentId, lessonId: lesson.id })],
       total: 1,
