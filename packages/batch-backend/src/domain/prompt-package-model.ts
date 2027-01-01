@@ -25,6 +25,9 @@ export interface PromptPackageRecord {
   resolvedTemplateStatus?: 'draft' | 'active' | 'deprecated' | null;
   templateVersion: string;
   notes?: string | null;
+  /** The transcript text it was built from. Unknown for packages made before this was recorded. */
+  transcriptWorkingVersion?: number | null;
+  transcriptContentHash?: string | null;
   storageUri: string;
   requestEnvelope?: unknown | null;
   createdAt: Date;

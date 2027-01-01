@@ -65,7 +65,7 @@ export function describeGenerationFailure(error: unknown, runId: string | null):
     case 'generation_not_used':
       return {
         message:
-          'The assignment changed while this draft was being generated, so the new draft was not used. You can generate again.',
+          'The assignment changed during generation, so the new draft was not used. Check History for available versions.',
       };
     case 'assignment_not_saved':
       return {

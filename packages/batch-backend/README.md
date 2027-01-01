@@ -61,6 +61,14 @@ The server snapshots the global choice. Admit one active generation per assignme
 
 A start that names its `assignment` also names the draft version that the tutor agreed to replace. The server stores the validated answer first, then [delivers it](src/application/deliver-generated-draft.ts) in one transaction under the assignment lock. The previous draft stays attached and editable elsewhere until then. An unchanged draft gets the answer as its next version, and the tutor confirms it again. An edited draft, a changed lesson or a newer run leaves the assignment as it is and keeps the answer as a separate draft (`set_aside`). Delivery is safe to repeat: the next status read or start retries a `pending` answer without calling the provider. A start without `assignment` leaves saving to its client. `AssignmentSessionDto.generation` reports an unsettled run to every page of its owner, also after the lesson or context changed. A process that dies during the provider call loses the answer. The run becomes `interrupted` and may have been charged.
 
+[Earlier versions](src/domain/assignment-draft-versions.ts) of a draft live as long as their assignment in the append-only `assignment_draft_versions`. Delivery adds each answer. The working draft is kept before generation, restore, or confirmed source/context changes displace it. A row points to the existing content object and to the prompt package, which pins the transcript text and the teaching context. Older displaced drafts without a snapshot may also be listed from `drafts`; content availability depends on artifact storage retention. Older runs are listed too, but their content is offered only when their draft still holds the delivered version or their answer is still retained. `GET /assignment-sessions/:id/draft-versions` compares each version with the confirmed lesson and context and names the one allowed action:
+
+- `restore`: the same transcript text and context. A package from before 0105 did not record its text, so the version says `unverified`.
+- `use_as_basis`: the same transcript text with another context. The content is checked and saved under a prompt package of the confirmed context.
+- none: an edited transcript allows a preview only. Another lesson source shows no content.
+
+A restore needs the session revision and draft version that the tutor sees. It replaces the working draft as its next version, clears the Create confirmation, never calls the provider and never shares. It waits for an unsettled run. An immediate lost-response retry can return the same unconfirmed draft only when the revision, working version, source/context and generation state still match.
+
 Keep admin history metadata-only. Missing organization usage does not disable generation. Follow [shared admission and quota](../../docs/reference/GENERATION_PROVIDER_POLICY.md) and [quality evaluation](../../docs/operations/assignment-quality-evaluation.md).
 
 ### Share recovery

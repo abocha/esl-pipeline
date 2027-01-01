@@ -1,0 +1,90 @@
+.assignment-history {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding: 16px 20px;
+  overflow-wrap: anywhere;
+}
+
+.studio-v2-dialog:has(.assignment-history__preview) {
+  width: min(1040px, calc(100vw - 32px));
+}
+
+.assignment-history p {
+  margin: 0;
+}
+
+.assignment-history__row,
+.assignment-history__summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.assignment-history__row {
+  justify-content: space-between;
+  border: 1px solid var(--cs-border, #d9e3ea);
+  border-radius: 8px;
+  padding: 12px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.assignment-history__row:enabled {
+  cursor: pointer;
+}
+
+.assignment-history__row:focus-visible,
+.assignment-history__row:hover:enabled {
+  border-color: var(--cs-primary, #275782);
+}
+
+.assignment-history small {
+  display: block;
+  color: var(--cs-ink-muted, #52687a);
+}
+
+.assignment-history__preview {
+  overflow: auto;
+  overscroll-behavior: contain;
+  max-height: 48dvh;
+  border: 1px solid var(--cs-border, #d9e3ea);
+  border-radius: 8px;
+}
+
+.assignment-history__preview .assignment-editor {
+  --assignment-editor-top: 0px;
+  --assignment-editor-page-end: 0px;
+}
+
+.assignment-history__preview .assignment-editor-toolbar {
+  flex-wrap: wrap;
+}
+
+.assignment-history__preview .assignment-editor-outline {
+  max-height: calc(48dvh - var(--assignment-editor-sticky-bottom));
+  overflow: auto;
+}
+
+.assignment-history__preview .assignment-editor-workbook {
+  padding: 16px;
+}
+
+.assignment-history__footer {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  font-size: 14px;
+}
+
+@media (max-width: 600px) {
+  .assignment-history {
+    padding: 12px;
+  }
+
+  .assignment-history__summary {
+    flex-wrap: wrap;
+  }
+}

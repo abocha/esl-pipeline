@@ -421,6 +421,8 @@ export async function createPromptPackage(
     notes,
     storageUri: stored.uri,
     requestEnvelope,
+    transcriptWorkingVersion: confirmedInputs?.source.transcriptWorkingVersion ?? null,
+    transcriptContentHash: confirmedInputs?.source.transcriptHash ?? null,
   });
 
   const response = toPromptPackageResponse(promptPackage, payload);

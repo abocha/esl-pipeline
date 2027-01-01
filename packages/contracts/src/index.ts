@@ -245,6 +245,66 @@ export interface AssignmentGenerationRecovery {
   draft: { id: string; promptPackageId: string } | null;
 }
 
+/** What the server lets the tutor do with an earlier version. Send back the one that was shown. */
+export type AssignmentDraftVersionAction = 'restore' | 'use_as_basis';
+
+/** One earlier version of an assignment's draft. Generations without an answer are not versions. */
+export interface AssignmentDraftVersion {
+  /** Opaque and safe in a URL. */
+  id: string;
+  /** `saved` is a working draft that was replaced or left behind. It can hold the tutor's edits. */
+  origin: 'generated' | 'saved';
+  /** When the answer finished, or when the draft was last saved. */
+  createdAt: string;
+  /** The model that the provider reported, if it was recorded. */
+  model: string | null;
+  /** The working draft holds exactly this version. */
+  current: boolean;
+  /** False when the content was not kept. */
+  available: boolean;
+  /**
+   * The lesson it was made from, compared with the current one.
+   * - `unverified`: the same transcript, but its text at that time was not recorded.
+   * - `changed`: the same transcript, edited since.
+   * - `different`: another lesson source. Its content is not shown.
+   */
+  source: 'same' | 'unverified' | 'changed' | 'different';
+  /**
+   * Its notes, profile, material and lesson link, compared with the confirmed ones. `unconfirmed`
+   * while the lesson or the context waits for confirmation.
+   */
+  context: 'same' | 'changed' | 'unconfirmed';
+  canPreview: boolean;
+  action: AssignmentDraftVersionAction | null;
+}
+
+/** Newest first. */
+export interface AssignmentDraftVersionPage {
+  versions: AssignmentDraftVersion[];
+  nextCursor: string | null;
+}
+
+export interface AssignmentDraftVersionPreview {
+  version: AssignmentDraftVersion;
+  assignment: import('./assignment-v1.js').AssignmentV1;
+  validationContext: import('./assignment-v1.js').AssignmentValidationContext;
+}
+
+export interface RestoreAssignmentDraftVersionRequest {
+  action: AssignmentDraftVersionAction;
+  expectedRevision: number;
+  /** The working draft exactly as the tutor sees it. It is kept as a version. */
+  expectedDraft: { id: string; workingVersion: number } | null;
+  /** For `use_as_basis`: the prompt of the confirmed context, if it is not the assignment's yet. */
+  promptPackageId?: string;
+}
+
+/** The restored version is the working draft, and Create has to be confirmed again. */
+export interface RestoreAssignmentDraftVersionResponse {
+  session: AssignmentSessionDto;
+  draft: import('./assignment-artifact.js').AssignmentDraftDto;
+}
+
 export interface GenerateDraftRequest {
   runId?: string;
   promptPackageId: string;

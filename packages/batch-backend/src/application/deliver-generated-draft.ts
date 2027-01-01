@@ -1,11 +1,16 @@
 import { type GeneratedDraftDelivery, serializeAssignmentV1 } from '@esl-pipeline/contracts';
 
+import { keepGeneratedVersion } from '../domain/assignment-draft-versions.js';
 import {
-  attachGeneratedDraft,
+  attachUnconfirmedDraft,
   type GenerationTarget,
   lockGenerationTarget,
 } from '../domain/assignment-session-repository.js';
-import { advanceDraft, insertOrReuseDraft } from '../domain/draft-repository.js';
+import {
+  advanceDraft,
+  insertOrReuseDraft,
+  keepWorkingVersion,
+} from '../domain/draft-repository.js';
 import { withPgClient } from '../infrastructure/db.js';
 import {
   createTranscriptionStorage,
@@ -91,6 +96,12 @@ export async function deliverGeneratedDraft(
             draftId: run.base_draft_id,
             workingVersion: run.base_draft_version,
           });
+        await keepGeneratedVersion(client, runId, {
+          storageUri: stored.uri,
+          contentHash: stored.sha256,
+        });
+        if (attaches && target.draft)
+          await keepWorkingVersion(client, target.session.id, target.draft.id);
         const replaced =
           attaches && target.draft?.workingVersion
             ? await advanceDraft(client, {
@@ -114,7 +125,7 @@ export async function deliverGeneratedDraft(
             contentHash: stored.sha256,
             createdBy: run.user_id,
           }));
-        if (attaches) await attachGeneratedDraft(client, target.session.id, draft);
+        if (attaches) await attachUnconfirmedDraft(client, target.session.id, draft);
         // Another tab can have saved and attached the same answer already.
         const state = attaches || target?.draft?.id === draft.id ? 'attached' : 'set_aside';
         await client.query(

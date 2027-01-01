@@ -370,6 +370,9 @@ describe('application/prompt-package', () => {
       resolvedProfileId: null,
       resolvedProfileHash: null,
       resolvedProfileRevisionId: null,
+      // The text that was confirmed, so that a later edit of the transcript is noticed.
+      transcriptWorkingVersion: 1,
+      transcriptContentHash: createHash('sha256').update('CONFIRMED TRANSCRIPT A').digest('hex'),
     });
   });
 

@@ -79,35 +79,6 @@ export function registerGenerationDefaultsTests() {
     );
 
     it(
-      'restores the replaced draft only when asked and without generating',
-      async () => {
-        const user = createMinimalUser();
-        const first = await renderResumedAssignment();
-        await user.click(screen.getByRole('button', { name: 'Generate' }));
-        await waitFor(() => expect(api.generateDraft).toHaveBeenCalledTimes(1));
-        first.unmount();
-        vi.mocked(api.generateDraft).mockClear();
-        vi.mocked(api.updateAssignmentSessionRecovery).mockClear();
-        vi.mocked(api.fetchGenerationRecovery).mockResolvedValue({
-          runId: null,
-          draft: { id: 'draft-old', promptPackageId: 'pkg-old' },
-        });
-        renderMinimalAssignment();
-        const restore = await screen.findByRole('button', { name: 'Restore saved draft' });
-        expect(api.updateAssignmentSessionRecovery).not.toHaveBeenCalled();
-        await user.click(restore);
-        await waitFor(() =>
-          expect(api.updateAssignmentSessionRecovery).toHaveBeenCalledWith('session-resumed', {
-            expectedRevision: expect.any(Number),
-            patch: { promptPackageId: 'pkg-old', draftId: 'draft-old' },
-          }),
-        );
-        expect(api.generateDraft).not.toHaveBeenCalled();
-      },
-      INTEGRATION_TEST_TIMEOUT_MS,
-    );
-
-    it(
       'follows a pending replacement on reload and opens what the server saved once',
       async () => {
         const first = await renderResumedAssignment({
