@@ -1,0 +1,55 @@
+name: ESL-208 isolated Bake benchmark
+on:
+  push:
+    branches: [experiment/esl208-bake]
+    paths: [docker-bake.bench.hcl, .github/workflows/bake-benchmark.yml]
+permissions:
+  contents: read
+concurrency:
+  group: esl208-bake-benchmark
+  cancel-in-progress: true
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c
+      - name: Compare isolated cold builders, no publishing
+        shell: bash
+        run: |
+          set -euo pipefail
+          export OUT_DIR="$RUNNER_TEMP/bake-bench"
+          export REVISION="$GITHUB_SHA"
+          export VERSION="v$(node -p 'require("./package.json").version')"
+          mkdir -p "$OUT_DIR"
+          docker buildx version
+          docker buildx create --name sequential-bench --driver docker-container
+          docker buildx create --name parallel-bench --driver docker-container
+          trap 'docker buildx rm sequential-bench parallel-bench || true' EXIT
+          docker buildx inspect sequential-bench --bootstrap
+          docker buildx inspect parallel-bench --bootstrap
+          docker buildx bake --builder parallel-bench -f docker-bake.bench.hcl --print
+          common=(--platform linux/amd64 --pull --provenance=false --sbom=false --label "org.opencontainers.image.revision=$REVISION" --label "org.opencontainers.image.version=$VERSION" --label "org.opencontainers.image.source=https://github.com/abocha/esl-pipeline")
+          t0=$(date +%s%3N)
+          docker buildx build --builder sequential-bench "${common[@]}" --tag esl-bake-bench:backend-seq --file packages/batch-backend/Dockerfile --output "type=docker,dest=$OUT_DIR/seq-backend.tar" --progress plain .
+          t1=$(date +%s%3N)
+          docker buildx build --builder sequential-bench "${common[@]}" --tag esl-bake-bench:frontend-seq --file packages/batch-frontend/Dockerfile --output "type=docker,dest=$OUT_DIR/seq-frontend.tar" --progress plain .
+          t2=$(date +%s%3N)
+          docker buildx bake --builder parallel-bench -f docker-bake.bench.hcl --provenance=false --sbom=false --progress plain
+          t3=$(date +%s%3N)
+          printf 'BENCHMARK sequential_backend_ms=%s sequential_frontend_ms=%s sequential_total_ms=%s bake_total_ms=%s\n' "$((t1-t0))" "$((t2-t1))" "$((t2-t0))" "$((t3-t2))"
+          du -m "$OUT_DIR"/*.tar
+          for f in "$OUT_DIR"/*.tar; do docker load --input "$f"; done
+          for method in seq bake; do
+            version=$(docker run --rm --network none --entrypoint node "esl-bake-bench:backend-$method" -p 'require("/app/repo-version.json").version')
+            test "v$version" = "$VERSION"
+            docker image inspect "esl-bake-bench:backend-$method" --format 'backend user={{.Config.User}} cmd={{json .Config.Cmd}} arch={{.Architecture}}'
+            docker image inspect "esl-bake-bench:frontend-$method" --format 'frontend user={{.Config.User}} cmd={{json .Config.Cmd}} arch={{.Architecture}}'
+            docker run --rm --network none --entrypoint sh "esl-bake-bench:frontend-$method" -c 'cd /usr/share/nginx/html && find . -type f | sort | xargs sha256sum' > "$OUT_DIR/frontend-$method.hashes"
+            test -s "$OUT_DIR/frontend-$method.hashes"
+          done
+          diff -u "$OUT_DIR/frontend-seq.hashes" "$OUT_DIR/frontend-bake.hashes"
+          echo "BENCHMARK_OUTPUTS_OK same backend version and frontend file digests"
