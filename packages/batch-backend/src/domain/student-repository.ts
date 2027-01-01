@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 
+import { studentSearchKey } from '@esl-pipeline/contracts';
+
 import { withPgClient } from '../infrastructure/db.js';
 import { withStudentActivityTransaction } from './student-activity-recording.js';
 import type { StudentListResult, StudentRecord } from './student-model.js';
@@ -8,6 +10,8 @@ import type { StudentListResult, StudentRecord } from './student-model.js';
 interface StudentRow {
   id: string;
   student: string;
+  display_name?: string | null;
+  search_aliases?: string[];
   email?: string | null;
   workspace_id: string | null;
   db_id: string | null;
@@ -68,6 +72,7 @@ export interface ArchiveStudentParams {
 }
 
 export interface GetStudentParams {
+  includeSettings?: boolean;
   includeArchived?: boolean;
   workspaceId?: string | null;
 }
@@ -91,11 +96,43 @@ const STUDENT_COLUMNS = `
   updated_at
 `;
 
+export class StudentNameTakenError extends Error {}
+
+/** Both create and rename take this lock before checking the original and display
+ * names. A separate READ COMMITTED statement sees the preceding writer even on
+ * databases whose lower() ignores Cyrillic. Archived learners reserve names too. */
+export async function reserveStudentName(
+  client: PoolClient,
+  workspaceId: string,
+  name: string,
+  exceptId?: string,
+) {
+  const key = studentSearchKey(name);
+  await client.query(
+    "SELECT pg_advisory_xact_lock(hashtextextended('student-name:' || $1::uuid::text || ':' || $2, 0))",
+    [workspaceId, key],
+  );
+  const others = await client.query<{ student: string; display_name: string | null }>(
+    'SELECT student, display_name FROM students WHERE workspace_id = $1 AND id IS DISTINCT FROM $2::uuid',
+    [workspaceId, exceptId ?? null],
+  );
+  if (
+    others.rows.some(
+      (row) =>
+        studentSearchKey(row.student) === key ||
+        (row.display_name && studentSearchKey(row.display_name) === key),
+    )
+  ) {
+    throw new StudentNameTakenError('Student name already exists');
+  }
+}
+
 export async function insertStudent(params: InsertStudentParams): Promise<StudentRecord> {
   const id = params.id ?? randomUUID();
   const row = await withStudentActivityTransaction(
     params.actorUserId,
     async (client: PoolClient) => {
+      if (params.workspaceId) await reserveStudentName(client, params.workspaceId, params.student);
       const result = await client.query(
         `
       INSERT INTO students (
@@ -193,7 +230,7 @@ export async function getStudentById(
   const row = await withPgClient(async (client: PoolClient) => {
     const result = await client.query(
       `
-      SELECT ${STUDENT_COLUMNS}
+      SELECT ${STUDENT_COLUMNS}${params.includeSettings ? ', display_name, search_aliases' : ''}
       FROM students
       WHERE id = $1
         AND ($2::boolean OR archived_at IS NULL)
@@ -245,7 +282,7 @@ export async function listStudents(params: ListStudentsParams = {}): Promise<Stu
     );
     const dataResult = await client.query(
       `
-      SELECT ${STUDENT_COLUMNS}
+      SELECT ${STUDENT_COLUMNS}, display_name, search_aliases
       FROM students
       ${whereClause}
       ORDER BY student ${orderDirection}, id ${orderDirection}
@@ -378,6 +415,8 @@ function mapRow(row: StudentRow): StudentRecord {
   return {
     id: row.id,
     student: row.student,
+    ...(row.display_name ? { displayName: row.display_name } : {}),
+    ...(row.search_aliases?.length ? { aliases: row.search_aliases } : {}),
     email: row.email ?? null,
     workspaceId: row.workspace_id ?? null,
     dbId: row.db_id ?? null,

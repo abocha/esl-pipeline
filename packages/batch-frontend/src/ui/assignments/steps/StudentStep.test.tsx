@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { StudentStep } from './StudentStep';
 
@@ -34,6 +34,34 @@ function StudentHarness({
 }
 
 describe('StudentStep', () => {
+  it('keeps shared alias matches unselected and requires Continue after a unique match', async () => {
+    const user = userEvent.setup();
+    const select = vi.fn();
+    const proceed = vi.fn();
+    render(
+      <StudentStep
+        students={[
+          { id: 'a', name: 'Alexander', originalName: 'Alex', aliases: ['Саша', 'Шура'] },
+          { id: 'b', name: 'Alexandra', aliases: ['саша'] },
+          ...Array.from({ length: 5 }, (_, i) => ({ id: String(i), name: 'Learner ' + i })),
+        ]}
+        selectedStudentId=""
+        onSelect={select}
+        onContinue={proceed}
+        error={null}
+      >
+        {null}
+      </StudentStep>,
+    );
+    const input = screen.getByRole('searchbox');
+    await user.type(input, 'САША{Enter}');
+    expect(select).not.toHaveBeenCalled();
+    await user.clear(input);
+    await user.type(input, 'шура{Enter}');
+    expect(select).toHaveBeenCalledWith('a');
+    expect(proceed).not.toHaveBeenCalled();
+  });
+
   it('replaces learner controls with a stable loading state', () => {
     render(
       <StudentStep

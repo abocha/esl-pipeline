@@ -143,7 +143,10 @@ describe('getStudentTeachingContext', () => {
     const overrides = dependencies();
     const context = await getStudentTeachingContext({ workspaceId, studentId, overrides });
 
-    expect(overrides.getStudent).toHaveBeenCalledWith(studentId, { workspaceId });
+    expect(overrides.getStudent).toHaveBeenCalledWith(studentId, {
+      workspaceId,
+      includeSettings: true,
+    });
     expect(overrides.getRevision).toHaveBeenCalledWith(studentId);
     expect(overrides.getSelection).toHaveBeenCalledWith(studentId);
     expect(overrides.listLessons).toHaveBeenCalledWith(studentId, { limit: 3 });
@@ -367,7 +370,10 @@ describe('getStudentTeachingContext', () => {
 
       const context = await getStudentTeachingContext({ workspaceId, studentId, overrides });
       expect(context).toBeNull();
-      expect(overrides.getStudent).toHaveBeenCalledWith(studentId, { workspaceId });
+      expect(overrides.getStudent).toHaveBeenCalledWith(studentId, {
+        workspaceId,
+        includeSettings: true,
+      });
       for (const dependency of [
         overrides.getRevision,
         overrides.getSelection,

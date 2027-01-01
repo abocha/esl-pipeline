@@ -1,4 +1,5 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, Outlet, RouterProvider, useOutletContext } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -7,6 +8,7 @@ import { StudentAreaShell } from './StudentAreaShell';
 
 const apiMocks = vi.hoisted(() => ({
   getStudentProfile: vi.fn(),
+  saveStudentSettings: vi.fn(),
   getProfileContent: vi.fn(),
 }));
 
@@ -72,6 +74,67 @@ function renderStudentAreaShell(initialPath: string, studioV2 = false) {
 }
 
 describe('StudentAreaShell', () => {
+  it('edits only the selected identity, keeps failed input and preserves the current history link', async () => {
+    const user = userEvent.setup();
+    apiMocks.getStudentProfile.mockResolvedValue({
+      id: 'student-alex',
+      student: 'Alex',
+      email: 'alex@example.test',
+    });
+    apiMocks.saveStudentSettings
+      .mockRejectedValueOnce(new Error('Name taken'))
+      .mockResolvedValueOnce(undefined);
+    const { router } = renderStudentAreaShell('/students/student-alex/history');
+    await user.click(await screen.findByRole('button', { name: 'Actions for Alex' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Student settings' }));
+    const display = screen.getByLabelText('Display name');
+    await user.clear(display);
+    await user.type(display, 'Alexander');
+    await user.type(screen.getByLabelText(/Search aliases/), 'Саша{Enter}Sasha');
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('Name taken');
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(apiMocks.saveStudentSettings).toHaveBeenLastCalledWith('student-alex', {
+      displayName: 'Alexander',
+      aliases: ['Саша', 'Sasha'],
+      expected: { displayName: 'Alex', aliases: [] },
+    });
+    expect(await screen.findByRole('heading', { name: 'Alexander' })).toBeTruthy();
+    expect(router.state.location.pathname).toBe('/students/student-alex/history');
+  });
+
+  it('keeps stale input until explicit reload and saves against the new snapshot', async () => {
+    const user = userEvent.setup();
+    apiMocks.getStudentProfile
+      .mockResolvedValueOnce({ id: 'student-alex', student: 'Alex' })
+      .mockResolvedValueOnce({
+        id: 'student-alex',
+        student: 'Alex',
+        displayName: 'Александр',
+        aliases: ['Саша'],
+      });
+    apiMocks.saveStudentSettings.mockResolvedValueOnce('stale').mockResolvedValueOnce('saved');
+    renderStudentAreaShell('/students/student-alex/history');
+    await user.click(await screen.findByRole('button', { name: 'Actions for Alex' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Student settings' }));
+    const input = screen.getByLabelText(/Search aliases/) as HTMLTextAreaElement;
+    await user.type(input, 'Sasha');
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    const reload = await screen.findByRole('button', { name: 'Discard edits and reload' });
+    expect(input.value).toBe('Sasha');
+    expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull();
+    await user.click(reload);
+    await waitFor(() => expect(input.value).toBe('Саша'));
+    expect(screen.getByRole('heading', { name: 'Александр' })).toBeTruthy();
+    await user.type(input, '{Enter}Sasha');
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(apiMocks.saveStudentSettings).toHaveBeenLastCalledWith('student-alex', {
+      displayName: 'Александр',
+      aliases: ['Саша', 'Sasha'],
+      expected: { displayName: 'Александр', aliases: ['Саша'] },
+    });
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
   });

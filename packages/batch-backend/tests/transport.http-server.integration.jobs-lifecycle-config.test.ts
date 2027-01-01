@@ -24,7 +24,6 @@ describeHttpServerIntegrationSuite(
     getJobStatusModule,
     getVersionMeta,
     it,
-    mockListStudentProfiles,
     mockGetJobProvenance,
     mockGetJobWorkspaceAuthority,
     recordingRepositoryModule,
@@ -633,6 +632,10 @@ describeHttpServerIntegrationSuite(
     });
 
     it('GET /config/students returns student options', async () => {
+      vi.mocked(studentStoreModule.listStudentSearchOptions).mockResolvedValueOnce([
+        { id: deriveStudentId('Anna'), name: 'Anna', aliases: ['Аня'] },
+        { id: deriveStudentId('Bob'), name: 'Bob' },
+      ]);
       const response = await app.inject({
         method: 'GET',
         url: '/config/students',
@@ -643,14 +646,14 @@ describeHttpServerIntegrationSuite(
       expect(response.headers['cache-control']).toBe('private, no-store');
       expect(response.json()).toEqual({
         students: [
-          { id: deriveStudentId('Anna'), name: 'Anna' },
+          { id: deriveStudentId('Anna'), name: 'Anna', aliases: ['Аня'] },
           { id: deriveStudentId('Bob'), name: 'Bob' },
         ],
       });
     });
 
     it('GET /config/students maps db-required student store errors to 503', async () => {
-      mockListStudentProfiles.mockRejectedValueOnce(
+      vi.mocked(studentStoreModule.listStudentSearchOptions).mockRejectedValueOnce(
         new studentStoreModule.StudentProfileStoreError(
           'Student profile APIs require Postgres (PG_ENABLED=true)',
           'student_profiles_db_required',

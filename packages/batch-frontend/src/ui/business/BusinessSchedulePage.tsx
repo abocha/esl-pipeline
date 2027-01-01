@@ -337,6 +337,7 @@ export const BusinessSchedulePage: React.FC<BusinessSchedulePageProps> = ({
               },
               studentId: scheduleStudent.student?.id,
               studentName: scheduleStudent.student?.name,
+              invitationName: scheduleStudent.student?.invitationName,
               email: scheduleStudent.student?.email,
               defaultDurationMinutes: scheduleStudent.student?.defaultDurationMinutes,
               renderScheduled: (slot, close) => {

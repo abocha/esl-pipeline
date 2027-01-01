@@ -186,7 +186,7 @@ async function findLearnerBookingConflicts(
          NULL::uuid AS operation_id,
          l.starts_at,
          l.duration_minutes,
-         s.student AS student_name
+         COALESCE(s.display_name,s.student) AS student_name
        FROM student_lessons l
        JOIN calendar_lesson_bindings lb ON lb.lesson_id=l.id
        JOIN calendar_schedule_bindings sb ON sb.id=lb.schedule_binding_id
@@ -211,7 +211,7 @@ async function findLearnerBookingConflicts(
          o.id AS operation_id,
          r.starts_at,
          r.duration_minutes,
-         s.student AS student_name
+         COALESCE(s.display_name,s.student) AS student_name
        FROM portal_booking_requests r
        JOIN calendar_operations o ON o.id=r.operation_id
        JOIN student_portal_enrollments e ON e.id=r.enrollment_id
@@ -732,7 +732,7 @@ export async function getCalendarSchedulingStatus(
                    AND lb.attention_code=b.attention_code
                )
            )
-           SELECT i.*, s.student FROM issues i
+           SELECT i.*, COALESCE(s.display_name,s.student) AS student FROM issues i
            JOIN students s ON s.id=i.student_id AND s.workspace_id=$2
            ORDER BY i.historical, i.starts_at DESC NULLS FIRST, i.id
            LIMIT $3`,

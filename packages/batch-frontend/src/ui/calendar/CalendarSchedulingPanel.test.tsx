@@ -172,9 +172,14 @@ describe('Google Calendar scheduling panel', () => {
   });
   it('keeps the v2 scheduling draft across drawer dismissals and the event picker', async () => {
     api.getCalendarUnlinkedEvents.mockResolvedValue({ events: [], nextPageToken: null });
-    renderStudio(<CalendarSchedulingPanel {...props} />);
+    renderStudio(
+      <CalendarSchedulingPanel {...props} studentName="Александр" invitationName="Alex" />,
+    );
     await screen.findByText('Up to date');
-    fireEvent.click(screen.getByRole('button', { name: 'Schedule lesson for Alex' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Schedule lesson for Александр' }));
+    expect((screen.getByLabelText('Invitation title') as HTMLInputElement).value).toBe(
+      'English lesson — Alex',
+    );
     fireEvent.change(screen.getByLabelText('Invitation title'), {
       target: { value: 'Friday practice' },
     });
@@ -187,7 +192,7 @@ describe('Google Calendar scheduling panel', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: /Close/ }));
     expect(screen.queryByLabelText('Invitation title')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Schedule lesson for Alex' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Schedule lesson for Александр' }));
     expect((screen.getByLabelText('Invitation title') as HTMLInputElement).value).toBe(
       'Friday practice',
     );

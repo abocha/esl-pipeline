@@ -15,6 +15,7 @@ import type {
   StudentLessonStatus,
   StudentLessonWindow,
   StudentLessonWindowsDto,
+  StudentLifetimeTotals,
   StudentPaymentRecordDto,
   StudentReminderLessonSummaryDto,
   StudentReminderRecommendationDto,
@@ -130,6 +131,31 @@ export class StudentScheduleBillingError extends Error {
   ) {
     super(message);
   }
+}
+
+/** Independent of the paged lesson windows and the last 20 receipts. */
+export async function getStudentLifetimeTotals(
+  workspaceId: string,
+  studentId: string,
+): Promise<StudentLifetimeTotals | null> {
+  return withPgClient(async (client) => {
+    const context = await getAuthorizedStudentContext(client, workspaceId, studentId);
+    if (!context) return null;
+    const scope = workspacePredicate('workspace_id', '$2', '$3');
+    const result = await client.query<StudentLifetimeTotals>(
+      `SELECT (SELECT count(*)::int FROM student_lessons
+                WHERE student_id = $1 AND ${scope} AND status = 'completed'
+                  AND schedule_hidden_at IS NULL) AS "completedLessons",
+              coalesce((SELECT json_agg(t ORDER BY currency) FROM (
+                SELECT currency, sum(amount_minor) AS "amountMinor"
+                FROM student_payment_records
+                WHERE student_id = $1 AND ${scope} AND voided_at IS NULL
+                GROUP BY currency
+              ) t), '[]'::json) AS payments`,
+      [context.id, context.workspaceId, DEFAULT_WORKSPACE_ID],
+    );
+    return result.rows[0]!;
+  });
 }
 
 export async function getStudentScheduleBillingSurface(

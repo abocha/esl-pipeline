@@ -2,6 +2,8 @@ import { ChevronRight, Search } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
+import { studentMatchRank, studentSearchKey } from '@esl-pipeline/contracts';
+
 import {
   fetchStudentOptions,
   getStudentProfile,
@@ -14,6 +16,7 @@ import { LoadingPlaceholder } from '../system/LoadingPlaceholder';
 export interface ScheduleStudent {
   id: string;
   name: string;
+  invitationName: string;
   email: string | null;
   defaultDurationMinutes: number;
 }
@@ -67,7 +70,8 @@ export function useScheduleStudent(active: boolean): {
       if (id !== request.current) return;
       setStudent({
         id: option.id,
-        name: option.name,
+        name: profile.displayName ?? profile.student,
+        invitationName: profile.student,
         email: profile.email ?? null,
         defaultDurationMinutes: surface.lessonPlan.defaultDurationMinutes,
       });
@@ -91,8 +95,8 @@ export function useScheduleStudent(active: boolean): {
       ),
     };
 
-  const search = query.trim().toLocaleLowerCase();
-  const matches = students?.filter((item) => item.name.toLocaleLowerCase().includes(search));
+  const search = studentSearchKey(query);
+  const matches = students?.filter((item) => Number.isFinite(studentMatchRank(item, search)));
   return {
     student: null,
     field: (

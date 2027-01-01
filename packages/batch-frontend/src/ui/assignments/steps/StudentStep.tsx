@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
+import { studentMatchRank, studentSearchKey } from '@esl-pipeline/contracts';
+
 import { LoadingPlaceholder } from '../../system/LoadingPlaceholder';
 import { ProductButton } from '../../system/ProductButton';
 import type { StudentStepProps } from '../assignment-step-props';
@@ -25,9 +27,9 @@ export function StudentStep({
 
   const focusOption = selectedStudent ?? students[0];
   const searchable = students.length > 6;
-  const filter = searchable ? query.trim().toLowerCase() : '';
+  const filter = searchable ? studentSearchKey(query) : '';
   const matches = filter
-    ? students.filter((student) => student.name.toLowerCase().includes(filter))
+    ? students.filter((student) => Number.isFinite(studentMatchRank(student, filter)))
     : students;
 
   useEffect(() => {
@@ -83,7 +85,7 @@ export function StudentStep({
               id="assignment-learner-search"
               ref={searchRef}
               aria-label="Search learners"
-              placeholder="Search by name"
+              placeholder="Search by name or alias"
               disabled={selectionLocked}
               value={query}
               onChange={(event) => setQuery(event.target.value)}

@@ -77,6 +77,7 @@ interface Props {
   timezone: string;
   studentId?: string;
   studentName?: string;
+  invitationName?: string;
   email?: string | null;
   defaultDurationMinutes?: number;
   onLedgerRefresh: () => Promise<void>;
@@ -115,6 +116,7 @@ export function CalendarSchedulingPanel({
   timezone,
   studentId,
   studentName,
+  invitationName = studentName,
   email,
   defaultDurationMinutes = 60,
   onLedgerRefresh,
@@ -139,7 +141,7 @@ export function CalendarSchedulingPanel({
   const [savedRecipient, setSavedRecipient] = useState(email ?? '');
   const [sendInvitation, setSendInvitation] = useState(Boolean(email));
   const [titleDraft, setTitle] = useState<string | null>(null);
-  const title = titleDraft ?? `English lesson${studentName ? ` — ${studentName}` : ''}`;
+  const title = titleDraft ?? `English lesson${invitationName ? ` — ${invitationName}` : ''}`;
   const newLessonSlot = (): CalendarSlotDto => ({
     kind: 'one_off',
     // Only the tutor knows the time; a guess could be booked by accident.

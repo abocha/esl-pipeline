@@ -88,6 +88,7 @@ interface BusinessLessonWithLocalDate {
 }
 
 interface StudentCreditStateRow {
+  original_name: string;
   student_id: string;
   student_name: string;
   remaining: string | number | null;
@@ -545,7 +546,7 @@ async function listBusinessLessons(
     `
     SELECT
       ${LESSON_HOMEWORK_SELECT},
-      students.student AS student_name,
+      COALESCE(students.display_name, students.student) AS student_name,
       (student_lessons.starts_at AT TIME ZONE $3)::date::text AS local_date
     FROM student_lessons
     ${LESSON_HOMEWORK_JOINS}
@@ -577,7 +578,7 @@ async function listPlanningLessons(
     `
     SELECT
       ${LESSON_HOMEWORK_SELECT},
-      students.student AS student_name
+      COALESCE(students.display_name, students.student) AS student_name
     FROM student_lessons
     ${LESSON_HOMEWORK_JOINS}
     JOIN students ON students.id = student_lessons.student_id
@@ -595,15 +596,17 @@ async function listPlanningLessons(
   return result.rows.map(mapBusinessLesson);
 }
 
+type BusinessFollowup = BusinessLessonDto & { originalName: string };
+
 async function listOverdueBusinessLessonFollowups(
   client: PoolClient,
   workspaceId: string,
-): Promise<BusinessLessonDto[]> {
-  const result = await client.query<BusinessLessonRow>(
+): Promise<BusinessFollowup[]> {
+  const result = await client.query<BusinessLessonRow & { original_name: string }>(
     `
     SELECT
       ${LESSON_HOMEWORK_SELECT},
-      students.student AS student_name
+      COALESCE(students.display_name, students.student) AS student_name, students.student AS original_name
     FROM student_lessons
     ${LESSON_HOMEWORK_JOINS}
     JOIN students ON students.id = student_lessons.student_id
@@ -620,7 +623,9 @@ async function listOverdueBusinessLessonFollowups(
     `,
     [workspaceId, DEFAULT_WORKSPACE_ID],
   );
-  return result.rows.map(mapBusinessLesson).filter(isBusinessLessonFollowUpDue);
+  return result.rows
+    .map((row) => ({ ...mapBusinessLesson(row), originalName: row.original_name }))
+    .filter(isBusinessLessonFollowUpDue);
 }
 
 async function listStudentCreditStates(
@@ -665,7 +670,8 @@ async function listStudentCreditStates(
     )
     SELECT
       students.id AS student_id,
-      students.student AS student_name,
+      COALESCE(students.display_name, students.student) AS student_name,
+      students.student AS original_name,
       COALESCE(credit_totals.remaining, 0) AS remaining,
       $4::integer AS low_balance_threshold,
       upcoming.next_lesson_at,
@@ -675,7 +681,7 @@ async function listStudentCreditStates(
     LEFT JOIN upcoming ON upcoming.student_id = students.id
     WHERE ${workspacePredicate('students.workspace_id', '$3', '$5')}
       AND students.archived_at IS NULL
-    ORDER BY students.student ASC, students.id ASC
+    ORDER BY student_name ASC, students.id ASC
     `,
     [from.toISOString(), toExclusive.toISOString(), workspaceId, topUpThreshold, legacyWorkspaceId],
   );
@@ -690,7 +696,7 @@ async function listRecentPayments(
     `
     SELECT
       student_payment_records.student_id,
-      students.student AS student_name,
+      COALESCE(students.display_name, students.student) AS student_name,
       student_payment_records.amount_minor,
       student_payment_records.currency,
       student_payment_records.received_at::text AS received_at,
@@ -725,7 +731,7 @@ async function listBusinessReminderSuppressions(
     `
     SELECT
       student_reminder_preferences.student_id,
-      students.student AS student_name,
+      COALESCE(students.display_name, students.student) AS student_name,
       COALESCE(student_reminder_preferences.workspace_id, students.workspace_id, $2::uuid) AS workspace_id,
       student_reminder_preferences.hidden_lesson_followup_keys,
       student_reminder_preferences.latest_hidden_lesson_followup_lesson_id,
@@ -780,7 +786,7 @@ async function getBusinessLessonRow(
     `
     SELECT
       ${LESSON_HOMEWORK_SELECT},
-      students.student AS student_name
+      COALESCE(students.display_name, students.student) AS student_name
     FROM student_lessons
     ${LESSON_HOMEWORK_JOINS}
     JOIN students ON students.id = student_lessons.student_id
@@ -909,7 +915,7 @@ async function getLessonStatsForMonth(
 
 function buildBusinessReminders(
   states: StudentCreditStateRow[],
-  lessonFollowups: BusinessLessonDto[],
+  lessonFollowups: BusinessFollowup[],
 ): BusinessReminderDto[] {
   const reminders: BusinessReminderDto[] = [];
   for (const lesson of lessonFollowups) {
@@ -928,7 +934,7 @@ function buildBusinessReminders(
       lessonSummary: mapBusinessLessonSummary(lesson),
       title: 'Finish lesson follow-up',
       message: 'The scheduled lesson time has passed and homework is not published yet.',
-      copyText: `Complete ${lesson.studentName}'s lesson record and start the homework assignment.`,
+      copyText: `Complete ${lesson.originalName}'s lesson record and start the homework assignment.`,
     });
   }
   for (const state of states) {
@@ -946,7 +952,7 @@ function buildBusinessReminders(
         severity: 'attention',
         title: 'Schedule the next lesson',
         message: 'No upcoming lesson is scheduled.',
-        copyText: `Hi ${state.student_name}, let's schedule our next English lesson.`,
+        copyText: `Hi ${state.original_name}, let's schedule our next English lesson.`,
       });
     }
     if (remaining <= threshold) {
@@ -961,7 +967,7 @@ function buildBusinessReminders(
         severity: remaining < 0 ? 'urgent' : 'attention',
         title: remaining < 0 ? 'Balance is negative' : 'Lesson credits are low',
         message: `${remaining} lesson credit${Math.abs(remaining) === 1 ? '' : 's'} remaining.`,
-        copyText: `Hi ${state.student_name}, your lesson balance is ${remaining} credit${Math.abs(remaining) === 1 ? '' : 's'}. Would you like to discuss a top-up?`,
+        copyText: `Hi ${state.original_name}, your lesson balance is ${remaining} credit${Math.abs(remaining) === 1 ? '' : 's'}. Would you like to discuss a top-up?`,
       });
     }
   }

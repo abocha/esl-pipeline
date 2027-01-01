@@ -82,6 +82,7 @@ describe('V2 assignment intent', () => {
       students: ['Alex', 'Alice', 'Bella', 'Cora', 'Drew', 'Eli', 'Fran'].map((name) => ({
         id: 'student-' + name.toLowerCase(),
         name,
+        aliases: name === 'Cora' ? ['Кора'] : [],
       })),
     });
     const user = open('/assignments/new?intent=new');
@@ -96,7 +97,7 @@ describe('V2 assignment intent', () => {
     await user.type(search, 'ell{Enter}');
     expect(screen.getByRole('heading', { name: 'Bella' })).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Change student' }));
-    await user.keyboard('cora');
+    await user.keyboard('кОра');
     const proceed = screen.getByRole('button', { name: 'Continue' });
     expect((proceed as HTMLButtonElement).disabled).toBe(true);
     await user.click(proceed);

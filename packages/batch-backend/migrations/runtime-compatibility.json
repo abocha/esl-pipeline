@@ -105,6 +105,7 @@
     "0102_homework_notice_display": "incompatible",
     "0103_recording_upload_assignment": "incompatible",
     "0104_generated_draft_delivery": "incompatible",
-    "0105_assignment_draft_versions": "compatible"
+    "0105_assignment_draft_versions": "compatible",
+    "0106_student_settings": "compatible"
   }
 }

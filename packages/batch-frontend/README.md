@@ -12,6 +12,12 @@ Build flags alone do not establish which version is served. Keep both presentati
 
 ## Student workspace
 
+Open the learner’s actions menu → Student settings. The display name and optional aliases
+support teacher search, including ChatGPT Tutor. The display name also appears in Schedule
+and Business. If another tab saved changes, copy any edits to keep before reloading.
+The original name stays searchable and continues to seed Calendar invitations. On Overview, all-time payments are recorded receipts
+by currency, separate from credit balance. See [backend rules](../batch-backend/README.md#teacher-names-and-search).
+
 - The workspace timezone is the sole tutor clock for day boundaries, lesson lookup and review. Learner display timezone is independent. Never infer debt, renewal or payment from a credit balance.
 - Clear the previous learner's data and ignore late responses on scope changes, including failures, back navigation and sign-out. Keep loading, unavailable and confirmed empty distinct.
 - Recheck the active profile head when saving or activating. Keep edits and offer review on conflict. Never replace a stale revision ID with the latest to bypass a conflict. Respect [teacher control of profile changes](../../docs/design/FIRST_PROFILE_ONBOARDING.md).

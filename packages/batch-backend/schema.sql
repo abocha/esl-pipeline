@@ -2486,6 +2486,8 @@ CREATE TABLE public.students (
     profile_provenance text DEFAULT 'tutor_only'::text NOT NULL,
     profile_initial_enrichment_completed_at timestamp with time zone,
     email text,
+    display_name text,
+    search_aliases text[] DEFAULT '{}'::text[] NOT NULL,
     CONSTRAINT students_check CHECK (((profile_provenance = 'evidence_enriched'::text) = (profile_initial_enrichment_completed_at IS NOT NULL))),
     CONSTRAINT students_email_length CHECK (((email IS NULL) OR ((length(email) <= 320) AND (email = btrim(email)) AND (email <> ''::text)))),
     CONSTRAINT students_profile_provenance_check CHECK ((profile_provenance = ANY (ARRAY['unknown'::text, 'tutor_only'::text, 'evidence_enriched'::text])))
@@ -3251,6 +3253,8 @@ CREATE INDEX idx_students_active_student ON public.students USING btree (student
 CREATE INDEX idx_students_archived_at ON public.students USING btree (archived_at DESC, id DESC) WHERE (archived_at IS NOT NULL);
 
 CREATE INDEX idx_students_created_at ON public.students USING btree (created_at);
+
+CREATE UNIQUE INDEX idx_students_workspace_display_name ON public.students USING btree (workspace_id, lower(COALESCE(display_name, student)));
 
 CREATE INDEX idx_students_workspace_id ON public.students USING btree (workspace_id);
 
@@ -4291,5 +4295,6 @@ VALUES
   ('0102_homework_notice_display', 'b2567c15b60db57149c0c018357bd18171a17647808c0abe2cbd6da427e97c50', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0103_recording_upload_assignment', 'b5b05274256dd3782f609c1f5459e9c144eae39e4b6f47ca26d1c744b0525a86', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0104_generated_draft_delivery', '0a2d14ed67e3685b97ee86b582299bf32c8aac9b6222570a2eceb218a18851cc', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
-  ('0105_assignment_draft_versions', 'df4d7b36cfc94a154ec6745cd95b2f3997fbacf00ccd7968404796450e7fd689', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
+  ('0105_assignment_draft_versions', 'df4d7b36cfc94a154ec6745cd95b2f3997fbacf00ccd7968404796450e7fd689', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
+  ('0106_student_settings', 'fa54d8b802131a300116c935097f37bddff06ef38c0f39b9ff1eaba08bf5d3c6', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
 ON CONFLICT (id) DO NOTHING;

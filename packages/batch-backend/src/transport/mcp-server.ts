@@ -102,7 +102,7 @@ const transcriptSchemes = [
 ] as const;
 const annotations = { readOnlyHint: true, destructiveHint: false, openWorldHint: false } as const;
 const findDescription =
-  'Find up to five matching learner names in your connected ESL Pipeline workspace. Use a tutor-supplied name.';
+  'Find up to five matching learner names in your connected ESL Pipeline workspace. Search by name or teacher-set alias. If ambiguous, ask the tutor to clarify before using a student ID.';
 const contextDescription =
   'Read the current teaching context for one learner in your connected ESL Pipeline workspace.';
 const findInputSchema = z.object({ name: z.string().trim().min(1).max(100) }).strict();
