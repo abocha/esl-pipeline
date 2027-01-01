@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.26.3] - 2027-01-01
+
+### Changed
+
+- Automated release from PR #680: ESL-207: OIDC, BullMQ and WebSocket security updates (https://github.com/abocha/esl-pipeline/pull/680)
+
 ## [25.26.2] - 2027-01-01
 
 ### Changed
