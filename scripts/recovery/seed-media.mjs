@@ -5,7 +5,10 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { Readable } from 'node:stream';
 
-import { confirmStudentAssignmentSessionForUser } from '/app/dist/application/assignment-sessions.js';
+import {
+  attachAssignmentSourceForUser,
+  confirmStudentAssignmentSessionForUser,
+} from '/app/dist/application/assignment-sessions.js';
 import { projectCalendarObservation } from '/app/dist/application/calendar-sync.js';
 import { createDraft } from '/app/dist/application/create-draft.js';
 import { stitchPromptEnvelope } from '/app/dist/application/prompt-assembly.js';
@@ -116,6 +119,11 @@ await insertRecording({
   bytes: stored.bytes,
   durationSec: 1,
   channels: 1,
+  sourceIdentity: {
+    kind: 'audio',
+    scheme: 'prepared-media-sha256-v1',
+    fingerprint: stored.sha256,
+  },
   status: 'transcribed',
   audioLifecycle: 'retained',
 });
@@ -136,6 +144,15 @@ await insertTranscript({
   sttProvider: 'deepgram',
   fallbackUsed: false,
 });
+const attached = await attachAssignmentSourceForUser(fixture.userId, session.id, {
+  expectedRevision: session.revision,
+  recordingId,
+  transcriptId,
+});
+assert.equal(attached.outcome, 'source_attached');
+assert.equal(attached.session.id, session.id);
+assert.equal(attached.session.recordingId, recordingId);
+assert.equal(attached.session.transcriptId, transcriptId);
 const promptPackageId = randomUUID();
 const prompt = await storage.putPromptPackage({
   promptPackageId,
