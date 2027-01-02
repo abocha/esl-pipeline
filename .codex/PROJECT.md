@@ -39,7 +39,7 @@ for documentation cutovers. Workflow setup is explicit. Keep shared procedures u
 
 ## Operational risks
 
-- Check migration compatibility against versioned migrations and `packages/batch-backend/schema.sql`.
+- Check migration compatibility against versioned migrations under `packages/batch-backend/migrations`.
   Use disposable or explicitly approved environments for destructive checks.
 - For concurrent writes, examine competing orderings, retries and recovery. For publication,
   verify the artifact against the publication record. For learner reads, check the actor,

@@ -8,8 +8,7 @@
   "types": "dist/index.d.ts",
   "files": [
     "dist",
-    "migrations",
-    "schema.sql"
+    "migrations"
   ],
   "scripts": {
     "acoustic:attempts": "tsx --tsconfig tsconfig.json src/tools/acoustic-attempts.ts",
@@ -18,12 +17,10 @@
     "build": "tsc -p tsconfig.build.json",
     "calendar:cutover": "tsx --tsconfig tsconfig.json src/tools/calendar-cutover.ts",
     "clean": "node -e \"fs.rmSync('dist', {recursive:true, force:true})\"",
-    "db:generate-baseline": "tsx --tsconfig tsconfig.json src/tools/migrate-db.ts generate-baseline",
     "db:migrate": "tsx --tsconfig tsconfig.json src/tools/migrate-db.ts migrate",
     "db:rls-audit": "tsx --tsconfig tsconfig.json src/tools/migrate-db.ts rls-audit",
     "db:status": "tsx --tsconfig tsconfig.json src/tools/migrate-db.ts status",
     "db:verify": "tsx --tsconfig tsconfig.json src/tools/migrate-db.ts verify",
-    "db:verify-baseline": "tsx --tsconfig tsconfig.json src/tools/migrate-db.ts verify-baseline",
     "dev:api": "tsx watch --tsconfig tsconfig.json src/transport/http-server.ts",
     "dev:student-memory-worker": "tsx watch --tsconfig tsconfig.json src/transport/student-memory-worker.ts",
     "dev:transcribe-worker": "tsx watch --tsconfig tsconfig.json src/transport/transcribe-worker.ts",

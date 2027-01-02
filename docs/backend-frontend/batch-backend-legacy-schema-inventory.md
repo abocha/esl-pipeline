@@ -31,4 +31,4 @@
 
 ABO-12 removes the old runtime DDL catalog because it recreates the retired profile/binding graph.
 `ensureJobsSchema` rejects calls even with the former override. This inventory records historical
-migration parity; current schema authority is the migration chain and generated baseline.
+migration parity; current schema authority is the versioned migration chain.

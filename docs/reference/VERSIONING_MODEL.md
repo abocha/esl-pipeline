@@ -156,11 +156,10 @@ This validates:
    declare `compatible` or `incompatible`; see the
    [deployment compatibility contract](../backend-frontend/DEPLOYMENT.md#schema-compatibility-and-recovery).
 
-Pre-PR rule when migrations or schema baselines change:
+Pre-PR rule when migrations change:
 
 1. Run `pnpm release:verify:contracts`.
-2. Run `pnpm --filter @esl-pipeline/batch-backend run db:verify-baseline`.
-3. If schema verification reports drift, regenerate with `pnpm --filter @esl-pipeline/batch-backend run db:generate-baseline` and commit the updated `packages/batch-backend/schema.sql`.
+2. Run `pnpm --filter @esl-pipeline/batch-backend run db:verify` against a migrated database.
 
 ## Non-Goals
 

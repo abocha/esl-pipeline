@@ -14,7 +14,7 @@
 - [ ] Risk-specific checks recorded, such as formatting, repository hygiene, DB, migration, worker,
       HTTP, Docker, workflow, or docs checks
 - [ ] Manual/environment-owned evidence recorded, or marked not applicable
-- [ ] `pnpm release:verify:contracts` and `pnpm --filter @esl-pipeline/batch-backend run db:verify-baseline` when migrations/schema/contracts changed
+- [ ] `pnpm release:verify:contracts` and `pnpm --filter @esl-pipeline/batch-backend run db:verify` when migrations/schema/contracts changed
 - [ ] Targeted package tests (if applicable)
 - [ ] I inspected the aggregate summary before rerunning and used at most one isolated diagnostic rerun per unchanged failure
 

@@ -224,14 +224,13 @@ async function start() {
     );
     if (fresh) {
       psql(`CREATE DATABASE ${env.PG_DATABASE}`, 'postgres');
-      run(pgTool('psql'), [
-        ...['-h', '127.0.0.1', '-p', String(ports.pg), '-U', 'esl', '-d', env.PG_DATABASE],
-        ...['-v', 'ON_ERROR_STOP=1', '-q', '-f', 'packages/batch-backend/schema.sql'],
-      ]);
       pnpm([
         ...['--filter', '@esl-pipeline/batch-backend^...'],
         ...['--filter', '@esl-pipeline/batch-frontend^...', 'build'],
       ]);
+    }
+    pnpm([...backend, 'db:migrate']);
+    if (fresh) {
       pnpm([
         ...backend,
         ...['exec', 'tsx', '--tsconfig', 'tsconfig.json'],
@@ -241,7 +240,6 @@ async function start() {
         ],
       ]);
     }
-    pnpm([...backend, 'db:migrate']);
     pnpm([...backend, 'prompt-assets:bootstrap']);
     children.push(
       service('api', pnpmCommand, [...pnpmPrefix, ...backend, 'dev:api'], {

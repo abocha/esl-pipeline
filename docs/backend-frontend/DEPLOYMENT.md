@@ -367,7 +367,7 @@ target and its dependencies. `.env.example` is repository-policy validation inpu
 the Docker context and no longer copied by the orchestrator postbuild step.
 
 Backend and Telegram runtime stages copy their `pnpm deploy --prod` output. The backend deployment
-includes `dist`, `migrations`, and `schema.sql`, with prompt assets copied separately to
+includes `dist` and `migrations`, with prompt assets copied separately to
 `/app/packages/batch-backend/prompt-assets`. Frozen fetch verifies the workspace lock against
 the registry and configured supply-chain policy. During the final network-disabled build step,
 pnpm installs the frozen workspace inputs offline and uses `--trust-lockfile` only when deploying
@@ -920,14 +920,6 @@ docker compose -p esl-pipeline-prod -f /opt/esl-pipeline/docker-compose.prod.yml
   --env-file /var/lib/esl-pipeline/deploy/current-images.env \
   exec batch-backend node dist/tools/migrate-db.js verify
 ```
-
-For fresh environments bootstrapped from the generated schema baseline, verify the baseline stays current when schema work changes:
-
-```bash
-pnpm --filter @esl-pipeline/batch-backend db:verify-baseline
-```
-
-These baseline commands require a Postgres connection with permission to create and drop temporary databases for verification.
 
 ## Prompt Catalog Bootstrap (Required for Fresh Envs)
 

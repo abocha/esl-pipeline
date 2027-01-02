@@ -136,7 +136,7 @@ test('bot portable deployment reuses its cached store without persisting it', ()
 });
 
 test('backend deployment includes only runtime-owned package files', () => {
-  assert.deepEqual(backendPackage.files, ['dist', 'migrations', 'schema.sql']);
+  assert.deepEqual(backendPackage.files, ['dist', 'migrations']);
 });
 
 test('backend runtime image copies the runtime-owned prompt asset tree', () => {
