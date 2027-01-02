@@ -50,3 +50,16 @@ test('passes a separate opt-in listener to validation and strips teacher credent
   assert.match(learner, /header_up X-ESL-Peer \{remote_host\}/);
   assert.doesNotMatch(learner, /import application/);
 });
+
+test('learner origin allows PWA manifest and brand icons while preserving no-store, CSP, and credential stripping', () => {
+  const learner = caddyfile.slice(caddyfile.indexOf('(learner-serve)'));
+  assert.ok(learner.includes('Cache-Control "private, no-store"'));
+  assert.ok(learner.includes("manifest-src 'self'"));
+  assert.ok(
+    learner.includes(
+      String.raw`path_regexp page ^/(portal(/lessons/[0-9a-fA-F-]+)?|portal\.webmanifest|favicon\.svg|apple-touch-icon\.png|portal-icon-(192|512|maskable-512)\.png|assets/[\w.-]+\.(js|mjs|css))$`,
+    ),
+  );
+  assert.ok(learner.includes('header_up -Cookie'));
+  assert.ok(learner.includes('header_up -Authorization'));
+});

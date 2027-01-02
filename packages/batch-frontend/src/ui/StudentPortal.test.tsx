@@ -795,3 +795,40 @@ it('keeps a way to recover a lost request when the calendar fails after a tab re
   await screen.findByText('Request received');
   expect(writes).toEqual([writes[0], writes[0]]);
 });
+
+it('shows an offline notice, recovers on reconnect, and stores no private learner data', async () => {
+  localStorage.setItem('portal-language', 'en');
+  let online = false;
+  const originalOnLine = Object.getOwnPropertyDescriptor(window.navigator, 'onLine');
+  Object.defineProperty(window.navigator, 'onLine', {
+    configurable: true,
+    get: () => online,
+  });
+  try {
+    openPortal('/portal', async () => {
+      if (!online) throw new TypeError('Failed to fetch');
+      return Response.json(home);
+    });
+    expect((await screen.findByRole('alert')).textContent).toContain('No internet connection.');
+    expect(localStorage.getItem('portal-language')).toBe('en');
+    expect(Object.keys(localStorage)).toEqual(['portal-language']);
+    expect(sessionStorage.length).toBe(0);
+
+    online = true;
+    await act(async () => {
+      window.dispatchEvent(new Event('online'));
+    });
+    await screen.findByRole('button', { name: 'Sign out' });
+    expect(screen.queryByText(/No internet connection/)).toBeNull();
+    expect(Object.keys(localStorage)).toEqual(['portal-language']);
+
+    online = false;
+    await act(async () => {
+      window.dispatchEvent(new Event('offline'));
+    });
+    expect((await screen.findByRole('status')).textContent).toBe('No internet connection.');
+  } finally {
+    if (originalOnLine) Object.defineProperty(window.navigator, 'onLine', originalOnLine);
+    else delete (window.navigator as { onLine?: boolean }).onLine;
+  }
+});

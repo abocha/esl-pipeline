@@ -118,7 +118,17 @@ const server = await createServer({
       transformIndexHtml: {
         order: 'pre',
         handler: () => `<!doctype html><html lang="ru"><head>
-          <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+          <meta charset="utf-8">
+          <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+          <meta name="theme-color" content="#f4f6f8">
+          <meta name="mobile-web-app-capable" content="yes">
+          <meta name="apple-mobile-web-app-capable" content="yes">
+          <meta name="apple-mobile-web-app-status-bar-style" content="default">
+          <meta name="apple-mobile-web-app-title" content="ESL Pipeline">
+          <link rel="manifest" href="/portal.webmanifest">
+          <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+          <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+          <title>ESL Pipeline</title>
           </head><body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body></html>`,
       },
     },

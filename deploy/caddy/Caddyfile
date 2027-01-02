@@ -101,7 +101,7 @@ import homework-{$CADDY_HOMEWORK_MODE:disabled}
 			Referrer-Policy "no-referrer"
 			X-Robots-Tag "noindex, nofollow"
 			X-Content-Type-Options "nosniff"
-			Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+			Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 		}
 		@root {
 			method GET HEAD
@@ -110,7 +110,7 @@ import homework-{$CADDY_HOMEWORK_MODE:disabled}
 		redir @root /portal 302
 		@page {
 			method GET HEAD
-			path_regexp page ^/(portal(/lessons/[0-9a-fA-F-]+)?|assets/[\w.-]+\.(js|mjs|css))$
+			path_regexp page ^/(portal(/lessons/[0-9a-fA-F-]+)?|portal\.webmanifest|favicon\.svg|apple-touch-icon\.png|portal-icon-(192|512|maskable-512)\.png|assets/[\w.-]+\.(js|mjs|css))$
 		}
 		@api {
 			method GET HEAD POST PUT DELETE
