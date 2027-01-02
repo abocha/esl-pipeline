@@ -15,6 +15,24 @@ const bookingRoute = {
   },
 };
 afterEach(() => vi.unstubAllGlobals());
+it('recovers provider options after a failure without enabling unapproved methods', async () => {
+  const user = userEvent.setup();
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn()
+      .mockResolvedValueOnce(new Response('', { status: 503 }))
+      .mockResolvedValueOnce(Response.json({ telegram: true, email: false })),
+  );
+  render(<StudentSignIn en />);
+  const retry = await screen.findByRole('button', { name: 'Retry' });
+  expect(screen.queryByRole('link', { name: /Telegram/ })).toBeNull();
+  await user.click(retry);
+  expect((await screen.findByRole('link', { name: /Telegram/ })).getAttribute('href')).toBe(
+    '/api/student/auth/telegram',
+  );
+  expect(screen.queryByLabelText('Email address')).toBeNull();
+});
 it('keeps a neutral response after a code request and handles an expired code', async () => {
   const user = userEvent.setup();
   const fetcher = vi

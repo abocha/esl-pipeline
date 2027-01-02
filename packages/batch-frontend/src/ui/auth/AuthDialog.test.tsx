@@ -34,7 +34,7 @@ describe('AuthDialog', () => {
   it('explains invite and password requirements on the registration form', () => {
     renderRegisterDialog();
 
-    expect(screen.getByText('Invitation link detected')).toBeTruthy();
+    expect(screen.getByText(/email address on your tutor invitation/)).toBeTruthy();
     expect(
       screen.getByText(
         'Use at least 8 characters. Spaces are okay; no symbols or numbers are required.',
@@ -56,17 +56,9 @@ describe('AuthDialog', () => {
   });
 
   it('tells users to open their invite link when registration has no invite token', async () => {
-    const user = userEvent.setup();
     renderRegisterDialog(null);
-
-    await user.type(screen.getByLabelText(/^Email$/i), 'teacher@example.com');
-    await user.type(screen.getByLabelText(/^Password$/i), 'long enough');
-    await user.type(screen.getByLabelText(/^Confirm Password$/i), 'long enough');
-    await user.click(screen.getByRole('button', { name: /^Create account$/i }));
-
-    expect((await screen.findByRole('alert')).textContent).toContain(
-      'Open the invitation link from your email to create an account.',
-    );
+    expect(screen.queryByLabelText('Password')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Create account' })).toBeNull();
     expect(authMock.register).not.toHaveBeenCalled();
   });
 

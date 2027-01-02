@@ -5,7 +5,6 @@ import { useAuth } from '../context/AuthContext';
 import { WorkspaceTimezoneProvider } from '../context/WorkspaceTimezoneContext';
 import { isFrontendSandboxEnabled, readFrontendSandboxScenario } from '../dev/frontend-sandbox';
 import type { AuthMode } from './auth/AuthDialog';
-import { LegalLinks } from './LegalLinks';
 import { CalmStudioShell } from './shell/CalmStudioShell';
 import { StudioV2Provider, useStudioV2 } from './studio-v2/StudioV2Context';
 import {
@@ -187,7 +186,6 @@ const Application: React.FC = () => {
   const { user, isAuthenticated, isLoading, logout } = useAuth();
   const [authMode, setAuthMode] = useState<AuthMode | null>(null);
   const [logoutError, setLogoutError] = useState<string | null>(null);
-  const [prefillEmail, setPrefillEmail] = useState('');
   const [inviteToken, setInviteToken] = useState<string | null>(() =>
     extractInviteTokenFromLocation(window.location),
   );
@@ -206,9 +204,7 @@ const Application: React.FC = () => {
     const syncInviteToken = () => {
       const token = extractInviteTokenFromLocation(window.location);
       setInviteToken(token);
-      if (token) {
-        setAuthMode('register');
-      }
+      setAuthMode(token ? 'register' : null);
     };
 
     syncInviteToken();
@@ -219,17 +215,6 @@ const Application: React.FC = () => {
       window.removeEventListener('popstate', syncInviteToken);
     };
   }, []);
-
-  const openLogin = () => setAuthMode('login');
-  const openRegister = () => {
-    setPrefillEmail('');
-    setAuthMode('register');
-  };
-
-  const closeDialog = () => {
-    setAuthMode(null);
-    setPrefillEmail('');
-  };
 
   const handleLogout = useCallback(async () => {
     setLogoutError(null);
@@ -242,13 +227,27 @@ const Application: React.FC = () => {
     }
   }, [logout]);
 
-  const handleRegistered = (_email: string) => {
+  const handleRegistered = () => {
+    if (extractInviteTokenFromLocation(window.location) !== inviteToken) return;
     setInviteToken(null);
-    setPrefillEmail('');
     if (window.location.hash.includes('invite')) {
       window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
     }
   };
+
+  const authForm = (modal: boolean) => (
+    <Suspense fallback={<LoadingPlaceholder label="Loading sign in" kind="inline" count={1} />}>
+      <AuthDialog
+        modal={modal}
+        continuing={!!oauthContinuation(window.location)}
+        mode={authMode ?? 'login'}
+        inviteToken={inviteToken}
+        onRegistered={handleRegistered}
+        onClose={() => setAuthMode(null)}
+        onSwitchMode={setAuthMode}
+      />
+    </Suspense>
+  );
 
   let appBody: React.ReactNode = null;
 
@@ -260,14 +259,10 @@ const Application: React.FC = () => {
     );
   } else if (!isAuthenticated || !user) {
     appBody = (
-      <div className="auth-shell">
-        <UnauthenticatedNotice
-          hasInvite={!!inviteToken}
-          onLogin={openLogin}
-          onRegister={openRegister}
-        />
+      <main className="auth-shell">
+        {authForm(false)}
         {logoutError && <p role="alert">{logoutError}</p>}
-      </div>
+      </main>
     );
   } else {
     appBody = (
@@ -282,21 +277,7 @@ const Application: React.FC = () => {
   return (
     <>
       {appBody}
-      <Suspense fallback={null}>
-        <AuthDialog
-          mode={authMode}
-          initialEmail={prefillEmail}
-          inviteToken={inviteToken}
-          onRegistered={handleRegistered}
-          onClose={closeDialog}
-          onSwitchMode={(mode) => {
-            if (mode === 'register') {
-              setPrefillEmail('');
-            }
-            setAuthMode(mode);
-          }}
-        />
-      </Suspense>
+      {!isLoading && isAuthenticated && user && authMode && authForm(true)}
     </>
   );
 };
@@ -564,55 +545,3 @@ function RouteLoadingFallback({ studentTab = false }: { studentTab?: boolean }) 
   if (pathname === '/business') return <PageLoading page="business" />;
   return <PageLoading />;
 }
-
-const UnauthenticatedNotice: React.FC<{
-  hasInvite: boolean;
-  onLogin: () => void;
-  onRegister: () => void;
-}> = ({ hasInvite, onLogin, onRegister }) => (
-  <section className="unauth-panel app-state-panel animate-scale-in">
-    <div className="unauth-graphic">
-      <div className="graphic-circles">
-        <div className="circle circle-1" />
-        <div className="circle circle-2" />
-        <div className="circle circle-3" />
-      </div>
-      <div className="graphic-icon">
-        <svg
-          width="48"
-          height="48"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.5"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
-          <polyline points="10 17 15 12 10 7" />
-          <line x1="15" y1="12" x2="3" y2="12" />
-        </svg>
-      </div>
-    </div>
-
-    <div className="unauth-content">
-      <span className="unauth-eyebrow">Closed alpha access</span>
-      <h2>{hasInvite ? 'Accept your invitation' : 'Sign in to get started'}</h2>
-      <p>
-        {hasInvite
-          ? 'Create your invited tutor account, then you will enter the teaching workspace automatically.'
-          : 'This private alpha is invite-only. Sign in with your tutor account, or open your invitation link to create one.'}
-      </p>
-
-      <div className="unauth-buttons">
-        <button type="button" onClick={onLogin} className="btn-primary btn-large">
-          Sign in
-        </button>
-        <button type="button" onClick={onRegister} className="btn-secondary btn-large">
-          {hasInvite ? 'Create invited account' : 'Create account with invite'}
-        </button>
-      </div>
-      <LegalLinks />
-    </div>
-  </section>
-);

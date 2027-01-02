@@ -1,249 +1,172 @@
-.dialog-overlay {
-  position: fixed;
-  inset: 0;
-  background: color-mix(in srgb, var(--color-gray-900) 60%, transparent);
-  backdrop-filter: blur(4px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: var(--z-modal-backdrop);
-  padding: var(--space-4);
-  animation: fadeIn 0.2s ease-out;
-}
-
 body.dialog-open {
   overflow: hidden;
 }
-
-.dialog-container {
+.access-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  overflow: auto;
+  display: flex;
+  padding: 1rem;
+  background: rgb(15 35 55 / 58%);
+}
+main.auth-shell {
+  flex-direction: column;
+  background: #fafcfc;
+  padding: clamp(1rem, 4vw, 3rem);
+}
+.tutor-access {
+  box-sizing: border-box;
+  margin: auto;
+  width: min(100%, 27.5rem);
+  padding: clamp(1.35rem, 5vw, 2.4rem);
   position: relative;
-  width: 100%;
-  max-width: 400px;
-  background: var(--bg-primary);
-  border-radius: var(--radius-2xl);
-  box-shadow: var(--shadow-2xl);
-  padding: var(--space-8);
-  z-index: var(--z-modal);
+  border: 1px solid #d9e6e3;
+  border-radius: 1.35rem;
+  background: white;
+  color: #203b4e;
+  box-shadow:
+    0 14px 48px #183f3910,
+    0 2px 6px #183f3908;
+  font:
+    1rem/1.5 system-ui,
+    sans-serif;
+  overflow-wrap: anywhere;
 }
-
-.dialog-close {
-  position: absolute;
-  top: var(--space-4);
-  right: var(--space-4);
-  width: 44px;
-  height: 44px;
-  border-radius: var(--radius-lg);
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-light);
-  color: var(--text-tertiary);
+.access-brand,
+.tutor-access button {
   display: flex;
   align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  transition:
-    background-color var(--transition-fast),
-    color var(--transition-fast);
-}
-
-.dialog-close:focus-visible,
-.input-toggle:focus-visible,
-.btn-submit:focus-visible,
-.btn-switch:focus-visible {
-  outline: 3px solid var(--color-primary-200);
-  outline-offset: 2px;
-}
-
-.dialog-close:hover {
-  background: var(--bg-tertiary);
-  color: var(--text-primary);
-}
-
-.dialog-header {
-  text-align: center;
-  margin-bottom: var(--space-6);
-}
-
-.dialog-logo {
-  width: 56px;
-  height: 56px;
-  background: var(--gradient-primary);
-  border-radius: var(--radius-xl);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin: 0 auto var(--space-4);
-  box-shadow: var(--shadow-glow);
-}
-
-.dialog-logo svg {
-  filter: brightness(0) invert(1);
-}
-
-.dialog-header h2 {
-  font-size: var(--text-xl);
-  margin: 0 0 var(--space-2);
-}
-
-.dialog-header p {
-  font-size: var(--text-sm);
-  color: var(--text-secondary);
-  margin: 0;
-}
-
-.dialog-form {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}
-
-.form-error {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-4);
-  background: color-mix(in srgb, var(--color-error-400) 10%, transparent);
-  border: 1px solid color-mix(in srgb, var(--color-error-400) 30%, transparent);
-  border-radius: var(--radius-lg);
-  color: var(--color-error-600);
-  font-size: var(--text-sm);
-}
-
-.invite-status {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid color-mix(in srgb, var(--color-warning-400) 35%, transparent);
-  border-radius: var(--radius-lg);
-  background: color-mix(in srgb, var(--color-warning-400) 10%, transparent);
-  color: var(--text-primary);
-  font-size: var(--text-sm);
-}
-
-.invite-status-ready {
-  border-color: color-mix(in srgb, var(--color-success-400) 35%, transparent);
-  background: color-mix(in srgb, var(--color-success-400) 10%, transparent);
-}
-
-.invite-status strong {
+  gap: 0.65rem;
+  color: #115e59;
   font-weight: 700;
 }
-
-.invite-status span,
-.form-hint {
-  color: var(--text-secondary);
+.access-brand {
+  letter-spacing: -0.035em;
+  font-size: 1.1rem;
 }
-
-.form-field {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
+.tutor-access h1 {
+  margin: 1.4rem 0 0;
+  color: inherit;
+  font: 700 clamp(1.7rem, 5vw, 2rem)/1.2 system-ui;
+  letter-spacing: -0.04em;
 }
-
-.form-field label {
-  font-size: var(--text-sm);
+.tutor-access form {
+  display: grid;
+  gap: 1.1rem;
+  margin-top: 1.5rem;
+}
+.tutor-access label {
+  display: block;
+  font-size: 0.92rem;
   font-weight: 600;
-  color: var(--text-primary);
 }
-
-.input-wrapper {
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-
-.input-icon {
-  position: absolute;
-  left: var(--space-3);
-  color: var(--text-tertiary);
-  pointer-events: none;
-}
-
-.input-wrapper input {
-  padding-left: calc(var(--space-3) + 24px);
-  padding-right: var(--space-4);
-}
-
-.input-toggle {
-  position: absolute;
-  right: var(--space-2);
-  padding: var(--space-2);
-  min-width: 44px;
-  min-height: 44px;
-  background: none;
-  border: none;
-  color: var(--text-tertiary);
-  cursor: pointer;
-  border-radius: var(--radius-md);
-  transition:
-    background-color var(--transition-fast),
-    color var(--transition-fast);
-}
-
-.input-toggle:hover {
-  color: var(--text-primary);
-  background: var(--bg-tertiary);
-}
-
-.form-hint {
-  margin: 0;
-  font-size: var(--text-xs);
-  line-height: 1.4;
-}
-
-.btn-submit {
+.tutor-access input {
+  display: block;
   width: 100%;
-  padding: var(--space-4);
-  background: var(--gradient-primary);
-  border: none;
-  border-radius: var(--radius-lg);
-  color: var(--text-inverse);
-  font-size: var(--text-base);
-  font-weight: 600;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
+  min-height: 3rem;
+  box-sizing: border-box;
+  background: white;
+  color: inherit;
+  margin-top: 0.35rem;
+  border: 1px solid #93aca9;
+  border-radius: 0.65rem;
+  padding: 0.65rem 0.8rem;
+  font: 400 1rem/1.5 system-ui;
+}
+.tutor-access :focus-visible {
+  outline: 3px solid #0f766e;
+  outline-offset: 2px;
+}
+.access-password input {
+  padding-right: 3.1rem;
+}
+.tutor-access input:focus {
+  box-shadow: none;
+  border-color: #0f766e;
+  outline: 3px solid #b9e6db;
+  outline-offset: 0;
+}
+.access-password {
+  position: relative;
+}
+
+.tutor-access button {
   justify-content: center;
-  gap: var(--space-2);
-  transition:
-    box-shadow var(--transition-fast),
-    opacity var(--transition-fast),
-    transform var(--transition-fast);
-  box-shadow: var(--shadow-glow);
-}
-
-.btn-submit:hover:not(:disabled) {
-  transform: translateY(-1px);
-  box-shadow: var(--shadow-glow-lg);
-}
-
-.btn-submit:disabled {
-  opacity: 0.7;
-  cursor: not-allowed;
-}
-
-.dialog-footer {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-2);
-  margin-top: var(--space-6);
-  padding-top: var(--space-5);
-  border-top: 1px solid var(--border-light);
-  font-size: var(--text-sm);
-  color: var(--text-secondary);
-}
-
-.btn-switch {
-  background: none;
-  border: none;
-  color: var(--color-primary-500);
-  font-weight: 600;
-  cursor: pointer;
+  padding: 0;
   min-height: 44px;
-  padding: 0 var(--space-1);
+  background: none;
+  border: 0;
+  cursor: pointer;
+  border-radius: 0.6rem;
+  font-size: inherit;
+}
+.access-password button,
+.tutor-access .access-close {
+  position: absolute;
+  right: 2px;
+  top: 2px;
+  width: 44px;
+  color: #4b6664;
+}
+.tutor-access .access-close {
+  top: 0.85rem;
+  right: 0.85rem;
+}
+.access-join button {
+  display: inline-flex;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.tutor-access button:hover {
+  background: #e7f4f0;
+}
+.tutor-access button[type='submit'] {
+  margin-top: 0.3rem;
+  background: #0f766e;
+  color: white;
+  min-height: 3.1rem;
+}
+.tutor-access button[type='submit']:hover {
+  background: #115e59;
+}
+.tutor-access button:disabled {
+  opacity: 0.7;
+  cursor: wait;
+}
+.tutor-access p,
+.access-join {
+  margin: 0.55rem 0 0;
+  color: #485f61;
+  font-size: 0.92rem;
+}
+.tutor-access #password-rule {
+  font-size: 0.84rem;
+}
+.tutor-access [role='alert'] {
+  margin: 0;
+  padding: 0.75rem;
+  border-radius: 0.6rem;
+  background: #fff0ec;
+  color: #912e22;
+}
+.access-join {
+  border-top: 1px solid #dee9e7;
+  padding-top: 1.15rem;
+  margin-top: 1.5rem;
+}
+.access-join strong {
+  color: #203b4e;
 }
 
-.btn-switch:hover {
-  text-decoration: underline;
+.tutor-access .legal-links {
+  color: #485f61;
+}
+@media (max-width: 480px) {
+  .tutor-access {
+    padding: 1.25rem;
+  }
+  .access-join button {
+    min-height: 40px;
+  }
 }

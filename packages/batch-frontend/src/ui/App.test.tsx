@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Outlet, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -190,11 +190,11 @@ describe('App', () => {
     },
   );
 
-  it('keeps v2 behind sign in', () => {
+  it('keeps v2 behind sign in', async () => {
     vi.stubEnv('VITE_CALM_STUDIO_V2', 'true');
     useAuthMock.mockReturnValue(createAuthState());
     renderApp(['/day']);
-    expect(screen.getByRole('heading', { name: /Sign in to get started/i })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: /Tutor sign in/i })).toBeTruthy();
     expect(screen.queryByText('Your day content')).toBeNull();
   });
 
@@ -206,23 +206,20 @@ describe('App', () => {
     expect(screen.getByText(/Restoring your session/i)).toBeTruthy();
   });
 
-  it('renders the unauthenticated view and opens login dialog', async () => {
+  it('retries a failed sign-in from the deep link without exposing the workspace', async () => {
     const user = userEvent.setup();
-    useAuthMock.mockReturnValue(createAuthState());
-
-    renderApp();
-
-    expect(screen.getByRole('heading', { name: /Sign in to get started/i })).toBeTruthy();
-
-    await user.click(screen.getByRole('button', { name: /^Sign in$/i }));
-
-    expect(
-      await screen.findByRole(
-        'heading',
-        { name: /Welcome back/i },
-        { timeout: UI_WAIT_TIMEOUT_MS },
-      ),
-    ).toBeTruthy();
+    const login = vi.fn().mockRejectedValueOnce(new Error('Invalid credentials'));
+    useAuthMock.mockReturnValue(createAuthState({ login }));
+    renderApp(['/day']);
+    await user.type(await screen.findByLabelText('Email'), 'tutor@example.test');
+    await user.tab();
+    await user.keyboard('first attempt{Enter}');
+    expect((await screen.findByRole('alert')).textContent).toContain('Invalid credentials');
+    expect(screen.queryByText('Your day content')).toBeNull();
+    await user.clear(screen.getByLabelText('Password'));
+    await user.type(screen.getByLabelText('Password'), 'second attempt{Enter}');
+    expect(login).toHaveBeenLastCalledWith('tutor@example.test', 'second attempt');
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('opens registration when an invite token is present in the URL fragment', async () => {
@@ -234,7 +231,7 @@ describe('App', () => {
     expect(await screen.findByRole('heading', { name: /Create account/i })).toBeTruthy();
   });
 
-  it('opens the existing login dialog for an OAuth continuation', async () => {
+  it('explains the pending access request for an OAuth continuation', async () => {
     window.history.replaceState(
       null,
       '',
@@ -244,67 +241,62 @@ describe('App', () => {
 
     renderApp();
 
-    expect(await screen.findByRole('heading', { name: /Welcome back/i })).toBeTruthy();
+    expect(await screen.findByText(/review the access request/i)).toBeTruthy();
   });
 
-  it('ignores an OAuth continuation outside the fixed interaction path', () => {
+  it('ignores an OAuth continuation outside the fixed interaction path', async () => {
     window.history.replaceState(null, '', '/?oauth_continue=https%3A%2F%2Fexample.test%2F');
     useAuthMock.mockReturnValue(createAuthState());
 
     renderApp();
 
-    expect(screen.queryByRole('heading', { name: /Welcome back/i })).toBeNull();
+    await screen.findByLabelText('Email');
+    expect(screen.queryByText(/review the access request/i)).toBeNull();
   });
 
-  it('opens auth as a labelled modal, traps focus, and restores focus on close', async () => {
+  it('clears credentials when the invitation changes or is removed', async () => {
     const user = userEvent.setup();
+    window.history.replaceState(null, '', '/#invite=one');
     useAuthMock.mockReturnValue(createAuthState());
-
     renderApp();
+    await user.type(await screen.findByLabelText('Email'), 'tutor@example.test');
+    await user.type(screen.getByLabelText('Password'), 'first invite');
+    await user.click(screen.getByRole('button', { name: 'Show password' }));
+    window.history.replaceState(null, '', '/#invite=two');
+    fireEvent(window, new HashChangeEvent('hashchange'));
+    expect(screen.queryByDisplayValue('tutor@example.test')).toBeNull();
+    expect(screen.queryByDisplayValue('first invite')).toBeNull();
+    expect(screen.getByLabelText('Password').getAttribute('type')).toBe('password');
+    window.history.replaceState(null, '', '/');
+    fireEvent(window, new HashChangeEvent('hashchange'));
+    expect(screen.queryByLabelText('Confirm password')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Sign in' })).toBeTruthy();
+  });
 
-    const loginButton = screen.getByRole('button', { name: /^Sign in$/i });
-    loginButton.focus();
-
-    await user.click(loginButton);
-
+  it('keeps keyboard focus inside an invitation opened over a signed-in workspace', async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, '', '/#invite=one');
+    useAuthMock.mockReturnValue(
+      createAuthState({
+        user: { id: 'user-1', email: 'teacher@example.com', role: 'user', isActive: true },
+        isAuthenticated: true,
+      }),
+    );
+    renderApp(['/day']);
     const dialog = await screen.findByRole(
       'dialog',
-      { name: /Welcome back/i },
+      { name: 'Create account' },
       { timeout: UI_WAIT_TIMEOUT_MS },
     );
     expect(dialog.getAttribute('aria-modal')).toBe('true');
-    expect(dialog.getAttribute('aria-describedby')).toBe('auth-dialog-description');
-    expect(await screen.findByLabelText(/Email/i)).toBe(document.activeElement);
-
-    for (let index = 0; index < 8; index += 1) {
+    expect(screen.getByLabelText('Email')).toBe(document.activeElement);
+    for (let index = 0; index < 10; index++) {
       await user.tab();
       expect(dialog.contains(document.activeElement)).toBe(true);
     }
-
     await user.keyboard('{Escape}');
-    await waitFor(() => {
-      expect(screen.queryByRole('dialog')).toBeNull();
-    });
-    expect(loginButton).toBe(document.activeElement);
+    expect(screen.queryByRole('dialog')).toBeNull();
     expect(document.body.classList.contains('dialog-open')).toBe(false);
-  });
-
-  it('announces auth form validation errors', async () => {
-    const user = userEvent.setup();
-    useAuthMock.mockReturnValue(createAuthState());
-
-    renderApp();
-
-    await user.click(screen.getByRole('button', { name: /^Sign in$/i }));
-    const dialog = await screen.findByRole(
-      'dialog',
-      { name: /Welcome back/i },
-      { timeout: UI_WAIT_TIMEOUT_MS },
-    );
-    await user.click(within(dialog).getByRole('button', { name: /^Sign in$/i }));
-
-    const alert = await screen.findByRole('alert');
-    expect(alert.textContent).toContain('Please fill in all fields');
   });
 
   it('renders the authenticated shell and assignment route', async () => {

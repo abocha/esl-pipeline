@@ -3,22 +3,26 @@ import './PortalControls.css';
 
 import { portalRequest } from './portalRequest';
 
-export function StudentSignIn({ en }: { en: boolean }) {
+export function StudentSignIn({ en, login = null }: { en: boolean; login?: string | null }) {
   const t = (ru: string, eng: string) => (en ? eng : ru);
-  const [options, setOptions] = useState<{ email: boolean; telegram: boolean }>(),
+  const [options, setOptions] = useState<{ email: boolean; telegram: boolean } | null>(),
     [email, setEmail] = useState(''),
     [sent, setSent] = useState(false),
     [code, setCode] = useState(''),
     [pending, setPending] = useState(false),
     [error, setError] = useState('');
   useEffect(() => {
+    if (options !== undefined) return;
     const c = new AbortController();
     portalRequest<{ email: boolean; telegram: boolean }>('auth/options', 'GET', undefined, c.signal)
       .then(setOptions)
-      .catch(() => {});
+      .catch(() => {
+        if (!c.signal.aborted) setOptions(null);
+      });
     return () => c.abort();
-  }, []);
+  }, [options]);
   async function submit() {
+    if (pending) return;
     setPending(true);
     setError('');
     try {
@@ -33,9 +37,17 @@ export function StudentSignIn({ en }: { en: boolean }) {
       setError(
         err instanceof Error && err.message === '429'
           ? t('Слишком много попыток. Подождите минуту.', 'Too many attempts. Wait one minute.')
-          : sent
+          : sent && err instanceof Error && err.message === '401'
             ? t('Неверный или просроченный код.', 'Invalid or expired code.')
-            : t('Не удалось запросить код.', 'Could not request a code.'),
+            : sent
+              ? t(
+                  'Не удалось проверить код. Попробуйте ещё раз.',
+                  'Could not verify the code. Try again.',
+                )
+              : t(
+                  'Не удалось запросить код. Попробуйте ещё раз.',
+                  'Could not request a code. Try again.',
+                ),
       );
     } finally {
       setPending(false);
@@ -43,13 +55,60 @@ export function StudentSignIn({ en }: { en: boolean }) {
   }
   return (
     <div className="sp-controls">
-      <a className="sp-sheet" href="/api/student/auth/google">
-        {t('Войти через Google', 'Sign in with Google')}
-      </a>
-      {options?.telegram && (
-        <a href="/api/student/auth/telegram">
-          {t('Войти через Telegram', 'Sign in with Telegram')}
-        </a>
+      <h1>{sent ? t('Введите код', 'Enter your code') : t('Мои уроки', 'My lessons')}</h1>
+      {!sent && (
+        <>
+          {login !== null ? (
+            <p role="alert">
+              {login === 'failed'
+                ? t(
+                    'Вход не завершён. Попробуйте ещё раз.',
+                    'Sign-in was not completed. Try again.',
+                  )
+                : t(
+                    'Этот аккаунт не подошёл. Войдите с адресом, для которого преподаватель открыл доступ.',
+                    'This account did not match. Sign in with the address your teacher approved.',
+                  )}
+            </p>
+          ) : (
+            <p>
+              {t(
+                'Войдите с аккаунтом, для которого преподаватель открыл доступ.',
+                'Sign in with the account your teacher approved.',
+              )}
+            </p>
+          )}
+          <a className="sp-provider" href="/api/student/auth/google">
+            {t('Войти через Google', 'Sign in with Google')}
+          </a>
+          {options?.telegram && (
+            <a className="sp-provider" href="/api/student/auth/telegram">
+              {t('Войти через Telegram', 'Sign in with Telegram')}
+            </a>
+          )}
+          {options === undefined && (
+            <span role="status">{t('Проверяем способы входа…', 'Checking sign-in options…')}</span>
+          )}
+          {options === null && (
+            <>
+              <p role="alert">
+                {t(
+                  'Не удалось загрузить другие способы входа.',
+                  'Could not load other sign-in options.',
+                )}
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setOptions(undefined);
+                }}
+              >
+                {t('Повторить', 'Retry')}
+              </button>
+            </>
+          )}
+          {options?.email && <div className="sp-or">{t('или по почте', 'or use email')}</div>}
+        </>
       )}
       {options?.email && (
         <form
@@ -59,20 +118,20 @@ export function StudentSignIn({ en }: { en: boolean }) {
             void submit();
           }}
         >
-          {!sent && new URLSearchParams(location.search).get('login') === 'not-enrolled' && (
-            <small>
+          {!sent && login === 'not-enrolled' && (
+            <small id="email-recovery">
               {t(
-                'Через Google можно войти с Gmail или рабочим аккаунтом Google. Для другой почты получите код.',
-                'Google sign-in works for Gmail and Google work accounts. For any other address, get a code.',
+                'Для первого входа через Google нужен Gmail или аккаунт Google Workspace. Для другой почты запросите код.',
+                'First-time Google sign-in requires Gmail or Google Workspace. For any other address, request an email code.',
               )}
             </small>
           )}
           {sent ? (
             <>
-              <p>
+              <p id="code-instructions">
                 {t(
-                  `Если преподаватель открыл доступ для ${email.trim()}, код придёт на эту почту. Введите его здесь в течение 10 минут.`,
-                  `If your teacher approved ${email.trim()}, a code is on its way. Enter it here within 10 minutes.`,
+                  `Если преподаватель открыл доступ для ${email.trim()}, код придёт на эту почту. Введите 8 цифр в течение 10 минут.`,
+                  `If your teacher approved ${email.trim()}, a code is on its way. Enter the 8 digits within 10 minutes.`,
                 )}
               </p>
               <small>
@@ -84,6 +143,10 @@ export function StudentSignIn({ en }: { en: boolean }) {
               <label>
                 {t('Код из письма', 'Email code')}
                 <input
+                  id="learner-code"
+                  aria-describedby="code-instructions"
+                  autoFocus
+                  readOnly={pending}
                   autoComplete="one-time-code"
                   inputMode="numeric"
                   required
@@ -98,7 +161,10 @@ export function StudentSignIn({ en }: { en: boolean }) {
             <label>
               {t('Электронная почта', 'Email address')}
               <input
+                id="learner-email"
+                aria-describedby={login === 'not-enrolled' ? 'email-recovery' : undefined}
                 type="email"
+                readOnly={pending}
                 autoComplete="email"
                 required
                 value={email}
@@ -106,8 +172,15 @@ export function StudentSignIn({ en }: { en: boolean }) {
               />
             </label>
           )}
-          <button type="submit" className="sp-action" disabled={pending}>
-            {sent ? t('Войти', 'Sign in') : t('Получить код', 'Email me a code')}
+          {error && <p role="alert">{error}</p>}
+          <button type="submit" className="sp-action" disabled={pending} aria-live="polite">
+            {pending
+              ? sent
+                ? t('Проверяем…', 'Verifying…')
+                : t('Запрашиваем код…', 'Requesting code…')
+              : sent
+                ? t('Войти', 'Sign in')
+                : t('Получить код', 'Email me a code')}
           </button>
           {sent && (
             <button
@@ -119,18 +192,19 @@ export function StudentSignIn({ en }: { en: boolean }) {
                 setError('');
               }}
             >
-              {t('Запросить новый код', 'Request another code')}
+              {t('Сменить адрес или запросить новый код', 'Change email or request a new code')}
             </button>
           )}
-          {error && <p role="alert">{error}</p>}
         </form>
       )}
-      <a href="https://eslpipeline.com/privacy/" target="_blank" rel="noopener noreferrer">
-        {t('Политика конфиденциальности (на английском)', 'Privacy Policy')}
-      </a>
-      <a href="https://eslpipeline.com/terms/" target="_blank" rel="noopener noreferrer">
-        {t('Условия использования (на английском)', 'Terms of Service')}
-      </a>
+      <div className="sp-access-legal">
+        <a href="https://eslpipeline.com/privacy/" target="_blank" rel="noopener noreferrer">
+          {t('Политика конфиденциальности (на английском)', 'Privacy Policy')}
+        </a>
+        <a href="https://eslpipeline.com/terms/" target="_blank" rel="noopener noreferrer">
+          {t('Условия использования (на английском)', 'Terms of Service')}
+        </a>
+      </div>
     </div>
   );
 }

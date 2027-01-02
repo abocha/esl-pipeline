@@ -408,13 +408,88 @@ body:has(.student-portal) {
   line-height: 1.8;
 }
 .student-portal .sp-login {
-  max-width: 26rem;
-  margin: 12vh auto;
-  text-align: center;
-  padding: 2.4rem 1rem;
+  max-width: 27.5rem;
+  margin: clamp(1rem, 6vh, 5rem) auto;
+  padding: clamp(1.3rem, 5vw, 2.3rem);
+  box-shadow:
+    0 14px 48px #193e6510,
+    0 2px 6px #193e6508;
+}
+.student-portal .sp-login h1 {
+  margin: 0;
 }
 .student-portal .sp-login p {
-  margin: 1rem;
+  margin: 0;
+  color: #465f73;
+  font-size: 0.95rem;
+}
+.student-portal .sp-login [role="alert"] {
+  background: #fff0ec;
+  border-radius: 0.6rem;
+  color: #912e22;
+  padding: 0.75rem;
+}
+.student-portal .sp-login :focus-visible {
+  outline: 3px solid #3776ab;
+  outline-offset: 3px;
+}
+.student-portal .sp-access-legal a {
+  color: #476174;
+  text-decoration: underline;
+}
+.student-portal .sp-login .sp-provider {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.7rem;
+  border: 1px solid #aabcca;
+  min-height: 3rem;
+  color: #183f5b;
+  font-size: 1rem;
+  font-weight: 600;
+}
+.student-portal .sp-login .sp-provider:hover {
+  background: #eff5fa;
+  text-decoration: none;
+}
+.student-portal .sp-login .sp-or {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  font-size: 0.85rem;
+  color: #546b7c;
+}
+.sp-or::before,
+.sp-or::after {
+  content: '';
+  height: 1px;
+  background: #dae3eb;
+  flex: 1;
+}
+.student-portal .sp-login label {
+  font-weight: 600;
+  color: #213c52;
+}
+.student-portal .sp-login input {
+  font-weight: 400;
+  font-size: 1rem;
+  min-height: 3rem;
+}
+.student-portal .sp-login button {
+  min-height: 3rem;
+  font-size: 1rem;
+}
+.student-portal .sp-login button.sp-action:hover {
+  background: #124943;
+}
+.sp-access-legal {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem 1rem;
+  margin-top: 0.5rem;
+  border-top: 1px solid #dee6ed;
+  padding-top: 1rem;
+  font-size: 0.83rem;
 }
 @media (max-width: 760px) {
   .student-portal {
