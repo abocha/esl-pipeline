@@ -4296,5 +4296,5 @@ VALUES
   ('0103_recording_upload_assignment', 'b5b05274256dd3782f609c1f5459e9c144eae39e4b6f47ca26d1c744b0525a86', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0104_generated_draft_delivery', '0a2d14ed67e3685b97ee86b582299bf32c8aac9b6222570a2eceb218a18851cc', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0105_assignment_draft_versions', 'df4d7b36cfc94a154ec6745cd95b2f3997fbacf00ccd7968404796450e7fd689', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
-  ('0106_student_settings', 'fa54d8b802131a300116c935097f37bddff06ef38c0f39b9ff1eaba08bf5d3c6', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
+  ('0106_student_settings', '6e981f46a69fc581e41472e6d905fc0d69dea68ae1536cdfe0b169ffd5229f18', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
 ON CONFLICT (id) DO NOTHING;
