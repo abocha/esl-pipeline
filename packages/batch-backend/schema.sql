@@ -2672,12 +2672,14 @@ CREATE TABLE public.workspace_business_settings (
     updated_by uuid,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    teacher_display_name text,
     CONSTRAINT workspace_business_settings_cancellation_rate_check CHECK (((cancellation_rate_basis_points >= 0) AND (cancellation_rate_basis_points <= 10000))),
     CONSTRAINT workspace_business_settings_currency_check CHECK ((default_currency ~ '^[A-Z]{3}$'::text)),
     CONSTRAINT workspace_business_settings_duration_check CHECK ((default_lesson_duration_minutes > 0)),
     CONSTRAINT workspace_business_settings_horizon_check CHECK (((forecast_horizon_days >= 7) AND (forecast_horizon_days <= 180))),
     CONSTRAINT workspace_business_settings_no_show_rate_check CHECK (((no_show_rate_basis_points >= 0) AND (no_show_rate_basis_points <= 10000))),
     CONSTRAINT workspace_business_settings_rate_check CHECK ((default_lesson_rate_minor >= 0)),
+    CONSTRAINT workspace_business_settings_teacher_display_name_check CHECK (((teacher_display_name IS NULL) OR (((char_length(teacher_display_name) >= 1) AND (char_length(teacher_display_name) <= 80)) AND (teacher_display_name = btrim(teacher_display_name)) AND (teacher_display_name !~ '[[:cntrl:]]'::text)))),
     CONSTRAINT workspace_business_settings_top_up_threshold_check CHECK ((top_up_threshold >= 0))
 );
 
@@ -4370,5 +4372,6 @@ VALUES
   ('0104_generated_draft_delivery', '0a2d14ed67e3685b97ee86b582299bf32c8aac9b6222570a2eceb218a18851cc', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0105_assignment_draft_versions', 'df4d7b36cfc94a154ec6745cd95b2f3997fbacf00ccd7968404796450e7fd689', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0106_student_settings', '6e981f46a69fc581e41472e6d905fc0d69dea68ae1536cdfe0b169ffd5229f18', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
-  ('0107_teacher_notifications', 'f3fa4171e966f3dc3368f9d47cb60acde2ed6aa5a272b19c7911e5375e9a46ca', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
+  ('0107_teacher_notifications', 'f3fa4171e966f3dc3368f9d47cb60acde2ed6aa5a272b19c7911e5375e9a46ca', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
+  ('0108_teacher_display_name', '98ccd053a219db85fb5d616cbff2a6f4f4d2412db4e4b0c7e584af7ce461b741', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
 ON CONFLICT (id) DO NOTHING;

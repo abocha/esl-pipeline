@@ -335,6 +335,7 @@ function seedState(seed: OfflineSeed): OfflineState {
       noShowRateBasisPoints: 0,
       cancellationRateBasisPoints: 0,
       topUpThreshold: 2,
+      teacherDisplayName: null,
       updatedAt: null,
     },
     students: [],

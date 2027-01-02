@@ -1,3 +1,5 @@
+import { formatLearnerNoticeTeacherAttribution } from '@esl-pipeline/contracts';
+
 export type ScheduleKind = 'booked' | 'moved' | 'canceled' | 'schedule';
 export type NoticeKind = 'homework' | 'payment' | 'reminder' | 'reminder_soon' | ScheduleKind;
 type Language = 'ru' | 'en';
@@ -142,9 +144,12 @@ export function renderLearnerNotice(
   language: Language,
   timeZone: string | null,
   details?: NoticeDetails,
+  teacherDisplayName?: string | null,
 ) {
   const labels = copy[language];
   const subject = labels.subjects[kind];
+  const attribution = formatLearnerNoticeTeacherAttribution(language, teacherDisplayName);
+  const emailSubject = attribution ? subject + attribution.subjectSuffix : subject;
   const action =
     kind === 'homework' ? labels.homework : kind === 'payment' ? labels.payment : labels.schedule;
   const href =
@@ -153,7 +158,7 @@ export function renderLearnerNotice(
         ? portal + '/lessons/' + encodeURIComponent(details.lessonId) + '?tab=homework'
         : portal + '?tab=homework'
       : portal + (kind === 'payment' ? '?tab=payments' : '?tab=schedule');
-  const lines: string[] = [];
+  const lines: string[] = attribution ? [attribution.line] : [];
   const locale = language === 'ru' ? 'ru-RU' : 'en-GB';
   if (details?.kind === 'lesson') {
     const format = new Intl.DateTimeFormat(locale, {
@@ -195,7 +200,7 @@ export function renderLearnerNotice(
   }
   const telegram = [subject, ...lines, '', action + ': ' + href].join('\n');
   const email: NoticeEmail = {
-    subject,
+    subject: emailSubject,
     text: telegram + '\n\n' + labels.footer + ': ' + settings,
     homeworkLessonDate:
       details?.kind === 'homework' ? details.lessonDate?.toISOString() : undefined,
@@ -203,7 +208,7 @@ export function renderLearnerNotice(
 <html lang="${language}" dir="ltr">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark"><meta name="supported-color-schemes" content="light dark">
-<title>${escapeHtml(subject)}</title>
+<title>${escapeHtml(emailSubject)}</title>
 <style>
 @media (prefers-color-scheme: dark) {
   .frame { background: #162227 !important; }

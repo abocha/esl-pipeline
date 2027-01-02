@@ -245,6 +245,7 @@ type Claim = {
   email_content: NoticeEmail | null;
   homework_display: HomeworkNoticeDisplay | null;
   first_attempt_at: Date | null;
+  teacher_display_name: string | null;
 };
 
 /** Sends at most one notice. Resolves to false when nothing is due. */
@@ -260,7 +261,7 @@ export async function dispatchLearnerNotice(key?: string): Promise<boolean> {
     const n = (
       await db.query<Claim>(
         `SELECT n.id,n.kind,n.channel,n.recipient_hash,n.enrollment_id,n.job_id,
-           e.email,e.student_id,t.recipient,e.notice_language,e.notice_time_zone,
+           e.email,e.student_id,t.recipient,e.notice_language,e.notice_time_zone,wbs.teacher_display_name,
            n.detailed_notice_grant,n.starts_at,n.previous_starts_at,n.duration_minutes,
            CASE WHEN p.id IS NOT NULL AND n.detailed_notice_grant IS NOT NULL AND n.email_content IS NULL
              THEN (SELECT coalesce(sum(c.quantity_delta),0) FROM student_credit_events c
@@ -283,6 +284,7 @@ export async function dispatchLearnerNotice(key?: string): Promise<boolean> {
                WHEN n.kind='schedule' THEN e.schedule_notifications
                ELSE e.schedule_notifications AND live.found END) AS current
          FROM learner_notices n JOIN student_portal_enrollments e ON e.id=n.enrollment_id
+         LEFT JOIN workspace_business_settings wbs ON wbs.workspace_id=e.workspace_id
          LEFT JOIN student_payment_records p ON p.id=n.payment_id AND p.student_id=e.student_id
            AND coalesce(p.workspace_id,'00000000-0000-4000-8000-000000000001'::uuid)=e.workspace_id
            AND p.voided_at IS NULL
@@ -343,7 +345,13 @@ export async function dispatchLearnerNotice(key?: string): Promise<boolean> {
               : undefined
         : undefined;
     const content = allowed
-      ? renderLearnerNotice(n.kind, n.notice_language, n.notice_time_zone, details)
+      ? renderLearnerNotice(
+          n.kind,
+          n.notice_language,
+          n.notice_time_zone,
+          details,
+          n.teacher_display_name,
+        )
       : null;
     // An attempt made by the older worker has no frozen payload. Reproduce its exact plaintext.
     const email =

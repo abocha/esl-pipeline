@@ -23,6 +23,7 @@ describe('BusinessSettingsPage', () => {
       noShowRateBasisPoints: 1000,
       cancellationRateBasisPoints: 500,
       topUpThreshold: 2,
+      teacherDisplayName: null,
       updatedAt: null,
     });
     apiMocks.updateBusinessSettings.mockResolvedValue({
@@ -35,6 +36,7 @@ describe('BusinessSettingsPage', () => {
       noShowRateBasisPoints: 1000,
       cancellationRateBasisPoints: 500,
       topUpThreshold: 2,
+      teacherDisplayName: null,
       updatedAt: '2026-05-07T00:00:00.000Z',
     });
     apiMocks.getTeacherNotificationPreferences.mockResolvedValue({
@@ -169,5 +171,133 @@ describe('BusinessSettingsPage', () => {
       });
     });
     expect(await screen.findByText('Notification preferences saved.')).toBeTruthy();
+  });
+  it('previews Telegram and email learner notifications with synthetic teacher display name, localization, escaping, and empty fallback', async () => {
+    apiMocks.updateBusinessSettings
+      .mockResolvedValueOnce({
+        workspaceId: 'workspace-1',
+        defaultCurrency: 'USD',
+        defaultLessonRateMinor: 0,
+        defaultLessonDurationMinutes: 90,
+        timezone: 'UTC',
+        forecastHorizonDays: 45,
+        noShowRateBasisPoints: 1000,
+        cancellationRateBasisPoints: 500,
+        topUpThreshold: 2,
+        teacherDisplayName: 'Ольга Смирнова <Tutor & Co>',
+        updatedAt: '2027-01-02T12:00:00.000Z',
+      })
+      .mockResolvedValueOnce({
+        workspaceId: 'workspace-1',
+        defaultCurrency: 'USD',
+        defaultLessonRateMinor: 0,
+        defaultLessonDurationMinutes: 90,
+        timezone: 'UTC',
+        forecastHorizonDays: 45,
+        noShowRateBasisPoints: 1000,
+        cancellationRateBasisPoints: 500,
+        topUpThreshold: 2,
+        teacherDisplayName: null,
+        updatedAt: '2027-01-02T12:01:00.000Z',
+      });
+
+    render(<BusinessSettingsPage />);
+    const nameInput = (await screen.findByLabelText(
+      'Notification display name',
+    )) as HTMLInputElement;
+    const preview = screen.getByLabelText('Learner notification preview');
+
+    // Empty fallback before entering a name
+    expect(preview.textContent).toContain('Lesson booked');
+    expect(preview.textContent).not.toContain('Teacher:');
+
+    // Enter synthetic name with HTML special chars
+    fireEvent.change(nameInput, {
+      target: { value: '  Ольга   Смирнова <Tutor & Co>  ' },
+    });
+    expect(preview.textContent).toContain('Teacher: Ольга Смирнова <Tutor & Co>');
+    expect(preview.textContent).toContain('Lesson booked — Ольга Смирнова <Tutor & Co>');
+    expect(preview.querySelector('tutor')).toBeNull();
+
+    // Switch preview language to Russian without submitting settings
+    fireEvent.click(screen.getByRole('button', { name: 'Русский' }));
+    expect(preview.textContent).toContain('Преподаватель: Ольга Смирнова <Tutor & Co>');
+    expect(preview.textContent).toContain(
+      'Урок добавлен в расписание — Ольга Смирнова <Tutor & Co>',
+    );
+    expect(apiMocks.updateBusinessSettings).not.toHaveBeenCalled();
+
+    // Save normalized name
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    await waitFor(() => {
+      expect(apiMocks.updateBusinessSettings).toHaveBeenCalledWith({
+        defaultCurrency: 'USD',
+        timezone: 'UTC',
+        forecastHorizonDays: 45,
+        topUpThreshold: 2,
+        teacherDisplayName: 'Ольга Смирнова <Tutor & Co>',
+      });
+    });
+
+    // Clear name -> fallback restored and null saved
+    fireEvent.change(nameInput, { target: { value: '   ' } });
+    expect(preview.textContent).not.toContain('Преподаватель:');
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    await waitFor(() => {
+      expect(apiMocks.updateBusinessSettings).toHaveBeenLastCalledWith({
+        defaultCurrency: 'USD',
+        timezone: 'UTC',
+        forecastHorizonDays: 45,
+        topUpThreshold: 2,
+        teacherDisplayName: null,
+      });
+    });
+  });
+  it('omits teacherDisplayName when saving unrelated fields so an older tab cannot resurrect a cleared name', async () => {
+    apiMocks.getBusinessSettings.mockResolvedValueOnce({
+      workspaceId: 'workspace-1',
+      defaultCurrency: 'USD',
+      defaultLessonRateMinor: 0,
+      defaultLessonDurationMinutes: 90,
+      timezone: 'UTC',
+      forecastHorizonDays: 45,
+      noShowRateBasisPoints: 1000,
+      cancellationRateBasisPoints: 500,
+      topUpThreshold: 2,
+      teacherDisplayName: 'Old Saved Name',
+      updatedAt: '2027-01-02T10:00:00.000Z',
+    });
+    apiMocks.updateBusinessSettings.mockResolvedValueOnce({
+      workspaceId: 'workspace-1',
+      defaultCurrency: 'USD',
+      defaultLessonRateMinor: 0,
+      defaultLessonDurationMinutes: 90,
+      timezone: 'Asia/Bangkok',
+      forecastHorizonDays: 45,
+      noShowRateBasisPoints: 1000,
+      cancellationRateBasisPoints: 500,
+      topUpThreshold: 2,
+      teacherDisplayName: null,
+      updatedAt: '2027-01-02T12:05:00.000Z',
+    });
+
+    render(<BusinessSettingsPage />);
+    expect(
+      ((await screen.findByLabelText('Notification display name')) as HTMLInputElement).value,
+    ).toBe('Old Saved Name');
+    fireEvent.change(screen.getByLabelText('Tutor timezone'), {
+      target: { value: 'Asia/Bangkok' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+
+    await waitFor(() => {
+      expect(apiMocks.updateBusinessSettings).toHaveBeenCalledWith({
+        defaultCurrency: 'USD',
+        timezone: 'Asia/Bangkok',
+        forecastHorizonDays: 45,
+        topUpThreshold: 2,
+      });
+    });
+    expect((screen.getByLabelText('Notification display name') as HTMLInputElement).value).toBe('');
   });
 });

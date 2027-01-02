@@ -26,6 +26,7 @@ export function createBusinessSandbox(workflowLessons?: BusinessLessonDto[]) {
     noShowRateBasisPoints: 0,
     cancellationRateBasisPoints: 0,
     topUpThreshold: 1,
+    teacherDisplayName: null,
     updatedAt: null,
   };
   const lesson = (index: number, offset: number, hour: number): BusinessLessonDto => ({

@@ -131,9 +131,10 @@ export async function dispatchHomeworkEmail(send: SendHomeworkEmail) {
         email_content: NoticeEmail | null;
         homework_display: HomeworkNoticeDisplay | null;
         first_attempt_at: Date | null;
+        teacher_display_name: string | null;
       }>(
         `WITH RECURSIVE ${eligible}
-       SELECT e.id AS enrollment_id,e.student_id,e.email,e.notice_language,e.notice_time_zone,
+       SELECT e.id AS enrollment_id,e.student_id,e.email,e.notice_language,e.notice_time_zone,wbs.teacher_display_name,
          o.email_content,o.homework_display,o.detailed_notice_grant,o.first_attempt_at,
          (o.detailed_notice_grant IS NULL OR ($4 AND e.detailed_notice_grant=o.detailed_notice_grant))
            AS detail_granted,
@@ -142,6 +143,7 @@ export async function dispatchHomeworkEmail(send: SendHomeworkEmail) {
            THEN sha256(convert_to(t.recipient,'UTF8'))=o.mailbox_hash
            ELSE encode(sha256(convert_to(t.recipient,'UTF8')),'hex')=o.telegram_recipient_hash END AS recipient_matches
        FROM homework_email_outbox o JOIN student_portal_enrollments e ON e.id=o.enrollment_id
+       LEFT JOIN workspace_business_settings wbs ON wbs.workspace_id=e.workspace_id
        LEFT JOIN LATERAL (SELECT t.* FROM (SELECT 1) one ${noticeTargets('$3')}) t
          ON t.channel=CASE WHEN o.telegram_recipient_hash IS NOT NULL THEN 'telegram' ELSE 'email' END
          AND EXISTS (SELECT 1 FROM visible_lessons l JOIN publications p ON p.lesson_id=l.id
@@ -174,6 +176,7 @@ export async function dispatchHomeworkEmail(send: SendHomeworkEmail) {
           lesson && !plain
             ? { kind: 'homework', ...lesson, display: target.homework_display }
             : undefined,
+          target.teacher_display_name,
         )
       : null;
     const email =

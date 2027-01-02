@@ -80,6 +80,7 @@ function makeSurface(overrides: Record<string, unknown> = {}) {
       noShowRateBasisPoints: 0,
       cancellationRateBasisPoints: 0,
       topUpThreshold: 2,
+      teacherDisplayName: null,
       updatedAt: null,
     },
     today: [],

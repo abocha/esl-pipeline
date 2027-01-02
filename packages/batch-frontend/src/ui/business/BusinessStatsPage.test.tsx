@@ -31,6 +31,7 @@ function makeStatsSurface(overrides: Record<string, unknown> = {}) {
       noShowRateBasisPoints: 1000,
       cancellationRateBasisPoints: 500,
       topUpThreshold: 2,
+      teacherDisplayName: null,
       updatedAt: null,
     },
     currency: 'USD',
