@@ -228,6 +228,9 @@ export function StudentPortal() {
   const navigation = useNavigation();
   const { revalidate, state: validation } = useRevalidator();
   const [en, setEn] = useState(() => localStorage.getItem('portal-language') === 'en');
+  const [offline, setOffline] = useState(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine === false : false,
+  );
   const [logoutState, setLogoutState] = useState<'idle' | 'pending' | 'error'>('idle');
   const [noticeSave, setNoticeSave] = useState<SaveState>('saved');
   const [contentSave, setContentSave] = useState<SaveState>('saved');
@@ -347,6 +350,19 @@ export function StudentPortal() {
     document.title = title + ' · ESL Pipeline';
     document.documentElement.lang = en ? 'en' : 'ru';
   }, [en, title]);
+  useEffect(() => {
+    const handleOffline = () => setOffline(true);
+    const handleOnline = () => {
+      setOffline(false);
+      if (state === 'error') void revalidate();
+    };
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('online', handleOnline);
+    return () => {
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('online', handleOnline);
+    };
+  }, [state, revalidate]);
   useEffect(() => {
     // Recheck a restored tab, including sign-out or a profile change in another tab.
     const check = () => {
@@ -685,6 +701,11 @@ export function StudentPortal() {
           <button onClick={() => changeLanguage(!en)}>{en ? 'Русский' : 'English'}</button>
         )}
       </header>
+      {offline && state !== 'error' && (
+        <p className="sp-offline" role="status">
+          {copy('Нет подключения к интернету.', 'No internet connection.')}
+        </p>
+      )}
       {logoutState === 'error' && (
         <p role="alert">
           {copy('Не удалось выйти. Попробуйте снова.', 'Could not sign out. Try again.')}
@@ -695,7 +716,12 @@ export function StudentPortal() {
       )}
       {state === 'error' && (
         <p role="alert">
-          {copy('Не удалось открыть кабинет.', 'Could not load your lessons.')}
+          {offline
+            ? copy(
+                'Нет подключения к интернету. Проверьте сеть и повторите.',
+                'No internet connection. Check your network and try again.',
+              )
+            : copy('Не удалось открыть кабинет.', 'Could not load your lessons.')}
           <button className="sp-retry" disabled={busy} onClick={() => void revalidate()}>
             {copy('Повторить', 'Retry')}
           </button>

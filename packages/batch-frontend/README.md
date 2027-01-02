@@ -91,6 +91,8 @@ The backend enforces admin access. Compare the active database revision with the
 
 Use the [pilot gates](../../docs/operations/learner-pilot.md) and [backend isolation checks](../batch-backend/README.md#student-portal-pilot). Owner/admin grants require a fresh unchecked adult or guardian confirmation each time. Share the address separately. Booking has its own grant. Marking a late request handled changes neither the lesson nor billing. Preserve the separate learner entry without third-party fonts.
 
+The isolated learner shell (`dist/learner.html`) exposes an installable PWA manifest (`/portal.webmanifest`, scoped to `/portal`) and static brand icons without linking them from the teacher `index.html`. No service worker or offline data cache is registered: private learner responses stay `private, no-store`, offline state shows a concise notice without persisting learner data, and reconnecting revalidates access against the server.
+
 The [booking calendar](src/ui/BookingCalendar.tsx) presents supplied times. The teacher preview can use unsaved rules but cannot know live conflicts. A learner must receive server-authorized availability. Keep the calendar timezone aligned with learner Settings.
 
 The booking service must use the same teacher-local :00/:30 grid as the preview (ESL-172).

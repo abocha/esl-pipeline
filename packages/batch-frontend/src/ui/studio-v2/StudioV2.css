@@ -192,3 +192,43 @@
     display: none;
   }
 }
+
+/* Desktop studio bounds: keep navigation close to reading content on wide displays while
+   preserving full-width admin workspaces and mobile drawer behavior. */
+@media (width > 720px) {
+  .calm-shell--v2 {
+    max-width: var(--cs-shell);
+    margin-inline: auto;
+  }
+  .calm-shell--v2 .calm-shell__rail {
+    position: sticky;
+    inset: auto;
+    top: 0;
+    align-self: start;
+    height: 100dvh;
+  }
+  .calm-shell--v2.calm-shell--students .calm-shell__rail {
+    height: 100%;
+  }
+  .calm-shell--v2:has(.prompt-templates-page) {
+    max-width: none;
+  }
+}
+
+@media (width > 1680px) {
+  html:has(.calm-shell--v2) {
+    scrollbar-gutter: stable;
+  }
+  body:has(.calm-shell--v2) {
+    background: var(--cs-canvas-outer);
+  }
+  body:has(.prompt-templates-page) {
+    background: var(--cs-canvas);
+  }
+  .calm-shell--v2 {
+    border-inline: 1px solid var(--cs-border);
+  }
+  .calm-shell--v2:has(.prompt-templates-page) {
+    border-inline: 0;
+  }
+}

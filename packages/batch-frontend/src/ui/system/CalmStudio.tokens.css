@@ -1,5 +1,6 @@
 :root {
   --cs-canvas: #fafbfc;
+  --cs-canvas-outer: #f2f5f7;
   --cs-surface: #ffffff;
   --cs-surface-muted: #f0f3f6;
   --cs-ink: #1d2935;
@@ -22,6 +23,7 @@
   /* Page measures. A page centres one of these in the space beside the navigation. */
   --cs-page: 1120px; /* lists and records: a row and its action stay within one glance */
   --cs-workspace: 1440px; /* one task with regions side by side */
+  --cs-shell: 1680px; /* bounded desktop studio frame keeping navigation near content */
   --cs-reading: 72ch; /* learner text, the same measure as the student page */
   --cs-control-compact: 40px;
   --cs-focus: 0 0 0 3px rgb(33 79 128 / 22%);

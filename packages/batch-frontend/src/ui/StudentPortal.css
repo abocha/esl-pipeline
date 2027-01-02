@@ -4,7 +4,7 @@ body:has(.student-portal) {
 .student-portal {
   max-width: 67rem;
   margin: auto;
-  padding: 1.25rem clamp(1rem, 4vw, 2.5rem);
+  padding: calc(1.25rem + env(safe-area-inset-top)) clamp(1rem, 4vw, 2.5rem) 1.25rem;
   color: #1b3043;
   overflow-wrap: anywhere;
   font:
@@ -493,7 +493,7 @@ body:has(.student-portal) {
 }
 @media (max-width: 760px) {
   .student-portal {
-    padding: 1rem 1rem calc(6rem + env(safe-area-inset-bottom));
+    padding: calc(1rem + env(safe-area-inset-top)) 1rem calc(6rem + env(safe-area-inset-bottom));
   }
   .student-portal header {
     margin-bottom: 1.25rem;
@@ -611,6 +611,15 @@ body:has(.student-portal) {
 }
 #sp-transcript-text {
   padding: 0 clamp(1rem, 4vw, 1.65rem) 1.25rem;
+}
+.student-portal .sp-offline {
+  margin: 0 0 1rem;
+  padding: 0.7rem 0.95rem;
+  border: 1px solid #c9d8e6;
+  border-radius: 0.75rem;
+  background: #eaf1f7;
+  color: #1b3043;
+  font-size: 0.92rem;
 }
 .student-portal .sp-retry {
   color: #164c7d;

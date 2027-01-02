@@ -28,3 +28,18 @@ test('frontend nginx requires SPA entry HTML to revalidate', () => {
     /location = \/index\.html \{\s+add_header Cache-Control "no-cache" always;[^}]*\}/u,
   );
 });
+
+test('learner origin serves PWA manifest with manifest MIME type and exact brand icons only', () => {
+  const learnerBlock = nginxConfig.slice(
+    nginxConfig.indexOf('server_name learner.eslpipeline.com;'),
+  );
+  assert.ok(learnerBlock.includes('location = /portal.webmanifest {'));
+  assert.ok(learnerBlock.includes('application/manifest+json'));
+  assert.ok(learnerBlock.includes('try_files /portal.webmanifest =404;'));
+  assert.ok(
+    learnerBlock.includes(
+      String.raw`location ~ ^/(favicon\.svg|apple-touch-icon\.png|portal-icon-(192|512|maskable-512)\.png)$ {`,
+    ),
+  );
+  assert.ok(learnerBlock.includes('location / { return 404; }'));
+});
