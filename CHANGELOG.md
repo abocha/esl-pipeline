@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.27.0] - 2027-01-02
+
+### Changed
+
+- Automated release from PR #687: ESL-198/201/205/206: audio, materials, teacher notices and modern auth (https://github.com/abocha/esl-pipeline/pull/687)
+
 ## [25.26.6] - 2027-01-02
 
 ### Changed
