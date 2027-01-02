@@ -50,7 +50,7 @@ const RETRYABLE_MESSAGE_PATTERNS = [
 /** The old emergency DDL can recreate standalone profile authority. */
 export async function ensureJobsSchema(_client: PoolClient): Promise<void> {
   throw new Error(
-    'Legacy runtime schema patching is retired. Use db:migrate or the generated schema.sql baseline.',
+    'Legacy runtime schema patching is retired. Use db:migrate.',
   );
 }
 

@@ -334,12 +334,12 @@ function isCiBackendDbWorkerPath(file) {
   if (!file.startsWith(backendRoot)) return false;
   const local = file.slice(backendRoot.length);
   return (
-    /^(?:migrations|docker-entrypoint-initdb\.d)\//u.test(local) ||
+    /^migrations\//u.test(local) ||
     /^src\/domain\/[^/]*(?:repository|model)\.ts$/u.test(local) ||
     /^src\/domain\/(?:mcp-oauth-grants|student-memory-openai-batch-import|student-utils|job-events|job-actions)\.ts$/u.test(
       local,
     ) ||
-    /^src\/infrastructure\/(?:db|redis|migrations|migration-verify|schema-baseline|rls-readiness-audit|ffmpeg-semaphore|mcp-oauth-adapter|auth-service|.*queue.*|.*worker.*|.*redis-bridge|job-cancellation|orchestrator-service)\.ts$/u.test(
+    /^src\/infrastructure\/(?:db|redis|migrations|migration-verify|rls-readiness-audit|ffmpeg-semaphore|mcp-oauth-adapter|auth-service|.*queue.*|.*worker.*|.*redis-bridge|job-cancellation|orchestrator-service)\.ts$/u.test(
       local,
     ) ||
     /^src\/transport\/[^/]*worker[^/]*\.ts$/u.test(local) ||
@@ -357,7 +357,6 @@ function isCiBackendDbWorkerPath(file) {
     /^(?:vitest(?:\.[^/]+)?\.(?:mjs|ts)|src\/(?:config\/env|bootstrap\/env)\.ts)$/u.test(local) ||
     /^tests\/(?:support|setup)\//u.test(local) ||
     local === 'package.json' ||
-    local === 'schema.sql' ||
     local.startsWith('tests/fixtures/pg-')
   );
 }

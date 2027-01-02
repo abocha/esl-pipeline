@@ -106,7 +106,7 @@ when its durable evidence justifies that decision. Active-pointer disagreement r
 intended active revision explicitly before cutover. Do not infer either choice from creator identity.
 Migration constraints fail closed and roll back if remapped workflow references cannot be attributed.
 
-Rehearse migration, `db:verify` and generated `db:verify-baseline` on the restored backup. Compare
+Rehearse migration and `db:verify` on the restored backup. Compare
 student/revision counts, content/hash/source/creator/restore copies, candidate and enrichment links,
 and every historical package/snapshot against the pre-upgrade export. Exercise same-workspace
 read/edit/draft/activate/restore and cross-student/workspace denial before an authorized rollout.

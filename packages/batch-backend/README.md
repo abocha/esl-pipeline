@@ -463,7 +463,6 @@ It assumes current builds and available test services; inspect the
 [helper](../../scripts/test/run-backend-db-worker-check.mjs) for current behavior. It does not start
 services or perform a general CI rehearsal.
 
-`db:generate-baseline` and `db:verify-baseline` require a Postgres connection that can create and drop temporary databases on the target server.
 
 For repository-wide merge evidence, use hosted PR CI. If a hosted job fails, reproduce that job's
 actual command and prerequisites from its retained logs; do not run a local aggregate approximation.

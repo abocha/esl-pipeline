@@ -18,13 +18,11 @@ import {
 import { closePgPool } from '../src/infrastructure/db.js';
 import { verifyMigrations } from '../src/infrastructure/migration-verify.js';
 import { getMigrationStatus, runMigrations } from '../src/infrastructure/migrations.js';
-import { applySqlFile, generateSchemaBaselineSql } from '../src/infrastructure/schema-baseline.js';
 import { requirePgTestEnv, resolveTestTimeout, writeTestArtifact } from './support/test-env.js';
 
 const { connectionString } = requirePgTestEnv();
 const testTimeout = resolveTestTimeout(120_000);
 const legacyFixturePath = path.resolve(import.meta.dirname, 'fixtures', 'pg-legacy-schema.sql');
-const schemaBaselinePath = path.resolve(import.meta.dirname, '..', 'schema.sql');
 const migrationsPath = path.resolve(import.meta.dirname, '..', 'migrations');
 
 async function applyMigrationsThrough(pool: Pool, lastMigrationId: string): Promise<void> {
@@ -77,10 +75,6 @@ async function applyLegacySchemaFixture(): Promise<void> {
   await withAdminClient(async (pool) => {
     await pool.query(sql);
   });
-}
-
-async function applySchemaBaselineFixture(): Promise<void> {
-  await applySqlFile(connectionString, schemaBaselinePath);
 }
 
 async function assertSchemaHealthy(scenario: string): Promise<void> {
@@ -1981,40 +1975,6 @@ describe('integration/migrations', () => {
           ].sort((left, right) => left.id.localeCompare(right.id)),
         );
       });
-    },
-    testTimeout,
-  );
-
-  it(
-    'generated schema baseline matches current migration output',
-    async () => {
-      const expected = await generateSchemaBaselineSql(connectionString);
-      const actual = await fs.readFile(schemaBaselinePath, 'utf8');
-
-      await writeTestArtifact('schema-baseline-generated.sql', expected);
-
-      expect(actual).toBe(expected);
-      expect(actual).not.toContain('CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public;');
-      expect(actual).not.toContain('COMMENT ON EXTENSION pg_trgm');
-      expect(actual).not.toContain(
-        'CREATE EXTENSION IF NOT EXISTS pg_stat_statements WITH SCHEMA public;',
-      );
-      expect(actual).not.toContain('COMMENT ON EXTENSION pg_stat_statements');
-      expect(actual).toContain(
-        'Skipping pg_stat_statements extension creation because privileges or server support are insufficient.',
-      );
-      expect(actual).toContain(
-        'Skipping pg_trgm extension creation because privileges are insufficient.',
-      );
-    },
-    testTimeout,
-  );
-
-  it(
-    'schema baseline bootstrap verifies cleanly without pending migrations',
-    async () => {
-      await applySchemaBaselineFixture();
-      await assertSchemaHealthy('schema-baseline-bootstrap');
     },
     testTimeout,
   );

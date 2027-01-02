@@ -1187,6 +1187,7 @@ export function describeHttpServerIntegrationSuite(
         noShowRateBasisPoints: 0,
         cancellationRateBasisPoints: 0,
         topUpThreshold: 2,
+        teacherDisplayName: null,
         updatedAt: null,
       });
       mockUpdateBusinessSettings.mockImplementation(async (workspaceId, body) => ({
@@ -1199,6 +1200,7 @@ export function describeHttpServerIntegrationSuite(
         noShowRateBasisPoints: body.noShowRateBasisPoints ?? 0,
         cancellationRateBasisPoints: body.cancellationRateBasisPoints ?? 0,
         topUpThreshold: body.topUpThreshold ?? 2,
+        teacherDisplayName: body.teacherDisplayName ?? null,
         updatedAt: '2026-05-07T00:00:00.000Z',
       }));
       mockGetBusinessScheduleSurface.mockResolvedValue({

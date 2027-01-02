@@ -74,7 +74,7 @@ run `pnpm install --frozen-lockfile`. Use `pnpm smoke:prepare` to rebuild depend
 build outputs or diagnosing stale injected workspace artifacts. Reload an open browser tab after a
 dependency rebuild; it may still hold an older Vite dependency graph.
 
-Fresh PostgreSQL initialization uses the repository `schema.sql` baseline and existing init scripts.
+Fresh PostgreSQL starts empty and initializes its schema through `db:migrate`.
 Every start runs `db:migrate` and `prompt-assets:bootstrap` against smoke state before launching host
 services. Bootstrap activates missing defaults, imports changed shipped content as a draft, and
 preserves existing active revisions. To test freshly shipped prompt defaults from scratch, reset;

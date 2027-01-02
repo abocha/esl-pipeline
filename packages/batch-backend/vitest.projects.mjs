@@ -23,6 +23,7 @@ const postgresFiles = [
   'transport.student-portal.postgres.test.ts',
   'homework-email.postgres.test.ts',
   'teacher-notices.postgres.test.ts',
+  'teacher-display-name.postgres.test.ts',
   'portal-access.postgres.test.ts',
   'domain.job-repository.test.ts',
   'domain.generation-budget-repository.test.ts',

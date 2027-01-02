@@ -1,19 +1,20 @@
 import type { PoolClient } from 'pg';
 
-import type {
-  BusinessCreditAlertDto,
-  BusinessLatestHiddenReminderDto,
-  BusinessLessonDto,
-  BusinessPaymentSummaryDto,
-  BusinessReminderDto,
-  BusinessScheduleSurfaceResponse,
-  BusinessSettingsDto,
-  BusinessStatsCurrencyExclusionDto,
-  BusinessStatsPipelineItemDto,
-  BusinessStatsSurfaceResponse,
-  StudentLessonStatus,
-  StudentReminderLessonSummaryDto,
-  UpdateBusinessSettingsRequest,
+import {
+  type BusinessCreditAlertDto,
+  type BusinessLatestHiddenReminderDto,
+  type BusinessLessonDto,
+  type BusinessPaymentSummaryDto,
+  type BusinessReminderDto,
+  type BusinessScheduleSurfaceResponse,
+  type BusinessSettingsDto,
+  type BusinessStatsCurrencyExclusionDto,
+  type BusinessStatsPipelineItemDto,
+  type BusinessStatsSurfaceResponse,
+  normalizeTeacherDisplayName,
+  type StudentLessonStatus,
+  type StudentReminderLessonSummaryDto,
+  type UpdateBusinessSettingsRequest,
 } from '@esl-pipeline/contracts';
 
 import {
@@ -54,6 +55,7 @@ interface BusinessSettingsRow {
   no_show_rate_basis_points: number;
   cancellation_rate_basis_points: number;
   top_up_threshold: number;
+  teacher_display_name: string | null;
   updated_at: Date;
 }
 
@@ -135,20 +137,29 @@ export async function updateBusinessSettings(
   actorUserId?: string | null,
 ): Promise<BusinessSettingsDto> {
   return withPgClient(async (client) => {
-    const current = await getBusinessSettingsForWorkspace(client, workspaceId);
-    const next = {
-      defaultCurrency: params.defaultCurrency?.toUpperCase() ?? current.defaultCurrency,
-      defaultLessonRateMinor: params.defaultLessonRateMinor ?? current.defaultLessonRateMinor,
-      defaultLessonDurationMinutes:
-        params.defaultLessonDurationMinutes ?? current.defaultLessonDurationMinutes,
-      timezone: normalizeBusinessTimezone(params.timezone ?? current.timezone),
-      forecastHorizonDays: params.forecastHorizonDays ?? current.forecastHorizonDays,
-      noShowRateBasisPoints: params.noShowRateBasisPoints ?? current.noShowRateBasisPoints,
-      cancellationRateBasisPoints:
-        params.cancellationRateBasisPoints ?? current.cancellationRateBasisPoints,
-      topUpThreshold: params.topUpThreshold ?? current.topUpThreshold,
-    };
-    validateBusinessTimezone(next.timezone);
+    if (workspaceId === DEFAULT_WORKSPACE_ID) {
+      await ensureDefaultWorkspace(client);
+    }
+
+    const hasDefaultCurrency = params.defaultCurrency !== undefined;
+    const hasDefaultLessonRateMinor = params.defaultLessonRateMinor !== undefined;
+    const hasDefaultLessonDurationMinutes = params.defaultLessonDurationMinutes !== undefined;
+    const hasTimezone = params.timezone !== undefined;
+    const hasForecastHorizonDays = params.forecastHorizonDays !== undefined;
+    const hasNoShowRateBasisPoints = params.noShowRateBasisPoints !== undefined;
+    const hasCancellationRateBasisPoints = params.cancellationRateBasisPoints !== undefined;
+    const hasTopUpThreshold = params.topUpThreshold !== undefined;
+    const hasTeacherDisplayName = params.teacherDisplayName !== undefined;
+
+    const normalizedTimezone = hasTimezone
+      ? normalizeBusinessTimezone(params.timezone!)
+      : DEFAULT_TIMEZONE;
+    if (hasTimezone) {
+      validateBusinessTimezone(normalizedTimezone);
+    }
+    const normalizedTeacherDisplayName = hasTeacherDisplayName
+      ? normalizeTeacherDisplayName(params.teacherDisplayName)
+      : null;
 
     await client.query(
       `
@@ -162,36 +173,75 @@ export async function updateBusinessSettings(
         no_show_rate_basis_points,
         cancellation_rate_basis_points,
         top_up_threshold,
+        teacher_display_name,
         updated_by
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
       ON CONFLICT (workspace_id) DO UPDATE
       SET
-        default_currency = EXCLUDED.default_currency,
-        default_lesson_rate_minor = EXCLUDED.default_lesson_rate_minor,
-        default_lesson_duration_minutes = EXCLUDED.default_lesson_duration_minutes,
-        timezone = EXCLUDED.timezone,
-        forecast_horizon_days = EXCLUDED.forecast_horizon_days,
-        no_show_rate_basis_points = EXCLUDED.no_show_rate_basis_points,
-        cancellation_rate_basis_points = EXCLUDED.cancellation_rate_basis_points,
-        top_up_threshold = EXCLUDED.top_up_threshold,
+        default_currency = CASE
+          WHEN $12 THEN EXCLUDED.default_currency
+          ELSE workspace_business_settings.default_currency
+        END,
+        default_lesson_rate_minor = CASE
+          WHEN $13 THEN EXCLUDED.default_lesson_rate_minor
+          ELSE workspace_business_settings.default_lesson_rate_minor
+        END,
+        default_lesson_duration_minutes = CASE
+          WHEN $14 THEN EXCLUDED.default_lesson_duration_minutes
+          ELSE workspace_business_settings.default_lesson_duration_minutes
+        END,
+        timezone = CASE
+          WHEN $15 THEN EXCLUDED.timezone
+          ELSE workspace_business_settings.timezone
+        END,
+        forecast_horizon_days = CASE
+          WHEN $16 THEN EXCLUDED.forecast_horizon_days
+          ELSE workspace_business_settings.forecast_horizon_days
+        END,
+        no_show_rate_basis_points = CASE
+          WHEN $17 THEN EXCLUDED.no_show_rate_basis_points
+          ELSE workspace_business_settings.no_show_rate_basis_points
+        END,
+        cancellation_rate_basis_points = CASE
+          WHEN $18 THEN EXCLUDED.cancellation_rate_basis_points
+          ELSE workspace_business_settings.cancellation_rate_basis_points
+        END,
+        top_up_threshold = CASE
+          WHEN $19 THEN EXCLUDED.top_up_threshold
+          ELSE workspace_business_settings.top_up_threshold
+        END,
+        teacher_display_name = CASE
+          WHEN $20 THEN EXCLUDED.teacher_display_name
+          ELSE workspace_business_settings.teacher_display_name
+        END,
         updated_by = EXCLUDED.updated_by,
         updated_at = NOW()
       `,
       [
         workspaceId,
-        next.defaultCurrency,
-        next.defaultLessonRateMinor,
-        next.defaultLessonDurationMinutes,
-        next.timezone,
-        next.forecastHorizonDays,
-        next.noShowRateBasisPoints,
-        next.cancellationRateBasisPoints,
-        next.topUpThreshold,
+        hasDefaultCurrency ? params.defaultCurrency!.toUpperCase() : DEFAULT_CURRENCY,
+        params.defaultLessonRateMinor ?? 0,
+        params.defaultLessonDurationMinutes ?? DEFAULT_DURATION_MINUTES,
+        normalizedTimezone,
+        params.forecastHorizonDays ?? DEFAULT_FORECAST_HORIZON_DAYS,
+        params.noShowRateBasisPoints ?? 0,
+        params.cancellationRateBasisPoints ?? 0,
+        params.topUpThreshold ?? DEFAULT_TOP_UP_THRESHOLD,
+        normalizedTeacherDisplayName,
         actorUserId ?? null,
+        hasDefaultCurrency,
+        hasDefaultLessonRateMinor,
+        hasDefaultLessonDurationMinutes,
+        hasTimezone,
+        hasForecastHorizonDays,
+        hasNoShowRateBasisPoints,
+        hasCancellationRateBasisPoints,
+        hasTopUpThreshold,
+        hasTeacherDisplayName,
       ],
     );
-    return getBusinessSettingsForWorkspace(client, workspaceId);
+    return readBusinessSettingsForWorkspace(client, workspaceId);
   });
 }
 
@@ -531,6 +581,7 @@ async function readBusinessSettingsForWorkspace(
     noShowRateBasisPoints: row?.no_show_rate_basis_points ?? 0,
     cancellationRateBasisPoints: row?.cancellation_rate_basis_points ?? 0,
     topUpThreshold: row?.top_up_threshold ?? DEFAULT_TOP_UP_THRESHOLD,
+    teacherDisplayName: row?.teacher_display_name ?? null,
     updatedAt: row?.updated_at ? row.updated_at.toISOString() : null,
   };
 }

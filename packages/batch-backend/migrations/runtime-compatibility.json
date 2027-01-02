@@ -107,6 +107,7 @@
     "0104_generated_draft_delivery": "incompatible",
     "0105_assignment_draft_versions": "compatible",
     "0106_student_settings": "compatible",
-    "0107_teacher_notifications": "compatible"
+    "0107_teacher_notifications": "compatible",
+    "0108_teacher_display_name": "compatible"
   }
 }

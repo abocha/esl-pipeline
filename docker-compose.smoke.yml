@@ -5,8 +5,6 @@ services:
     image: postgres:18.7-alpine3.24
     volumes:
       - postgres_data:/var/lib/postgresql
-      - ./packages/batch-backend/schema.sql:/schema/batch-backend/schema.sql:ro
-      - ./packages/batch-backend/docker-entrypoint-initdb.d:/docker-entrypoint-initdb.d:ro
     environment:
       POSTGRES_USER: esl
       POSTGRES_PASSWORD: esl

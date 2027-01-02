@@ -606,7 +606,7 @@ test('copy into an unknown surface retains both paths and full fallback', () => 
 
 test('schema inputs and persisted OAuth behavior require their owning DB evidence', () => {
   for (const file of [
-    'schema.sql',
+    'migrations/0001_migration_control_plane.sql',
     'tests/fixtures/pg-legacy-schema.sql',
     'src/infrastructure/mcp-oauth-adapter.ts',
     'src/domain/mcp-oauth-grants.ts',

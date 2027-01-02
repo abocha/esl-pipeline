@@ -1,7 +1,10 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 
-import { updateTeacherNotificationPreferencesSchema } from '@esl-pipeline/contracts';
+import {
+  teacherDisplayNameInputSchema,
+  updateTeacherNotificationPreferencesSchema,
+} from '@esl-pipeline/contracts';
 
 import {
   getBusinessScheduleSurface,
@@ -43,6 +46,7 @@ export function registerBusinessRoutes(app: FastifyInstance, context: ExtendedRo
     noShowRateBasisPoints: z.number().int().min(0).max(10000).optional(),
     cancellationRateBasisPoints: z.number().int().min(0).max(10000).optional(),
     topUpThreshold: z.number().int().min(0).optional(),
+    teacherDisplayName: teacherDisplayNameInputSchema.optional(),
   });
   const dateQuerySchema = z.object({
     from: z

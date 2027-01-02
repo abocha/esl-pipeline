@@ -126,7 +126,7 @@ Keep canonical data in the database. Filesystem import belongs only in explicitl
   before destructive removal; do not infer student ownership from creators.
 
 - Database changes belong in versioned migrations.
-- Runtime schema patching is retired. [ensureJobsSchema](../../packages/batch-backend/src/infrastructure/db.ts) always throws. Upgrade with migrations or initialize an empty database from the generated baseline.
+- Runtime schema patching is retired. [ensureJobsSchema](../../packages/batch-backend/src/infrastructure/db.ts) always throws. Initialize and upgrade databases through versioned migrations (`db:migrate`).
 - Durable workflow state, action history, and lineage are backend responsibilities, not frontend inventions.
 - Assignment completion has two backend-owned outcomes: confirmed Share for homework, or saved
   `homeworkIntent = 'none'` with a current `transcriptCompletedAt` marker for transcript-only lessons.

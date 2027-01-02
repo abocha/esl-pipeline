@@ -105,6 +105,47 @@ describeHttpServerIntegrationSuite(
       expect(response.json()).toMatchObject({ error: 'workspace_required' });
     });
 
+    it('normalizes, clears, and validates optional teacherDisplayName on PUT /business/settings', async () => {
+      const setResponse = await app.inject({
+        method: 'PUT',
+        url: '/business/settings',
+        payload: {
+          teacherDisplayName: '  Ольга   Смирнова  ',
+        },
+      });
+      expect(setResponse.statusCode).toBe(200);
+      expect(setResponse.json()).toMatchObject({
+        teacherDisplayName: 'Ольга Смирнова',
+      });
+      expect(mockUpdateBusinessSettings).toHaveBeenCalledWith(
+        DEFAULT_WORKSPACE_ID,
+        { teacherDisplayName: 'Ольга Смирнова' },
+        'test-user-id',
+      );
+
+      const clearResponse = await app.inject({
+        method: 'PUT',
+        url: '/business/settings',
+        payload: {
+          teacherDisplayName: '   ',
+        },
+      });
+      expect(clearResponse.statusCode).toBe(200);
+      expect(clearResponse.json()).toMatchObject({
+        teacherDisplayName: null,
+      });
+
+      const invalidResponse = await app.inject({
+        method: 'PUT',
+        url: '/business/settings',
+        payload: {
+          teacherDisplayName: 'Bad\nName',
+        },
+      });
+      expect(invalidResponse.statusCode).toBe(400);
+      expect(invalidResponse.json()).toMatchObject({ error: 'validation_failed' });
+    });
+
     it('rejects invalid business query parameters', async () => {
       const response = await app.inject({
         method: 'GET',

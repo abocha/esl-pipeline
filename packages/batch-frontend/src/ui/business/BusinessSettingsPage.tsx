@@ -1,6 +1,13 @@
 import { ChevronDown } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import {
+  buildLearnerNoticePreview,
+  type LearnerNoticePreviewLanguage,
+  normalizeTeacherDisplayName,
+  TEACHER_DISPLAY_NAME_MAX_LENGTH,
+} from '@esl-pipeline/contracts';
+
 import { useWorkspaceSettings } from '../../context/WorkspaceTimezoneContext';
 import {
   type BusinessSettings,
@@ -12,15 +19,25 @@ import { LoadingPlaceholder } from '../system/LoadingPlaceholder';
 import { BusinessInfoHint } from './BusinessInfoHint';
 import { TeacherNotificationSettings } from './TeacherNotificationSettings';
 
+type BusinessSettingsFormState = {
+  defaultCurrency: string;
+  timezone: string;
+  forecastHorizonDays: string;
+  topUpThreshold: string;
+  teacherDisplayName: string;
+};
+
 export const BusinessSettingsPage: React.FC = () => {
   const workspace = useWorkspaceSettings();
   const [settings, setSettings] = useState<BusinessSettings | null>(workspace.settings);
   const [deviceTimezone] = useState(detectDeviceTimezone);
-  const [form, setForm] = useState({
+  const [previewLanguage, setPreviewLanguage] = useState<LearnerNoticePreviewLanguage>('en');
+  const [form, setForm] = useState<BusinessSettingsFormState>({
     defaultCurrency: 'USD',
     timezone: 'UTC',
     forecastHorizonDays: '45',
     topUpThreshold: '2',
+    teacherDisplayName: '',
   });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -30,6 +47,10 @@ export const BusinessSettingsPage: React.FC = () => {
   const timezoneOptions = useMemo(
     () => buildTimezoneOptions(form.timezone, deviceTimezone),
     [form.timezone, deviceTimezone],
+  );
+  const noticePreview = useMemo(
+    () => buildLearnerNoticePreview(previewLanguage, form.teacherDisplayName),
+    [previewLanguage, form.teacherDisplayName],
   );
   const loadSettings = useCallback(async () => {
     setLoading(true);
@@ -99,11 +120,15 @@ export const BusinessSettingsPage: React.FC = () => {
             setSaving(true);
             setError(null);
             setSuccess(null);
+            const nextTeacherDisplayName = normalizeTeacherDisplayName(form.teacherDisplayName);
             void updateBusinessSettings({
               defaultCurrency: form.defaultCurrency.toUpperCase(),
               timezone: form.timezone,
               forecastHorizonDays: Number(form.forecastHorizonDays),
               topUpThreshold: Number(form.topUpThreshold),
+              ...(nextTeacherDisplayName !== (settings.teacherDisplayName ?? null)
+                ? { teacherDisplayName: nextTeacherDisplayName }
+                : {}),
             })
               .then((nextSettings) => {
                 if (!mounted.current) return;
@@ -196,6 +221,79 @@ export const BusinessSettingsPage: React.FC = () => {
               onChange={(event) => setForm({ ...form, topUpThreshold: event.target.value })}
             />
           </div>
+          <div className="business-setting business-setting-span">
+            <div className="business-setting-label">
+              <label htmlFor="business-teacher-display-name">Notification display name</label>
+              <BusinessInfoHint
+                id="business-teacher-display-name-hint"
+                label="notification display name"
+              >
+                Optional name shown to learners in future Telegram and email notifications. Separate
+                from your sign-in email. Leave blank to omit.
+              </BusinessInfoHint>
+            </div>
+            <input
+              id="business-teacher-display-name"
+              aria-describedby="business-teacher-display-name-hint"
+              maxLength={TEACHER_DISPLAY_NAME_MAX_LENGTH}
+              placeholder="Optional"
+              value={form.teacherDisplayName}
+              onChange={(event) => setForm({ ...form, teacherDisplayName: event.target.value })}
+            />
+          </div>
+          <div
+            className="business-notice-preview business-setting-span"
+            aria-label="Learner notification preview"
+          >
+            <div className="business-notice-preview-header">
+              <h3>Learner notification preview</h3>
+              <div
+                className="business-notice-preview-lang"
+                role="group"
+                aria-label="Preview language"
+              >
+                <button
+                  type="button"
+                  aria-pressed={previewLanguage === 'en'}
+                  onClick={() => setPreviewLanguage('en')}
+                >
+                  English
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={previewLanguage === 'ru'}
+                  onClick={() => setPreviewLanguage('ru')}
+                >
+                  Русский
+                </button>
+              </div>
+            </div>
+            <div className="business-notice-preview-grid">
+              <div className="business-notice-preview-card">
+                <span className="business-notice-preview-channel">Telegram</span>
+                <pre className="business-notice-preview-telegram">{noticePreview.telegram}</pre>
+              </div>
+              <div className="business-notice-preview-card">
+                <span className="business-notice-preview-channel">Email</span>
+                <p className="business-notice-preview-subject">
+                  <span>Subject:</span> <strong>{noticePreview.emailSubject}</strong>
+                </p>
+                <div className="business-notice-preview-email-body">
+                  <p className="business-notice-preview-brand">ESL Pipeline</p>
+                  <p className="business-notice-preview-heading">{noticePreview.emailHeading}</p>
+                  {noticePreview.emailLines.map((line) => (
+                    <p key={line}>{line}</p>
+                  ))}
+                  <p className="business-notice-preview-action">{noticePreview.emailAction}</p>
+                  <p className="business-notice-preview-footer">{noticePreview.emailFooter}</p>
+                </div>
+              </div>
+            </div>
+            <p className="business-notification-note">
+              Representative sample (detailed lesson notice). Actual time zone, details, and
+              channels follow each learner's settings; past notices are not resent.
+            </p>
+          </div>
           <div className="business-settings-actions">
             <button type="submit" className="business-primary-button" disabled={saving}>
               {saving ? 'Saving...' : 'Save settings'}
@@ -212,19 +310,13 @@ export const BusinessSettingsPage: React.FC = () => {
 };
 function setFormFromSettings(
   settings: BusinessSettings,
-  setForm: React.Dispatch<
-    React.SetStateAction<{
-      defaultCurrency: string;
-      timezone: string;
-      forecastHorizonDays: string;
-      topUpThreshold: string;
-    }>
-  >,
+  setForm: React.Dispatch<React.SetStateAction<BusinessSettingsFormState>>,
 ) {
   setForm({
     defaultCurrency: settings.defaultCurrency,
     timezone: settings.timezone,
     forecastHorizonDays: String(settings.forecastHorizonDays),
     topUpThreshold: String(settings.topUpThreshold),
+    teacherDisplayName: settings.teacherDisplayName ?? '',
   });
 }

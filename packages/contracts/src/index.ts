@@ -28,6 +28,7 @@ export {
   studentMemoryAvailabilitySchema,
 } from './student-memory-availability.js';
 export * from './student-payment.js';
+export * from './teacher-display-name.js';
 export * from './teacher-notices.js';
 
 export type JobState = 'queued' | 'running' | 'awaiting_approval' | 'succeeded' | 'failed';
@@ -1097,6 +1098,7 @@ export interface BusinessSettingsDto {
   noShowRateBasisPoints: number;
   cancellationRateBasisPoints: number;
   topUpThreshold: number;
+  teacherDisplayName: string | null;
   updatedAt: string | null;
 }
 
@@ -1109,6 +1111,7 @@ export interface UpdateBusinessSettingsRequest {
   noShowRateBasisPoints?: number;
   cancellationRateBasisPoints?: number;
   topUpThreshold?: number;
+  teacherDisplayName?: string | null;
 }
 
 export interface BusinessLessonDto extends StudentLessonDto {
