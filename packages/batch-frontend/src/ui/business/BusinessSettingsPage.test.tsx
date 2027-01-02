@@ -6,6 +6,8 @@ import { BusinessSettingsPage } from './BusinessSettingsPage';
 const apiMocks = vi.hoisted(() => ({
   getBusinessSettings: vi.fn(),
   updateBusinessSettings: vi.fn(),
+  getTeacherNotificationPreferences: vi.fn(),
+  updateTeacherNotificationPreferences: vi.fn(),
 }));
 vi.mock('../../utils/api', () => apiMocks);
 describe('BusinessSettingsPage', () => {
@@ -34,6 +36,28 @@ describe('BusinessSettingsPage', () => {
       cancellationRateBasisPoints: 500,
       topUpThreshold: 2,
       updatedAt: '2026-05-07T00:00:00.000Z',
+    });
+    apiMocks.getTeacherNotificationPreferences.mockResolvedValue({
+      workspaceId: 'workspace-1',
+      channel: 'email',
+      recipientEmail: 'teacher@example.test',
+      language: 'en',
+      bookingEnabled: false,
+      rescheduleEnabled: false,
+      cancellationEnabled: false,
+      deliveryAvailable: true,
+      updatedAt: null,
+    });
+    apiMocks.updateTeacherNotificationPreferences.mockResolvedValue({
+      workspaceId: 'workspace-1',
+      channel: 'email',
+      recipientEmail: 'teacher@example.test',
+      language: 'ru',
+      bookingEnabled: true,
+      rescheduleEnabled: true,
+      cancellationEnabled: false,
+      deliveryAvailable: true,
+      updatedAt: '2027-01-02T12:00:00.000Z',
     });
   });
   it('saves visible business defaults without exposing or resetting hidden correction fields', async () => {
@@ -125,5 +149,25 @@ describe('BusinessSettingsPage', () => {
       screen.getByRole('button', { name: 'About timezone' }).getAttribute('aria-expanded'),
     ).toBe('true');
     expect(apiMocks.updateBusinessSettings).not.toHaveBeenCalled();
+  });
+
+  it('loads and saves teacher notification opt-ins in Business settings', async () => {
+    render(<BusinessSettingsPage />);
+    expect(await screen.findByRole('heading', { name: 'Notifications' })).toBeTruthy();
+    expect(await screen.findByText('teacher@example.test')).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('Learner books a lesson'));
+    fireEvent.click(screen.getByLabelText('Learner reschedules a lesson or requests a late move'));
+    fireEvent.change(screen.getByLabelText('Notification language'), { target: { value: 'ru' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save notifications' }));
+    await waitFor(() => {
+      expect(apiMocks.updateTeacherNotificationPreferences).toHaveBeenCalledWith({
+        channel: 'email',
+        language: 'ru',
+        bookingEnabled: true,
+        rescheduleEnabled: true,
+        cancellationEnabled: false,
+      });
+    });
+    expect(await screen.findByText('Notification preferences saved.')).toBeTruthy();
   });
 });

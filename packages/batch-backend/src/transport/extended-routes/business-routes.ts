@@ -1,6 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 
+import { updateTeacherNotificationPreferencesSchema } from '@esl-pipeline/contracts';
+
 import {
   getBusinessScheduleSurface,
   getBusinessSettings,
@@ -8,6 +10,11 @@ import {
   TeacherBusinessDashboardError,
   updateBusinessSettings,
 } from '../../application/teacher-business-dashboard.js';
+import {
+  getTeacherNotificationPreferences,
+  TeacherNotificationError,
+  updateTeacherNotificationPreferences,
+} from '../../application/teacher-notices.js';
 import {
   resolvePrimaryWorkspaceIdForUser,
   WorkspaceContextError,
@@ -91,6 +98,41 @@ export function registerBusinessRoutes(app: FastifyInstance, context: ExtendedRo
     }
   });
 
+  app.get(
+    '/business/notifications/preferences',
+    { preHandler: [authenticate] },
+    async (request, reply) => {
+      const routePath = resolveRoutePath(request, 'GET /business/notifications/preferences');
+      try {
+        const authenticatedUser = getAuthenticatedUser(request);
+        const workspaceId = await resolveWorkspaceIdForRequest(request);
+        return reply.send(
+          await getTeacherNotificationPreferences(workspaceId, authenticatedUser!.id),
+        );
+      } catch (error: unknown) {
+        return handleBusinessRouteError(reply, routePath, error);
+      }
+    },
+  );
+
+  app.put(
+    '/business/notifications/preferences',
+    { preHandler: [authenticate] },
+    async (request, reply) => {
+      const routePath = resolveRoutePath(request, 'PUT /business/notifications/preferences');
+      try {
+        const body = updateTeacherNotificationPreferencesSchema.parse(request.body ?? {});
+        const authenticatedUser = getAuthenticatedUser(request);
+        const workspaceId = await resolveWorkspaceIdForRequest(request);
+        return reply.send(
+          await updateTeacherNotificationPreferences(workspaceId, authenticatedUser!.id, body),
+        );
+      } catch (error: unknown) {
+        return handleBusinessRouteError(reply, routePath, error);
+      }
+    },
+  );
+
   app.get('/business/stats', { preHandler: [authenticate] }, async (request, reply) => {
     const routePath = resolveRoutePath(request, 'GET /business/stats');
     try {
@@ -123,6 +165,12 @@ function handleBusinessRouteError(
       error: 'validation_failed',
       message: 'Invalid business dashboard request',
       details: error.issues,
+    });
+  }
+  if (error instanceof TeacherNotificationError) {
+    return reply.code(error.status).send({
+      error: error.code,
+      message: error.message,
     });
   }
   if (error instanceof TeacherBusinessDashboardError) {

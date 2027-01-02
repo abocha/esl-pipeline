@@ -703,21 +703,7 @@ export function StudentPortal() {
       )}
       {state === 'signed-out' && (
         <section className="sp-login">
-          <h1>{copy('Мои уроки', 'My lessons')}</h1>
-          {query.has('login') && (
-            <p role="alert">
-              {query.get('login') === 'failed'
-                ? copy(
-                    'Вход не завершён. Попробуйте ещё раз.',
-                    'Sign-in was not completed. Try again.',
-                  )
-                : copy(
-                    'Этот аккаунт не подошёл. Войдите с адресом, для которого преподаватель открыл доступ.',
-                    'This account did not match. Sign in with the address your teacher approved.',
-                  )}
-            </p>
-          )}
-          <StudentSignIn en={en} />
+          <StudentSignIn en={en} login={query.get('login')} />
         </section>
       )}
       {typeof state === 'object' && (

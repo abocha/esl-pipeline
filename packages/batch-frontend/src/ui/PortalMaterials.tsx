@@ -122,7 +122,7 @@ export function PortalMaterials({ home, en, label, timeZone }: Props) {
                   ))}
                 </div>
               )}
-              {['md', 'txt', 'pdf', 'mp3'].includes(m.format) && (
+              {m.format !== 'link' && (
                 <div key={m.id} className={'sp-viewer sp-view-' + m.format}>
                   <MaterialPreview material={m} en={en} />
                 </div>

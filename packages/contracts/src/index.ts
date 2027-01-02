@@ -28,6 +28,7 @@ export {
   studentMemoryAvailabilitySchema,
 } from './student-memory-availability.js';
 export * from './student-payment.js';
+export * from './teacher-notices.js';
 
 export type JobState = 'queued' | 'running' | 'awaiting_approval' | 'succeeded' | 'failed';
 

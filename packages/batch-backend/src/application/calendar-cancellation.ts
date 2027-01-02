@@ -19,6 +19,7 @@ import { assertCalendarStudent, calendarOperationDto } from './calendar-scheduli
 import { calendarEventTiming, cancelCalendarLesson, type LessonBinding } from './calendar-sync.js';
 import { assertPortalDispatch } from './portal-booking.js';
 import { withScheduleNotice } from './portal-notices.js';
+import { enqueueTeacherNoticeForOperation } from './teacher-notices.js';
 
 interface CancellationTarget extends LessonBinding {
   schedule_binding_id: string;
@@ -216,6 +217,9 @@ export async function processCalendarLessonCancellation(
       ),
     );
     const applied = (await readTarget(client)).status === 'canceled';
+    if (applied) {
+      await enqueueTeacherNoticeForOperation(client, op.id, 'canceled');
+    }
     await client.query(
       `UPDATE calendar_operations SET state=$2,error_code=$3,updated_at=now(),
         lease_token=NULL,lease_expires_at=NULL WHERE id=$1`,

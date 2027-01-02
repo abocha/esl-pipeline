@@ -48,13 +48,13 @@ describe('runtime/audio-artifacts', () => {
       resolveStudentFacingAudioMetadata('Homework Assignment: Old Goals', 'study_text'),
     ).toEqual({
       title: 'Old Goals - Study Text',
-      artist: 'English with Andrei',
+      artist: 'ESL Pipeline',
     });
     expect(
       resolveStudentFacingAudioMetadata('Homework Assignment: Old Goals', 'pronunciation_primary'),
     ).toEqual({
       title: 'Old Goals - Pronunciation',
-      artist: 'English with Andrei',
+      artist: 'ESL Pipeline',
     });
     expect(resolveStudentFacingAudioMetadata('Old Goals', 'pronunciation_item')).toBeUndefined();
   });

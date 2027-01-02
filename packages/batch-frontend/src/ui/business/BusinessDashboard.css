@@ -709,3 +709,44 @@ html:has(.business-dashboard-page) {
 .calm-shell--v2 .business-agenda ~ .business-disclosure + .business-disclosure {
   margin-top: -14px;
 }
+
+.business-notifications-form .business-notification-span {
+  grid-column: 1 / -1;
+}
+.business-notification-destination {
+  font-size: var(--cs-text-support);
+  color: var(--app-ink);
+}
+.business-notification-note {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--app-muted);
+}
+.business-notification-list {
+  display: grid;
+  gap: 0.65rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.business-notification-list legend {
+  margin-bottom: 0.5rem;
+  color: var(--app-muted);
+  font-size: 0.8rem;
+}
+.business-settings-form label.business-notification-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  color: var(--app-ink);
+  font-size: var(--cs-text-support);
+  cursor: pointer;
+}
+.business-settings-form label.business-notification-toggle input[type='checkbox'] {
+  min-height: 18px;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  margin: 0;
+  flex-shrink: 0;
+}

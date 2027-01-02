@@ -40,6 +40,7 @@ import {
 } from './portal-booking.js';
 import { processPortalMove } from './portal-move.js';
 import { withScheduleNotice } from './portal-notices.js';
+import { enqueueTeacherNoticeForOperation } from './teacher-notices.js';
 
 async function mayWrite(client: PoolClient, op: CalendarOperation): Promise<void> {
   if (!op.student_id || !(op.adopted_by ?? op.initiating_user_id))
@@ -125,6 +126,7 @@ async function acceptCalendarCreate(
         [op.id, binding.id, op.workspace_id, op.student_id],
       );
       if (!projected.rowCount) throw new CalendarError('booking_confirmation_unavailable');
+      await enqueueTeacherNoticeForOperation(client, op.id, 'booked');
     }
     await client.query(
       "UPDATE calendar_operations SET state='succeeded',event_url=$3,error_code=NULL,lease_token=NULL,lease_expires_at=NULL,updated_at=now() WHERE id=$1 AND lease_token=$2",

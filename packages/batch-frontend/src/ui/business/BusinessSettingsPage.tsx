@@ -10,6 +10,7 @@ import {
 import { buildTimezoneOptions, detectDeviceTimezone } from '../../utils/timezones';
 import { LoadingPlaceholder } from '../system/LoadingPlaceholder';
 import { BusinessInfoHint } from './BusinessInfoHint';
+import { TeacherNotificationSettings } from './TeacherNotificationSettings';
 
 export const BusinessSettingsPage: React.FC = () => {
   const workspace = useWorkspaceSettings();
@@ -205,6 +206,7 @@ export const BusinessSettingsPage: React.FC = () => {
           </div>
         </form>
       </article>
+      <TeacherNotificationSettings />
     </section>
   );
 };

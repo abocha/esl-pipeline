@@ -110,12 +110,14 @@ import type {
   StudentScheduleBillingSurfaceResponse,
   StudentSearchOption,
   StudentSettings,
+  TeacherNotificationPreferencesDto,
   TemplateControlPlaneListDto,
   UndoProfileChangeDto,
   UpdateBusinessSettingsRequest,
   UpdateStudentLessonPlanRequest,
   UpdateStudentLessonRequest,
   UpdateStudentSettings,
+  UpdateTeacherNotificationPreferencesRequest,
 } from '@esl-pipeline/contracts';
 import { DEFAULT_RECORDING_UPLOAD_MAX_BYTES, JobActionType } from '@esl-pipeline/contracts';
 
@@ -238,6 +240,8 @@ export type BusinessScheduleSurface = BusinessScheduleSurfaceResponse;
 export type BusinessSettings = BusinessSettingsDto;
 export type BusinessStatsSurface = BusinessStatsSurfaceResponse;
 export type BusinessSettingsUpdate = UpdateBusinessSettingsRequest;
+export type TeacherNotificationPreferences = TeacherNotificationPreferencesDto;
+export type TeacherNotificationPreferencesUpdate = UpdateTeacherNotificationPreferencesRequest;
 
 const GENERATE_DRAFT_REQUEST_TIMEOUT_MS = 240_000;
 
@@ -3100,6 +3104,31 @@ export async function updateBusinessSettings(
 ): Promise<BusinessSettings> {
   try {
     const response = await apiClient.put(buildApiProxyPath('/business/settings'), body);
+    return response.data;
+  } catch (error: unknown) {
+    const axiosError = toAxiosError(error);
+    throw new Error(axiosError ? handleApiError(axiosError) : formatUnknownError(error));
+  }
+}
+
+export async function getTeacherNotificationPreferences(): Promise<TeacherNotificationPreferences> {
+  try {
+    const response = await apiClient.get(buildApiProxyPath('/business/notifications/preferences'));
+    return response.data;
+  } catch (error: unknown) {
+    const axiosError = toAxiosError(error);
+    throw new Error(axiosError ? handleApiError(axiosError) : formatUnknownError(error));
+  }
+}
+
+export async function updateTeacherNotificationPreferences(
+  body: TeacherNotificationPreferencesUpdate,
+): Promise<TeacherNotificationPreferences> {
+  try {
+    const response = await apiClient.put(
+      buildApiProxyPath('/business/notifications/preferences'),
+      body,
+    );
     return response.data;
   } catch (error: unknown) {
     const axiosError = toAxiosError(error);
