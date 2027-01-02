@@ -29,7 +29,7 @@ export interface AudioArtifacts {
   pronunciation?: PronunciationAudioArtifact;
 }
 
-const STUDENT_AUDIO_ARTIST = 'English with Andrei';
+const STUDENT_AUDIO_ARTIST = 'ESL Pipeline';
 
 function sanitizeStudentFacingTitle(title?: string): string {
   const unwrapped = title?.replace(/^homework\s+assignment\s*:\s*/i, '').trim() ?? '';

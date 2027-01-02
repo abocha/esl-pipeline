@@ -49,3 +49,17 @@ it('uses the private MP3 playback route and offers a fallback on media errors', 
   fireEvent.error(audio);
   expect(screen.getByText(/Playback unavailable/)).toBeTruthy();
 });
+
+it('shows an image from the authorized download, in a form the content policy allows', async () => {
+  const request = vi
+    .fn()
+    .mockResolvedValue(new Response('png', { headers: { 'Content-Type': 'image/png' } }));
+  vi.stubGlobal('fetch', request);
+  render(<MaterialPreview en material={{ ...base, lessonIds: [], format: 'png' }} />);
+  // The page's policy refuses blob: images.
+  expect((await screen.findByRole('img')).getAttribute('src')).toMatch(/^data:image\/png;base64,/);
+  expect(request).toHaveBeenCalledWith(
+    '/api/student/materials/example/file',
+    expect.objectContaining({ cache: 'no-store' }),
+  );
+});

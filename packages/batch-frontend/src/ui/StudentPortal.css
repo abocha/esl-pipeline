@@ -707,7 +707,9 @@ body:has(.student-portal) {
   height: clamp(13rem, 45dvh, 32rem);
   scrollbar-gutter: stable;
 }
-.sp-view-pdf {
+.sp-view-pdf,
+.sp-view-png,
+.sp-view-jpg {
   min-width: 0;
   background: #edf2f6;
   height: clamp(16rem, 60dvh, 52rem);
@@ -759,6 +761,18 @@ body:has(.student-portal) {
   height: auto;
   background: white;
   box-shadow: 0 1px 5px #1b304317;
+}
+.sp-image-paper {
+  container-type: size;
+}
+.sp-image-paper img {
+  display: block;
+  margin: auto;
+  max-width: none;
+}
+.student-portal .sp-pdf-pages [aria-pressed="true"] {
+  background: #e5eef7;
+  color: #16436c;
 }
 .student-portal .sp-pdf-pages button {
   padding: 0;
