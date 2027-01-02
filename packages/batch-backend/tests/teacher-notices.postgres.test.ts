@@ -194,15 +194,9 @@ async function seedTeacherNotifyFixture() {
 }
 
 describePg('teacher notifications (PostgreSQL)', () => {
-  const createdWorkspaces: string[] = [];
-
-  afterEach(async () => {
+  afterEach(() => {
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
-    while (createdWorkspaces.length) {
-      const ws = createdWorkspaces.pop()!;
-      await q('DELETE FROM workspaces WHERE id = $1', [ws]);
-    }
   });
 
   afterAll(closePgPool);
@@ -211,6 +205,15 @@ describePg('teacher notifications (PostgreSQL)', () => {
     vi.stubEnv('STUDENT_PORTAL_ENABLED', 'true');
     vi.stubEnv('STUDENT_BOOKING_ENABLED', 'true');
     vi.stubEnv('TEACHER_BOOKING_NOTICES_ENABLED', 'true');
+    for (const [name, value] of Object.entries({
+      GOOGLE_CALENDAR_ENABLED: 'true',
+      GOOGLE_CALENDAR_CLIENT_ID: 'calendar-test-client',
+      GOOGLE_CALENDAR_CLIENT_SECRET: 'fixture',
+      GOOGLE_CALENDAR_REDIRECT_URI: 'http://127.0.0.1/api/google/calendar/callback',
+      INTEGRATION_CREDENTIAL_ACTIVE_KEY_ID: 't',
+      INTEGRATION_CREDENTIAL_KEYS: JSON.stringify({ t: Buffer.alloc(32, 7).toString('base64') }),
+    }))
+      vi.stubEnv(name, value);
     vi.stubEnv('RESEND_API_KEY', 'synthetic-test-key');
     // Guard against any real network delivery.
     vi.stubGlobal(
@@ -221,7 +224,6 @@ describePg('teacher notifications (PostgreSQL)', () => {
     );
 
     const f = await seedTeacherNotifyFixture();
-    createdWorkspaces.push(f.workspaceA, f.workspaceB);
     const { provider } = createFakeCalendarProvider();
 
     // 1. Role enforcement: viewer cannot read or write notification preferences
@@ -474,15 +476,15 @@ describePg('teacher notifications (PostgreSQL)', () => {
         .rows[0]!.status,
     ).toBe('suppressed');
 
-    // Re-enable for 8b (inactive user)
-    await updateTeacherNotificationPreferences(f.workspaceA, f.ownerA, { bookingEnabled: true });
+    // Enable a separate recipient, not the Google grant authorizer: deactivating the authorizer intentionally fences the calendar.
+    await updateTeacherNotificationPreferences(f.workspaceA, f.memberA, { bookingEnabled: true });
     const inactiveBook = await submitBooking(
       f.learnerToken,
       { action: 'book', key: randomUUID(), startsAt: suppressionSlots[1]! },
       provider,
     );
     await dispatchCalendarWork(provider, 8);
-    await q('UPDATE users SET is_active = false WHERE id = $1', [f.ownerA]);
+    await q('UPDATE users SET is_active = false WHERE id = $1', [f.memberA]);
     expect(await dispatchTeacherNotice('synthetic-test-key', suppressedSend)).toBe(true);
     expect(suppressedSend).not.toHaveBeenCalled();
     expect(
@@ -491,7 +493,7 @@ describePg('teacher notifications (PostgreSQL)', () => {
     ).toBe('suppressed');
 
     // Reactivate for 8c (email change after enqueue -> recipient_hash mismatch)
-    await q('UPDATE users SET is_active = true WHERE id = $1', [f.ownerA]);
+    await q('UPDATE users SET is_active = true WHERE id = $1', [f.memberA]);
     const emailChangeBook = await submitBooking(
       f.learnerToken,
       { action: 'book', key: randomUUID(), startsAt: suppressionSlots[2]! },
@@ -499,8 +501,8 @@ describePg('teacher notifications (PostgreSQL)', () => {
     );
     await dispatchCalendarWork(provider, 8);
     await q('UPDATE users SET email = $2 WHERE id = $1', [
-      f.ownerA,
-      `changed-${f.ownerA}@example.test`,
+      f.memberA,
+      `changed-${f.memberA}@example.test`,
     ]);
     expect(await dispatchTeacherNotice('synthetic-test-key', suppressedSend)).toBe(true);
     expect(suppressedSend).not.toHaveBeenCalled();
@@ -509,11 +511,18 @@ describePg('teacher notifications (PostgreSQL)', () => {
         .rows[0]!.status,
     ).toBe('suppressed');
 
-    // Confirm zero rows were ever created for workspaceB or viewerA or memberA
+    // Confirm zero rows were ever created across workspaces or for the viewer; the member received only the two opted-in suppressed notices.
     const leaked = await q(
-      'SELECT id FROM teacher_notices WHERE workspace_id = $1 OR user_id IN ($2, $3, $4)',
-      [f.workspaceB, f.ownerB, f.viewerA, f.memberA],
+      'SELECT id FROM teacher_notices WHERE workspace_id = $1 OR user_id IN ($2, $3)',
+      [f.workspaceB, f.ownerB, f.viewerA],
     );
     expect(leaked.rowCount).toBe(0);
+    expect(
+      (
+        await q('SELECT status FROM teacher_notices WHERE user_id = $1 ORDER BY created_at', [
+          f.memberA,
+        ])
+      ).rows,
+    ).toEqual([{ status: 'suppressed' }, { status: 'suppressed' }]);
   });
 });

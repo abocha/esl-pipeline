@@ -2518,7 +2518,6 @@ CREATE TABLE public.teacher_notices (
     CONSTRAINT teacher_notices_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'accepted'::text, 'failed'::text, 'suppressed'::text])))
 );
 
-
 CREATE TABLE public.teacher_notification_preferences (
     workspace_id uuid NOT NULL,
     user_id uuid NOT NULL,
@@ -2532,7 +2531,6 @@ CREATE TABLE public.teacher_notification_preferences (
     CONSTRAINT teacher_notification_preferences_channel_check CHECK ((channel = 'email'::text)),
     CONSTRAINT teacher_notification_preferences_language_check CHECK ((language = ANY (ARRAY['ru'::text, 'en'::text])))
 );
-
 
 CREATE TABLE public.template_revisions (
     id uuid NOT NULL,
@@ -3006,6 +3004,15 @@ ALTER TABLE ONLY public.students
 ALTER TABLE ONLY public.students
     ADD CONSTRAINT students_pkey PRIMARY KEY (id);
 
+ALTER TABLE ONLY public.teacher_notices
+    ADD CONSTRAINT teacher_notices_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY public.teacher_notices
+    ADD CONSTRAINT teacher_notices_request_id_user_id_channel_key UNIQUE (request_id, user_id, channel);
+
+ALTER TABLE ONLY public.teacher_notification_preferences
+    ADD CONSTRAINT teacher_notification_preferences_pkey PRIMARY KEY (workspace_id, user_id);
+
 ALTER TABLE ONLY public.template_revisions
     ADD CONSTRAINT template_revisions_pkey PRIMARY KEY (id);
 
@@ -3300,6 +3307,10 @@ CREATE UNIQUE INDEX idx_students_workspace_display_name ON public.students USING
 CREATE INDEX idx_students_workspace_id ON public.students USING btree (workspace_id);
 
 CREATE UNIQUE INDEX idx_students_workspace_student_lower_unique ON public.students USING btree (workspace_id, lower(student));
+
+CREATE INDEX idx_teacher_notices_due ON public.teacher_notices USING btree (due_at) WHERE (status = 'pending'::text);
+
+CREATE INDEX idx_teacher_notices_workspace_created ON public.teacher_notices USING btree (workspace_id, created_at DESC);
 
 CREATE UNIQUE INDEX idx_template_revisions_single_active ON public.template_revisions USING btree (template_id) WHERE (status = 'active'::text);
 
@@ -4096,6 +4107,27 @@ ALTER TABLE ONLY public.students
 ALTER TABLE ONLY public.students
     ADD CONSTRAINT students_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE SET NULL;
 
+ALTER TABLE ONLY public.teacher_notices
+    ADD CONSTRAINT teacher_notices_lesson_id_fkey FOREIGN KEY (lesson_id) REFERENCES public.student_lessons(id) ON DELETE SET NULL;
+
+ALTER TABLE ONLY public.teacher_notices
+    ADD CONSTRAINT teacher_notices_request_id_fkey FOREIGN KEY (request_id) REFERENCES public.portal_booking_requests(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.teacher_notices
+    ADD CONSTRAINT teacher_notices_student_id_fkey FOREIGN KEY (student_id) REFERENCES public.students(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.teacher_notices
+    ADD CONSTRAINT teacher_notices_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.teacher_notices
+    ADD CONSTRAINT teacher_notices_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.teacher_notification_preferences
+    ADD CONSTRAINT teacher_notification_preferences_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.teacher_notification_preferences
+    ADD CONSTRAINT teacher_notification_preferences_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
+
 ALTER TABLE ONLY public.template_revisions
     ADD CONSTRAINT template_revisions_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.users(id) ON DELETE SET NULL;
 
@@ -4230,41 +4262,6 @@ BEGIN
 END $$;
 
 -- Seed migration ledger so fresh baseline installs report a clean migration state.
-ALTER TABLE ONLY public.teacher_notices
-    ADD CONSTRAINT teacher_notices_pkey PRIMARY KEY (id);
-
-ALTER TABLE ONLY public.teacher_notices
-    ADD CONSTRAINT teacher_notices_request_id_user_id_channel_key UNIQUE (request_id, user_id, channel);
-
-ALTER TABLE ONLY public.teacher_notification_preferences
-    ADD CONSTRAINT teacher_notification_preferences_pkey PRIMARY KEY (workspace_id, user_id);
-
-CREATE INDEX idx_teacher_notices_due ON public.teacher_notices USING btree (due_at) WHERE (status = 'pending'::text);
-
-CREATE INDEX idx_teacher_notices_workspace_created ON public.teacher_notices USING btree (workspace_id, created_at DESC);
-
-ALTER TABLE ONLY public.teacher_notices
-    ADD CONSTRAINT teacher_notices_lesson_id_fkey FOREIGN KEY (lesson_id) REFERENCES public.student_lessons(id) ON DELETE SET NULL;
-
-ALTER TABLE ONLY public.teacher_notices
-    ADD CONSTRAINT teacher_notices_request_id_fkey FOREIGN KEY (request_id) REFERENCES public.portal_booking_requests(id) ON DELETE CASCADE;
-
-ALTER TABLE ONLY public.teacher_notices
-    ADD CONSTRAINT teacher_notices_student_id_fkey FOREIGN KEY (student_id) REFERENCES public.students(id) ON DELETE CASCADE;
-
-ALTER TABLE ONLY public.teacher_notices
-    ADD CONSTRAINT teacher_notices_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
-
-ALTER TABLE ONLY public.teacher_notices
-    ADD CONSTRAINT teacher_notices_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
-
-ALTER TABLE ONLY public.teacher_notification_preferences
-    ADD CONSTRAINT teacher_notification_preferences_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
-
-ALTER TABLE ONLY public.teacher_notification_preferences
-    ADD CONSTRAINT teacher_notification_preferences_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
-
-
 INSERT INTO public.schema_migrations (id, checksum, applied_at, execution_ms, tool_version)
 VALUES
   ('0001_migration_control_plane', '00797332cf6b21ee6d8482d3f492cd6b70718b831f1e3b528e3a9fa7cd222fae', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
