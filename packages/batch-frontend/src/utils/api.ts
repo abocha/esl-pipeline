@@ -104,14 +104,18 @@ import type {
   StudentLessonDto,
   StudentLessonPageResponse,
   StudentLessonWindow,
+  StudentLifetimeTotals,
   StudentMemoryAvailability,
   StudentProfileRevisionSource,
   StudentScheduleBillingSurfaceResponse,
+  StudentSearchOption,
+  StudentSettings,
   TemplateControlPlaneListDto,
   UndoProfileChangeDto,
   UpdateBusinessSettingsRequest,
   UpdateStudentLessonPlanRequest,
   UpdateStudentLessonRequest,
+  UpdateStudentSettings,
 } from '@esl-pipeline/contracts';
 import { DEFAULT_RECORDING_UPLOAD_MAX_BYTES, JobActionType } from '@esl-pipeline/contracts';
 
@@ -272,16 +276,13 @@ export interface CreateManualTranscriptSourceInput {
   displayName?: string;
 }
 
-export interface StudentOption {
-  id: string;
-  name: string;
-}
+export type StudentOption = StudentSearchOption;
 
 export interface StudentOptionsResponse {
   students: StudentOption[];
 }
 
-export interface StudentProfile {
+export interface StudentProfile extends Partial<StudentSettings> {
   email?: string | null;
   id: string;
   student: string;
@@ -1027,6 +1028,7 @@ function mapStudentProfileCandidate(
 }
 
 export interface StudentOverviewSurfaceResponse {
+  lifetimeTotals?: StudentLifetimeTotals;
   profile: ProfileContentResponse | null;
   revisions: ProfileRevisionListResponse;
   memory: StudentMemoryOverviewResponse;
@@ -2237,6 +2239,26 @@ export async function listStudents(
       throw new Error('Authentication required. Please login to view students.');
     }
     throw new Error(axiosError ? handleApiError(axiosError) : formatUnknownError(error));
+  }
+}
+
+export async function saveStudentSettings(
+  studentId: string,
+  settings: UpdateStudentSettings,
+): Promise<'stale' | 'saved'> {
+  try {
+    await apiClient.put(
+      buildApiProxyPath(`/students/${encodeURIComponent(studentId)}/settings`),
+      settings,
+    );
+    return 'saved';
+  } catch (error) {
+    const response = toAxiosError(error)?.response;
+    if (response?.status === 409) {
+      if ((response.data as { error?: string })?.error === 'student_settings_stale') return 'stale';
+      throw new Error('That display name is already in use.');
+    }
+    throw new Error('Could not save student settings. Try again.');
   }
 }
 

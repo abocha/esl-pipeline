@@ -102,7 +102,7 @@ const StudentScheduleBillingContent: React.FC<{ split?: boolean }> = ({ split = 
   const billing = split && Boolean(billingRoute);
   const pageClassName = `student-schedule-billing-page student-area-theme${split ? ' student-operations-v2' : ''}`;
   const { student, studentId, studentLoading } = useStudentAreaContext();
-  const studentName = student?.student ?? 'this student';
+  const studentName = student?.displayName ?? student?.student ?? 'this student';
   const { requestChargeReview, chargeReview } = useLessonChargeReview(studentId);
   const [surface, setSurface] = useState<StudentScheduleBillingSurface | null>(null);
   const linkedLessonId = /^#lesson-([0-9a-f-]{36})$/i.exec(location.hash)?.[1];
@@ -840,6 +840,7 @@ const StudentScheduleBillingContent: React.FC<{ split?: boolean }> = ({ split = 
       workspaceId={surface.workspaceId}
       studentId={studentId}
       studentName={studentName}
+      invitationName={student?.student}
       email={student?.email ?? null}
       timezone={scheduleTimezone}
       presentationActive={!billing}

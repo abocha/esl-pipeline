@@ -31,6 +31,11 @@ const open = ['pending', 'running', 'retry_wait'];
 export const studentName = (state: OfflineState, id: string) =>
   state.students.find((student) => student.id === id)?.name ?? 'Unknown learner';
 
+export function teacherStudentName(state: OfflineState, id: string) {
+  const student = state.students.find((item) => item.id === id);
+  return student?.displayName ?? student?.name ?? 'Unknown learner';
+}
+
 function when(state: OfflineState, startsAt: string) {
   const { timezone } = state.settings;
   const time = new Intl.DateTimeFormat('en-GB', {
@@ -312,7 +317,7 @@ export function bookingOverlaps(
   const held = new Map<string, Pick<BookingOverlap, 'bookingKind' | 'studentName'> & Span>();
   for (const item of state.requests) {
     const operation = state.calendar.operations.find((row) => row.id === item.operationId);
-    const name = studentName(state, item.studentId);
+    const name = teacherStudentName(state, item.studentId);
     // Google may already have a change that was sent, so its time stays taken until that is known.
     const waiting =
       operation &&

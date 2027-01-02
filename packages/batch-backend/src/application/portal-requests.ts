@@ -65,7 +65,7 @@ export async function readLearnerRequests(workspace: string, user: string) {
       }
     >(
       // A refused booking or move still marks the calendar after its time has passed.
-      `SELECT r.id,e.student_id AS "studentId",s.student AS "studentName",e.email,
+      `SELECT r.id,e.student_id AS "studentId",COALESCE(s.display_name,s.student) AS "studentName",e.email,
          r.original_start AS "originalStart",r.starts_at AS "startsAt",
          r.operation_id AS "operationId",coalesce(r.starts_at,r.original_start)>now() AS upcoming,
          coalesce(o.adopted_by,o.initiating_user_id)=$2 AND c.status='connected' AS retryable,

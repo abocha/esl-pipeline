@@ -225,6 +225,7 @@ describeHttpServerIntegrationSuite(
         pendingCandidates: { items: [] },
         recentTimeline: { items: [{ type: 'recording_ingested' }] },
         scheduleBilling: { studentId },
+        lifetimeTotals: { completedLessons: 2, payments: [] },
       });
     });
 

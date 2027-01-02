@@ -2,6 +2,8 @@ import { ArrowRight, CalendarDays, Plus } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
+import { formatStudentPaymentAmount, type StudentLifetimeTotals } from '@esl-pipeline/contracts';
+
 import { useWorkspaceSettings, useWorkspaceTimezone } from '../../context/WorkspaceTimezoneContext';
 import {
   type FoundationalProfile,
@@ -28,6 +30,7 @@ import './StudentOverviewPage.css';
 const HEADLINE_GOALS_LENGTH = 160;
 
 interface OverviewData {
+  lifetimeTotals?: StudentLifetimeTotals;
   profile: ProfileContentResponse | null;
   revisions: ProfileRevisionSummaryResponse[];
   memory: StudentMemoryOverviewResponse | null;
@@ -433,6 +436,7 @@ export const StudentOverviewPage: React.FC = () => {
         }
 
         setOverviewData({
+          lifetimeTotals: surface.lifetimeTotals,
           profile: surface.profile,
           revisions: surface.revisions.items,
           memory: surface.memory,
@@ -524,6 +528,23 @@ export const StudentOverviewPage: React.FC = () => {
     { month: 'short', day: 'numeric' },
   );
 
+  const totals = renderedOverviewData.lifetimeTotals;
+  const lifetimeStats = totals && (
+    <section className="student-lifetime" aria-label="All-time student totals">
+      <strong>All time</strong>
+      <span>
+        Completed lessons <b>{totals.completedLessons}</b>
+      </span>
+      <span>
+        Payments received{' '}
+        <b>
+          {totals.payments
+            .map((payment) => formatStudentPaymentAmount(payment.amountMinor, payment.currency))
+            .join(' · ') || 'None recorded'}
+        </b>
+      </span>
+    </section>
+  );
   const portalAccess = (
     <StudentAccess
       key={studentId}
@@ -551,6 +572,7 @@ export const StudentOverviewPage: React.FC = () => {
           </Link>
         </header>
         {(studentError || overviewError) && <p role="alert">{studentError ?? overviewError}</p>}
+        {lifetimeStats}
         {portalAccess}
         <div className="student-v2-overview-composition">
           <section className="student-v2-overview-story" aria-label="Learner profile">
@@ -651,7 +673,7 @@ export const StudentOverviewPage: React.FC = () => {
             <StudentRecentAssignments
               key={studentId}
               studentId={studentId}
-              studentName={student?.student ?? 'Student'}
+              studentName={student?.displayName ?? student?.student ?? 'Student'}
             />
           </section>
           <section className="student-v2-overview-activity" aria-label="Recent activity">
@@ -694,6 +716,7 @@ export const StudentOverviewPage: React.FC = () => {
           </p>
         ) : null}
 
+        {lifetimeStats}
         {portalAccess}
         <div className="student-overview-control-row">
           <article

@@ -1,6 +1,8 @@
 export interface StudentRecord {
   id: string;
   student: string;
+  displayName?: string;
+  aliases?: string[];
   email?: string | null;
   workspaceId?: string | null;
   dbId: string | null;

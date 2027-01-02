@@ -7,6 +7,7 @@ import {
   studentPaymentAmountMinorSchema,
   studentPaymentCurrencySchema,
   studentPaymentReferenceSchema,
+  updateStudentSettingsSchema,
 } from '@esl-pipeline/contracts';
 
 import { HistoricalAssignmentReadOnlyError } from '../../application/historical-assignment.js';
@@ -52,6 +53,7 @@ import {
   listStudentProfiles,
   restoreStudentProfile,
   StudentProfileStoreError,
+  saveStudentSettings,
   updateStudentProfile,
 } from '../../application/student-profiles-store.js';
 import {
@@ -59,6 +61,7 @@ import {
   adjustStudentCredits,
   getStudentLesson,
   getStudentLessonPage,
+  getStudentLifetimeTotals,
   getStudentScheduleBillingSurface,
   hideStudentLessonFollowupReminder,
   recordStudentPayment,
@@ -261,6 +264,35 @@ export function registerStudentRoutes(
     };
   }
 
+  app.put(
+    '/students/:id/settings',
+    { preHandler: [authenticate, authorizeStudent] },
+    async (request, reply) => {
+      const settings = updateStudentSettingsSchema.safeParse(request.body);
+      if (!settings.success)
+        return reply
+          .code(400)
+          .send({ error: 'validation_failed', message: 'Check the display name and aliases.' });
+      const { id } = request.params as { id: string };
+      try {
+        const workspaceId = await resolveWorkspaceIdForRequest(request);
+        const saved = await saveStudentSettings(
+          workspaceId,
+          id,
+          getAuthenticatedUser(request)!.id,
+          settings.data,
+        );
+        if (!saved) return errorResponse(reply, 'not_found');
+        return reply.code(204).send();
+      } catch (error) {
+        if (error instanceof StudentProfileStoreError)
+          return reply.code(error.status).send({ error: error.code, message: error.message });
+        if (workspaceContextErrorResponse(reply, error)) return;
+        throw error;
+      }
+    },
+  );
+
   app.get(
     '/students/:id/surfaces/overview',
     {
@@ -280,31 +312,33 @@ export function registerStudentRoutes(
           return errorResponse(reply, 'not_found');
         }
 
-        const [memory, pendingCandidates, recentTimeline, scheduleBilling] = await Promise.all([
-          getStudentMemoryOverview({
-            studentId: params.id,
-            lessonLimit: 3,
-            homeworkLimit: 2,
-            config: context.config,
-          }),
-          listStudentProfileCandidatesForStudent({
-            studentId: params.id,
-            statuses: ['pending_review'],
-            reviewStates: ['unreviewed', 'deferred'],
-            limit: 10,
-            offset: 0,
-            order: 'desc',
-            config: context.config,
-          }),
-          getStudentTimeline(params.id, {
-            limit: 8,
-            offset: 0,
-            order: 'desc',
-          }),
-          getStudentScheduleBillingSurface(workspaceId, params.id),
-        ]);
+        const [memory, pendingCandidates, recentTimeline, scheduleBilling, lifetimeTotals] =
+          await Promise.all([
+            getStudentMemoryOverview({
+              studentId: params.id,
+              lessonLimit: 3,
+              homeworkLimit: 2,
+              config: context.config,
+            }),
+            listStudentProfileCandidatesForStudent({
+              studentId: params.id,
+              statuses: ['pending_review'],
+              reviewStates: ['unreviewed', 'deferred'],
+              limit: 10,
+              offset: 0,
+              order: 'desc',
+              config: context.config,
+            }),
+            getStudentTimeline(params.id, {
+              limit: 8,
+              offset: 0,
+              order: 'desc',
+            }),
+            getStudentScheduleBillingSurface(workspaceId, params.id),
+            getStudentLifetimeTotals(workspaceId, params.id),
+          ]);
 
-        if (!memory || !pendingCandidates || !scheduleBilling) {
+        if (!memory || !pendingCandidates || !scheduleBilling || !lifetimeTotals) {
           return errorResponse(reply, 'not_found');
         }
 
@@ -320,6 +354,7 @@ export function registerStudentRoutes(
           memory,
           pendingCandidates,
           recentTimeline,
+          lifetimeTotals,
           scheduleBilling: withPaymentPolicy(scheduleBilling),
         });
       } catch (error: unknown) {

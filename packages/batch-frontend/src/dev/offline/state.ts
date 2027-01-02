@@ -87,6 +87,8 @@ export type OfflineFaults = {
   bookingDisabled?: boolean;
 };
 export type OfflineStudent = {
+  displayName?: string;
+  aliases?: string[];
   id: string;
   name: string;
   email: string | null;

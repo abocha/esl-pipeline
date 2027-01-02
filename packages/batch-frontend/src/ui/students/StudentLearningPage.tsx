@@ -1904,8 +1904,8 @@ export const StudentLearningPage: React.FC = () => {
           <span className="student-learning-eyebrow">Learning</span>
           <h2>Create a learner profile</h2>
           <p>
-            {student.student} does not have a learner profile yet. Create one to add what you
-            already know about the learner.
+            {student.displayName ?? student.student} does not have a learner profile yet. Create one
+            to add what you already know about the learner.
           </p>
         </div>
 

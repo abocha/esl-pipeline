@@ -234,6 +234,11 @@ async function readOverview(
   ).data as Record<string, unknown>;
   const studentId = decodeURIComponent(encodedId);
   const state = loadOffline();
+  const totals = new Map<string, number>();
+  for (const payment of state.payments) {
+    if (payment.studentId !== studentId || payment.voidedAt) continue;
+    totals.set(payment.currency, (totals.get(payment.currency) ?? 0) + payment.amountMinor);
+  }
   const recent = activity(state, studentId, new URLSearchParams()).items.map((item) => ({
     type: item.type,
     studentId,
@@ -252,6 +257,14 @@ async function readOverview(
       limit: 10,
       offset: 0,
       order: 'desc',
+    },
+    lifetimeTotals: {
+      completedLessons: state.lessons.filter(
+        (lesson) => lesson.studentId === studentId && lesson.status === 'completed',
+      ).length,
+      payments: [...totals]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([currency, amountMinor]) => ({ currency, amountMinor })),
     },
     scheduleBilling: scheduleBilling(state, studentId),
   };

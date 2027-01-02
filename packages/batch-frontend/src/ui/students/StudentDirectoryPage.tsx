@@ -257,7 +257,7 @@ export const StudentDirectoryPage: React.FC<{ decidingLeave?: boolean }> = ({ de
     added: boolean,
   ) => {
     setCreateOpen(false);
-    if (added) setCreateSuccess(`Added ${student.student}.`);
+    if (added) setCreateSuccess(`Added ${student.displayName ?? student.student}.`);
     // Shown at once; the reload below replaces the page with the server's own.
     setStudentPage((page) =>
       page?.status === 'active' &&
@@ -346,7 +346,7 @@ export const StudentDirectoryPage: React.FC<{ decidingLeave?: boolean }> = ({ de
         <input
           type="search"
           aria-label="Search students"
-          placeholder={studioV2 ? 'Search students' : 'Search students by name'}
+          placeholder="Name or alias"
           value={input}
           onChange={(event) => setInput(event.target.value)}
         />
@@ -412,10 +412,10 @@ export const StudentDirectoryPage: React.FC<{ decidingLeave?: boolean }> = ({ de
             {student.archivedAt ? (
               <div className="roster-archived">
                 <span className="student-monogram" aria-hidden="true">
-                  {getStudentInitials(student.student)}
+                  {getStudentInitials(student.displayName ?? student.student)}
                 </span>
                 <div>
-                  <strong>{student.student}</strong>
+                  <strong>{student.displayName ?? student.student}</strong>
                   {student.archiveReason && <p>{student.archiveReason}</p>}
                   <button
                     type="button"
@@ -429,13 +429,13 @@ export const StudentDirectoryPage: React.FC<{ decidingLeave?: boolean }> = ({ de
             ) : (
               <Link
                 to={studentHref(student.id)}
-                aria-label={student.student}
+                aria-label={student.displayName ?? student.student}
                 aria-current={selectedId === student.id ? 'page' : undefined}
               >
                 <span className="student-monogram" aria-hidden="true">
-                  {getStudentInitials(student.student)}
+                  {getStudentInitials(student.displayName ?? student.student)}
                 </span>
-                <span>{student.student}</span>
+                <span>{student.displayName ?? student.student}</span>
                 <ChevronRight size={18} aria-hidden="true" />
               </Link>
             )}

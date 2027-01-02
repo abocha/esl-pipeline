@@ -1,6 +1,10 @@
-import type { FindStudentResultDto } from '@esl-pipeline/contracts';
+import {
+  type FindStudentResultDto,
+  studentMatchRank,
+  studentSearchKey,
+} from '@esl-pipeline/contracts';
 
-import { withPgClient } from '../infrastructure/db.js';
+import { getStudentProfiles } from './get-student-profiles.js';
 
 const MAX_CANDIDATES = 5;
 
@@ -11,22 +15,15 @@ export async function findStudent(args: {
 }): Promise<FindStudentResultDto> {
   const name = args.name.trim();
   if (!name || name.length > 100) return { status: 'none', candidates: [], hasMore: false };
-  const rows = await withPgClient(async (client) => {
-    const result = await client.query<{ id: string; student: string }>(
-      `SELECT id, student FROM students
-       WHERE workspace_id = $1::uuid AND archived_at IS NULL
-         AND position(lower($2) in lower(student)) > 0
-       ORDER BY CASE WHEN lower(student) = lower($2) THEN 0
-                     WHEN lower(student) LIKE lower($2) || '%' THEN 1 ELSE 2 END,
-                lower(student), id
-       LIMIT $3`,
-      [args.workspaceId, name, MAX_CANDIDATES + 1],
-    );
-    return result.rows;
-  });
+  const { students } = await getStudentProfiles({ workspaceId: args.workspaceId });
+  const key = studentSearchKey(name);
+  const rows = students
+    .map((student) => ({ ...student, rank: studentMatchRank(student, key) }))
+    .filter((row) => Number.isFinite(row.rank))
+    .sort((left, right) => left.rank - right.rank);
   const candidates = rows.slice(0, MAX_CANDIDATES).map((row) => ({
     studentId: row.id,
-    name: row.student,
+    name: row.name,
   }));
   return {
     status: candidates.length === 0 ? 'none' : candidates.length === 1 ? 'single' : 'ambiguous',

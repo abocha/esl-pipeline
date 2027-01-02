@@ -1,4 +1,4 @@
-import { Archive, ArrowLeft, Maximize, Minimize, MoreHorizontal } from 'lucide-react';
+import { Archive, ArrowLeft, Maximize, Minimize, MoreHorizontal, Settings } from 'lucide-react';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   Link,
@@ -19,6 +19,7 @@ import {
 import { useStudioV2 } from '../studio-v2/StudioV2Context';
 import { LoadingPlaceholder } from '../system/LoadingPlaceholder';
 import { StudentDialog } from './StudentDialog';
+import { StudentSettingsDialog } from './StudentSettingsDialog';
 import { useStudentDirectoryRefresh } from './StudentWorkspaceContext';
 import { getStudentInitials } from './studentIdentity';
 
@@ -99,6 +100,7 @@ export const StudentAreaShell: React.FC = () => {
 
   const [menuOpen, setMenuOpen] = useState(false);
 
+  const [settingsId, setSettingsId] = useState<string | null>(null);
   const [archiveOpen, setArchiveOpen] = useState(false);
 
   const [archiveBusy, setArchiveBusy] = useState(false);
@@ -141,9 +143,9 @@ export const StudentAreaShell: React.FC = () => {
 
   const activePageMeta = STUDENT_AREA_PAGE_META[activePage];
 
-  const studentName = student?.student ?? 'Student record';
+  const studentName = student?.displayName ?? student?.student ?? 'Student record';
 
-  const studentInitials = getStudentInitials(student?.student);
+  const studentInitials = getStudentInitials(student?.displayName ?? student?.student);
 
   const loadStudent = useCallback(async () => {
     const requestId = latestStudentRequestRef.current + 1;
@@ -219,6 +221,7 @@ export const StudentAreaShell: React.FC = () => {
   // biome-ignore lint/correctness/useExhaustiveDependencies: dismiss the menu on a route change.
   useEffect(() => {
     setMenuOpen(false);
+    setSettingsId(null);
   }, [location.pathname]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reset pane scroll before painting the new route.
@@ -330,7 +333,17 @@ export const StudentAreaShell: React.FC = () => {
                 } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
                   event.preventDefault();
                   setMenuOpen(true);
-                  menuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
+                  const items = Array.from(
+                    menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [],
+                  );
+                  const index = items.findIndex((item) => item === document.activeElement);
+                  const next =
+                    event.key === 'Home'
+                      ? 0
+                      : event.key === 'End'
+                        ? items.length - 1
+                        : index + (event.key === 'ArrowDown' ? 1 : -1);
+                  items.at(next % items.length)?.focus();
                 }
               }}
             >
@@ -341,13 +354,30 @@ export const StudentAreaShell: React.FC = () => {
                 title={`Actions for ${studentName}`}
                 aria-haspopup="menu"
                 aria-expanded={menuOpen}
-                disabled={studentLoading || !student || Boolean(student.archivedAt)}
+                disabled={
+                  studentLoading ||
+                  student?.id.toLowerCase() !== studentId.toLowerCase() ||
+                  Boolean(student?.archivedAt)
+                }
                 onClick={() => setMenuOpen((open) => !open)}
               >
                 <MoreHorizontal size={22} aria-hidden="true" />
               </button>
               {menuOpen && (
                 <div role="menu" aria-label="Student actions">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      menuRef.current
+                        ?.querySelector<HTMLButtonElement>('.overflow-button')
+                        ?.focus();
+                      setMenuOpen(false);
+                      setSettingsId(studentId);
+                    }}
+                  >
+                    <Settings size={17} aria-hidden="true" /> Student settings
+                  </button>
                   <button
                     type="button"
                     role="menuitem"
@@ -403,6 +433,18 @@ export const StudentAreaShell: React.FC = () => {
           }}
         />
       </div>
+      {settingsId === studentId && student?.id.toLowerCase() === studentId.toLowerCase() && (
+        <StudentSettingsDialog
+          student={student}
+          onClose={() => setSettingsId(null)}
+          onSettingsChange={(settings) => {
+            refreshDirectory();
+            setStudent((current) =>
+              current?.id === student.id ? { ...current, ...settings } : current,
+            );
+          }}
+        />
+      )}
       <StudentDialog open={archiveOpen} titleId="archive-student-title" onCancel={cancelArchive}>
         <h2 id="archive-student-title">Archive {studentName}?</h2>
         <p>

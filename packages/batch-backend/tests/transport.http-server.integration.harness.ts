@@ -202,6 +202,7 @@ vi.mock('../src/application/student-profiles-store', async () => {
   return {
     ...actual,
     listStudentProfiles: vi.fn(),
+    listStudentSearchOptions: vi.fn(),
     getStudentProfileById: vi.fn(),
     createStudentProfile: vi.fn(),
     updateStudentProfile: vi.fn(),
@@ -364,6 +365,7 @@ vi.mock('../src/application/initialize-student-profile-draft', () => {
 vi.mock('../src/application/student-schedule-billing', () => {
   return {
     getStudentScheduleBillingSurface: vi.fn(),
+    getStudentLifetimeTotals: vi.fn(async () => ({ completedLessons: 2, payments: [] })),
     getStudentLesson: vi.fn(),
     getStudentLessonPage: vi.fn(),
     hideStudentLessonFollowupReminder: vi.fn(),

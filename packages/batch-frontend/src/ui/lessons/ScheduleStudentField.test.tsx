@@ -20,7 +20,11 @@ function Harness() {
   return (
     <>
       {field}
-      {student ? <p>Scheduling for {student.name}</p> : null}
+      {student ? (
+        <p>
+          Scheduling for {student.name} (invite {student.invitationName})
+        </p>
+      ) : null}
     </>
   );
 }
@@ -29,21 +33,26 @@ describe('useScheduleStudent', () => {
   it('consumes the Enter that picks a student, so it cannot also book a lesson', async () => {
     vi.mocked(fetchStudentOptions).mockResolvedValue({
       students: [
-        { id: 'alex', name: 'Alex' },
+        { id: 'alex', name: 'Teacher label', originalName: 'Alex', aliases: ['Саша'] },
         { id: 'cora', name: 'Cora' },
       ],
     });
-    vi.mocked(getStudentProfile).mockResolvedValue({ email: null } as never);
+    vi.mocked(getStudentProfile).mockResolvedValue({
+      id: 'alex',
+      student: 'Alex',
+      displayName: 'Teacher label',
+      email: null,
+    });
     vi.mocked(getStudentScheduleBillingSurface).mockResolvedValue({
       lessonPlan: { defaultDurationMinutes: 50 },
     } as never);
     render(<Harness />, { wrapper: MemoryRouter });
-    await screen.findByRole('button', { name: 'Alex' });
+    await screen.findByRole('button', { name: 'Teacher label' });
     const search = screen.getByRole('searchbox', { name: 'Find a student' });
-    fireEvent.change(search, { target: { value: 'al' } });
+    fireEvent.change(search, { target: { value: 'САША' } });
     const enter = createEvent.keyDown(search, { key: 'Enter' });
     fireEvent(search, enter);
     expect(enter.defaultPrevented).toBe(true);
-    expect(await screen.findByText('Scheduling for Alex')).toBeTruthy();
+    expect(await screen.findByText('Scheduling for Teacher label (invite Alex)')).toBeTruthy();
   });
 });

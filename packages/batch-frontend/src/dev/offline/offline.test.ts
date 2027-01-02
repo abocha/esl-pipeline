@@ -58,6 +58,53 @@ describe('offline sandbox', () => {
     realFetch.mockClear();
   });
 
+  it('distinguishes stale edits from taken names through the teacher API across reloads', async () => {
+    const { default: client } = await import('../../utils/api-client');
+    const api = await import('../../utils/api');
+    const previous = client.defaults.adapter;
+    try {
+      client.defaults.adapter = openTutor();
+      const id = 'student-alex';
+      const before = await api.getStudentProfile(id);
+      const expected = { displayName: before.student, aliases: [] };
+      const update = { expected, displayName: 'Александр', aliases: ['Саша'] };
+      expect(await api.saveStudentSettings(id, update)).toBe('saved');
+      client.defaults.adapter = openTutor();
+      expect(
+        await api.saveStudentSettings(id, {
+          expected,
+          displayName: before.student,
+          aliases: ['Sasha'],
+        }),
+      ).toBe('stale');
+      expect((await api.listStudents({ q: 'сАША' })).items).toMatchObject([
+        { id, displayName: update.displayName, student: before.student },
+      ]);
+      const options = await api.fetchStudentOptions();
+      expect(options.students).toContainEqual({
+        id,
+        name: update.displayName,
+        originalName: before.student,
+        aliases: update.aliases,
+      });
+      const fresh = await api.getStudentProfile(id);
+      await expect(
+        api.saveStudentSettings(id, {
+          displayName: 'Cora Preview',
+          aliases: [],
+          expected: { displayName: fresh.displayName!, aliases: fresh.aliases! },
+        }),
+      ).rejects.toThrow('already in use');
+      const overview = await api.getStudentOverviewSurface(id);
+      expect(overview.lifetimeTotals?.completedLessons).toBe(
+        loadOffline().lessons.filter((l) => l.studentId === id && l.status === 'completed').length,
+      );
+      expect(realFetch).not.toHaveBeenCalled();
+    } finally {
+      client.defaults.adapter = previous;
+    }
+  });
+
   it('carries one booking between the learner and the tutor, across reloads', async () => {
     const { data: before } = await learner('booking');
     const request = { key: crypto.randomUUID(), action: 'book', startsAt: before.slots[0] };

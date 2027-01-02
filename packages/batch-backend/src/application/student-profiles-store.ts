@@ -1,5 +1,14 @@
+import {
+  type StudentSearchOption,
+  sameStudentSettings,
+  studentMatchRank,
+  studentSearchKey,
+  type UpdateStudentSettings,
+} from '@esl-pipeline/contracts';
+
 import type { BatchBackendConfig } from '../config/env.js';
 import { loadConfig } from '../config/env.js';
+import { withStudentActivityTransaction } from '../domain/student-activity-recording.js';
 import type { StudentRecord } from '../domain/student-model.js';
 import {
   archiveStudent,
@@ -7,7 +16,9 @@ import {
   getStudentById,
   insertStudent,
   listStudents,
+  reserveStudentName,
   restoreStudent,
+  StudentNameTakenError,
   upsertStudent,
 } from '../domain/student-repository.js';
 import {
@@ -15,6 +26,7 @@ import {
   deriveWorkspaceStudentId,
   normalizeStudentName,
 } from '../domain/student-utils.js';
+import { withPgClient } from '../infrastructure/db.js';
 import { saveProfileRevisionContent } from './profile-content.js';
 import {
   buildStarterProfileStructuredContent,
@@ -25,6 +37,8 @@ import {
 export interface StudentProfileData {
   id: string;
   student: string;
+  displayName?: string;
+  aliases?: string[];
   email?: string | null;
   workspaceId?: string | null;
   dbId?: string | null;
@@ -175,6 +189,8 @@ function toStudentProfileData(entry: StudentProfileEntry): StudentProfileData {
   return {
     id: entry.id,
     student: entry.student,
+    displayName: entry.displayName,
+    aliases: entry.aliases,
     email: entry.email ?? null,
     dbId: entry.dbId ?? null,
     workspaceId: entry.workspaceId ?? null,
@@ -193,6 +209,8 @@ function mapStudentRecordToEntry(record: StudentRecord): StudentProfileEntry {
   return {
     id: record.id,
     student: normalizeStudentName(record.student),
+    displayName: record.displayName,
+    aliases: record.aliases,
     email: record.email ?? null,
     workspaceId: record.workspaceId ?? null,
     dbId: normalizeOptionalString(record.dbId),
@@ -211,7 +229,7 @@ function applyListFilters(
   profiles: StudentProfileEntry[],
   params: StudentProfileListParams,
 ): StudentProfileListResult {
-  const query = params.search?.trim().toLowerCase();
+  const query = studentSearchKey(params.search ?? '');
   const status = params.status ?? 'active';
   const statusFiltered = profiles.filter((profile) => {
     if (status === 'all') return true;
@@ -221,13 +239,25 @@ function applyListFilters(
   const filtered = query
     ? statusFiltered.filter(
         (profile) =>
-          profile.student.toLowerCase().includes(query) || profile.id.toLowerCase().includes(query),
+          Number.isFinite(
+            studentMatchRank(
+              {
+                id: profile.id,
+                name: profile.displayName ?? profile.student,
+                originalName: profile.student,
+                aliases: profile.aliases,
+              },
+              query,
+            ),
+          ) || profile.id.toLowerCase().includes(query),
       )
     : statusFiltered;
 
   const order = params.order ?? 'asc';
-  const sorted = [...filtered].sort((a, b) =>
-    order === 'asc' ? a.student.localeCompare(b.student) : b.student.localeCompare(a.student),
+  const sorted = [...filtered].sort(
+    (a, b) =>
+      (order === 'asc' ? 1 : -1) *
+      (a.displayName ?? a.student).localeCompare(b.displayName ?? b.student),
   );
 
   const limit = Math.min(Math.max(params.limit ?? 50, 1), MAX_PAGE_LIMIT);
@@ -286,7 +316,7 @@ async function createStudentProfileDb(
     });
   } catch (error) {
     const pgError = error as { code?: string } | null;
-    if (pgError?.code === '23505') {
+    if (error instanceof StudentNameTakenError || pgError?.code === '23505') {
       throw new StudentProfileStoreError('Student profile already exists', 'student_exists', 409);
     }
     throw error;
@@ -397,6 +427,18 @@ export async function listStudentProfiles(
     workspaceId: params.workspaceId ?? null,
   });
 
+  // Search and sort the whole workspace before applying the directory page.
+  while (dbResult.items.length < dbResult.total) {
+    const next = await dependencies.students.list({
+      limit: MAX_PAGE_LIMIT,
+      offset: dbResult.items.length,
+      order: 'asc',
+      status: params.status ?? 'active',
+      workspaceId: params.workspaceId ?? null,
+    });
+    if (!next.items.length) break;
+    dbResult.items.push(...next.items);
+  }
   const entries = dbResult.items.map((item) => mapStudentRecordToEntry(item));
   return applyListFilters(entries, params);
 }
@@ -413,6 +455,7 @@ export async function getStudentProfileById(
   const dependencies = getDependencies(overrides);
   const record = await dependencies.students.getById(id, {
     includeArchived: false,
+    includeSettings: true,
     workspaceId: overrides?.workspaceId ?? null,
   });
   if (record) {
@@ -519,4 +562,83 @@ export async function restoreStudentProfile(
   if (!restored) return null;
 
   return toStudentProfileData(mapStudentRecordToEntry(restored));
+}
+
+/** Never upsert a profile here: the original name and operational fields are independent. */
+export async function saveStudentSettings(
+  workspaceId: string,
+  id: string,
+  actorId: string,
+  settings: UpdateStudentSettings,
+) {
+  try {
+    return await withStudentActivityTransaction(actorId, async (client) => {
+      const {
+        rows: [current],
+      } = await client.query<{
+        student: string;
+        display_name: string | null;
+        search_aliases: string[];
+      }>(
+        'SELECT student, display_name, search_aliases FROM students WHERE workspace_id=$1 AND id=$2 AND archived_at IS NULL FOR UPDATE',
+        [workspaceId, id],
+      );
+      if (!current) return false;
+      const before = {
+        displayName: current.display_name ?? normalizeStudentName(current.student),
+        aliases: current.search_aliases,
+      };
+      if (!sameStudentSettings(before, settings.expected)) {
+        throw new StudentProfileStoreError(
+          'Student settings changed. Reload before saving.',
+          'student_settings_stale',
+          409,
+        );
+      }
+      if (settings.displayName !== before.displayName) {
+        await reserveStudentName(client, workspaceId, settings.displayName, id);
+      }
+      const result = await client.query(
+        `UPDATE students SET display_name = nullif($3, student), search_aliases = $4::text[]
+         WHERE workspace_id = $1 AND id = $2 AND archived_at IS NULL
+         RETURNING id`,
+        [workspaceId, id, settings.displayName, settings.aliases],
+      );
+      return result.rowCount === 1;
+    });
+  } catch (error) {
+    if (
+      error instanceof StudentNameTakenError ||
+      (error as { constraint?: string }).constraint === 'idx_students_workspace_display_name'
+    ) {
+      throw new StudentProfileStoreError(
+        'That display name is already in use.',
+        'student_exists',
+        409,
+      );
+    }
+    throw error;
+  }
+}
+
+export async function listStudentSearchOptions(
+  workspaceId: string,
+): Promise<StudentSearchOption[]> {
+  assertDbEnabled(loadConfig());
+  return withPgClient(async (client) => {
+    const { rows } = await client.query<StudentSearchOption>(
+      `SELECT id, coalesce(display_name, student) AS name,
+        CASE WHEN display_name IS NOT NULL THEN student END AS "originalName",
+        search_aliases AS aliases
+       FROM students WHERE workspace_id = $1 AND archived_at IS NULL
+       ORDER BY lower(coalesce(display_name, student)), id`,
+      [workspaceId],
+    );
+    return rows.map(({ id, name, originalName, aliases }) => ({
+      id,
+      name,
+      ...(originalName ? { originalName } : {}),
+      ...(aliases?.length ? { aliases } : {}),
+    }));
+  });
 }

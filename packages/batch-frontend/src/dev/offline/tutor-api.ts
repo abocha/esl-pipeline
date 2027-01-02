@@ -9,7 +9,13 @@ import type {
   StudentScheduleBillingSurfaceResponse,
   UpdateStudentLessonRequest,
 } from '@esl-pipeline/contracts';
-import { calendarSetupRequestSchema } from '@esl-pipeline/contracts';
+import {
+  calendarSetupRequestSchema,
+  sameStudentSettings,
+  studentMatchRank,
+  studentSearchKey,
+  updateStudentSettingsSchema,
+} from '@esl-pipeline/contracts';
 
 import { createStudentMaterialsSandbox } from '../student-materials-sandbox';
 import {
@@ -23,6 +29,7 @@ import {
   queueOperation,
   readSetup,
   studentName,
+  teacherStudentName,
 } from './calendar';
 import {
   addDays,
@@ -66,10 +73,31 @@ async function digest(value: unknown): Promise<string> {
   return [...hash].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
+function studentOption(student: OfflineStudent) {
+  return {
+    id: student.id,
+    name: student.displayName ?? student.name,
+    ...(student.displayName ? { originalName: student.name } : {}),
+    ...(student.aliases?.length ? { aliases: student.aliases } : {}),
+  };
+}
+
+function nameTaken(state: OfflineState, name: string, exceptId?: string) {
+  const key = studentSearchKey(name);
+  return state.students.some(
+    (item) =>
+      item.id !== exceptId &&
+      (studentSearchKey(item.name) === key ||
+        (item.displayName && studentSearchKey(item.displayName) === key)),
+  );
+}
+
 export function studentDto(student: OfflineStudent) {
   return {
     id: student.id,
     student: student.name,
+    displayName: student.displayName,
+    aliases: student.aliases,
     email: student.email,
     dbId: null,
     pageParentId: null,
@@ -425,12 +453,12 @@ function businessSchedule(
     .sort((a, b) => a.startsAt.localeCompare(b.startsAt))
     .map((lesson) => ({
       ...lessonDto(state, lesson),
-      studentName: studentName(state, lesson.studentId),
+      studentName: teacherStudentName(state, lesson.studentId),
       studentScheduleBillingPath: billingPath(lesson.studentId),
     }));
   const identity = (studentId: string) => ({
     studentId,
-    studentName: studentName(state, studentId),
+    studentName: teacherStudentName(state, studentId),
     studentScheduleBillingPath: billingPath(studentId),
   });
   const all: BusinessReminderDto[] = active.flatMap((student) =>
@@ -478,7 +506,7 @@ function creditAlerts(state: OfflineState) {
         ? [
             {
               studentId: student.id,
-              studentName: student.name,
+              studentName: student.displayName ?? student.name,
               studentScheduleBillingPath: billingPath(student.id),
               remainingCredits: remaining,
               lowBalanceThreshold: state.settings.topUpThreshold,
@@ -763,7 +791,7 @@ function calendarRoute(
         .map(({ item, operation }) => ({
           id: item.id,
           studentId: item.studentId,
-          studentName: studentName(state, item.studentId),
+          studentName: teacherStudentName(state, item.studentId),
           action: item.action,
           originalStart: item.originalStart,
           startsAt: item.startsAt,
@@ -1044,25 +1072,27 @@ export async function answerTutor(
   if (reading && path === '/business/schedule') return ok(businessSchedule(state, query));
   if (reading && path === '/business/stats') return ok(businessStats(state, query));
   if (reading && path === '/config/students')
-    return ok({ students: listed.map(({ id, name }) => ({ id, name })) });
+    return ok({ students: listed.map(studentOption).sort((a, b) => a.name.localeCompare(b.name)) });
   if (method === 'post' && path === '/students') {
     // The backend derives a student's id from the name, so an archived name is taken too.
-    const key = (name: string) => name.trim().replaceAll(/\s+/g, ' ').toLowerCase();
-    const name = key(String(body.student ?? ''));
-    if (state.students.some((item) => key(item.name) === name))
+    if (nameTaken(state, String(body.student ?? '')))
       return refuse(409, 'student_exists', 'Student profile already exists');
     // A new student is stored by the older adapter, which also keeps the starter profile.
   }
   if (reading && path === '/students') {
-    const text = (query.get('q') ?? '').trim().toLowerCase();
+    const text = studentSearchKey(query.get('q') ?? '');
     const limit = Number(query.get('limit') ?? 200);
     const offset = Number(query.get('offset') ?? 0);
     const direction = query.get('order') === 'desc' ? -1 : 1;
     const status = query.get('status') ?? 'active';
     const items = state.students
       .filter((item) => status === 'all' || (status === 'archived') === Boolean(item.archivedAt))
-      .filter((item) => item.name.toLowerCase().includes(text))
-      .sort((a, b) => direction * a.name.localeCompare(b.name))
+      .filter(
+        (item) =>
+          Number.isFinite(studentMatchRank(studentOption(item), text)) ||
+          item.id.toLowerCase().includes(text),
+      )
+      .sort((a, b) => direction * (a.displayName ?? a.name).localeCompare(b.displayName ?? b.name))
       .map(studentDto);
     return ok({
       items: items.slice(offset, offset + limit),
@@ -1133,6 +1163,28 @@ export async function answerTutor(
   const rest = route[2]!;
   const student = state.students.find((item) => item.id === studentId);
   if (!student) return notFound;
+  if (method === 'put' && rest === '/settings') {
+    if (student.archivedAt) return notFound;
+    const parsed = updateStudentSettingsSchema.safeParse(body);
+    if (!parsed.success)
+      return refuse(400, 'validation_failed', 'Check the display name and aliases.');
+    const { displayName, aliases, expected } = parsed.data;
+    const current = {
+      displayName: student.displayName ?? student.name,
+      aliases: student.aliases ?? [],
+    };
+    if (!sameStudentSettings(current, expected))
+      return refuse(
+        409,
+        'student_settings_stale',
+        'Student settings changed. Reload before saving.',
+      );
+    if (displayName !== current.displayName && nameTaken(state, displayName, student.id))
+      return refuse(409, 'student_exists', 'That display name is already in use.');
+    student.displayName = displayName === student.name ? undefined : displayName;
+    student.aliases = aliases;
+    return { status: 204 };
+  }
   if (rest === '') {
     if (method === 'put') {
       if (typeof body.student === 'string') student.name = body.student.trim();

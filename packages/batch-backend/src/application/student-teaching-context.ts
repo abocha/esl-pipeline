@@ -192,7 +192,10 @@ export async function getStudentTeachingContext(args: {
   };
 
   // The repository applies the workspace predicate in SQL. No student-owned state is read first.
-  const student = await dependencies.getStudent(args.studentId, { workspaceId: args.workspaceId });
+  const student = await dependencies.getStudent(args.studentId, {
+    workspaceId: args.workspaceId,
+    includeSettings: true,
+  });
   if (!student || student.id !== args.studentId || student.workspaceId !== args.workspaceId) {
     return null;
   }
@@ -217,7 +220,7 @@ export async function getStudentTeachingContext(args: {
   return {
     schemaVersion: TEACHING_CONTEXT_SCHEMA_VERSION,
     availability: selection.availability,
-    student: { id: student.id, name: student.student },
+    student: { id: student.id, name: student.displayName ?? student.student },
     profile: profileContent ? normalizeFoundationalProfile(profileContent) : null,
     memorySnapshot: projectSnapshot(snapshot),
     recentLessons: selectedLessons.map(projectLesson),

@@ -946,3 +946,17 @@
   font-size: 14px;
   color: var(--cs-ink-muted);
 }
+
+.student-lifetime {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  align-items: baseline;
+  padding: 12px 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.student-lifetime b {
+  margin-left: 4px;
+  font-variant-numeric: tabular-nums;
+}

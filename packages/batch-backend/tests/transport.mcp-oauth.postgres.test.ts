@@ -13,14 +13,17 @@ import { Client as PgClient } from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
-  serializeAssignmentV1,
   mcpLessonHistorySchema,
   mcpLessonTranscriptSchema,
+  serializeAssignmentV1,
 } from '@esl-pipeline/contracts';
 
-import { freshAssignmentFixture, promptPackageFixture } from './assignment-v1.test-harness.js';
 import { assignmentHash } from '../src/application/assignment-artifact.js';
 import { recordStudentPayment } from '../src/application/student-schedule-billing.js';
+import {
+  getBusinessScheduleSurface,
+  getBusinessStatsSurface,
+} from '../src/application/teacher-business-dashboard.js';
 import { loadConfig } from '../src/config/env.js';
 import type { McpOAuthConfig } from '../src/config/mcp-oauth.js';
 import {
@@ -50,6 +53,7 @@ import {
   verifyMcpOAuthCredential,
 } from '../src/transport/mcp-oauth.js';
 import { registerMcpServer } from '../src/transport/mcp-server.js';
+import { freshAssignmentFixture, promptPackageFixture } from './assignment-v1.test-harness.js';
 import { insertLessonMemory } from './support/student-memory-fixture.js';
 import { requirePgTestEnv } from './support/test-env.js';
 
@@ -515,6 +519,177 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
       return rpcBody(response);
     }
 
+    it('reserves Cyrillic names across concurrent creation and settings in the same workspace', async () => {
+      const headers = { authorization: `Bearer ${owner.restToken}` };
+      const create = (student: string) =>
+        target.app.inject({ method: 'POST', url: '/students', headers, payload: { student } });
+      const rename = (displayName: string, prior: string) =>
+        target.app.inject({
+          method: 'PUT',
+          url: `/students/${studentId}/settings`,
+          headers,
+          payload: { displayName, aliases: [], expected: { displayName: prior, aliases: [] } },
+        });
+      expect((await rename('Александр', 'Fictional <Learner>')).statusCode).toBe(204);
+      expect((await create('АЛЕКСАНДР')).statusCode).toBe(409);
+      expect((await create('Вера')).statusCode).toBe(201);
+      expect((await rename('ВЕРА', 'Александр')).statusCode).toBe(409);
+      const results = await Promise.all([create('МАРИЯ'), rename('Мария', 'Александр')]);
+      expect(results.filter((result) => result.statusCode === 409)).toHaveLength(1);
+      expect(results.filter((result) => [201, 204].includes(result.statusCode))).toHaveLength(1);
+      const rows = await withPgClient((db) =>
+        db.query(
+          'SELECT coalesce(display_name,student) AS name FROM students WHERE workspace_id=$1',
+          [workspaceId],
+        ),
+      );
+      expect(rows.rows.filter((row) => row.name.toLowerCase() === 'мария')).toHaveLength(1);
+    });
+
+    it('edits teacher settings and resolves aliases through v3 without changing billing or history', async () => {
+      const { access_token: token } = await connect(teaching);
+      const other = await seedUser();
+      const second = await insertStudent({ student: 'Second', workspaceId });
+      const foreign = await insertStudent({
+        student: 'Foreign',
+        workspaceId: other.workspaceIds[0],
+      });
+      const headers = { authorization: `Bearer ${owner.restToken}` };
+      const edit = (id: string, displayName: string, aliases: string[], extra = {}) =>
+        target.app.inject({
+          method: 'PUT',
+          url: `/students/${id}/settings`,
+          headers,
+          payload: {
+            displayName,
+            aliases,
+            expected: {
+              displayName: id === second.id ? 'Second' : 'Fictional <Learner>',
+              aliases: [],
+            },
+            ...extra,
+          },
+        });
+      const lookup = async (name: string) =>
+        (await rpc(token, 'tools/call', { name: 'find_student', arguments: { name } })).result
+          .structuredContent;
+      await withPgClient(async (db) => {
+        await db.query(
+          "UPDATE students SET search_aliases=ARRAY['Саша','Foreign only'] WHERE id=$1",
+          [foreign.id],
+        );
+        await db.query("UPDATE students SET email = 'original@example.test' WHERE id=$1", [
+          studentId,
+        ]);
+        await db.query(
+          `INSERT INTO student_lessons(id,student_id,workspace_id,starts_at,status)
+          SELECT gen_random_uuid(), $1,$2, now()-n*interval '1 day', status FROM
+          unnest(ARRAY['completed','completed','no_show','canceled']) WITH ORDINALITY AS lessons(status,n)`,
+          [studentId, workspaceId],
+        );
+        await db.query(
+          `INSERT INTO student_payment_records(id,student_id,workspace_id,amount_minor,currency,voided_at)
+          SELECT gen_random_uuid(), $1,$2,101, CASE WHEN n=22 THEN 'EUR' ELSE 'USD' END,
+          CASE WHEN n=23 THEN now() END FROM generate_series(1,23) n`,
+          [studentId, workspaceId],
+        );
+      });
+      expect((await edit(foreign.id, 'Changed', ['Саша'])).statusCode).toBe(404);
+      expect(await lookup('Foreign only')).toMatchObject({ status: 'none' });
+      expect(
+        (
+          await target.app.inject({
+            method: 'GET',
+            url: `/students/${studentId}/surfaces/overview`,
+            headers: { authorization: `Bearer ${other.restToken}` },
+          })
+        ).statusCode,
+      ).toBe(404);
+      expect((await edit(studentId, 'Second', [])).statusCode).toBe(409);
+      expect(
+        (await edit(studentId, 'Alex', [], { email: 'changed@example.test' })).statusCode,
+      ).toBe(400);
+      expect((await edit(studentId, 'Alex', ['Саша', ' саша '])).statusCode).toBe(400);
+      expect((await edit(studentId, ' Alex ', ['Саша', 'Сашенька', 'Sasha'])).statusCode).toBe(204);
+      const stored = { displayName: 'Alex', aliases: ['Саша', 'Сашенька', 'Sasha'] };
+      const stale = await edit(studentId, 'Fictional <Learner>', ['Sasha']);
+      expect(stale.statusCode).toBe(409);
+      expect(stale.json().error).toBe('student_settings_stale');
+      const staleAliases = await edit(studentId, 'New label', [], {
+        expected: { displayName: 'Alex', aliases: [] },
+      });
+      expect(staleAliases.statusCode).toBe(409);
+      expect(staleAliases.json().error).toBe('student_settings_stale');
+      const directory = await target.app.inject({
+        method: 'GET',
+        url: '/students?q=' + encodeURIComponent('сАША'),
+        headers,
+      });
+      expect(directory.json().items).toMatchObject([
+        {
+          id: studentId,
+          student: 'Fictional <Learner>',
+          ...stored,
+          email: 'original@example.test',
+        },
+      ]);
+      const single = {
+        status: 'single',
+        hasMore: false,
+        candidates: [{ studentId, name: 'Alex' }],
+      };
+      for (const name of ['САША', 'Саш', 'sasha', 'Alex', 'Fictional'])
+        expect(await lookup(name)).toEqual(single);
+      const from = new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10);
+      const to = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+      const schedule = await getBusinessScheduleSurface(workspaceId, { from, to });
+      expect(schedule.lessons).toContainEqual(
+        expect.objectContaining({ studentId, studentName: 'Alex' }),
+      );
+      expect(schedule.recentPayments).toContainEqual(
+        expect.objectContaining({ studentId, studentName: 'Alex' }),
+      );
+      expect(schedule.reminders).toContainEqual(
+        expect.objectContaining({
+          studentId,
+          studentName: 'Alex',
+          copyText: expect.stringContaining('Hi Fictional <Learner>'),
+        }),
+      );
+      const stats = await getBusinessStatsSurface(workspaceId);
+      expect(stats.pipeline).toContainEqual(
+        expect.objectContaining({ studentId, studentName: 'Alex' }),
+      );
+      expect((await edit(second.id, 'Another', ['саша'])).statusCode).toBe(204);
+      expect((await edit(studentId, 'Second', [], { expected: stored })).json().error).toBe(
+        'student_exists',
+      );
+      expect(await lookup('Саша')).toMatchObject({
+        status: 'ambiguous',
+        candidates: [{ studentId }, { studentId: second.id }],
+      });
+      const overview = await target.app.inject({
+        method: 'GET',
+        url: `/students/${studentId}/surfaces/overview`,
+        headers,
+      });
+      expect(overview.statusCode, overview.body).toBe(200);
+      expect(overview.json().lifetimeTotals).toEqual({
+        completedLessons: 2,
+        payments: [
+          { currency: 'EUR', amountMinor: 101 },
+          { currency: 'USD', amountMinor: 2121 },
+        ],
+      });
+      expect((await edit(studentId, 'Alex', [], { expected: stored })).statusCode).toBe(204);
+      await withPgClient((db) =>
+        db.query('UPDATE students SET archived_at=now() WHERE id=$1', [second.id]),
+      );
+      expect((await edit(second.id, 'Archived', [])).statusCode).toBe(404);
+      expect(await lookup('Саша')).toMatchObject({ status: 'none' });
+      expect(await lookup('Sasha')).toMatchObject({ status: 'none' });
+    });
+
     const prepare = async (token: string, args: object = request) =>
       (await rpc(token, 'tools/call', { name: 'prepare_student_payment', arguments: args })).result;
 
@@ -663,6 +838,22 @@ describe('MCP OAuth foundation with PostgreSQL', () => {
         credits: 8,
       });
       expect(original.page.body).toContain('Fictional &lt;Learner&gt;');
+      // A teacher-only rename must neither rewrite nor invalidate the pending receipt.
+      const renamed = await target.app.inject({
+        method: 'PUT',
+        url: `/students/${studentId}/settings`,
+        headers: { authorization: `Bearer ${owner.restToken}` },
+        payload: {
+          displayName: 'New teaching label',
+          aliases: ['Саша'],
+          expected: { displayName: 'Fictional <Learner>', aliases: [] },
+        },
+      });
+      expect(renamed.statusCode).toBe(204);
+      const reopened = await review(original.url);
+      expect(reopened.statusCode).toBe(200);
+      expect(reopened.body).toContain('Fictional &lt;Learner&gt;');
+      expect(reopened.body).not.toContain('New teaching label');
       expect(original.page.body).toContain(`/students/${studentId}/overview`);
       expect(original.page.body).toContain('VND 12,000.00');
       expect(

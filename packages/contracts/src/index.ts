@@ -1,4 +1,5 @@
 export * from './assignment-material.js';
+export * from './student-settings.js';
 
 import type { AssignmentMaterial } from './assignment-material.js';
 
@@ -34,10 +35,7 @@ export type TtsStrategy = 'auto' | 'dialogue' | 'tts';
 export type TtsStrategyOption = TtsStrategy;
 export type TtsProviderId = 'elevenlabs' | 'google' | 'inworld' | 'gemini';
 export type ElevenLabsTtsModelId =
-  | 'eleven_v3'
-  | 'eleven_multilingual_v2'
-  | 'eleven_flash_v2_5'
-  | 'eleven_flash_v2';
+  'eleven_v3' | 'eleven_multilingual_v2' | 'eleven_flash_v2_5' | 'eleven_flash_v2';
 export type PronunciationChunkTtsProviderId = TtsProviderId;
 export type SttProviderId = 'deepgram' | 'elevenlabs' | 'google';
 export type TranscriptProviderId = SttProviderId | 'manual';
@@ -56,19 +54,9 @@ export type PublishTarget = 'html';
 export type RecordingStatus = 'ingested' | 'queued' | 'transcribing' | 'transcribed' | 'failed';
 export type TranscriptionRunState = 'queued' | 'submitting' | 'retry_wait' | 'succeeded' | 'failed';
 export type RecordingProductState =
-  | 'checking'
-  | 'waiting'
-  | 'transcribing'
-  | 'retrying'
-  | 'ready'
-  | 'attention';
+  'checking' | 'waiting' | 'transcribing' | 'retrying' | 'ready' | 'attention';
 export type RecordingAudioLifecycle =
-  | 'not_retained'
-  | 'retained'
-  | 'pending'
-  | 'deleting'
-  | 'deleted'
-  | 'delete_failed';
+  'not_retained' | 'retained' | 'pending' | 'deleting' | 'deleted' | 'delete_failed';
 export type RecordingErrorCode =
   | 'file_too_large'
   | 'insufficient_upload_capacity'
@@ -675,8 +663,7 @@ export interface ArtifactWorkingConflictResponse {
 }
 
 export type RecentAssignmentItem =
-  | { kind: 'session'; session: AssignmentSessionDto }
-  | { kind: 'job'; job: JobStatusDto };
+  { kind: 'session'; session: AssignmentSessionDto } | { kind: 'job'; job: JobStatusDto };
 
 export interface JobStatusDto {
   publication?: import('./assignment-artifact.js').AssignmentPublicationMetadata | null;
@@ -890,10 +877,7 @@ export interface StudentSummaryResponse {
 export type StudentLessonStatus = 'scheduled' | 'completed' | 'canceled' | 'no_show';
 export type StudentCreditEventType = 'credit_added' | 'credit_consumed' | 'credit_adjusted';
 export type StudentReminderType =
-  | 'no_next_lesson'
-  | 'low_balance'
-  | 'payment_followup'
-  | 'lesson_followup';
+  'no_next_lesson' | 'low_balance' | 'payment_followup' | 'lesson_followup';
 export type StudentReminderChannel = 'manual' | 'telegram' | 'email';
 export type StudentReminderActionIntent = 'copy_text' | 'complete_lesson_and_start_assignment';
 export type StudentLessonHomeworkStatus =
@@ -1243,13 +1227,7 @@ export type ContentSource = 'generate' | 'authentic';
 export type StudyTextType = 'monologue' | 'dialogue';
 export type SpeakerGender = 'male' | 'female' | 'neutral' | 'child';
 export type SpeakerAge =
-  | 'child'
-  | 'teen'
-  | 'young'
-  | 'adult'
-  | 'middle_aged'
-  | 'senior'
-  | 'universal';
+  'child' | 'teen' | 'young' | 'adult' | 'middle_aged' | 'senior' | 'universal';
 
 export interface SpeakerProfile {
   id: string;

@@ -148,6 +148,27 @@ For [credit replay and Calendar authority](../../docs/reference/SCHEDULE_BILLING
 
 Keep `get_profile` identity stable per user and workspace through reconnects. Email and workspace labels are display-only. Follow [0067 recovery](../../docs/backend-frontend/DEPLOYMENT.md#schema-compatibility-and-recovery). Separate teaching access from billing, transcript, income and payment consent. A tool cannot confirm a payment for the user. Follow the [browser confirmation procedure](../../docs/operations/tutor-payment-recording.md).
 
+### Teacher names and search
+
+Apply [0106](migrations/0106_student_settings.sql) before the new readers. Existing rows fall back
+to their original name with no aliases. Roll back the app with the columns and index intact to
+retain edits. Old readers show the original name. Keep the original name reserved even after an
+edit because creation derives IDs from it. The workspace index also reserves the display name.
+Creation and rename serialize on the same workspace and normalized name before checking both
+names, including archived rows. Finish rolling out writers before relying on this rule across
+database locales. Older writers only enforce database uniqueness.
+
+`PUT /students/:id/settings` replaces only the active learner's display name and search aliases
+in the authenticated workspace. Send the previously read display name (original if unset)
+and alias array (empty if unset) in `expected`. A stale edit returns 409 `student_settings_stale`
+without overwriting changes. A name conflict returns 409 `student_exists`. Teacher schedule and
+Business labels follow the display name. Invitations, reminder copy, financial matching and
+existing records retain the original name. Directory and picker search and `find_student` use the same literal,
+case-insensitive [matching rules](../contracts/src/student-settings.ts). Tutor returns up to five
+IDs and display names, never alias lists. Clarify ambiguous matches even if one name matches exactly.
+The teacher overview counts visible completed lessons and sums non-voided receipts per currency
+across all records, independently of paginated lists.
+
 ### Tutor teaching reads
 
 Resolve one learner and disambiguate occurrences in workspace time. Attendance and artifact availability are independent. A search miss cannot prove absence. On explicit full homework reads pin the returned publication ID and verify sequence, hash and object. Keep teacher notes private. Never invent missing rationale or pass raw assignments to learners.
