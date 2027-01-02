@@ -17,6 +17,7 @@ import {
   checkPortalDispatch,
 } from './portal-booking.js';
 import { withScheduleNotice } from './portal-notices.js';
+import { enqueueTeacherNoticeForOperation } from './teacher-notices.js';
 
 export async function processPortalMove(
   op: CalendarOperation,
@@ -119,6 +120,7 @@ export async function processPortalMove(
       [data.lessonId, data.startsAt],
     );
     if (!applied.rowCount) throw new CalendarError('move_confirmation_unavailable');
+    await enqueueTeacherNoticeForOperation(client, op.id, 'moved');
     await client.query(
       `UPDATE calendar_operations SET state='succeeded',error_code=NULL,lease_token=NULL,lease_expires_at=NULL,updated_at=now()
     WHERE id=$1 AND lease_token=$2`,

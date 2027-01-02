@@ -31,6 +31,7 @@ import {
   ruleSchema,
   withinNotice,
 } from './portal-availability.js';
+import { enqueueTeacherNoticeForLateRequest } from './teacher-notices.js';
 
 const target = { lessonId: z.uuid(), expectedStartsAt: z.iso.datetime() };
 const key = { key: z.uuid() };
@@ -458,7 +459,15 @@ export async function submitBooking(
         c.version,
       ],
     );
-    return { id: inserted.rows[0]!.id, state: late ? 'review' : 'pending' };
+    const requestId = inserted.rows[0]!.id;
+    if (late && (action.action === 'move' || action.action === 'cancel')) {
+      await enqueueTeacherNoticeForLateRequest(
+        db,
+        requestId,
+        action.action === 'move' ? 'move_requested' : 'cancel_requested',
+      );
+    }
+    return { id: requestId, state: late ? 'review' : 'pending' };
   });
 }
 

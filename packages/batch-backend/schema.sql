@@ -2493,6 +2493,47 @@ CREATE TABLE public.students (
     CONSTRAINT students_profile_provenance_check CHECK ((profile_provenance = ANY (ARRAY['unknown'::text, 'tutor_only'::text, 'evidence_enriched'::text])))
 );
 
+CREATE TABLE public.teacher_notices (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    workspace_id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    student_id uuid NOT NULL,
+    request_id uuid NOT NULL,
+    lesson_id uuid,
+    kind text NOT NULL,
+    channel text NOT NULL,
+    recipient_hash text NOT NULL,
+    starts_at timestamp with time zone NOT NULL,
+    previous_starts_at timestamp with time zone,
+    duration_minutes integer NOT NULL,
+    status text DEFAULT 'pending'::text NOT NULL,
+    email_content jsonb,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    due_at timestamp with time zone DEFAULT now() NOT NULL,
+    first_attempt_at timestamp with time zone,
+    CONSTRAINT teacher_notices_channel_check CHECK ((channel = 'email'::text)),
+    CONSTRAINT teacher_notices_duration_check CHECK ((duration_minutes > 0)),
+    CONSTRAINT teacher_notices_kind_check CHECK ((kind = ANY (ARRAY['booked'::text, 'moved'::text, 'canceled'::text, 'move_requested'::text, 'cancel_requested'::text]))),
+    CONSTRAINT teacher_notices_previous_start_check CHECK (((kind = ANY (ARRAY['moved'::text, 'move_requested'::text])) = (previous_starts_at IS NOT NULL))),
+    CONSTRAINT teacher_notices_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'accepted'::text, 'failed'::text, 'suppressed'::text])))
+);
+
+
+CREATE TABLE public.teacher_notification_preferences (
+    workspace_id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    channel text DEFAULT 'email'::text NOT NULL,
+    language text DEFAULT 'en'::text NOT NULL,
+    booking_enabled boolean DEFAULT false NOT NULL,
+    reschedule_enabled boolean DEFAULT false NOT NULL,
+    cancellation_enabled boolean DEFAULT false NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT teacher_notification_preferences_channel_check CHECK ((channel = 'email'::text)),
+    CONSTRAINT teacher_notification_preferences_language_check CHECK ((language = ANY (ARRAY['ru'::text, 'en'::text])))
+);
+
+
 CREATE TABLE public.template_revisions (
     id uuid NOT NULL,
     template_id text NOT NULL,
@@ -4189,6 +4230,41 @@ BEGIN
 END $$;
 
 -- Seed migration ledger so fresh baseline installs report a clean migration state.
+ALTER TABLE ONLY public.teacher_notices
+    ADD CONSTRAINT teacher_notices_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY public.teacher_notices
+    ADD CONSTRAINT teacher_notices_request_id_user_id_channel_key UNIQUE (request_id, user_id, channel);
+
+ALTER TABLE ONLY public.teacher_notification_preferences
+    ADD CONSTRAINT teacher_notification_preferences_pkey PRIMARY KEY (workspace_id, user_id);
+
+CREATE INDEX idx_teacher_notices_due ON public.teacher_notices USING btree (due_at) WHERE (status = 'pending'::text);
+
+CREATE INDEX idx_teacher_notices_workspace_created ON public.teacher_notices USING btree (workspace_id, created_at DESC);
+
+ALTER TABLE ONLY public.teacher_notices
+    ADD CONSTRAINT teacher_notices_lesson_id_fkey FOREIGN KEY (lesson_id) REFERENCES public.student_lessons(id) ON DELETE SET NULL;
+
+ALTER TABLE ONLY public.teacher_notices
+    ADD CONSTRAINT teacher_notices_request_id_fkey FOREIGN KEY (request_id) REFERENCES public.portal_booking_requests(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.teacher_notices
+    ADD CONSTRAINT teacher_notices_student_id_fkey FOREIGN KEY (student_id) REFERENCES public.students(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.teacher_notices
+    ADD CONSTRAINT teacher_notices_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.teacher_notices
+    ADD CONSTRAINT teacher_notices_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.teacher_notification_preferences
+    ADD CONSTRAINT teacher_notification_preferences_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.teacher_notification_preferences
+    ADD CONSTRAINT teacher_notification_preferences_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
+
+
 INSERT INTO public.schema_migrations (id, checksum, applied_at, execution_ms, tool_version)
 VALUES
   ('0001_migration_control_plane', '00797332cf6b21ee6d8482d3f492cd6b70718b831f1e3b528e3a9fa7cd222fae', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
@@ -4296,5 +4372,6 @@ VALUES
   ('0103_recording_upload_assignment', 'b5b05274256dd3782f609c1f5459e9c144eae39e4b6f47ca26d1c744b0525a86', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0104_generated_draft_delivery', '0a2d14ed67e3685b97ee86b582299bf32c8aac9b6222570a2eceb218a18851cc', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
   ('0105_assignment_draft_versions', 'df4d7b36cfc94a154ec6745cd95b2f3997fbacf00ccd7968404796450e7fd689', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
-  ('0106_student_settings', '6e981f46a69fc581e41472e6d905fc0d69dea68ae1536cdfe0b169ffd5229f18', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
+  ('0106_student_settings', '6e981f46a69fc581e41472e6d905fc0d69dea68ae1536cdfe0b169ffd5229f18', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1'),
+  ('0107_teacher_notifications', 'f3fa4171e966f3dc3368f9d47cb60acde2ed6aa5a272b19c7911e5375e9a46ca', '2000-01-01T00:00:00Z'::timestamptz, 0, 'batch-backend-schema-baseline-v1')
 ON CONFLICT (id) DO NOTHING;
