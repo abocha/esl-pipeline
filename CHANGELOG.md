@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.26.6] - 2027-01-02
+
+### Changed
+
+- Automated release from PR #685: ESL-200: learner settings, search aliases and student overview (https://github.com/abocha/esl-pipeline/pull/685)
+
 ## [25.26.5] - 2027-01-01
 
 ### Changed
