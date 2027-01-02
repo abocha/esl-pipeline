@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Dates use `YYYY-MM-DD`.
 
+## [25.28.0] - 2027-01-02
+
+### Changed
+
+- Automated release from PR #689: ESL-199 + ESL-210: teacher name and migrations-only database bootstrap (https://github.com/abocha/esl-pipeline/pull/689)
+
 ## [25.27.0] - 2027-01-02
 
 ### Changed
