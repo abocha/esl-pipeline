@@ -265,7 +265,7 @@ audio/pronunciation/<hash>/<assignment title> - Pronunciation.mp3
 ```
 
 Before upload, primary MP3 exports receive ID3 `title` metadata matching the readable basename and
-ID3 `artist` metadata set to `English with Andrei`. Pronunciation item clips remain hash-addressed
+ID3 `artist` metadata set to `ESL Pipeline`. Pronunciation item clips remain hash-addressed
 under `audio/pronunciation-item/`; HTML publishing may embed them for interactive practice.
 
 For `shadow_sentence`, the current runtime emits exactly one item-level `Word` clip for each
