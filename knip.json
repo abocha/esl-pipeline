@@ -36,6 +36,9 @@
         "tests/**/*.tsx"
       ]
     },
+    "packages/storage-uploader": {
+      "ignoreBinaries": ["ffprobe"]
+    },
     "packages/orchestrator": {
       "ignoreDependencies": [
         "@elevenlabs/elevenlabs-js",
